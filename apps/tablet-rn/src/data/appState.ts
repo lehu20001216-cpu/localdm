@@ -184,6 +184,16 @@ function cardViewsRecordEqual(a: Record<string, CardViewState>, b: Record<string
   return true;
 }
 
+export interface ActiveStorySnapshot {
+  packageId: string | null;
+  storyId: string | null;
+  storyTitle: string;
+  sessionId: string | null;
+  phaseId: string | null;
+  generation: number;
+  instanceId: string | null;
+}
+
 function readingStagePlansEqual(
   a: RoleReadingStagePlan | null | undefined,
   b: RoleReadingStagePlan | null | undefined,
@@ -220,6 +230,9 @@ function catalogEquals(a: Catalog, b: Catalog): boolean {
     a.storyTitle !== b.storyTitle ||
     a.publicCoverUrl !== b.publicCoverUrl ||
     a.storyState !== b.storyState ||
+    (a.storyId ?? null) !== (b.storyId ?? null) ||
+    (a.packageId ?? null) !== (b.packageId ?? null) ||
+    (a.phaseId ?? null) !== (b.phaseId ?? null) ||
     a.sessionStarted !== b.sessionStarted ||
     a.generation !== b.generation ||
     a.sessionId !== b.sessionId ||
@@ -887,7 +900,7 @@ export class AppState {
     this.passedSeatKey = key;
     await setPref('localdm.admittedSeat', key);
     if (this.waitingSeatKey !== key) return;
-    if (this.pollingForToken === this.connectToken) this.liveRefreshPending = true;
+    if (this.pollingForTransport === this.transportToken) this.liveRefreshPending = true;
     else await this.poll();
   }
 
@@ -921,9 +934,9 @@ export class AppState {
     }
   }
 
-  // 即使释放后重新认领同一角色，先前启动的任务也不得恢复有效。
+  // 即使释放后重新认领同一角色，或传输层轮换关闭旧客户端，先前启动的任务也不得恢复有效。
   get taskIdentityEpoch(): number {
-    return this.connectToken + this.taskRoleEpoch;
+    return this.connectToken + this.transportToken + this.taskRoleEpoch;
   }
 
   section: Section = 'book';
@@ -945,6 +958,9 @@ export class AppState {
   flipMode: 'slide' | 'tap' = 'slide';
 
   private _connectionHealth: ConnectionHealth = 'online';
+  private activeStorySnapshot: ActiveStorySnapshot | null = null;
+  private reconcilingActiveStory = false;
+  private lastReconcileAttemptKey: string | null = null;
   consecutiveControlFailures = 0;
   disconnectCount = 0;
   lastRetryDelayMs = 0;
@@ -960,6 +976,11 @@ export class AppState {
 
   get connectionHealth(): ConnectionHealth {
     return this._connectionHealth;
+  }
+
+  /** 平板当前激活的权威剧本与阶段快照（断线期间保留，仅在主动结束本局或断开连接时清空）。 */
+  get activeStory(): ActiveStorySnapshot | null {
+    return this.activeStorySnapshot;
   }
 
   get online(): boolean {
@@ -1113,7 +1134,8 @@ export class AppState {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private pollIntervalMs = AppState.pollEveryMs;
   private connectToken = 0;
-  private pollingForToken: number | null = null;
+  private transportToken = 0;
+  private pollingForTransport: number | null = null;
   private whisperRefreshPending = false;
   private bookReloadPending = false;
   private readonly listeners = new Set<() => void>();
@@ -1192,9 +1214,15 @@ export class AppState {
     const delayMs = this.computeReconnectDelayMs(this.reconnectAttempt, this._connectionHealth);
     this.lastRetryDelayMs = delayMs;
     const expectedToken = this.connectToken;
+    const expectedTransport = this.transportToken;
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
-      if (this.api === api && this.connectToken === expectedToken && this.stage !== 'connect') {
+      if (
+        this.api === api &&
+        this.connectToken === expectedToken &&
+        this.transportToken === expectedTransport &&
+        this.stage !== 'connect'
+      ) {
         void this.poll();
       }
     }, delayMs);
@@ -1234,7 +1262,7 @@ export class AppState {
       );
       this.api = rotated;
       api.close();
-      ++this.connectToken;
+      ++this.transportToken;
       activeApi = rotated;
     }
     if (wasOnline || this.poller !== null || this.stage !== 'connect') {
@@ -1245,10 +1273,11 @@ export class AppState {
   async ping(): Promise<boolean> {
     const api = this.api;
     const token = this.connectToken;
+    const transport = this.transportToken;
     if (!api) return false;
     try {
       const response = await api.ping(3000);
-      if (token !== this.connectToken || api !== this.api) return false;
+      if (token !== this.connectToken || transport !== this.transportToken || api !== this.api) return false;
       if (response.status === 404) {
         return this.online;
       }
@@ -1267,7 +1296,7 @@ export class AppState {
       }
       return true;
     } catch (error) {
-      if (token !== this.connectToken || api !== this.api) return false;
+      if (token !== this.connectToken || transport !== this.transportToken || api !== this.api) return false;
       this.recordControlFailure(error, api);
       return false;
     }
@@ -1552,7 +1581,7 @@ export class AppState {
   }
 
   private scheduleLiveRefresh(): void {
-    if (this.pollingForToken === this.connectToken) {
+    if (this.pollingForTransport === this.transportToken) {
       this.liveRefreshPending = true;
     } else {
       void this.poll();
@@ -1821,25 +1850,42 @@ export class AppState {
               typeof decoded.phaseTitle === 'string' ||
               typeof decoded.phaseId === 'string')
           ) {
-            const mergedUi = parseTableUi({
-              ...this.ui,
-              ...decoded,
-              sessionId: typeof decoded.sessionId === 'string' ? decoded.sessionId : this.ui.sessionId,
-              contentGeneration:
-                typeof decoded.contentGeneration === 'number'
-                  ? decoded.contentGeneration
-                  : this.ui.contentGeneration,
-            });
-            if (!tableUiEquals(this.ui, mergedUi)) {
-              this.ui = mergedUi;
-              dirty = true;
-            }
-            if (this.ui.reviewUnlocked && !this.truthUnlocked && !this.bookReloadPending) {
-              this.bookReloadPending = true;
+            const incomingSessionId = typeof decoded.sessionId === 'string' ? decoded.sessionId : '';
+            const hasNumericGeneration = typeof decoded.contentGeneration === 'number';
+            const sessionMatches =
+              this._sessionId === null || (incomingSessionId.length > 0 && incomingSessionId === this._sessionId);
+            const generationMatches =
+              this._generation === null || (hasNumericGeneration && decoded.contentGeneration === this._generation);
+            if (sessionMatches && generationMatches) {
+              const incomingGeneration = hasNumericGeneration
+                ? (decoded.contentGeneration as number)
+                : this.ui.contentGeneration;
+              const mergedUi = parseTableUi({
+                ...this.ui,
+                ...decoded,
+                sessionId: incomingSessionId || this.ui.sessionId,
+                contentGeneration: incomingGeneration,
+              });
+              if (!tableUiEquals(this.ui, mergedUi)) {
+                this.ui = mergedUi;
+                dirty = true;
+              }
+              const hasFullPhaseState =
+                Array.isArray(decoded.controls) &&
+                Array.isArray(decoded.phases) &&
+                typeof decoded.revision === 'number';
+              if (!hasFullPhaseState) {
+                needsFallbackPoll = true;
+              }
+              if (this.ui.reviewUnlocked && !this.truthUnlocked && !this.bookReloadPending) {
+                this.bookReloadPending = true;
+                needsFallbackPoll = true;
+                dirty = true;
+              }
+              handledInline = true;
+            } else {
               needsFallbackPoll = true;
-              dirty = true;
             }
-            handledInline = true;
           }
 
           if (dirty) {
@@ -1869,14 +1915,20 @@ export class AppState {
     this.sseConnected = true;
     if (this.api) {
       this.startPollingWithInterval(AppState.pollHealthySseMs);
+      this.scheduleLiveRefresh();
     }
   };
 
   private onSseDisconnected = (): void => {
+    const prevConnected = this.sseConnected;
+    const prevInterrupted = this.previewInterrupted;
     this.sseConnected = false;
     this.previewInterrupted = this.streamingPublicMessage !== null;
     if (this.api) {
       this.startPollingWithInterval(AppState.pollEveryMs);
+    }
+    if (prevConnected !== this.sseConnected || prevInterrupted !== this.previewInterrupted) {
+      this.notify();
     }
   };
 
@@ -2041,6 +2093,7 @@ export class AppState {
     this.activeAutoConnectAbort = null;
     this.pendingHostId = knownHostId ?? null;
     const token = ++this.connectToken;
+    ++this.transportToken;
     this.discoveryStatus = 'idle';
     this._readerAuthorizationPending = false;
     this.resetReaderAuthorization(false);
@@ -2116,18 +2169,23 @@ export class AppState {
     await this.poll();
     if (token !== this.connectToken) return;
     if (!this.online && !this.catalogConfirmedSinceConnect && this.linkFailure !== 'notLocalDm') {
-      await this.restoreReaderSnapshot(api, token);
+      const snapshotApi = this.api;
+      if (snapshotApi) {
+        await this.restoreReaderSnapshot(snapshotApi, token);
+      }
     }
     if (token !== this.connectToken) return;
+    const activeApi = this.api;
+    if (!activeApi) return;
     this.stopPolling();
     this.startPolling();
     const live = new LiveEvents(
-      api.base,
-      api.device,
+      activeApi.base,
+      activeApi.device,
       this.onSseConnected,
       this.onSseDisconnected,
       this.onLiveEvent,
-      api.secret,
+      activeApi.secret,
       this.liveConnector,
       { rng: this.rng },
     );
@@ -2150,6 +2208,7 @@ export class AppState {
     this._readerAuthorizationPending = false;
     this.resetReaderAuthorization(!preserveAddress);
     ++this.connectToken;
+    ++this.transportToken;
     this.discoveryStatus = 'idle';
     this.stopPolling();
     this.talkReads.awaitSnapshot();
@@ -2158,6 +2217,9 @@ export class AppState {
     this.api = null;
     if (!preserveAddress) await TabletApi.clearAddress();
     this.myRoleId = null;
+    this.activeStorySnapshot = null;
+    this.reconcilingActiveStory = false;
+    this.lastReconcileAttemptKey = null;
     void this.readerNotes.bind(null, null);
     this.catalog = emptyCatalog();
     this.book = emptyRoleBook();
@@ -2199,6 +2261,7 @@ export class AppState {
     this.readerCache?.cancel();
     this.resetReaderAuthorization(false);
     ++this.connectToken;
+    ++this.transportToken;
     this.stopPolling();
     this.talkReads.awaitSnapshot();
     this.talkReads = new TalkReadScope();
@@ -2213,9 +2276,10 @@ export class AppState {
     const api = this.api;
     const previousProgress = this.readingProgress;
     const token = this.connectToken;
-    if (!api || this.pollingForToken === token) return;
+    const transport = this.transportToken;
+    if (!api || this.pollingForTransport === transport) return;
     this.clearRetryTimer();
-    this.pollingForToken = token;
+    this.pollingForTransport = transport;
     let readTicket = this.talkReads.snapshotTicket;
     const identity = captureTaskIdentity(this)!;
     let catalogApplied = false;
@@ -2231,6 +2295,76 @@ export class AppState {
         return;
       }
       const incoming = catNotModified ? this.catalog : parseCatalog(catJson);
+      if (
+        incoming.isAdmin &&
+        this.activeStorySnapshot &&
+        (this.activeStorySnapshot.packageId || this.activeStorySnapshot.storyId) &&
+        !this.reconcilingActiveStory
+      ) {
+        const active = this.activeStorySnapshot;
+        const endedSessionId =
+          typeof catJson.endedSessionId === 'string' && catJson.endedSessionId.length > 0
+            ? catJson.endedSessionId
+            : null;
+        const explicitlyEnded = Boolean(endedSessionId && active.sessionId && endedSessionId === active.sessionId);
+        const pcEmpty = incoming.storyState === 'None' && !explicitlyEnded;
+        const incomingInstanceId = incoming.taskIdentity?.instanceId ?? null;
+        const incomingPhaseId = incoming.phaseId ?? null;
+        const instanceChanged = Boolean(
+          incomingInstanceId &&
+            active.instanceId &&
+            incomingInstanceId !== active.instanceId,
+        );
+        const differentStory = Boolean(
+          (active.packageId && incoming.packageId && incoming.packageId !== active.packageId) ||
+            (active.storyId && incoming.storyId && incoming.storyId !== active.storyId),
+        );
+        const differentPhase = Boolean(
+          active.phaseId &&
+            incomingPhaseId !== active.phaseId,
+        );
+        const hostRestartedWithDivergence = Boolean(
+          instanceChanged &&
+            incoming.storyState === 'Ready' &&
+            (differentStory || differentPhase),
+        );
+        if (pcEmpty || hostRestartedWithDivergence) {
+          const attemptKey = `${incomingInstanceId ?? ''}:${incoming.generation}:${incoming.storyState}:${incoming.packageId ?? incoming.storyId ?? ''}:${incomingPhaseId ?? ''}`;
+          if (this.lastReconcileAttemptKey !== attemptKey) {
+            this.lastReconcileAttemptKey = attemptKey;
+            const reconcileResult = await this.reconcileActiveStory(api, active);
+            if (!isTaskIdentityCurrent(this, identity)) return;
+            if (reconcileResult.outcome === 'aligned') {
+              this.activeStorySnapshot = {
+                ...active,
+                packageId: reconcileResult.packageId ?? active.packageId,
+                storyId: reconcileResult.storyId ?? active.storyId,
+                sessionId: reconcileResult.sessionId ?? active.sessionId,
+                phaseId: reconcileResult.phaseId ?? active.phaseId,
+                instanceId: incomingInstanceId ?? active.instanceId,
+              };
+              api.clearEtags();
+              this._connectionHealth = 'online';
+              this.reconnectAttempt = 0;
+              this.linkFailure = null;
+              this.lastReconcileAttemptKey = null;
+              this.requestTableResync(true);
+              return;
+            }
+            if (reconcileResult.outcome === 'not_found') {
+              this.activeStorySnapshot = null;
+              this.lastReconcileAttemptKey = null;
+            } else {
+              // 瞬时错误时清空 attemptKey 并提前返回，确保下次 poll() 继续重试对齐，
+              // 绝不让 PC 空状态或旧状态反向覆盖平板。
+              this.lastReconcileAttemptKey = null;
+              return;
+            }
+          } else {
+            return;
+          }
+        }
+      }
       const catChanged = catNotModified ? false : !catalogEquals(this.catalog, incoming);
       // 首次获悉远端换局或同席重新认领时就撤旧读，不等清缓存、读本或 React 卸载。
       if (catChanged && this.stage === 'inGame' && (
@@ -2319,7 +2453,7 @@ export class AppState {
         try {
           await this.readerCache.forgetSnapshot(api.base, api.device);
         } finally {
-          if (token === this.connectToken && api === this.api) {
+          if (token === this.connectToken && transport === this.transportToken && api === this.api) {
             this.checkingReaderCache = false;
           }
         }
@@ -2447,7 +2581,7 @@ export class AppState {
       ) {
         this.bookReloadPending = true;
         const loaded = await this.loadBook(api);
-        if (token !== this.connectToken || api !== this.api) return;
+        if (token !== this.connectToken || transport !== this.transportToken || api !== this.api) return;
         this.bookReloadPending = false;
         if (loaded) {
           this.clearWaitingSeats();
@@ -2465,7 +2599,7 @@ export class AppState {
         this.leaveRole('pickRole');
       }
 
-      if (token !== this.connectToken || api !== this.api) return;
+      if (token !== this.connectToken || transport !== this.transportToken || api !== this.api) return;
       this.isAdmin = this.catalog.isAdmin;
 
       if (this.stage === 'inGame') {
@@ -2490,7 +2624,36 @@ export class AppState {
       } else if (this.talkReads.acceptSnapshot(readTicket)) {
         dirty = true;
       }
-      if (token !== this.connectToken || api !== this.api) return;
+      if (token !== this.connectToken || transport !== this.transportToken || api !== this.api) return;
+
+      if (this.catalog.storyState === 'Ready' && (this.catalog.packageId || this.catalog.storyId || this.catalog.storyTitle)) {
+        const prevActive = this.activeStorySnapshot;
+        const sameStory = Boolean(
+          prevActive &&
+            ((this.catalog.packageId && prevActive.packageId === this.catalog.packageId) ||
+              (this.catalog.storyId && prevActive.storyId === this.catalog.storyId) ||
+              (this.catalog.storyTitle && prevActive.storyTitle === this.catalog.storyTitle)),
+        );
+        this.activeStorySnapshot = {
+          packageId: this.catalog.packageId ?? (sameStory ? prevActive?.packageId ?? null : null),
+          storyId: this.catalog.storyId ?? (sameStory ? prevActive?.storyId ?? null : null),
+          storyTitle: this.catalog.storyTitle,
+          sessionId: this.catalog.sessionId || null,
+          phaseId: this.catalog.phaseId || this.ui.phaseId || (sameStory ? prevActive?.phaseId ?? null : null),
+          generation: this.catalog.generation,
+          instanceId: this.catalog.taskIdentity?.instanceId ?? null,
+        };
+        this.lastReconcileAttemptKey = null;
+      } else if (this.catalog.storyState === 'None') {
+        const endedSessionId =
+          typeof catJson.endedSessionId === 'string' && catJson.endedSessionId.length > 0
+            ? catJson.endedSessionId
+            : null;
+        if (endedSessionId && this.activeStorySnapshot?.sessionId === endedSessionId) {
+          this.activeStorySnapshot = null;
+          this.lastReconcileAttemptKey = null;
+        }
+      }
 
       this.linkFailure = null;
       this.reconnectAttempt = 0;
@@ -2523,7 +2686,7 @@ export class AppState {
         await this.syncReaderCache(api, !sameLiveGame && (wasOffline || this.readerSnapshotRestored));
         if (previousCacheEpoch !== this.readerCacheEpoch) dirty = true;
       }
-      if (token !== this.connectToken || api !== this.api) return;
+      if (token !== this.connectToken || transport !== this.transportToken || api !== this.api) return;
       this.readerSnapshotRestored = false;
       this._readerAuthorizationPending = false;
       if (wasOffline && !this.readerCache.complete) {
@@ -2557,15 +2720,15 @@ export class AppState {
       this.maybeHealMyAvatar();
       void this.inspectionQueue()?.flush();
     } catch (error) {
-      if (token !== this.connectToken || api !== this.api) return;
+      if (token !== this.connectToken || transport !== this.transportToken || api !== this.api) return;
       this.recordControlFailure(error, api);
     } finally {
-      if (this.pollingForToken === token) {
-        this.pollingForToken = null;
+      if (this.pollingForTransport === transport) {
+        this.pollingForTransport = null;
       }
       // 这一轮作废但 ETag 已经前进：不清掉的话主机以后只回 304，本地会一直拿认领前的旧目录当最新。
       if (!catalogApplied && api === this.api) api.clearEtags();
-      if (this.liveRefreshPending && token === this.connectToken) {
+      if (this.liveRefreshPending && token === this.connectToken && transport === this.transportToken) {
         this.liveRefreshPending = false;
         void this.poll();
       }
@@ -2655,7 +2818,7 @@ export class AppState {
     return false;
   }
 
-  private requestTableResync(): void {
+  private requestTableResync(silent = false): void {
     // 丢弃整轮，不采用任何一个不一致的响应。下次正常轮询重新请求目录、角色本及全部消息。
     this.api?.clearEtags();
     this.messages = [];
@@ -2675,7 +2838,9 @@ export class AppState {
     this.resetReaderAuthorization(true);
     this._readerAuthorizationPending = true;
     this.bookReloadPending = true;
-    this.pendingToast = '对局身份已变化，正在重新同步；若持续出现，请同时升级电脑和平板';
+    if (!silent) {
+      this.pendingToast = '对局身份已变化，正在重新同步；若持续出现，请同时升级电脑和平板';
+    }
     this.notify();
   }
 
@@ -3248,7 +3413,7 @@ export class AppState {
   private async refreshAfterTransition(): Promise<void> {
     this.talkReads.awaitSnapshot();
     // An older poll may complete after this action. Queue a truly fresh one in that case.
-    if (this.pollingForToken === this.connectToken) this.liveRefreshPending = true;
+    if (this.pollingForTransport === this.transportToken) this.liveRefreshPending = true;
     await this.refreshNow();
   }
 
@@ -3278,7 +3443,13 @@ export class AppState {
       });
       const j = JSON.parse(await response.text()) as Record<string, unknown>;
       const ok = j.ok === true;
-      if (ok && api === this.api) await this.refreshAfterTransition();
+      const staleConflict =
+        response.status === 409 ||
+        j.code === 'STALE_CONTEXT' ||
+        j.code === 'STALE_REVISION' ||
+        j.code === 'STALE_SESSION' ||
+        j.code === 'ACTION_UNAVAILABLE';
+      if ((ok || staleConflict) && api === this.api) await this.refreshAfterTransition();
       return { ok, message: typeof j.message === 'string' ? j.message : '操作失败' };
     } catch {
       return { ok: false, message: '没连上电脑，请稍后再试' };
@@ -3366,6 +3537,21 @@ export class AppState {
       const response = await api.post('/tablet/administration', body);
       const data = JSON.parse(await response.text()) as Record<string, unknown>;
       const ok = data.ok === true;
+      if (ok && action === 'open' && packageId) {
+        this.activeStorySnapshot = {
+          packageId,
+          storyId: null,
+          storyTitle: '',
+          sessionId: null,
+          phaseId: null,
+          generation: this.catalog.generation,
+          instanceId: this.catalog.taskIdentity?.instanceId ?? null,
+        };
+        this.lastReconcileAttemptKey = null;
+      } else if (ok && action === 'end') {
+        this.activeStorySnapshot = null;
+        this.lastReconcileAttemptKey = null;
+      }
       if (api === this.api && (ok || data.code === 'STALE_SESSION' || data.code === 'STALE_CONTEXT')) {
         if (changing) await this.refreshAfterTransition();
         else await this.refreshNow();
@@ -3375,6 +3561,75 @@ export class AppState {
       return { ok: false, message: '未收到结果，请刷新后检查当前状态。' };
     } finally {
       if (resumeReads?.() && this.api === api) this.notify();
+    }
+  }
+
+  async takeoverAdmin(pin: string): Promise<import('./api').AdminTakeoverResult> {
+    const api = this.api;
+    if (!api) {
+      return {
+        ok: false,
+        isAdmin: false,
+        code: 'NETWORK_ERROR',
+        message: '未连上电脑，请先检查局域网连接。',
+      };
+    }
+    const result = await api.takeoverAdmin(pin);
+    if (result.ok && api === this.api) {
+      await this.refreshNow();
+    }
+    return result;
+  }
+
+  /**
+   * 断线重连时以平板当前激活剧本与阶段为准向后端发起对齐，
+   * 防止 PC 重启或残留旧状态反向覆盖平板。
+   */
+  private async reconcileActiveStory(
+    api: TabletApi,
+    active: ActiveStorySnapshot,
+  ): Promise<
+    | {
+        outcome: 'aligned';
+        packageId: string | null;
+        storyId: string | null;
+        sessionId: string | null;
+        phaseId: string | null;
+      }
+    | { outcome: 'not_found' }
+    | { outcome: 'transient_error' }
+  > {
+    if (this.reconcilingActiveStory) return { outcome: 'transient_error' };
+    this.reconcilingActiveStory = true;
+    try {
+      const response = await api.post('/tablet/reconcile', {
+        packageId: active.packageId,
+        storyId: active.storyId,
+        sessionId: active.sessionId,
+        phaseId: active.phaseId,
+        storyState: 'Ready',
+        operationId: `reconcile-${newRandomHex32()}`,
+      });
+      const data = JSON.parse(await response.text()) as Record<string, unknown>;
+      if (data.ok === true) {
+        const strOrNull = (value: unknown): string | null =>
+          typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+        return {
+          outcome: 'aligned',
+          packageId: strOrNull(data.packageId),
+          storyId: strOrNull(data.storyId),
+          sessionId: strOrNull(data.sessionId),
+          phaseId: strOrNull(data.phaseId),
+        };
+      }
+      if (response.status === 404 || data.code === 'NOT_FOUND') {
+        return { outcome: 'not_found' };
+      }
+      return { outcome: 'transient_error' };
+    } catch {
+      return { outcome: 'transient_error' };
+    } finally {
+      this.reconcilingActiveStory = false;
     }
   }
 
@@ -4787,12 +5042,18 @@ export class AppState {
   }
 
   private async restoreReaderSnapshot(client: TabletApi, token: number): Promise<void> {
+    const expectedServerAddress = this.serverAddress;
+    const isSessionCurrent = () =>
+      token === this.connectToken &&
+      this.serverAddress === expectedServerAddress &&
+      this.api !== null &&
+      this.api.base === client.base &&
+      this.api.device === client.device;
     try {
       const saved = await this.readerCache.readSnapshot(client.base, client.device);
       if (
         !saved ||
-        token !== this.connectToken ||
-        this.api !== client ||
+        !isSessionCurrent() ||
         this.catalogConfirmedSinceConnect
       ) {
         return;
@@ -4803,7 +5064,7 @@ export class AppState {
       // A stale local book must not provide a second route around the admission gate.
       if (cat.sessionStarted === false && (!cat.mine ||
           await getPref('localdm.admittedSeat') !== this.seatKey(cat, cat.mine))) return;
-      if (token !== this.connectToken || this.api !== client || this.catalogConfirmedSinceConnect) return;
+      if (!isSessionCurrent() || this.catalogConfirmedSinceConnect) return;
       const authority = this.readerScope(client, cat, roleBook);
       const revision = typeof saved.revision === 'string' ? saved.revision : null;
       if (!authority || !revision) return;
@@ -4818,7 +5079,7 @@ export class AppState {
       const versions = manifest ? manifestVersions(manifest) : new Map([...paths].map(path => [path, authority.identity]));
       const epoch = ++this.readerCacheEpoch;
       await this.readerCache.activate(scope, paths, { versions });
-      if (token !== this.connectToken || epoch !== this.readerCacheEpoch || this.api !== client) return;
+      if (!isSessionCurrent() || epoch !== this.readerCacheEpoch || this.catalogConfirmedSinceConnect) return;
 
       this.catalog = cat;
       this.book = parseRoleBook(roleBook);
@@ -4849,7 +5110,7 @@ export class AppState {
       void this.bindReaderNotes();
       this.notify();
     } catch {
-      if (token === this.connectToken && this.api === client) {
+      if (isSessionCurrent()) {
         this.resetReaderAuthorization(false);
       }
     }

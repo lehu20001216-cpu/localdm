@@ -449,4 +449,70 @@ describe('平板扫码入座面板', () => {
     resolveCmd({ accepted: true, command: 'session.start' })
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '平板扫码连接' })).toBeNull())
   }, 15000)
+
+  it('在扫码弹窗与选择本机地址页展示管理员接管码与防火墙就绪操作', async () => {
+    const base = makeSnapshot(['一号位'], true, 'http://10.0.12.8:5189/', 'host', 6, { hasOnlineAdmin: true })
+    const snapshot: PcShellSnapshot = {
+      ...base,
+      tablet: {
+        ...base.tablet!,
+        takeoverPin: {
+          activePin: '739104',
+          countdown: '02:40',
+          statusText: '接管码已生效',
+          isActive: true,
+          isLockedOut: false,
+          remainingAttempts: 5,
+        },
+        firewall: {
+          state: 'BlockedOrMissing',
+          statusText: '未检测到端口 5189 的防火墙放行规则',
+          hintText: '点击一键放行端口',
+          commandText: 'netsh advfirewall firewall add rule name="LocalDm Tablet (TCP 5189)" dir=in action=allow protocol=TCP localport=5189 profile=private,domain',
+          isBusy: false,
+          canConfigure: true,
+        },
+      },
+    }
+    const commands: Array<{ command: string; payload?: unknown }> = []
+    const adapter = {
+      getShellState: () => snapshot,
+      subscribeShell: () => () => {},
+      readShellState: async () => snapshot,
+      dispose: () => {},
+      command: async (request: { command: string; payload?: unknown }) => {
+        commands.push(request)
+        return { accepted: true, command: request.command }
+      },
+    } as unknown as WebView2Adapter
+
+    render(<ProductionShell adapter={adapter} />)
+    fireEvent.click(screen.getByRole('button', { name: '连接平板' }))
+
+    expect(screen.getByTestId('pairing-takeover-pin').textContent).toBe('739104')
+    expect(screen.getByTestId('pairing-takeover-countdown').textContent).toContain('02:40')
+    expect(screen.getByTestId('pairing-firewall-warning').textContent).toContain('5189')
+
+    fireEvent.click(screen.getByTestId('pairing-takeover-generate'))
+    fireEvent.click(screen.getByTestId('pairing-takeover-revoke'))
+    fireEvent.click(screen.getByTestId('pairing-firewall-configure'))
+
+    fireEvent.click(screen.getByRole('button', { name: '选择本机地址' }))
+    expect(screen.getByTestId('network-firewall-panel')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('network-firewall-check'))
+    fireEvent.click(screen.getByTestId('network-firewall-copy'))
+    fireEvent.click(screen.getByTestId('network-firewall-open-settings'))
+
+    const ops = commands
+      .filter(c => c.command === 'tablet.edit')
+      .map(c => (c.payload as { operation?: string })?.operation)
+    expect(ops).toEqual([
+      'generate-takeover-pin',
+      'revoke-takeover-pin',
+      'configure-firewall',
+      'check-firewall',
+      'copy-firewall-command',
+      'open-firewall-settings',
+    ])
+  })
 })

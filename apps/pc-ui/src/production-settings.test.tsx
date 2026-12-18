@@ -852,4 +852,76 @@ describe('生产设置页即时生效与二维码展示', () => {
     expect(screen.getAllByTestId('diagnostics-check-detail')[1].textContent).toContain('MINERU_MISSING')
     expect(screen.getByText('4 项正常 · 1 项需关注')).toBeTruthy()
   })
+
+  it('在平板设置页展示管理员接管码与 Windows 防火墙状态并派发全部 tablet.edit 操作', () => {
+    const sent: PcActionRequest[] = []
+    const run = vi.fn(async (req: PcActionRequest) => {
+      sent.push(req)
+      return true
+    })
+    const state: PcShellSnapshot = {
+      ...createSnapshot(),
+      tablet: {
+        running: true,
+        summary: '1 / 4',
+        status: '服务已开启',
+        error: null,
+        localUrl: 'http://127.0.0.1:5188/',
+        joinedRoles: ['甲'],
+        addresses: ['http://192.168.1.10:5188/'],
+        selectedAddress: 'http://192.168.1.10:5188/',
+        roles: [],
+        grantStatus: '',
+        adminCount: 1,
+        devices: [{ id: 'd1', label: '1号平板', roleName: '甲', admin: true, online: true }],
+        takeoverPin: {
+          activePin: '482910',
+          countdown: '02:55',
+          statusText: '接管码有效，剩余 02:55（剩余尝试 4 次）。',
+          isActive: true,
+          isLockedOut: false,
+          remainingAttempts: 4,
+        },
+        firewall: {
+          state: 'BlockedOrMissing',
+          statusText: '未检测到端口 5188 的防火墙放行规则',
+          hintText: '请点击一键放行端口或复制命令。',
+          commandText: 'netsh advfirewall firewall add rule name="LocalDm Tablet (TCP 5188)" dir=in action=allow protocol=TCP localport=5188 profile=private,domain',
+          isBusy: false,
+          canConfigure: true,
+        },
+      },
+    }
+
+    render(
+      <TooltipProvider>
+        <ProductionSettings state={state} run={run} />
+      </TooltipProvider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /平板/ }))
+
+    expect(screen.getByTestId('settings-takeover-pin').textContent).toBe('482910')
+    expect(screen.getByTestId('settings-takeover-countdown').textContent).toContain('02:55')
+    expect(screen.getByTestId('settings-firewall-status').textContent).toContain('5188')
+    expect(screen.getByTestId('settings-firewall-command').textContent).toContain('netsh advfirewall')
+
+    fireEvent.click(screen.getByTestId('settings-takeover-generate'))
+    fireEvent.click(screen.getByTestId('settings-takeover-revoke'))
+    fireEvent.click(screen.getByTestId('settings-firewall-check'))
+    fireEvent.click(screen.getByTestId('settings-firewall-configure'))
+    fireEvent.click(screen.getByTestId('settings-firewall-copy'))
+    fireEvent.click(screen.getByTestId('settings-firewall-open-settings'))
+
+    const ops = sent
+      .filter(req => req.command === 'tablet.edit')
+      .map(req => (req.payload as { operation: string }).operation)
+    expect(ops).toEqual([
+      'generate-takeover-pin',
+      'revoke-takeover-pin',
+      'check-firewall',
+      'configure-firewall',
+      'copy-firewall-command',
+      'open-firewall-settings',
+    ])
+  })
 })

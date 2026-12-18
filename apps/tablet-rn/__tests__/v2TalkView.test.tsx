@@ -1,7 +1,12 @@
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
+import * as mentionsModule from '../src/data/mentions';
+import * as clueIndexModule from '../src/utils/clueIndex';
 import { V2Provider } from '../src/v2/theme';
+import { ChatCore } from '../src/v2-pages/ChatCore';
 import { TalkView, type TalkViewProps } from '../src/v2-pages/TalkView';
+
+let latestOnChangeText: ((v: string) => void) | undefined;
 
 const { createRoot } = require('react-dom/client');
 
@@ -102,7 +107,7 @@ jest.mock('react-native', () => {
       React.createElement('div', { 'data-testid': testID }, children),
     Text: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
       React.createElement('span', { 'data-testid': testID }, children),
-    Pressable: ({ children, testID, onPress, onPressIn, onPressOut, disabled, accessibilityLabel }: any) =>
+    Pressable: ({ children, testID, onPress, onLongPress, onPressIn, onPressOut, disabled, accessibilityLabel }: any) =>
       React.createElement(
         'button',
         {
@@ -110,6 +115,10 @@ jest.mock('react-native', () => {
           'aria-label': accessibilityLabel,
           disabled: !!disabled,
           onClick: () => !disabled && onPress?.(),
+          onContextMenu: (e: any) => {
+            e?.preventDefault?.();
+            if (!disabled) onLongPress?.();
+          },
           onMouseDown: () => !disabled && onPressIn?.(),
           onMouseUp: () => onPressOut?.(),
         },
@@ -121,7 +130,8 @@ jest.mock('react-native', () => {
       }
       return React.createElement('div', null, children);
     }),
-    TextInput: React.forwardRef(({ value, placeholder, editable = true, testID, accessibilityLabel }: any, ref: any) => {
+    TextInput: React.forwardRef(({ value, onChangeText, placeholder, editable = true, testID, accessibilityLabel }: any, ref: any) => {
+      latestOnChangeText = onChangeText;
       if (ref && typeof ref === 'object') ref.current = { focus: () => {} };
       return React.createElement('input', {
         'data-testid': testID,
@@ -560,4 +570,94 @@ describe('TalkView 第二版对话页行为校验', () => {
 
     act(() => root.unmount());
   });
+
+  it.each(['talk', 'whisper'] as const)(
+    'ChatCore (%s) 连续输入 10 次按键时不触发已渲染消息的线索/提及重解析，且长按头像仍基于最新草稿插入提及',
+    (section) => {
+      const dom = setupDom();
+      const root = createRoot(dom.window.document.getElementById('root')!);
+      const clueMentionsSpy = jest.spyOn(clueIndexModule, 'clueMentions');
+      const splitMentionsSpy = jest.spyOn(mentionsModule, 'splitMentions');
+
+      const clueIndexCards = [
+        { cardId: 'c1', displayName: '书房记事', groupName: '警方卷宗', sourceOrder: 1, isAvailable: true, hasBack: false },
+        { cardId: 'c2', displayName: '窗台水迹', groupName: '警方卷宗', sourceOrder: 2, isAvailable: true, hasBack: false },
+      ];
+      const baseProps = makeProps({
+        clueIndexCards,
+        messages: Array.from({ length: 16 }, (_, i) =>
+          i % 2 === 0
+            ? {
+                id: `h-${i}`,
+                kind: 'host' as const,
+                text: `第 ${i + 1} 条主持播报，请看警方卷宗1和警方卷宗2的细节。`,
+                showHeader: true,
+                isLatest: i === 14,
+              }
+            : {
+                id: `p-${i}`,
+                kind: 'peer' as const,
+                speakerId: 'r3',
+                speakerName: '酒井艺',
+                avatar: { kind: 'initials' as const, name: '酒井艺' },
+                showHeader: true,
+                text: `@酒井艺 第 ${i + 1} 条讨论发言`,
+              },
+        ),
+      });
+
+      let latestDraft = '';
+      function Harness() {
+        const [draft, setDraft] = React.useState('');
+        latestDraft = draft;
+        return (
+          <V2Provider dark glass="regular" reduced>
+            <ChatCore
+              {...baseProps}
+              section={section}
+              draft={draft}
+              onDraftChange={setDraft}
+            />
+          </V2Provider>
+        );
+      }
+
+      try {
+        act(() => {
+          root.render(<Harness />);
+        });
+
+        // Initial render parses host clue mentions and peer @mentions.
+        expect(clueMentionsSpy).toHaveBeenCalled();
+        expect(splitMentionsSpy).toHaveBeenCalled();
+
+        clueMentionsSpy.mockClear();
+        splitMentionsSpy.mockClear();
+
+        for (let i = 1; i <= 10; i++) {
+          act(() => {
+            latestOnChangeText?.('连续输入测试字符十次'.slice(0, i));
+          });
+        }
+
+        expect(latestDraft).toBe('连续输入测试字符十次');
+        expect(clueMentionsSpy).toHaveBeenCalledTimes(0);
+        expect(splitMentionsSpy).toHaveBeenCalledTimes(0);
+
+        // Long-pressing a peer avatar after typing still appends @mention to the latest draft.
+        const peerAvatar = dom.window.document.querySelector('[aria-label="酒井艺，长按提及"]') as HTMLButtonElement | null;
+        if (section === 'talk') {
+          expect(peerAvatar).not.toBeNull();
+          act(() => {
+            peerAvatar!.dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+          });
+          expect(latestDraft).toBe('连续输入测试字符十次 @酒井艺 ');
+        }
+      } finally {
+        clueMentionsSpy.mockRestore();
+        splitMentionsSpy.mockRestore();
+        act(() => root.unmount());
+      }
+    },
+  );
 });

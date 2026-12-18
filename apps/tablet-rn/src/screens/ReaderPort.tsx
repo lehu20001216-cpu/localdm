@@ -1,4 +1,4 @@
-import React, { useCallback, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Image, ScrollView, StyleSheet } from 'react-native';
 import type { ImageSource } from 'expo-image';
 import { useAppState } from '../data/AppStateContext';
@@ -6,7 +6,7 @@ import { resolveImageSource } from '../data/fakeAssets';
 import { pageImageSource, seatImageSource } from '../data/pageImages';
 import { isNativePencilKitAvailable, PencilKitBridge } from '../data/nativeBridge';
 import { readerPaging } from '../data/readerPaging';
-import { computeReaderStageLayout, readerInkPage } from '../utils/readerLayout';
+import { computeReaderStageLayout, parseNativeInkPageKey, readerInkPage } from '../utils/readerLayout';
 import { dur } from '../theme/design';
 import { playSfx } from '../utils/sfx';
 import { useV2 } from '../v2/theme';
@@ -115,6 +115,26 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
   const native = isNativePencilKitAvailable();
   const [fingerWriting, setFingerWriting] = useState(false);
   const [stageUnsealBusy, setStageUnsealBusy] = useState(false);
+  useEffect(() => {
+    if (!native) return;
+    if (!app.sessionId || !app.myRoleId) {
+      notes.setNativeAnnotatedPages?.([]);
+      return;
+    }
+    let active = true;
+    void PencilKitBridge.listAnnotatedPages(app.pencilSessionKey, app.pencilRoleKey).then((pageKeys) => {
+      if (!active) return;
+      const mapped: number[] = [];
+      for (const pageKey of pageKeys) {
+        const parsed = parseNativeInkPageKey(pageKey);
+        if (parsed !== null) mapped.push(parsed);
+      }
+      notes.setNativeAnnotatedPages?.(mapped);
+    });
+    return () => {
+      active = false;
+    };
+  }, [native, app.sessionId, app.myRoleId, app.pencilSessionKey, app.pencilRoleKey, b.jumpOpen, notes]);
   const onToggleFingerWriting = useCallback(() => {
     const next = !fingerWriting;
     setFingerWriting(next);
@@ -277,7 +297,8 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
       onChangeManualTab={tab => { playSfx('tap'); app.setViewingTruthInHandbook(tab === 'truth'); }}
       layout={layout} onChangeLayout={onLayout} paperTone={controls.settings.paperTone} flipMode={controls.settings.flipMode}
       strokesByKey={{ [inkKey]: ink }} penTool={tool === 'eraser' ? 'rub' : tool === 'highlighter' ? 'hl' : 'pen'}
-      penColor={shade?.color ?? PEN_COLORS[0]!.color} penBarOpen={!native && b.penOpen} fingerWriting={fingerWriting}
+      penColor={shade?.color ?? PEN_COLORS[0]!.color} penBarOpen={!native && b.penOpen}
+      penActive={native ? app.pencilToolPickerVisible : b.penOpen} fingerWriting={fingerWriting}
       canUndo={writable && notes.canUndo(inkPage)} canRedo={writable && notes.canRedo(inkPage)}
       onTogglePenBar={() => pen(native ? !app.pencilToolPickerVisible : !b.penOpen)}
       onToggleFingerWriting={onToggleFingerWriting}

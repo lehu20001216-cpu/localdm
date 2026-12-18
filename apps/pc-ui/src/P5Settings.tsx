@@ -943,7 +943,22 @@ export function P5Settings({
     }
   }
 
-  function toggleTabletEdit(operation: 'device-admin' | 'grant' | 'release-role' | 'clear-admins', row: number, column = 0, desired = true): Promise<boolean> {
+  function toggleTabletEdit(
+    operation:
+      | 'device-admin'
+      | 'grant'
+      | 'release-role'
+      | 'clear-admins'
+      | 'generate-takeover-pin'
+      | 'revoke-takeover-pin'
+      | 'check-firewall'
+      | 'configure-firewall'
+      | 'copy-firewall-command'
+      | 'open-firewall-settings',
+    row = 0,
+    column = 0,
+    desired = true,
+  ): Promise<boolean> {
     setTabletError('')
     return run({ command: 'tablet.edit', payload: { operation, row, column, desired } }).then(ok => {
       if (!ok) {
@@ -1631,6 +1646,127 @@ export function P5Settings({
                         <HoldButton className="tx" variant="ghost" durationMs={900} onHoldComplete={() => toggleTabletEdit('clear-admins', 0, 0, false)}>按住撤销全部</HoldButton>
                       </V2Row>
                     ) : null}
+
+                    {state.tablet?.running && state.tablet.takeoverPin && (
+                      <section className="p5-recovery-card p5-takeover-card" aria-label="管理员接管码" data-testid="settings-takeover-card">
+                        <div className="p5-recovery-head">
+                          <strong>管理员接管码</strong>
+                          {state.tablet.takeoverPin.isActive && state.tablet.takeoverPin.countdown && (
+                            <span className="p5-recovery-code" data-testid="settings-takeover-countdown">
+                              剩余 {state.tablet.takeoverPin.countdown}
+                            </span>
+                          )}
+                        </div>
+                        {state.tablet.takeoverPin.isActive && state.tablet.takeoverPin.activePin && (
+                          <output className="p5-takeover-pin" data-testid="settings-takeover-pin" aria-label={`管理员接管码 ${state.tablet.takeoverPin.activePin}`}>
+                            {state.tablet.takeoverPin.activePin}
+                          </output>
+                        )}
+                        <p className="p5-takeover-status" data-testid="settings-takeover-status">
+                          {state.tablet.takeoverPin.statusText}
+                        </p>
+                        {state.tablet.takeoverPin.isLockedOut && (
+                          <p role="alert" className="p5-takeover-lockout" data-testid="settings-takeover-lockout">
+                            接管码已因连续输错 5 次被锁定，请重新生成。
+                          </p>
+                        )}
+                        <div className="p5-recovery-actions">
+                          <button
+                            type="button"
+                            className="tx"
+                            data-testid="settings-takeover-generate"
+                            onClick={() => toggleTabletEdit('generate-takeover-pin', 0, 0, true)}
+                          >
+                            {state.tablet.takeoverPin.isActive ? '重新生成接管码' : '生成接管码'}
+                          </button>
+                          <button
+                            type="button"
+                            className="tx"
+                            data-testid="settings-takeover-revoke"
+                            disabled={!state.tablet.takeoverPin.isActive && !state.tablet.takeoverPin.isLockedOut}
+                            onClick={() => toggleTabletEdit('revoke-takeover-pin', 0, 0, false)}
+                          >
+                            撤销接管码
+                          </button>
+                        </div>
+                      </section>
+                    )}
+
+                    {state.tablet?.running && state.tablet.firewall && (
+                      <section className="p5-recovery-card p5-firewall-card" aria-label="局域网防火墙状态" data-testid="settings-firewall-card">
+                        <div className="p5-recovery-head">
+                          <strong>局域网防火墙状态</strong>
+                          <span className="p5-recovery-code" data-testid="settings-firewall-state">
+                            {state.tablet.firewall.state === 'Ready'
+                              ? '已放行'
+                              : state.tablet.firewall.state === 'Checking'
+                                ? '检测中'
+                                : state.tablet.firewall.state === 'UnsupportedPlatform'
+                                  ? '非 Windows'
+                                  : state.tablet.firewall.state === 'BlockedOrMissing' || state.tablet.firewall.state === 'Error'
+                                    ? '需处理'
+                                    : '未检测'}
+                          </span>
+                        </div>
+                        {state.tablet.firewall.statusText && (
+                          <p data-testid="settings-firewall-status">{state.tablet.firewall.statusText}</p>
+                        )}
+                        {state.tablet.firewall.hintText && (
+                          <p className="p5-firewall-hint" data-testid="settings-firewall-hint">{state.tablet.firewall.hintText}</p>
+                        )}
+                        {state.tablet.firewall.commandText && (
+                          <div className="p5-recovery-cmd">
+                            <code data-testid="settings-firewall-command">{state.tablet.firewall.commandText}</code>
+                            <button
+                              type="button"
+                              className="tx"
+                              data-testid="settings-firewall-copy"
+                              onClick={() => {
+                                toggleTabletEdit('copy-firewall-command', 0, 0, true)
+                                if (state.tablet?.firewall?.commandText) {
+                                  void navigator.clipboard?.writeText(state.tablet.firewall.commandText).catch(() => {})
+                                }
+                              }}
+                            >
+                              复制放行命令
+                            </button>
+                          </div>
+                        )}
+                        <div className="p5-recovery-actions">
+                          <button
+                            type="button"
+                            className="tx"
+                            data-testid="settings-firewall-check"
+                            disabled={state.tablet.firewall.isBusy}
+                            aria-busy={state.tablet.firewall.isBusy || undefined}
+                            onClick={() => toggleTabletEdit('check-firewall', 0, 0, true)}
+                          >
+                            {state.tablet.firewall.isBusy ? '检测中…' : '检测防火墙'}
+                          </button>
+                          {state.tablet.firewall.canConfigure && (
+                            <button
+                              type="button"
+                              className="tx"
+                              data-testid="settings-firewall-configure"
+                              disabled={state.tablet.firewall.isBusy}
+                              aria-busy={state.tablet.firewall.isBusy || undefined}
+                              onClick={() => toggleTabletEdit('configure-firewall', 0, 0, true)}
+                            >
+                              一键放行端口
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="tx"
+                            data-testid="settings-firewall-open-settings"
+                            onClick={() => toggleTabletEdit('open-firewall-settings', 0, 0, true)}
+                          >
+                            防火墙设置
+                          </button>
+                        </div>
+                      </section>
+                    )}
+
                     {tabletError && <p role="alert" className="v2-line-note">{tabletError}</p>}
 
                     <V2Row label="手机解锁后的专属卡" description="控制各角色手机解锁后的专属线索卡">

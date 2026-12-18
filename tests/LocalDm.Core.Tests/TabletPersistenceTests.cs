@@ -116,6 +116,222 @@ public sealed class TabletPersistenceTests
     }
 
     [Fact]
+    public async Task Restart_and_replay_keeping_seats_clear_cached_reading_progress()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempDir = Path.Combine(Path.GetTempPath(), $"localdm-restart-progress-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var dbPath = Path.Combine(tempDir, "sessions.db");
+        try
+        {
+            const string reusedSessionId = "session-reused-1";
+            var content = NewRoleContent();
+            var feed = new FixedSessionFeedSource(reusedSessionId);
+
+            using var store = new SessionStore(dbPath);
+            await store.InitializeAsync(ct);
+            var app = TabletWebHost.Create(
+                content,
+                feed,
+                ["--urls", "http://127.0.0.1:0"],
+                tempDir,
+                readingProgressStore: store);
+            await app.StartAsync(ct);
+            try
+            {
+                var baseUrl = app.Urls.Single();
+                var spikeState = app.Services.GetRequiredService<TabletSpikeState>();
+                using var client = new HttpClient { BaseAddress = new Uri(baseUrl) };
+                client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "dev-restart-1");
+
+                // 1. Claim role and save reading progress at page 3, offset 4280
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-a", null, ct)).StatusCode);
+                var initial = await client.GetFromJsonAsync<JsonElement>("/tablet/role/progress", ct);
+                var identity = JsonSerializer.Deserialize<TabletTaskIdentity>(
+                    initial.GetProperty("identity").GetRawText(),
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+
+                var postResp = await client.PostAsJsonAsync(
+                    "/tablet/role/progress",
+                    new ReadingProgressRequest(4280, 22, ReadingSettings.SpacingLoose, true)
+                    {
+                        PreferText = true,
+                        SourcePageNumber = 3,
+                        Columns = 1,
+                        Identity = identity,
+                    },
+                    ct);
+                Assert.Equal(HttpStatusCode.OK, postResp.StatusCode);
+
+                // 2. Full restart: delete SQLite session + ResetAllAndRaiseChangedAsync
+                await store.DeleteSessionAsync(reusedSessionId, ct);
+                await spikeState.ResetAllAndRaiseChangedAsync();
+
+                // Reclaim same role under same deterministic session ID -> must start at offset 0, page 1
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-a", null, ct)).StatusCode);
+                var afterRestart = await client.GetFromJsonAsync<JsonElement>("/tablet/role/progress", ct);
+                Assert.Equal(0, afterRestart.GetProperty("characterOffset").GetInt64());
+                Assert.Equal(1, afterRestart.GetProperty("settings").GetProperty("sourcePageNumber").GetInt32());
+
+                // 3. Save progress again, then replay keeping seats
+                var identity2 = JsonSerializer.Deserialize<TabletTaskIdentity>(
+                    afterRestart.GetProperty("identity").GetRawText(),
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync(
+                    "/tablet/role/progress",
+                    new ReadingProgressRequest(3100, 20, ReadingSettings.SpacingRelaxed, false)
+                    {
+                        SourcePageNumber = 2,
+                        Identity = identity2,
+                    },
+                    ct)).StatusCode);
+
+                await store.DeleteSessionAsync(reusedSessionId, ct);
+                await spikeState.ResetForReplayKeepingSeatsAsync();
+
+                // Seated device starts at offset 0, page 1
+                var afterReplaySeated = await client.GetFromJsonAsync<JsonElement>("/tablet/role/progress", ct);
+                Assert.Equal(0, afterReplaySeated.GetProperty("characterOffset").GetInt64());
+                Assert.Equal(1, afterReplaySeated.GetProperty("settings").GetProperty("sourcePageNumber").GetInt32());
+
+                // Reclaiming role on another device also starts at offset 0, page 1 (cache cleared)
+                using var client2 = new HttpClient { BaseAddress = new Uri(baseUrl) };
+                client2.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "dev-restart-2");
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/release", null, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client2.PostAsync("/tablet/claim?roleId=role-a", null, ct)).StatusCode);
+                var afterReclaim = await client2.GetFromJsonAsync<JsonElement>("/tablet/role/progress", ct);
+                Assert.Equal(0, afterReclaim.GetProperty("characterOffset").GetInt64());
+                Assert.Equal(1, afterReclaim.GetProperty("settings").GetProperty("sourcePageNumber").GetInt32());
+            }
+            finally
+            {
+                await app.StopAsync(CancellationToken.None);
+                await app.DisposeAsync();
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task Concurrent_role_progress_write_during_session_transition_returns_409_and_inserts_no_row()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempDir = Path.Combine(Path.GetTempPath(), $"localdm-progress-race-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var dbPath = Path.Combine(tempDir, "sessions.db");
+        try
+        {
+            const string sessionId = "session-race-1";
+            var switchable = new SwitchableTabletContent();
+            switchable.Set(NewRoleContent());
+            var feed = new FixedSessionFeedSource(sessionId);
+
+            using var store = new SessionStore(dbPath);
+            await store.InitializeAsync(ct);
+
+            var persistEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var allowPersistContinue = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var delayedStore = new DelayedReadingProgressStore(store, persistEntered, allowPersistContinue);
+
+            var app = TabletWebHost.Create(
+                switchable,
+                feed,
+                ["--urls", "http://127.0.0.1:0"],
+                tempDir,
+                readingProgressStore: delayedStore);
+            await app.StartAsync(ct);
+            try
+            {
+                var baseUrl = app.Urls.Single();
+                using var client = new HttpClient { BaseAddress = new Uri(baseUrl) };
+                client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "dev-race-1");
+
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=role-a", null, ct)).StatusCode);
+                var initial = await client.GetFromJsonAsync<JsonElement>("/tablet/role/progress", ct);
+                var identity = JsonSerializer.Deserialize<TabletTaskIdentity>(
+                    initial.GetProperty("identity").GetRawText(),
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+
+                // Start POST /tablet/role/progress which pauses before SQLite commit
+                var postTask = client.PostAsJsonAsync(
+                    "/tablet/role/progress",
+                    new ReadingProgressRequest(5000, 22, ReadingSettings.SpacingLoose, true)
+                    {
+                        SourcePageNumber = 3,
+                        Identity = identity,
+                    },
+                    ct);
+
+                await persistEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+                // Begin session transition and delete session before the in-flight write resumes
+                switchable.BeginSessionTransition();
+                await store.DeleteSessionAsync(sessionId, ct);
+
+                allowPersistContinue.TrySetResult();
+                var response = await postTask;
+
+                Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+                var body = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+                Assert.Equal("STALE_CONTEXT", body.GetProperty("code").GetString());
+
+                // No row should have been inserted into role_reading_progress
+                var saved = await store.LoadReadingProgressAsync(sessionId, "role-a", ct);
+                Assert.Null(saved);
+            }
+            finally
+            {
+                await app.StopAsync(CancellationToken.None);
+                await app.DisposeAsync();
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class DelayedReadingProgressStore(
+        IReadingProgressStore inner,
+        TaskCompletionSource entered,
+        TaskCompletionSource allowContinue) : IReadingProgressStore
+    {
+        public Task SaveReadingProgressAsync(
+            string sessionId,
+            string roleId,
+            long characterOffset,
+            ReadingSettings settings,
+            CancellationToken cancellationToken) =>
+            inner.SaveReadingProgressAsync(sessionId, roleId, characterOffset, settings, cancellationToken);
+
+        public async Task<bool> SaveReadingProgressAsync(
+            string sessionId,
+            string roleId,
+            long characterOffset,
+            ReadingSettings settings,
+            Func<bool> isCurrent,
+            ConditionalReadingProgressCommit commitIfCurrent,
+            CancellationToken cancellationToken)
+        {
+            entered.TrySetResult();
+            await allowContinue.Task.WaitAsync(cancellationToken);
+            return await inner.SaveReadingProgressAsync(
+                sessionId, roleId, characterOffset, settings, isCurrent, commitIfCurrent, cancellationToken);
+        }
+
+        public Task<RoleReadingProgressRecord?> LoadReadingProgressAsync(
+            string sessionId, string roleId, CancellationToken cancellationToken) =>
+            inner.LoadReadingProgressAsync(sessionId, roleId, cancellationToken);
+
+        public Task<IReadOnlyDictionary<string, RoleReadingProgressRecord>> LoadSessionReadingProgressAsync(
+            string sessionId, CancellationToken cancellationToken) =>
+            inner.LoadSessionReadingProgressAsync(sessionId, cancellationToken);
+    }
+
+    [Fact]
     public async Task Private_audio_played_awaits_persistence_with_cue_phase_id_and_surfaces_storage_failure()
     {
         var ct = TestContext.Current.CancellationToken;

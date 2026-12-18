@@ -33,7 +33,7 @@ public sealed record PcSessionState(bool HasSession, string? SessionId, int Revi
     string PrivateAudio = "",
     IReadOnlyList<PhaseSubmissionProgress>? SubmissionProgress = null,
     [property: JsonIgnore] IReadOnlyList<string>? BackfillableMaterialIds = null,
-    [property: JsonIgnore] bool CheckpointGateBlocked = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CheckpointGateBlocked = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? RoleIds = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcPrivateClueOption>? PrivateClueCards = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcPrivateClueReceipt>? PrivateClueReceipts = null,
@@ -146,12 +146,20 @@ public static class PcSeats
         }).ToArray();
 }
 public sealed record PcTabletAddress(string Url, string Kind, string AdapterName, bool HasGateway, int Rank, bool Recommended);
+public sealed record PcTabletTakeoverPin(string ActivePin, string Countdown, string StatusText, bool IsActive, bool IsLockedOut, int RemainingAttempts);
+public sealed record PcTabletFirewall(string State, string StatusText, string HintText, string CommandText, bool IsBusy, bool CanConfigure);
 public sealed record PcTabletState(bool Running, string Summary, string Status, string? Error,
     string LocalUrl, IReadOnlyList<string> JoinedRoles, IReadOnlyList<string>? Addresses = null,
     string? SelectedAddress = null, IReadOnlyList<PcTabletRole>? Roles = null, string GrantStatus = "",
     int AdminCount = 0, string? QrCodeDataUrl = null,
     IReadOnlyList<PcTabletDevice>? Devices = null, IReadOnlyList<PcSeat>? Seats = null,
-    IReadOnlyList<PcTabletAddress>? AddressItems = null);
+    IReadOnlyList<PcTabletAddress>? AddressItems = null,
+    PcTabletTakeoverPin? TakeoverPin = null,
+    PcTabletFirewall? Firewall = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? StoryControlMode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SyncState = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SyncedStoryTitle = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SyncedPhaseTitle = null);
 public sealed record PcShellSnapshot(string Page, PcSessionState Session, PcHostState Host, PcSetupState Setup,
     PcWizardState? Wizard, PcTabletState? Tablet);
 public sealed record PcCommandReceipt(bool Accepted, string Command);
@@ -371,7 +379,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             Add(actions, wizard.IsFlowStep, !wizard.Busy, "wizard.add-step", "添加环节");
             Add(actions, wizard.IsFlowStep, wizard.RedraftSelectedPagesCommand.CanExecute(null), "wizard.redraft", "按选页重新起草");
             Add(actions, wizard.IsFlowStep, wizard.ConfirmPublicLayerReviewCommand.CanExecute(null), "wizard.confirm-public", "确认公共层审核");
-            Add(actions, wizard.IsDoneStep, wizard.OpenBuiltCommand.CanExecute(null), "wizard.finish", "打开已导入剧本");
+            Add(actions, wizard.IsDoneStep, wizard.OpenBuiltCommand.CanExecute(null), "wizard.finish",
+                IsTabletPrimaryControlLocked ? "返回书架" : "打开已导入剧本");
             Add(actions, wizard.IsDoneStep && wizard.HasCardGroups, wizard.SaveCardsCommand.CanExecute(null), "wizard.save-cards", "保存额外材料");
             wizardState = new(wizard.Step.ToString(), wizard.StepLabel, !string.IsNullOrWhiteSpace(wizard.FolderPath),
                 wizard.Title, wizard.PlayerCount, wizard.Status, wizard.ProgressText, wizard.ReadinessText,
@@ -459,15 +468,73 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 setup.CurrentSettings.Experience?.Export(), setup.ExperienceStatus,
                 ExportedExperiencePresets, diagnostics, setup.SpeechSpeed),
             wizardState,
-            tablet is null ? null : new(tablet.IsRunning, tablet.JoinedSummary, tablet.Status,
-                tablet.ErrorText, tablet.LocalUrl, tablet.JoinedRoles.Select(r => r.DisplayName).ToArray(),
-                tablet.Addresses.ToArray(), tablet.SelectedAddress, tablet.JoinedRoles.Select(r =>
-                    new PcTabletRole(r.DisplayName, r.IsAdmin, r.PrivateCards.Select(c => new PcTabletCard(c.Label, c.IsGranted)).ToArray())).ToArray(),
-                tablet.PrivateGrantStatus, tablet.AdminCount, tablet.QrCodeDataUrl,
-                tablet.ConnectedDevices.Select(d => new PcTabletDevice(d.Id, d.Label, d.RoleName, d.IsAdmin, d.Online)).ToArray(),
-                PcSeats.Project(tablet.TabletContent.Roles, seats?.ClaimedRoles.ToArray() ?? [],
-                    seats?.HeldSeats ?? [], seats?.ConnectedDevices() ?? []),
-                tablet.AddressItems.Select(a => new PcTabletAddress(a.Url, a.Kind, a.AdapterName, a.HasGateway, a.Rank, a.Recommended)).ToArray()));
+            tablet is null ? null : BuildTabletState(tablet, seats, session));
+    }
+
+    /// <summary>平板服务运行期间确立「平板单向主控，PC 被动跟随」：锁定 PC 端主动开局/切本。</summary>
+    internal bool IsTabletPrimaryControlLocked => shell.Library.Tablet is { IsRunning: true };
+
+    private static PcTabletState BuildTabletState(TabletJoinViewModel tablet, TabletSpikeState? seats, SessionViewModel session)
+    {
+        var devices = tablet.ConnectedDevices
+            .Select(d => new PcTabletDevice(d.Id, d.Label, d.RoleName, d.IsAdmin, d.Online))
+            .ToArray();
+        var onlineCount = devices.Count(d => d.Online);
+        var storyState = tablet.TabletContent.StoryState;
+        var hasSyncedStory = storyState == TabletStoryState.Ready || session.Projection is not null;
+        var storyControlMode = tablet.IsRunning ? "tablet-primary" : "pc-local";
+        var syncState = !tablet.IsRunning
+            ? null
+            : storyState == TabletStoryState.Preparing
+                ? "preparing"
+                : hasSyncedStory
+                    ? "synced"
+                    : onlineCount > 0
+                        ? "waiting-story"
+                        : "waiting-tablet";
+        var syncedStoryTitle = hasSyncedStory
+            ? (!string.IsNullOrWhiteSpace(session.PublicTitle) ? session.PublicTitle : tablet.TabletContent.StoryTitle)
+            : null;
+        var syncedPhaseTitle = hasSyncedStory && !string.IsNullOrWhiteSpace(session.PhaseTitle)
+            ? session.PhaseTitle
+            : null;
+
+        return new PcTabletState(
+            tablet.IsRunning,
+            tablet.JoinedSummary,
+            tablet.Status,
+            tablet.ErrorText,
+            tablet.LocalUrl,
+            tablet.JoinedRoles.Select(r => r.DisplayName).ToArray(),
+            tablet.Addresses.ToArray(),
+            tablet.SelectedAddress,
+            tablet.JoinedRoles.Select(r =>
+                new PcTabletRole(r.DisplayName, r.IsAdmin, r.PrivateCards.Select(c => new PcTabletCard(c.Label, c.IsGranted)).ToArray())).ToArray(),
+            tablet.PrivateGrantStatus,
+            tablet.AdminCount,
+            tablet.QrCodeDataUrl,
+            devices,
+            PcSeats.Project(tablet.TabletContent.Roles, seats?.ClaimedRoles.ToArray() ?? [],
+                seats?.HeldSeats ?? [], seats?.ConnectedDevices() ?? []),
+            tablet.AddressItems.Select(a => new PcTabletAddress(a.Url, a.Kind, a.AdapterName, a.HasGateway, a.Rank, a.Recommended)).ToArray(),
+            new PcTabletTakeoverPin(
+                tablet.ActiveTakeoverPin,
+                tablet.TakeoverPinCountdown,
+                tablet.TakeoverPinStatusText,
+                tablet.IsTakeoverPinActive,
+                tablet.IsTakeoverPinLockedOut,
+                tablet.TakeoverPinRemainingAttempts),
+            new PcTabletFirewall(
+                tablet.FirewallState.ToString(),
+                tablet.FirewallStatusText,
+                tablet.FirewallHintText,
+                tablet.FirewallCommandText,
+                tablet.IsFirewallBusy,
+                tablet.CanConfigureFirewall),
+            storyControlMode,
+            syncState,
+            string.IsNullOrWhiteSpace(syncedStoryTitle) ? null : syncedStoryTitle,
+            syncedPhaseTitle);
     }
 
     /// <summary>返回向后兼容的混合控流补充快照（供 host.flow-state 查询）。</summary>
@@ -603,7 +670,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.WizardBack => wizard is not null && Run(wizard.BackCommand, wizard.CanGoBack),
             PcCommand.WizardCancel => CancelWizard(),
             PcCommand.WizardBuild => wizard is not null && Run(wizard.BuildCommand, wizard.CanBuild),
-            PcCommand.WizardFinish => wizard is not null && Run(wizard.OpenBuiltCommand, wizard.IsDoneStep),
+            PcCommand.WizardFinish => wizard is not null && Run(
+                wizard.HasCardGroups ? wizard.SaveCardsAndOpenBuiltCommand : wizard.OpenBuiltCommand,
+                wizard.IsDoneStep && !wizard.Busy),
             PcCommand.WizardConfirmPublic => wizard is not null && Run(wizard.ConfirmPublicLayerReviewCommand, wizard.IsFlowStep && !wizard.Busy),
             PcCommand.WizardSaveCards => wizard is not null && Run(wizard.SaveCardsCommand, wizard.IsDoneStep),
             PcCommand.WizardEdit => EditWizard(request.Edit),
@@ -655,6 +724,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
 
     private bool OpenPackage(PcPackageKey? key)
     {
+        if (IsTabletPrimaryControlLocked) return false;
         if (key is null || shell.Host.IsBusy || shell.Import?.Busy == true) return false;
         var matches = shell.Library.Packages.Where(r => r.Package.PackageId == key.PackageId &&
             r.Package.Version == key.PackageVersion && r.Package.Identity == key.Identity && r.CanStart).Take(2).ToArray();
@@ -1289,6 +1359,12 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             if (row < 0 || row >= tablet.Addresses.Count) return false;
             tablet.SelectedAddress = tablet.Addresses[row]; return true;
         }
+        if (op == "generate-takeover-pin") return Run(tablet.GenerateTakeoverPinCommand);
+        if (op == "revoke-takeover-pin") return Run(tablet.RevokeTakeoverPinCommand);
+        if (op == "check-firewall") return Run(tablet.CheckFirewallCommand);
+        if (op == "configure-firewall") return Run(tablet.ConfigureFirewallCommand);
+        if (op == "copy-firewall-command") return Run(tablet.CopyFirewallCommand);
+        if (op == "open-firewall-settings") return Run(tablet.OpenFirewallSettingsCommand);
         if (!shell.IsSetupActive && !shell.IsHostActive) return false;
         if (op == "clear-admins") return Run(tablet.ClearAdminsCommand, tablet.AdminCount > 0);
         if (op == "device-admin")
@@ -1367,18 +1443,18 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         }
         if (!wizard.IsDoneStep || !IsIndex(row, wizard.CardGroups.Count)) return false;
         var cards = wizard.CardGroups[row];
-        if (op == "card-grant" && Flag(value)) { cards.RequiresGrant = value == "true"; return true; }
-        if (op == "card-flip" && Flag(value)) { cards.Flipped = value == "true"; return true; }
+        if (op == "card-grant" && Flag(value)) { cards.RequiresGrant = value == "true"; wizard.ClearStatus(); return true; }
+        if (op == "card-flip" && Flag(value)) { cards.Flipped = value == "true"; wizard.ClearStatus(); return true; }
         if (!IsIndex(column, cards.Sheets.Count)) return false;
         var sheet = cards.Sheets[column];
-        if (op == "card-rows" && Number(value, 1, 8, out var rows)) { sheet.Rows = rows; return true; }
-        if (op == "card-columns" && Number(value, 1, 8, out var columns)) { sheet.Columns = columns; return true; }
-        if (op == "card-mirror" && sheet.HasFace && Flag(value)) { sheet.Mirrored = value == "true"; return true; }
+        if (op == "card-rows" && Number(value, 1, 8, out var rows)) { sheet.Rows = rows; wizard.ClearStatus(); return true; }
+        if (op == "card-columns" && Number(value, 1, 8, out var columns)) { sheet.Columns = columns; wizard.ClearStatus(); return true; }
+        if (op == "card-mirror" && sheet.HasFace && Flag(value)) { sheet.Mirrored = value == "true"; wizard.ClearStatus(); return true; }
         if (!IsIndex(cell, sheet.Cells.Count)) return false;
         var target = sheet.Cells[cell];
-        if (op == "card-present" && Flag(value)) { target.HasCard = value == "true"; return true; }
+        if (op == "card-present" && Flag(value)) { target.HasCard = value == "true"; wizard.ClearStatus(); return true; }
         if (op == "card-recipient" && target.ShowRecipient && target.RoleOptions.Contains(value, StringComparer.Ordinal))
-        { target.SelectedRole = value; return true; }
+        { target.SelectedRole = value; wizard.ClearStatus(); return true; }
         return false;
     }
 

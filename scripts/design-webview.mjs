@@ -110,14 +110,39 @@ export async function captureBooks(page, root, outDir, preferred, provenance) {
     const index = await cards.evaluateAll((els, title) => els.findIndex(el =>
       el.getAttribute('aria-label')?.startsWith(title + '，')), book.title)
     if (index < 0) throw Error('真实库缺少剧本 ' + book.hash.slice(0, 10))
-    await cards.nth(index).evaluate(el => el.click())
+    await cards.nth(index).click({ timeout: 5000 })
     await page.waitForFunction(i => document.querySelectorAll('[data-testid^="shelf-book-"]')[i]?.getAttribute('aria-selected') === 'true',
       index, { timeout: 5000 })
     await page.getByTestId('shelf-detail-source').click({ timeout: 5000 })
     await page.waitForFunction(title => document.querySelector('[data-testid="shelf-detail-title"]')?.textContent.trim() === title &&
       document.querySelector('[data-testid="shelf-detail"] [data-testid^="preview-intro-"]'), book.title, { timeout: 12000 })
-    await page.waitForTimeout(500)
-    const images = await page.getByTestId('shelf-detail').locator('img').evaluateAll(async els =>
+    await page.evaluate(async () => {
+      if (document.fonts) await document.fonts.ready
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    })
+    const detailPanel = page.getByTestId('shelf-detail')
+    const detailBox = await detailPanel.boundingBox()
+    if (!detailBox || detailBox.width <= 0 || detailBox.height <= 0) {
+      throw Error('剧本详情面板边界盒为空或不可见')
+    }
+    const vpOverflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+    }))
+    if (
+      detailBox.x < -1 ||
+      detailBox.y < -1 ||
+      detailBox.x + detailBox.width > vpOverflow.innerWidth + 1 ||
+      detailBox.y + detailBox.height > vpOverflow.innerHeight + 1
+    ) {
+      throw Error(`剧本详情面板超出视口边界: ${JSON.stringify(detailBox)} vs ${vpOverflow.innerWidth}x${vpOverflow.innerHeight}`)
+    }
+    if (vpOverflow.scrollWidth > vpOverflow.clientWidth + 1) {
+      throw Error(`剧本详情页出现横向溢出: ${vpOverflow.scrollWidth} > ${vpOverflow.clientWidth}`)
+    }
+    const images = await detailPanel.locator('img').evaluateAll(async els =>
       Promise.all(els.map(img => img.decode().then(() => img.naturalWidth > 0, () => false))))
     const file = buildBookDetailFilename(book, idx, provenance)
     await page.screenshot({ path: path.join(outDir, file), scale: 'css' })

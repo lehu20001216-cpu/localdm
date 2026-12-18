@@ -330,18 +330,35 @@ export function ChatCore(p: ChatCoreProps) {
     return { showHost, peers };
   }, [mentionQuery, p.roles]);
 
+  const draftStateRef = useRef({
+    draft: p.draft,
+    cursorPos,
+    mentionQuery,
+    inputLocked: p.inputLocked,
+    voiceState: p.voiceState,
+    onDraftChange: p.onDraftChange,
+  });
+  draftStateRef.current = {
+    draft: p.draft,
+    cursorPos,
+    mentionQuery,
+    inputLocked: p.inputLocked,
+    voiceState: p.voiceState,
+    onDraftChange: p.onDraftChange,
+  };
+
   const applyTextAndCursor = useCallback(
     (nextText: string, nextCursor: number) => {
-      p.onDraftChange(nextText);
+      draftStateRef.current.onDraftChange(nextText);
       setCursorPos(nextCursor);
       setControlledSel({ start: nextCursor, end: nextCursor });
     },
-    [p],
+    [],
   );
 
   const handleTextChange = useCallback(
     (next: string) => {
-      const prev = p.draft;
+      const prev = draftStateRef.current.draft;
       if (!composingRef.current && p.section === 'talk') {
         const deleted = deleteMentionWhole(prev, next, mentionNames);
         if (deleted) {
@@ -355,23 +372,24 @@ export function ChatCore(p: ChatCoreProps) {
       }
       const nextCursor = next.length - suffix;
       setCursorPos(nextCursor);
-      p.onDraftChange(next);
+      draftStateRef.current.onDraftChange(next);
     },
-    [applyTextAndCursor, mentionNames, p],
+    [applyTextAndCursor, mentionNames, p.section],
   );
 
   const insertMentionByName = useCallback(
     (name: string) => {
-      if (p.inputLocked || p.voiceState !== 'idle') return;
-      const res = mentionQuery
-        ? insertMention(p.draft, mentionQuery, name)
-        : appendMentionAt(p.draft, cursorPos, name);
+      const state = draftStateRef.current;
+      if (state.inputLocked || state.voiceState !== 'idle') return;
+      const res = state.mentionQuery
+        ? insertMention(state.draft, state.mentionQuery, name)
+        : appendMentionAt(state.draft, state.cursorPos, name);
       if (!res) return;
       setDismissedAt(null);
       applyTextAndCursor(res.text, res.cursor);
       inputRef.current?.focus();
     },
-    [applyTextAndCursor, cursorPos, mentionQuery, p.draft, p.inputLocked, p.voiceState],
+    [applyTextAndCursor],
   );
 
   const openClueZoom = useCallback((clues: readonly V2Clue[], index: number, node: CardNode | null) => {
@@ -379,6 +397,10 @@ export function ChatCore(p: ChatCoreProps) {
     const show = (from: Box | null) => setZoom({ album: clues, index, from });
     if (!node) return show(null);
     node.measureInWindow((x, y, bw, bh) => show(bw > 0 ? { x, y, w: bw, h: bh } : null));
+  }, []);
+
+  const openGallery = useCallback((clues: readonly V2Clue[]) => {
+    setGallery({ clues, side: 'front' });
   }, []);
 
   const openSingleClueById = useCallback(
@@ -719,7 +741,7 @@ export function ChatCore(p: ChatCoreProps) {
                   testID="mention-item-host"
                   feedback="soft"
                   accessibilityRole="button"
-                  accessibilityLabel="提及主持人"
+                  accessibilityLabel="主持人，提及主持人"
                   onPress={() => insertMentionByName(HOST_MENTION)}
                   style={styles.mentionItem}
                 >
@@ -733,7 +755,7 @@ export function ChatCore(p: ChatCoreProps) {
                   testID={`mention-item-${peer.id}`}
                   feedback="soft"
                   accessibilityRole="button"
-                  accessibilityLabel={`提及${peer.name}`}
+                  accessibilityLabel={`${peer.name}，提及`}
                   onPress={() => insertMentionByName(peer.name)}
                   style={styles.mentionItem}
                 >
@@ -1035,9 +1057,9 @@ export function ChatCore(p: ChatCoreProps) {
                     onPressHostAvatar={p.onPressHostAvatar}
                     onPressMeAvatar={p.onPressMeAvatar}
                     onLongPressAvatar={p.section === 'talk' ? insertMentionByName : undefined}
-                    onOpenClues={(clues, atIndex, node) => openClueZoom(clues, atIndex, node)}
+                    onOpenClues={openClueZoom}
                     onOpenSingleClueId={openSingleClueById}
-                    onOpenGallery={clues => setGallery({ clues, side: 'front' })}
+                    onOpenGallery={openGallery}
                   />
                 );
               })
@@ -1129,13 +1151,13 @@ export function ChatCore(p: ChatCoreProps) {
                   >
                     <V2Pressable
                       testID="clue-picker-filter-bookmarked"
-                      accessibilityLabel="仅看已收藏线索"
+                      accessibilityLabel="已收藏，仅看已收藏线索"
                       {...toggleButtonA11y(sheetBookmarkedOnly)}
                       onPress={() => setSheetBookmarkedOnly(v => !v)}
                       style={[
                         styles.sheetChip,
                         {
-                          borderColor: sheetBookmarkedOnly ? c.acc : c.hair,
+                          borderColor: sheetBookmarkedOnly ? c.acc : c.controlBorder,
                           backgroundColor: sheetBookmarkedOnly ? mix(c.acc, 0.16) : 'transparent',
                         },
                       ]}
@@ -1149,12 +1171,12 @@ export function ChatCore(p: ChatCoreProps) {
                         <V2Pressable
                           key={`sr-${r}`}
                           testID={`clue-picker-facet-round-${r}`}
-                          accessibilityLabel={`筛选回合：${r}`}
+                          accessibilityLabel={`${r}，筛选回合`}
                           {...toggleButtonA11y(on)}
                           onPress={() => setSheetRound(on ? null : r)}
                           style={[
                             styles.sheetChip,
-                            { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' },
+                            { borderColor: on ? c.acc : c.controlBorder, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' },
                           ]}
                         >
                           <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{r}</Text>
@@ -1167,12 +1189,12 @@ export function ChatCore(p: ChatCoreProps) {
                         <V2Pressable
                           key={`sp-${person}`}
                           testID={`clue-picker-facet-person-${person}`}
-                          accessibilityLabel={`筛选人物：${person}`}
+                          accessibilityLabel={`${person}，筛选人物`}
                           {...toggleButtonA11y(on)}
                           onPress={() => setSheetPerson(on ? null : person)}
                           style={[
                             styles.sheetChip,
-                            { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' },
+                            { borderColor: on ? c.acc : c.controlBorder, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' },
                           ]}
                         >
                           <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{person}</Text>
@@ -1318,6 +1340,72 @@ const MessageItem = React.memo(function MessageItem({
 }) {
   const { c, tall } = useV2();
 
+  const revealedCount = msg.kind === 'host' ? msg.revealedCount : undefined;
+  const chars = useMemo(
+    () => (revealedCount != null ? [...msg.text] : null),
+    [msg.text, revealedCount],
+  );
+  const streaming = chars != null && revealedCount! < chars.length;
+
+  const parsedHostParts = useMemo(() => {
+    if (msg.kind !== 'host' || !msg.text || streaming) return null;
+    type ParsedProseToken =
+      | { kind: 'mentions'; bold: boolean; segments: ReturnType<typeof splitMentions> }
+      | { kind: 'clue'; labelText: string; card: ClueCard };
+    type ParsedHostPart =
+      | { type: 'card'; cardId: string; label: string }
+      | { type: 'prose'; blocks: ParsedProseToken[][] };
+
+    return splitInlineCardLinks(msg.text).map((part): ParsedHostPart => {
+      if (part.type === 'card') {
+        return { type: 'card', cardId: part.cardId, label: part.label };
+      }
+      const boldParts = part.value.split(/(\*\*[^*]+\*\*)/g);
+      const blocks = boldParts.map((bp): ParsedProseToken[] => {
+        const isBold = bp.startsWith('**') && bp.endsWith('**') && bp.length > 4;
+        const inner = isBold ? bp.slice(2, -2) : bp;
+        if (!clueIndexCards?.length) {
+          return [{ kind: 'mentions', bold: isBold, segments: splitMentions(inner, mentionNames) }];
+        }
+        const hits = clueMentions(inner, clueIndexCards);
+        if (!hits.length) {
+          return [{ kind: 'mentions', bold: isBold, segments: splitMentions(inner, mentionNames) }];
+        }
+        const tokens: ParsedProseToken[] = [];
+        let cursor = 0;
+        for (const hit of hits) {
+          if (hit.from > cursor) {
+            tokens.push({
+              kind: 'mentions',
+              bold: isBold,
+              segments: splitMentions(inner.slice(cursor, hit.from), mentionNames),
+            });
+          }
+          tokens.push({
+            kind: 'clue',
+            labelText: inner.slice(hit.from, hit.to),
+            card: hit.card,
+          });
+          cursor = hit.to;
+        }
+        if (cursor < inner.length) {
+          tokens.push({
+            kind: 'mentions',
+            bold: isBold,
+            segments: splitMentions(inner.slice(cursor), mentionNames),
+          });
+        }
+        return tokens;
+      });
+      return { type: 'prose', blocks };
+    });
+  }, [msg.kind, msg.text, streaming, clueIndexCards, mentionNames]);
+
+  const playerMentionSegments = useMemo(
+    () => (msg.kind !== 'flow' && msg.kind !== 'host' && msg.text ? splitMentions(msg.text, mentionNames) : null),
+    [msg.kind, msg.text, mentionNames],
+  );
+
   if (msg.kind === 'flow') {
     const lineColor = msg.latest ? mix(c.acc, 0.45) : c.hair;
     return (
@@ -1334,80 +1422,11 @@ const MessageItem = React.memo(function MessageItem({
   if (msg.kind === 'host') {
     const showHeader = (msg.showHeader && prev?.kind !== 'host') ||
       (prev?.kind === 'host' && msg.modelLabel !== prev.modelLabel && !!msg.modelLabel);
-    const chars = [...msg.text];
-    const streaming = msg.revealedCount != null && msg.revealedCount < chars.length;
     const modelStr = formatModelName(msg.modelLabel ?? hostModelLabel);
     const vendor = inferModelVendor(msg.modelLabel ?? hostModelLabel);
     const bodyStyle = msg.isLatest
       ? { fontFamily: SONG, fontWeight: '600' as const, fontSize: 34, lineHeight: 51, color: c.ink }
       : { fontFamily: SONG, fontWeight: '500' as const, fontSize: 22, lineHeight: 37.4, color: c.ink2 };
-
-    const renderProseSegment = (segment: string, keyPrefix: string, bold = false) => {
-      const segs = splitMentions(segment, mentionNames);
-      return segs.map((s, si) => (
-        <Text
-          key={`${keyPrefix}-${si}`}
-          style={[
-            bold ? { fontWeight: '700' as const } : undefined,
-            s.isMention ? { color: c.acc, fontWeight: '600' as const } : undefined,
-          ]}
-        >
-          {s.text}
-        </Text>
-      ));
-    };
-
-    const renderProseWithMentions = (prose: string, keyPrefix: string) => {
-      const boldParts = prose.split(/(\*\*[^*]+\*\*)/g);
-      return boldParts.map((bp, bi) => {
-        const isBold = bp.startsWith('**') && bp.endsWith('**') && bp.length > 4;
-        const inner = isBold ? bp.slice(2, -2) : bp;
-        if (!clueIndexCards?.length) {
-          return <React.Fragment key={`${keyPrefix}-b-${bi}`}>{renderProseSegment(inner, `${keyPrefix}-b-${bi}`, isBold)}</React.Fragment>;
-        }
-        const hits = clueMentions(inner, clueIndexCards);
-        if (!hits.length) {
-          return <React.Fragment key={`${keyPrefix}-b-${bi}`}>{renderProseSegment(inner, `${keyPrefix}-b-${bi}`, isBold)}</React.Fragment>;
-        }
-        const elems: React.ReactNode[] = [];
-        let cursor = 0;
-        for (const hit of hits) {
-          if (hit.from > cursor) {
-            elems.push(
-              <React.Fragment key={`${keyPrefix}-b-${bi}-t-${cursor}`}>
-                {renderProseSegment(inner.slice(cursor, hit.from), `${keyPrefix}-b-${bi}-t-${cursor}`, isBold)}
-              </React.Fragment>,
-            );
-          }
-          const labelText = inner.slice(hit.from, hit.to);
-          const cleanHitGroup = resolveClueGroupLabel(
-            hit.card.groupName,
-            undefined,
-            groupName ? groupName(hit.card.groupName) : hit.card.groupDisplayName,
-          );
-          elems.push(
-            <Text
-              key={`${keyPrefix}-b-${bi}-c-${hit.from}`}
-              accessibilityRole="link"
-              accessibilityLabel={`查看 ${cleanHitGroup} ${hit.card.sourceOrder}`}
-              onPress={() => onOpenSingleClueId(hit.card.cardId)}
-              style={{ color: c.acc, textDecorationLine: 'underline' }}
-            >
-              {labelText}
-            </Text>,
-          );
-          cursor = hit.to;
-        }
-        if (cursor < inner.length) {
-          elems.push(
-            <React.Fragment key={`${keyPrefix}-b-${bi}-end`}>
-              {renderProseSegment(inner.slice(cursor), `${keyPrefix}-b-${bi}-end`, isBold)}
-            </React.Fragment>,
-          );
-        }
-        return <React.Fragment key={`${keyPrefix}-b-${bi}`}>{elems}</React.Fragment>;
-      });
-    };
 
     return (
       <View style={[styles.hostRow, { maxWidth: Math.min(800, chatW) }]}>
@@ -1439,25 +1458,61 @@ const MessageItem = React.memo(function MessageItem({
           {!!msg.text && (
             <View style={{ marginTop: showHeader ? 6 : 0 }}>
               <Text style={bodyStyle}>
-                {streaming
+                {streaming && chars
                   ? chars.map((ch, idx) => (
                       <Text key={idx} style={{ opacity: idx < (msg.revealedCount ?? 0) ? 1 : 0.25 }}>
                         {ch}
                       </Text>
                     ))
-                  : splitInlineCardLinks(msg.text).map((part, idx) =>
+                  : parsedHostParts?.map((part, idx) =>
                       part.type === 'card' ? (
                         <Text
                           key={idx}
                           accessibilityRole="link"
-                          accessibilityLabel={`查看线索 ${part.label}`}
+                          accessibilityLabel={`${part.label}，查看线索`}
                           onPress={() => onOpenSingleClueId(part.cardId)}
                           style={{ color: c.acc, textDecorationLine: 'underline' }}
                         >
                           {part.label}
                         </Text>
                       ) : (
-                        <React.Fragment key={idx}>{renderProseWithMentions(part.value, `p-${idx}`)}</React.Fragment>
+                        <React.Fragment key={idx}>
+                          {part.blocks.map((tokens, bi) => (
+                            <React.Fragment key={`p-${idx}-b-${bi}`}>
+                              {tokens.map((tok, ti) =>
+                                tok.kind === 'clue' ? (
+                                  <Text
+                                    key={`p-${idx}-b-${bi}-c-${ti}`}
+                                    accessibilityRole="link"
+                                    accessibilityLabel={`查看 ${resolveClueGroupLabel(
+                                      tok.card.groupName,
+                                      undefined,
+                                      groupName ? groupName(tok.card.groupName) : tok.card.groupDisplayName,
+                                    )} ${tok.card.sourceOrder}`}
+                                    onPress={() => onOpenSingleClueId(tok.card.cardId)}
+                                    style={{ color: c.acc, textDecorationLine: 'underline' }}
+                                  >
+                                    {tok.labelText}
+                                  </Text>
+                                ) : (
+                                  <React.Fragment key={`p-${idx}-b-${bi}-m-${ti}`}>
+                                    {tok.segments.map((s, si) => (
+                                      <Text
+                                        key={`p-${idx}-b-${bi}-m-${ti}-${si}`}
+                                        style={[
+                                          tok.bold ? { fontWeight: '700' as const } : undefined,
+                                          s.isMention ? { color: c.acc, fontWeight: '600' as const } : undefined,
+                                        ]}
+                                      >
+                                        {s.text}
+                                      </Text>
+                                    ))}
+                                  </React.Fragment>
+                                ),
+                              )}
+                            </React.Fragment>
+                          ))}
+                        </React.Fragment>
                       ),
                     )}
                 {!streaming && msg.canReplay !== false && msg.onReplay && (
@@ -1552,21 +1607,26 @@ const MessageItem = React.memo(function MessageItem({
 
           {msg.entityLinks && msg.entityLinks.length > 0 && (
             <View style={styles.entityRow}>
-              {msg.entityLinks.map((lnk, k) => (
-                <V2Pressable
-                  key={`${lnk.targetId}-${k}`}
-                  feedback="soft"
-                  accessibilityRole="button"
-                  accessibilityLabel={`跳转引用 ${lnk.label}`}
-                  disabled={lnk.disabled}
-                  onPress={lnk.onPress}
-                  style={[styles.entityChip, { borderColor: c.controlBorder }]}
-                >
-                  <Text style={{ fontFamily: SONG, fontSize: 15, color: lnk.disabled ? c.ink3 : c.ink2 }}>
-                    {lnk.page && !lnk.label.includes(String(lnk.page)) ? `${lnk.label} · 第 ${lnk.page} 页` : lnk.label}
-                  </Text>
-                </V2Pressable>
-              ))}
+              {msg.entityLinks.map((lnk, k) => {
+                const chipText = lnk.page && !lnk.label.includes(String(lnk.page))
+                  ? `${lnk.label} · 第 ${lnk.page} 页`
+                  : lnk.label;
+                return (
+                  <V2Pressable
+                    key={`${lnk.targetId}-${k}`}
+                    feedback="soft"
+                    accessibilityRole="button"
+                    accessibilityLabel={`${chipText}，跳转引用`}
+                    disabled={lnk.disabled}
+                    onPress={lnk.onPress}
+                    style={[styles.entityChip, { borderColor: c.controlBorder }]}
+                  >
+                    <Text style={{ fontFamily: SONG, fontSize: 15, color: lnk.disabled ? c.ink3 : c.ink2 }}>
+                      {chipText}
+                    </Text>
+                  </V2Pressable>
+                );
+              })}
             </View>
           )}
 
@@ -1646,7 +1706,7 @@ const MessageItem = React.memo(function MessageItem({
             ]}
           >
             <Text style={{ fontFamily: FONT.sans, fontSize: 19, lineHeight: 30.4, color: c.ink }}>
-              {splitMentions(msg.text, mentionNames).map((seg, idx) => (
+              {(playerMentionSegments ?? []).map((seg, idx) => (
                 <Text
                   key={idx}
                   style={seg.isMention ? { color: c.acc, fontWeight: '600' } : undefined}
@@ -1694,7 +1754,7 @@ const MessageItem = React.memo(function MessageItem({
           <V2Pressable
             testID={`resend-${msg.id}`}
             accessibilityRole="button"
-            accessibilityLabel="发送失败，点击重发"
+            accessibilityLabel="没发出去，点击重发"
             onPress={msg.onResend}
             style={styles.resendBtn}
           >

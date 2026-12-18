@@ -1013,7 +1013,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 command.Transaction = transaction;
                 command.CommandText =
                     "UPDATE secret_submissions SET revealed = 1 " +
-                    "WHERE session_id = $session AND phase_id = $phase AND submission_id = $submission";
+                    "WHERE session_id = $session AND phase_id = $phase AND submission_id = $submission AND revealed = 0";
                 command.Parameters.AddWithValue("$session", sessionId);
                 command.Parameters.AddWithValue("$phase", phaseId);
                 command.Parameters.AddWithValue("$submission", submissionId);
@@ -2404,19 +2404,43 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         }
     }
 
-    public async Task SaveReadingProgressAsync(
+    public Task SaveReadingProgressAsync(
         string sessionId,
         string roleId,
         long characterOffset,
         ReadingSettings settings,
+        CancellationToken cancellationToken) =>
+        SaveReadingProgressAsync(
+            sessionId,
+            roleId,
+            characterOffset,
+            settings,
+            static () => true,
+            static (isCurrent, commit) =>
+            {
+                if (!isCurrent()) return false;
+                commit();
+                return true;
+            },
+            cancellationToken);
+
+    public async Task<bool> SaveReadingProgressAsync(
+        string sessionId,
+        string roleId,
+        long characterOffset,
+        ReadingSettings settings,
+        Func<bool> isCurrent,
+        ConditionalReadingProgressCommit commitIfCurrent,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(roleId))
         {
-            return;
+            return false;
         }
 
         ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(isCurrent);
+        ArgumentNullException.ThrowIfNull(commitIfCurrent);
         var clamped = ReadingSettings.Clamp(settings);
         var safeOffset = Math.Max(0, characterOffset);
 
@@ -2425,31 +2449,47 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         try
         {
             await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-            await using var command = connection.CreateCommand();
-            command.CommandText =
-                "INSERT INTO role_reading_progress " +
-                "(session_id, role_id, character_offset, font_size, line_spacing, focus_mode, prefer_text, source_page_number, columns, updated_at) " +
-                "VALUES ($session, $role, $offset, $fontSize, $lineSpacing, $focusMode, $preferText, $sourcePage, $columns, $updatedAt) " +
-                "ON CONFLICT (session_id, role_id) DO UPDATE SET " +
-                "character_offset = excluded.character_offset, " +
-                "font_size = excluded.font_size, " +
-                "line_spacing = excluded.line_spacing, " +
-                "focus_mode = excluded.focus_mode, " +
-                "prefer_text = excluded.prefer_text, " +
-                "source_page_number = excluded.source_page_number, " +
-                "columns = excluded.columns, " +
-                "updated_at = excluded.updated_at";
-            command.Parameters.AddWithValue("$session", sessionId);
-            command.Parameters.AddWithValue("$role", roleId);
-            command.Parameters.AddWithValue("$offset", safeOffset);
-            command.Parameters.AddWithValue("$fontSize", clamped.FontSize);
-            command.Parameters.AddWithValue("$lineSpacing", clamped.LineSpacing);
-            command.Parameters.AddWithValue("$focusMode", clamped.FocusMode ? 1 : 0);
-            command.Parameters.AddWithValue("$preferText", clamped.PreferText ? 1 : 0);
-            command.Parameters.AddWithValue("$sourcePage", clamped.SourcePageNumber);
-            command.Parameters.AddWithValue("$columns", clamped.Columns);
-            command.Parameters.AddWithValue("$updatedAt", DateTimeOffset.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
-            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await using var transaction = BeginImmediateTransaction(connection);
+            if (!isCurrent())
+            {
+                return false;
+            }
+
+            await using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    "INSERT INTO role_reading_progress " +
+                    "(session_id, role_id, character_offset, font_size, line_spacing, focus_mode, prefer_text, source_page_number, columns, updated_at) " +
+                    "VALUES ($session, $role, $offset, $fontSize, $lineSpacing, $focusMode, $preferText, $sourcePage, $columns, $updatedAt) " +
+                    "ON CONFLICT (session_id, role_id) DO UPDATE SET " +
+                    "character_offset = excluded.character_offset, " +
+                    "font_size = excluded.font_size, " +
+                    "line_spacing = excluded.line_spacing, " +
+                    "focus_mode = excluded.focus_mode, " +
+                    "prefer_text = excluded.prefer_text, " +
+                    "source_page_number = excluded.source_page_number, " +
+                    "columns = excluded.columns, " +
+                    "updated_at = excluded.updated_at";
+                command.Parameters.AddWithValue("$session", sessionId);
+                command.Parameters.AddWithValue("$role", roleId);
+                command.Parameters.AddWithValue("$offset", safeOffset);
+                command.Parameters.AddWithValue("$fontSize", clamped.FontSize);
+                command.Parameters.AddWithValue("$lineSpacing", clamped.LineSpacing);
+                command.Parameters.AddWithValue("$focusMode", clamped.FocusMode ? 1 : 0);
+                command.Parameters.AddWithValue("$preferText", clamped.PreferText ? 1 : 0);
+                command.Parameters.AddWithValue("$sourcePage", clamped.SourcePageNumber);
+                command.Parameters.AddWithValue("$columns", clamped.Columns);
+                command.Parameters.AddWithValue("$updatedAt", DateTimeOffset.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            return commitIfCurrent(isCurrent, () =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                FaultInjector?.Invoke(TransactionFaultPoint.BeforeCommit);
+                transaction.Commit();
+            });
         }
         finally
         {

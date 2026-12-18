@@ -4,6 +4,7 @@ import { useSeatWallpaper } from '../components/useSeatWallpaper';
 import { useAppState } from '../data/AppStateContext';
 import { shareFriction } from '../data/friction';
 import { playSfx } from '../utils/sfx';
+import type { AdminTakeoverModalProps } from '../v2-pages/AdminTakeoverModal';
 import type { DeviceItem } from '../v2-pages/DevicesModal';
 import type { ReadingSettingsModalProps } from '../v2-pages/ReadingSettingsModal';
 
@@ -12,6 +13,7 @@ export function useTabletControls() {
   const app = useAppState();
   const wall = useSeatWallpaper();
   const [visible, setVisible] = useState(false);
+  const [takeoverVisible, setTakeoverVisible] = useState(false);
   const exporting = useRef(false);
   const [sharing, setSharing] = useState(false);
   const devices: DeviceItem[] = (app.catalog.devices ?? []).map(d => ({
@@ -57,9 +59,21 @@ export function useTabletControls() {
     },
     sharing, onExportLeaderboard: () => void share('md'), onExportData: () => void share('json'),
   };
+  const takeoverModal: AdminTakeoverModalProps = {
+    visible: takeoverVisible,
+    onClose: () => setTakeoverVisible(false),
+    onSubmit: async (pin) => {
+      const result = await app.takeoverAdmin(pin);
+      if (result.ok) {
+        playSfx('done');
+      }
+      return result;
+    },
+  };
   return {
-    devices, peers, settings, address: app.serverAddress?.replace(/:\d+$/, ''),
+    devices, peers, settings, takeoverModal, address: app.serverAddress?.replace(/:\d+$/, ''),
     openSettings: () => { playSfx('tap'); setVisible(true); },
+    openTakeover: () => { playSfx('tap'); setTakeoverVisible(true); },
     changePc: () => { playSfx('tap'); void app.disconnect(); },
   };
 }

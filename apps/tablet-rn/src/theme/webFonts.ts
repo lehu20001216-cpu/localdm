@@ -3,7 +3,11 @@ import { Platform } from 'react-native';
 let injected = false;
 
 export function ensureWebFonts(): void {
-  if (Platform.OS !== 'web' || injected || typeof document === 'undefined') return;
+  if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+  if (document.documentElement && document.documentElement.lang !== 'zh-CN') {
+    document.documentElement.lang = 'zh-CN';
+  }
+  if (injected) return;
   injected = true;
 
   const head = document.head;
@@ -22,6 +26,10 @@ export function ensureWebFonts(): void {
       input, textarea {
         user-select: text;
         -webkit-user-select: text;
+      }
+      :focus-visible {
+        outline: 2px solid var(--localdm-focus-ring, #edd19a);
+        outline-offset: 2px;
       }
       [role="button"]:focus:not(:focus-visible),
       [role="tab"]:focus:not(:focus-visible),

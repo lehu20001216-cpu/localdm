@@ -156,6 +156,28 @@ public sealed class ScriptLayeringTests
         Assert.NotEqual(baseline, changedTruth);
     }
 
+    [Fact]
+    public void Declared_public_layering_succeeds_without_manual_review_confirmation_or_fingerprint()
+    {
+        var flow = LayeringFlow("组织");
+        var result = RealScriptPackageBuilder.Build(
+            "免审核分层本",
+            5,
+            Pages(),
+            Sources(),
+            ScriptLayeringRule.FromFlow(flow),
+            flow);
+
+        var byId = result.Package.Segments.ToDictionary(s => s.SegmentId, s => s.Visibility);
+        Assert.Equal(SegmentVisibility.Public, byId["seg-组织-1"]);
+        Assert.Equal(SegmentVisibility.Public, byId["seg-组织-2"]);
+        Assert.Equal(SegmentVisibility.Private, byId["seg-组织-5"]);
+        Assert.Equal(SegmentVisibility.Truth, byId["seg-组织-8"]);
+        Assert.DoesNotContain(result.Package.Segments, s => s.SegmentId == "seg-组织-12");
+        Assert.DoesNotContain("PUBLIC_LAYER_REVIEW_REQUIRED", result.Readiness.IssueCategories);
+        Assert.True(ScriptLayering.VerifyPackageReviewFingerprint(result.Package));
+    }
+
     private static ScriptFlow Review(ScriptFlow flow, IReadOnlyList<SourceFile> sources)
     {
         var layer = flow.Layering!;

@@ -400,10 +400,18 @@ try {
   await page.evaluate(() => document.fonts.ready)
   await page.locator('.fy-now').waitFor({ state: 'visible' })
 
+  const waitForFrameSettle = async () => {
+    await page.evaluate(async () => {
+      if (document.fonts) await document.fonts.ready
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    })
+  }
+
   console.log('\n--- 比例实测（Playwright mock，允许 ±8%）---')
   for (const vp of viewports) {
     await page.setViewportSize({ width: vp.width, height: vp.height })
-    await page.waitForTimeout(120)
+    await page.waitForFunction(w => window.innerWidth === w, vp.width)
+    await waitForFrameSettle()
     const m = await page.evaluate(() => {
       const now = document.querySelector('.fy-now')
       const stack = document.querySelector('.fy-now-stack')
@@ -434,7 +442,7 @@ try {
   await page.evaluate(() => window.__setLongLibraryTitle('合成演示剧目：雾夜钟楼长标题排版验证'))
   await page.getByRole('button', { name: '剧本库', exact: true }).click()
   await page.locator('.fy-poster.big').waitFor({ state: 'visible' })
-  await page.waitForTimeout(120)
+  await waitForFrameSettle()
   const libCheck = await page.evaluate(() => {
     const wall = document.querySelector('.fy-posters')
     const big = document.querySelector('.fy-poster.big')
@@ -456,7 +464,7 @@ try {
     window.__setNoAdvance(false)
   })
   await page.locator('.fy-fr.done.is-compact').first().waitFor({ state: 'visible' })
-  await page.waitForTimeout(140)
+  await waitForFrameSettle()
   const reelCheck = await page.evaluate(() => {
     const checkClippedByAncestors = el => {
       if (!el) return { missing: true, clipped: true }
@@ -550,7 +558,8 @@ try {
 
   // 无 advance 时下一环仍保留 .next 且不截断
   await page.evaluate(() => window.__setNoAdvance(true))
-  await page.waitForTimeout(120)
+  await page.waitForFunction(() => document.querySelectorAll('.fy-enter-pill').length === 0)
+  await waitForFrameSettle()
   const noAdvCheck = await page.evaluate(() => {
     const enterCount = document.querySelectorAll('.fy-enter-pill').length
     const nextTitle = document.querySelector('.fy-fr.next .fy-fr-title')

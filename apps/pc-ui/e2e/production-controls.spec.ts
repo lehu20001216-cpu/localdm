@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
+import { BOUNDARY_SIZES, buildMessagesBoundary, buildPhasesBoundary } from './helpers/boundary-fixtures'
+import { assertElementInViewport, assertNoHorizontalOverflow, waitForLayoutSettle, wheelScroll, wheelScrollToEdge, wheelScrollToTarget } from './helpers/geometry'
 
 // 代理字体等大文件的路由回调可能在测试结束后才返回，结束时放掉在途路由
 test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: 'ignoreErrors' }) })
@@ -132,6 +134,11 @@ async function bootProductionHost(page: Page) {
         setListeningDelayMs: (ms: number) => { autoSetListeningDelayMs = ms },
         rejectNext: (command: string) => { rejectNext = command },
         replaceMessages: (messages: typeof state.host.messages) => { state.host.messages = messages; emitSnapshot() },
+        replacePhases: (phases: typeof state.session.phases) => {
+          state.session.phases = phases
+          state.session.phaseTitle = phases.find(p => p.isCurrent)?.title ?? phases[0]?.title ?? ''
+          emitSnapshot()
+        },
         appendMessage: (id: string, text: string) => {
           state.host.messages.push({ id, author: 'DM', text, speechState: 'Done', speechNote: '', canReplay: false })
           emitSnapshot()
@@ -315,7 +322,10 @@ test('P1-2: 空格提前松键待停止补发、失焦与离页停止录音，�
     b.setListeningDelayMs(120)
   })
   await page.keyboard.down('Space')
-  await page.waitForTimeout(20)
+  await expect.poll(async () => page.evaluate(() => {
+    const b = (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge
+    return b.commands().filter(c => c === 'voice.toggle').length
+  })).toBe(1)
   await page.keyboard.up('Space')
 
   await expect.poll(async () => page.evaluate(() => {
@@ -481,7 +491,7 @@ test('28 环 640×360 矮窗口保留当前环节入口、完整目录和常驻�
   const directory = page.getByRole('dialog', { name: '全部环节目录' })
   await expect(directory.getByTestId('phase-directory-item')).toHaveCount(28)
   const lastPhase = directory.getByRole('button', { name: /^第 28 环，/ })
-  await lastPhase.scrollIntoViewIfNeeded()
+  await wheelScrollToTarget(page, directory, lastPhase)
   await expect(lastPhase).toBeInViewport()
   await page.keyboard.press('Escape')
   await expect(directory).toHaveCount(0)
@@ -523,30 +533,23 @@ test('本局记录在回看位置时不自动滚动，贴底时继续跟随新�
   const log = page.getByRole('complementary', { name: '本局记录' })
   const viewport = page.getByTestId('history-scroll')
   const gap = () => viewport.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)
+  await assertElementInViewport(page, viewport)
   await expect.poll(gap).toBeLessThanOrEqual(1)
   await expect.poll(async () => {
     const box = await viewport.boundingBox()
     return box ? box.x + box.width : 99999
   }).toBeLessThanOrEqual(1440)
-  await page.waitForTimeout(380)
+  await waitForLayoutSettle(page)
 
-  const viewportBox = (await viewport.boundingBox())!
-  await page.mouse.move(viewportBox.x + viewportBox.width / 2, viewportBox.y + viewportBox.height / 2)
-  for (let step = 0; step < 24; step++) {
-    await page.mouse.wheel(0, -600)
-    await page.waitForTimeout(35)
-    if ((await viewport.evaluate(el => el.scrollTop)) <= 0) break
-  }
+  const upScroll = await wheelScrollToEdge(page, viewport, 'top')
+  expect(upScroll.afterTop).toBeLessThan(upScroll.beforeTop)
   await expect.poll(async () => viewport.evaluate(el => el.scrollTop)).toBe(0)
   await page.evaluate(() => (window as unknown as { __testBridge: { appendMessage: (id: string, text: string) => void } }).__testBridge.appendMessage('history-new-a', '合成新增记录甲'))
   await expect(log.getByText('合成新增记录甲')).toHaveCount(1)
   await expect.poll(async () => viewport.evaluate(el => el.scrollTop)).toBe(0)
 
-  for (let step = 0; step < 24; step++) {
-    await page.mouse.wheel(0, 600)
-    await page.waitForTimeout(35)
-    if ((await gap()) <= 1) break
-  }
+  const downScroll = await wheelScrollToEdge(page, viewport, 'bottom')
+  expect(downScroll.afterTop).toBeGreaterThan(downScroll.beforeTop)
   await expect.poll(gap).toBeLessThanOrEqual(1)
   await page.evaluate(() => (window as unknown as { __testBridge: { appendMessage: (id: string, text: string) => void } }).__testBridge.appendMessage('history-new-b', '合成新增记录乙'))
   await expect(log.getByText('合成新增记录乙')).toHaveCount(1)
@@ -573,13 +576,69 @@ test('本局记录显示读取更早记录入口并在读取完成后移除入�
     bridge.setEarlierMessages()
   })
   await page.getByRole('button', { name: '本局记录', exact: true }).click()
-  const loadEarlier = page.getByTestId('history-scroll').getByRole('button', { name: '读取更早记录' })
+  const historyScroll = page.getByTestId('history-scroll')
+  const loadEarlier = historyScroll.getByRole('button', { name: '读取更早记录' })
   await expect(loadEarlier).toBeVisible()
-  await loadEarlier.scrollIntoViewIfNeeded()
+  await wheelScrollToTarget(page, historyScroll, loadEarlier)
   await loadEarlier.click()
-  await expect(page.getByTestId('history-scroll').getByText('合成更早记录')).toHaveCount(1)
+  await expect(historyScroll.getByText('合成更早记录')).toHaveCount(1)
   await expect(loadEarlier).toHaveCount(0)
 })
+
+for (const count of BOUNDARY_SIZES) {
+  test(`主持台 0/1/50+ 边界矩阵（${count} 环 / ${count} 条消息）：真实滚轮与零溢出校验`, async ({ page }) => {
+    await bootProductionHost(page)
+    const phases = buildPhasesBoundary(count)
+    const messages = buildMessagesBoundary(count)
+
+    await page.evaluate(
+      ({ p, m }) => {
+        const b = (window as unknown as {
+          __testBridge: {
+            replacePhases: (items: unknown[]) => void
+            replaceMessages: (items: unknown[]) => void
+          }
+        }).__testBridge
+        b.replacePhases(p)
+        b.replaceMessages(m)
+      },
+      { p: phases, m: messages },
+    )
+
+    await assertNoHorizontalOverflow(page)
+    await assertElementInViewport(page, page.getByTestId('composer'))
+
+    // Verify phase directory dialog on 0 / 1 / 50+ phases
+    const phaseBtn = page.getByTestId('catalog-pill')
+    if (count > 0) {
+      await expect(phaseBtn).toBeVisible()
+      await phaseBtn.click()
+      const directory = page.getByRole('dialog', { name: '全部环节目录' })
+      await expect(directory).toBeVisible()
+      await expect(directory.getByTestId('phase-directory-item')).toHaveCount(count)
+      if (count >= 50) {
+        const phaseScroll = await wheelScroll(page, directory, { deltaY: 600, steps: 4 })
+        expect(phaseScroll.scrollHeight).toBeGreaterThan(phaseScroll.clientHeight)
+        expect(phaseScroll.afterTop).toBeGreaterThan(phaseScroll.beforeTop)
+      }
+      await page.keyboard.press('Escape')
+      await expect(directory).toHaveCount(0)
+    }
+
+    // Verify history drawer on 0 / 1 / 50+ messages
+    await page.getByRole('button', { name: '本局记录', exact: true }).click()
+    const historyScroll = page.getByTestId('history-scroll')
+    await expect(historyScroll).toBeVisible()
+    await assertElementInViewport(page, historyScroll)
+    if (count >= 50) {
+      const msgScroll = await wheelScroll(page, historyScroll, { deltaY: -1200, steps: 5 })
+      expect(msgScroll.scrollHeight).toBeGreaterThan(msgScroll.clientHeight)
+      expect(msgScroll.afterTop).toBeLessThan(msgScroll.beforeTop)
+    }
+    await page.getByRole('button', { name: '关闭本局记录' }).click()
+    await assertNoHorizontalOverflow(page)
+  })
+}
 
 test('全部环节目录与窄屏场控抽屉打开时，直接点击顶栏导航首击即切换并关闭', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })

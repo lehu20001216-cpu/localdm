@@ -1,4 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
+import { BOUNDARY_SIZES, buildBooksBoundary } from './helpers/boundary-fixtures'
+import { assertElementInViewport, assertNoHorizontalOverflow, assertNoPairwiseOverlap, wheelScroll } from './helpers/geometry'
 
 test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: 'ignoreErrors' }) })
 
@@ -340,8 +342,7 @@ test('超过一屏时按最近玩过稳定排序，且 320px 最小宽度无横�
 
   // 缩到最小宽度 320px，不得出现横向滚动条
   await page.setViewportSize({ width: 320, height: 560 })
-  await page.waitForTimeout(100)
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await assertNoHorizontalOverflow(page)
 })
 
 test('prefers-reduced-motion 时去掉过渡过程但保留抬起与金色高亮描边', async ({ page }) => {
@@ -490,3 +491,62 @@ test('日夜逐本选中：六组兜底、四种强调色和黑白原画的书�
   }
   console.log('CONTRAST_MIN_RATIOS:', JSON.stringify(minRatios))
 })
+
+for (const count of BOUNDARY_SIZES) {
+  test(`书架 0/1/50+ 边界矩阵（${count} 本）：真实滚轮与零裁切零重叠校验`, async ({ page }) => {
+    const boundaryRows = buildBooksBoundary(count).map(b => ({
+      packageId: b.key.packageId,
+      title: b.title,
+      playerCount: b.playerCount,
+      canStart: b.canStart,
+      lastPlayedAt: b.lastPlayedAt,
+    }))
+    await bootShelfMock(page, boundaryRows)
+    await assertNoHorizontalOverflow(page)
+
+    if (count === 0) {
+      const emptyCta = page.getByTestId('shelf-empty-cta')
+      await assertElementInViewport(page, emptyCta)
+      return
+    }
+
+    const books = page.locator('[data-testid="shelf"] > .book')
+    await expect(books).toHaveCount(count)
+    await assertElementInViewport(page, books.first())
+
+    // Verify visible book cards have valid geometry and no overlap on standard shelf
+    const visibleBoxes: Array<{ x: number; y: number; width: number; height: number }> = []
+    const checkCount = Math.min(count, 6)
+    for (let i = 0; i < checkCount; i++) {
+      const box = await books.nth(i).boundingBox()
+      if (box && box.width > 0 && box.height > 0) visibleBoxes.push(box)
+    }
+    expect(visibleBoxes.length).toBeGreaterThan(0)
+    if (count < 50) {
+      assertNoPairwiseOverlap(visibleBoxes)
+    }
+
+    if (count >= 50) {
+      // Open All Scripts dialog to verify vertical scrolling with real mouse.wheel on 50+ books
+      const allBtn = page.getByRole('button', { name: '全部剧本' })
+      await expect(allBtn).toBeVisible()
+      await allBtn.click()
+      const dialog = page.locator('#dm-v2 .all, [role="dialog"][aria-label="全部剧本"]').first()
+      await expect(dialog).toBeVisible()
+      const gridCards = dialog.locator('[role="option"], button')
+      const gridBoxes: Array<{ x: number; y: number; width: number; height: number }> = []
+      const cardCount = Math.min(await gridCards.count(), 6)
+      for (let i = 0; i < cardCount; i++) {
+        const b = await gridCards.nth(i).boundingBox()
+        if (b && b.width > 0 && b.height > 0) gridBoxes.push(b)
+      }
+      expect(gridBoxes.length).toBeGreaterThan(1)
+      assertNoPairwiseOverlap(gridBoxes)
+      const scrollResult = await wheelScroll(page, dialog, { deltaY: 480, steps: 4 })
+      expect(scrollResult.scrollHeight).toBeGreaterThan(scrollResult.clientHeight)
+      expect(scrollResult.afterTop).toBeGreaterThan(scrollResult.beforeTop)
+      await assertNoHorizontalOverflow(page)
+      await page.keyboard.press('Escape')
+    }
+  })
+}

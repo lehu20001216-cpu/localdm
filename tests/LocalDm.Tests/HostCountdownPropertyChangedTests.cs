@@ -172,6 +172,109 @@ public sealed class HostCountdownPropertyChangedTests : IDisposable
         Assert.Equal("倒计时结束。", host.Status);
     }
 
+    [Fact]
+    public async Task Revealed_session_pause_and_resume_auto_resumes_countdown()
+    {
+        var basePkg = SyntheticPackage.Create();
+        var revealPhase = basePkg.Phases[^1] with
+        {
+            AllowedActions = [PublicAction.Reveal, PublicAction.Complete],
+        };
+        var package = basePkg with
+        {
+            Phases = [basePkg.Phases[0], basePkg.Phases[1], basePkg.Phases[2], basePkg.Phases[3], revealPhase],
+        };
+
+        using var fixture = await CreateFixtureAsync(package);
+        var host = fixture.Host;
+        var now = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        host.CountdownClock = () => now;
+
+        await host.Session.ExecuteAsync(GameCommandType.Start);
+        await WaitUntilAsync(() => !host.IsBusy);
+        for (var i = 0; i < 4; i++)
+        {
+            await host.Session.ExecuteAsync(GameCommandType.Advance);
+            await WaitUntilAsync(() => !host.IsBusy);
+        }
+        await host.Session.ExecuteAsync(GameCommandType.Reveal);
+        await WaitUntilAsync(() => !host.IsBusy);
+        Assert.Equal(nameof(SessionState.Revealed), host.Session.SessionStateText);
+
+        Assert.True(host.StartCountdown(5));
+        Assert.Equal(RoundCountdownStatus.Running, host.CountdownSnapshot?.Status);
+
+        await host.Session.ExecuteAsync(GameCommandType.Pause);
+        await WaitUntilAsync(() => !host.IsBusy);
+        Assert.Equal(nameof(SessionState.Paused), host.Session.SessionStateText);
+        Assert.Equal(RoundCountdownStatus.Paused, host.CountdownSnapshot?.Status);
+
+        now = now.AddSeconds(20);
+        await host.Session.ExecuteAsync(GameCommandType.Resume);
+        await WaitUntilAsync(() => !host.IsBusy);
+        Assert.Equal(nameof(SessionState.Revealed), host.Session.SessionStateText);
+        Assert.Equal(RoundCountdownStatus.Running, host.CountdownSnapshot?.Status);
+    }
+
+    [Fact]
+    public async Task Extending_expired_countdown_while_session_paused_resumes_on_session_resume()
+    {
+        using var fixture = await CreateFixtureAsync();
+        var host = fixture.Host;
+        var now = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        host.CountdownClock = () => now;
+
+        await host.Session.ExecuteAsync(GameCommandType.Start);
+        await WaitUntilAsync(() => !host.IsBusy);
+
+        Assert.True(host.StartCountdown(1));
+        now = now.AddSeconds(70);
+        host.TickCountdown();
+        Assert.Equal(RoundCountdownStatus.Expired, host.CountdownSnapshot?.Status);
+
+        await host.Session.ExecuteAsync(GameCommandType.Pause);
+        await WaitUntilAsync(() => !host.IsBusy);
+        Assert.Equal(nameof(SessionState.Paused), host.Session.SessionStateText);
+
+        Assert.True(host.ExtendCountdown(3));
+        Assert.Equal(RoundCountdownStatus.Paused, host.CountdownSnapshot?.Status);
+
+        now = now.AddSeconds(15);
+        await host.Session.ExecuteAsync(GameCommandType.Resume);
+        await WaitUntilAsync(() => !host.IsBusy);
+        Assert.Equal(nameof(SessionState.Playing), host.Session.SessionStateText);
+        Assert.Equal(RoundCountdownStatus.Running, host.CountdownSnapshot?.Status);
+    }
+
+    [Fact]
+    public async Task Manually_paused_countdown_stays_paused_across_session_pause_extend_and_resume()
+    {
+        using var fixture = await CreateFixtureAsync();
+        var host = fixture.Host;
+        var now = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        host.CountdownClock = () => now;
+
+        await host.Session.ExecuteAsync(GameCommandType.Start);
+        await WaitUntilAsync(() => !host.IsBusy);
+
+        Assert.True(host.StartCountdown(5));
+        Assert.True(host.PauseCountdown());
+        Assert.Equal(RoundCountdownStatus.Paused, host.CountdownSnapshot?.Status);
+
+        await host.Session.ExecuteAsync(GameCommandType.Pause);
+        await WaitUntilAsync(() => !host.IsBusy);
+
+        // Extending a manually paused timer during session pause must preserve manual pause
+        Assert.True(host.ExtendCountdown(2));
+        Assert.Equal(RoundCountdownStatus.Paused, host.CountdownSnapshot?.Status);
+
+        now = now.AddSeconds(10);
+        await host.Session.ExecuteAsync(GameCommandType.Resume);
+        await WaitUntilAsync(() => !host.IsBusy);
+        Assert.Equal(nameof(SessionState.Playing), host.Session.SessionStateText);
+        Assert.Equal(RoundCountdownStatus.Paused, host.CountdownSnapshot?.Status);
+    }
+
     private async Task<CountdownFixture> CreateFixtureAsync(ScriptPackage? package = null)
     {
         var dbRoot = Path.Combine(_root, Guid.NewGuid().ToString("N"));

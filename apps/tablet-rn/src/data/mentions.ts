@@ -158,14 +158,52 @@ export function deleteMentionWhole(
   return null;
 }
 
+const mentionPatternWeakCache = new WeakMap<readonly string[], RegExp | null>();
+const mentionPatternFallbackCache = new Map<string, RegExp | null>();
+const MENTION_FALLBACK_CACHE_LIMIT = 128;
+
+function getSplitMentionsPattern(names: readonly string[]): RegExp | null {
+  if (mentionPatternWeakCache.has(names)) {
+    return mentionPatternWeakCache.get(names) ?? null;
+  }
+
+  const fallbackKey = names.length <= 8 ? names.join('\0') : null;
+  if (fallbackKey !== null && mentionPatternFallbackCache.has(fallbackKey)) {
+    const cached = mentionPatternFallbackCache.get(fallbackKey) ?? null;
+    mentionPatternWeakCache.set(names, cached);
+    return cached;
+  }
+
+  const sorted = sortNamesLongestFirst(names);
+  const pattern =
+    sorted.length === 0
+      ? null
+      : new RegExp(`([@＠](?:${sorted.map(escapeRegExp).join('|')}))`, 'g');
+
+  mentionPatternWeakCache.set(names, pattern);
+  if (fallbackKey !== null) {
+    if (mentionPatternFallbackCache.size >= MENTION_FALLBACK_CACHE_LIMIT) {
+      const oldestKey = mentionPatternFallbackCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        mentionPatternFallbackCache.delete(oldestKey);
+      }
+    }
+    mentionPatternFallbackCache.set(fallbackKey, pattern);
+  }
+  return pattern;
+}
+
 export function splitMentions(text: string, names: readonly string[]): MentionSegment[] {
   if (!text) return [];
-  const sorted = sortNamesLongestFirst(names);
-  if (sorted.length === 0) {
+  if (!text.includes('@') && !text.includes('＠')) {
+    return [{ text, isMention: false }];
+  }
+  const pattern = getSplitMentionsPattern(names);
+  if (!pattern) {
     return [{ text, isMention: false }];
   }
 
-  const pattern = new RegExp(`([@＠](?:${sorted.map(escapeRegExp).join('|')}))`, 'g');
+  pattern.lastIndex = 0;
   const segments: MentionSegment[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
