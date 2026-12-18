@@ -91,27 +91,46 @@ export interface BookStageMetrics {
 }
 
 /**
- * 严格按 t3xs1 1180x820 基准几何比例缩放：
+ * 严格按 t3xs1 1180x820 基准几何比例缩放，并在顶部按钮条与底部安全区之间约束：
  * PW=460, PH=640, TOP=64, LX=130, RX=590, SPINE=550/80, BAR=290/742/600x48。
  */
-export function computeBookStage(width: number, height: number, topInset = 0): BookStageMetrics {
-  const safeW = Math.max(320, width);
+export function computeBookStage(
+  width: number,
+  height: number,
+  topInset = 0,
+  bottomInset = 0,
+  leftInset = 0,
+  rightInset = 0,
+): BookStageMetrics {
+  const safeW = Math.max(320, width - leftInset - rightInset);
   const safeH = Math.max(240, height);
-  const s = Math.min(safeW / 1180, safeH / 820);
-  const originX = (safeW - 1180 * s) / 2;
+  const closeTop = Math.max(36, topInset > 0 ? topInset : 36);
+  const minTop = closeTop + 40 + 12;
+  const minBottom = Math.max(12, bottomInset);
+  const availH = Math.max(160, safeH - minTop - minBottom);
+  // 基准纵向堆叠：pageHeight(640) + gap(22) + barHeight(48) = 710；横向双页宽 920
+  const s = Math.max(
+    0.25,
+    Math.min(safeW / 1180, safeH / 820, availH / 710, Math.max(280, safeW - 40) / 920),
+  );
+  const originX = leftInset + (safeW - 1180 * s) / 2;
   const originY = (safeH - 820 * s) / 2;
   const pageWidth = 460 * s;
   const pageHeight = 640 * s;
-  const minTop = topInset > 0 ? topInset + 40 : 0;
-  const top = Math.max(originY + 64 * s, minTop);
+  const barWidth = 600 * s;
+  const barHeight = 48 * s;
+  const barGap = 22 * s;
+  const stackHeight = pageHeight + barGap + barHeight;
+  const centeredTop = minTop + Math.max(0, (availH - stackHeight) / 2);
+  const preferredTop = Math.max(originY + 64 * s, minTop);
+  const maxAllowedTop = Math.max(minTop, safeH - minBottom - stackHeight);
+  const top = Math.min(maxAllowedTop, Math.max(minTop, Math.min(preferredTop, centeredTop)));
   const leftX = originX + 130 * s;
   const rightX = originX + 590 * s;
   const spineX = originX + 550 * s;
   const spineWidth = 80 * s;
   const barX = originX + 290 * s;
-  const barTop = Math.min(safeH - 58 * s, Math.max(originY + 742 * s, top + pageHeight + 22 * s));
-  const barWidth = 600 * s;
-  const barHeight = 48 * s;
+  const barTop = top + pageHeight + barGap;
   return {
     scale: s,
     originX,

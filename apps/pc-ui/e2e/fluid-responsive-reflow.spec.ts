@@ -363,29 +363,34 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
 
     await page.screenshot({ path: '/tmp/v2-host-1280px-night.png' })
 
-    // Verify #dm-v2 .top and .settings-screen .side stay sticky when .v2-viewport-frame scrolls at 1280x800
+    // Verify #dm-v2 .top and .settings-screen .side stay sticky when .v2-viewport-frame scrolls via real mouse wheel on a desktop-width window
+    await page.setViewportSize({ width: 1280, height: 480 })
     await page.evaluate(() => {
       (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({ page: 'settings' })
     })
     await page.waitForTimeout(250)
 
+    const frame = page.locator('.v2-viewport-frame')
+    const frameBox = (await frame.boundingBox())!
+    await page.mouse.move(frameBox.x + frameBox.width * 0.65, frameBox.y + frameBox.height * 0.5)
+    for (let step = 0; step < 8; step++) {
+      await page.mouse.wheel(0, 120)
+      await page.waitForTimeout(40)
+      const curScrollTop = await frame.evaluate(el => el.scrollTop)
+      if (curScrollTop >= 200) break
+    }
+
     const stickyMetrics = await page.evaluate(() => {
       const shell = document.getElementById('dm-v2')!
-      const frame = shell.closest('.v2-viewport-frame') as HTMLElement
+      const viewportFrame = shell.closest('.v2-viewport-frame') as HTMLElement
       const topBar = shell.querySelector('.top') as HTMLElement
       const sideNav = shell.querySelector('.settings-screen .side') as HTMLElement
-      const activeScene = shell.querySelector('.sc.on') as HTMLElement
-      const prevMinHeight = activeScene.style.minHeight
-      if (frame.scrollHeight <= frame.clientHeight + 240) {
-        activeScene.style.minHeight = `${frame.clientHeight + 600}px`
-      }
-      frame.scrollTop = 240
       const topRect = topBar.getBoundingClientRect()
       const sideRect = sideNav.getBoundingClientRect()
-      const result = {
-        scrollHeight: frame.scrollHeight,
-        clientHeight: frame.clientHeight,
-        scrollTop: frame.scrollTop,
+      return {
+        scrollHeight: viewportFrame.scrollHeight,
+        clientHeight: viewportFrame.clientHeight,
+        scrollTop: viewportFrame.scrollTop,
         shellOverflowX: getComputedStyle(shell).overflowX,
         shellOverflowY: getComputedStyle(shell).overflowY,
         topPosition: getComputedStyle(topBar).position,
@@ -393,9 +398,6 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
         sidePosition: getComputedStyle(sideNav).position,
         sideRectTop: Math.round(sideRect.top * 10) / 10,
       }
-      frame.scrollTop = 0
-      activeScene.style.minHeight = prevMinHeight
-      return result
     })
     expect(stickyMetrics.scrollHeight).toBeGreaterThan(stickyMetrics.clientHeight)
     expect(stickyMetrics.scrollTop).toBeGreaterThanOrEqual(200)
@@ -406,6 +408,14 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
     expect(stickyMetrics.topRectTop).toBeLessThanOrEqual(1)
     expect(stickyMetrics.sidePosition).toBe('sticky')
     expect(stickyMetrics.sideRectTop).toBeGreaterThanOrEqual(0)
+
+    // Scroll back to top via real wheel
+    for (let step = 0; step < 6; step++) {
+      await page.mouse.wheel(0, -180)
+      await page.waitForTimeout(30)
+      const curScrollTop = await frame.evaluate(el => el.scrollTop)
+      if (curScrollTop <= 0) break
+    }
 
     // Switch back to host and simulate 200% browser zoom on 1280x800 -> 640x400 CSS viewport
     await page.evaluate(() => {
