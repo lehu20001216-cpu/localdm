@@ -106,6 +106,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function parseHandbookErrata(value: unknown): Array<{ title: string; text: string }> {
+  if (!Array.isArray(value)) return [];
+  const items: Array<{ title: string; text: string }> = [];
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    const text = typeof item.text === 'string' ? item.text.trim() : '';
+    if (!text) continue;
+    const title = typeof item.title === 'string' && item.title.trim() ? item.title.trim() : '官方勘误';
+    items.push({ title, text });
+  }
+  return items;
+}
+
 interface ReadingProgressIdentity {
   readonly sessionId: string;
   readonly generation: number;
@@ -551,7 +564,9 @@ export class AppState {
   api: TabletApi | null = null;
   serverAddress = '';
   rolePageCount = 0;
+  handbookImagePageCount = 0;
   handbookPageCount = 0;
+  handbookErrata: Array<{ title: string; text: string }> = [];
   truthPageCount = 0;
   truthUnlocked = false;
   viewingTruthInHandbook = false;
@@ -1521,7 +1536,9 @@ export class AppState {
     this.messages = msgsRaw.map((m) => parsePublicMessage(m as Record<string, unknown>));
     this.nextSequence = typeof FIXTURE_PUBLIC.nextSequence === 'number' ? FIXTURE_PUBLIC.nextSequence : 0;
     this.rolePageCount = Number(FIXTURE_ROLE_BOOK.sourcePageCount ?? 12);
-    this.handbookPageCount = Number(FIXTURE_ROLE_BOOK.publicHandbookPageCount ?? 12);
+    this.handbookImagePageCount = Number(FIXTURE_ROLE_BOOK.publicHandbookPageCount ?? 12);
+    this.handbookErrata = [];
+    this.handbookPageCount = this.handbookImagePageCount;
     this.truthUnlocked = FIXTURE_ROLE_BOOK.truthUnlocked === true;
     this.truthPageCount = this.truthUnlocked ? Number(FIXTURE_ROLE_BOOK.truthPageCount ?? 0) : 0;
     this.openedPages = Number(FIXTURE_ROLE_BOOK.openedPages ?? 2);
@@ -2955,7 +2972,9 @@ export class AppState {
     this.myRoleId = j.roleId;
     void this.bindReaderNotes();
     this.rolePageCount = Number(j.sourcePageCount ?? 0);
-    this.handbookPageCount = Number(j.publicHandbookPageCount ?? j.handbookPageCount ?? 0);
+    this.handbookImagePageCount = Number(j.publicHandbookPageCount ?? j.handbookPageCount ?? 0);
+    this.handbookErrata = parseHandbookErrata(j.handbookErrata);
+    this.handbookPageCount = this.handbookImagePageCount + this.handbookErrata.length;
     this.truthUnlocked = j.truthUnlocked === true;
     this.truthPageCount = this.truthUnlocked ? Number(j.truthPageCount ?? 0) : 0;
     if (!this.truthUnlocked || this.truthPageCount === 0) {
@@ -5095,9 +5114,11 @@ export class AppState {
       this.myRoleId = scope.role;
       this.rolePageCount = Number(roleBook.sourcePageCount ?? 0);
       this.openedPages = Number(roleBook.openedPages ?? 0);
-      this.handbookPageCount = Number(
+      this.handbookImagePageCount = Number(
         roleBook.publicHandbookPageCount ?? roleBook.handbookPageCount ?? 0,
       );
+      this.handbookErrata = parseHandbookErrata(roleBook.handbookErrata);
+      this.handbookPageCount = this.handbookImagePageCount + this.handbookErrata.length;
       this.truthUnlocked = roleBook.truthUnlocked === true;
       this.truthPageCount = this.truthUnlocked ? Number(roleBook.truthPageCount ?? 0) : 0;
       this.page = Math.min(Math.max(1, Number(saved.page ?? 1)), Math.max(1, this.rolePageCount));

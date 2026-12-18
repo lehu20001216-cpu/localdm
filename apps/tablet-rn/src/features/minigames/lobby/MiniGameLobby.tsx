@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { COMING_SOON_GAMES, getRegisteredGames } from '../registry';
 import { getMinigamePalette } from '../shared/palette';
 import type { GameId, MinigameThemeMode } from '../types';
@@ -19,6 +19,8 @@ export function MiniGameLobby({
   onClose,
 }: MiniGameLobbyProps) {
   const p = getMinigamePalette(theme);
+  const { width: viewportWidth } = useWindowDimensions();
+  const isTwoColumn = viewportWidth >= 600;
   const [noticesOpen, setNoticesOpen] = useState(false);
   const playableGames = getRegisteredGames();
 
@@ -60,6 +62,7 @@ export function MiniGameLobby({
                     onPress={() => onSelectGame(game.meta.id)}
                     style={[
                       styles.card,
+                      isTwoColumn ? styles.cardTwoCol : styles.cardSingleCol,
                       {
                         backgroundColor: p.surface,
                         borderColor: tripped ? p.danger : p.cardBorder,
@@ -95,33 +98,36 @@ export function MiniGameLobby({
           </View>
         )}
 
-        <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: p.inkMuted }]}>即将上线（敬请期待）</Text>
-          <View style={styles.grid}>
-            {COMING_SOON_GAMES.map((meta) => (
-              <View
-                key={meta.id}
-                testID={`minigame-coming-soon-${meta.id}`}
-                style={[
-                  styles.card,
-                  {
-                    backgroundColor: p.surface,
-                    borderColor: p.cardBorder,
-                    opacity: 0.72,
-                  },
-                ]}
-              >
-                <View style={styles.cardHeader}>
-                  <Text style={[styles.cardTitle, { color: p.ink }]}>{meta.title}</Text>
-                  <View style={[styles.badge, { backgroundColor: p.badgeBg }]}>
-                    <Text style={[styles.badgeText, { color: p.badgeInk }]}>敬请期待</Text>
+        {COMING_SOON_GAMES.length > 0 ? (
+          <View style={styles.section}>
+            <Text style={[styles.sectionTitle, { color: p.inkMuted }]}>即将上线（敬请期待）</Text>
+            <View style={styles.grid}>
+              {COMING_SOON_GAMES.map((meta) => (
+                <View
+                  key={meta.id}
+                  testID={`minigame-coming-soon-${meta.id}`}
+                  style={[
+                    styles.card,
+                    isTwoColumn ? styles.cardTwoCol : styles.cardSingleCol,
+                    {
+                      backgroundColor: p.surface,
+                      borderColor: p.cardBorder,
+                      opacity: 0.72,
+                    },
+                  ]}
+                >
+                  <View style={styles.cardHeader}>
+                    <Text style={[styles.cardTitle, { color: p.ink }]}>{meta.title}</Text>
+                    <View style={[styles.badge, { backgroundColor: p.badgeBg }]}>
+                      <Text style={[styles.badgeText, { color: p.badgeInk }]}>敬请期待</Text>
+                    </View>
                   </View>
+                  <Text style={[styles.cardSubtitle, { color: p.inkSubtle }]}>{meta.subtitle}</Text>
                 </View>
-                <Text style={[styles.cardSubtitle, { color: p.inkSubtle }]}>{meta.subtitle}</Text>
-              </View>
-            ))}
+              ))}
+            </View>
           </View>
-        </View>
+        ) : null}
 
         <View style={styles.footer}>
           <Pressable
@@ -186,16 +192,21 @@ const styles = StyleSheet.create({
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 14,
+    justifyContent: 'space-between',
+    rowGap: 14,
+    columnGap: 14,
   },
   card: {
-    flexGrow: 1,
-    flexBasis: 260,
-    minWidth: 220,
     borderRadius: 16,
     borderWidth: 1,
     padding: 18,
     gap: 10,
+  },
+  cardTwoCol: {
+    width: '48.5%',
+  },
+  cardSingleCol: {
+    width: '100%',
   },
   cardHeader: {
     flexDirection: 'row',

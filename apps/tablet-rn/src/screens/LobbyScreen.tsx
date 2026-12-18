@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { useAppState } from '../data/AppStateContext';
 import { MINIGAMES_WAITING_ENTRY_ENABLED } from '../features/minigames/featureFlags';
 import { useOptionalMiniGames } from '../features/minigames/host/MiniGameContext';
@@ -25,11 +26,14 @@ export function publicStories(list: PackageSummary[]): LobbyStoryItem[] {
   }));
 }
 
+const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
+
 export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } = {}) {
   const app = useAppState();
   const controls = useTabletControls();
   const palette = useTheme();
   const miniGames = useOptionalMiniGames();
+  const insets = useContext(SafeAreaInsetsContext) ?? ZERO_INSETS;
   const [view, setView] = useState<{ api: typeof app.api; generation: number; instance?: string; packages: PackageSummary[] } | null>(null);
   const api = app.api;
   const { generation, sessionId } = app.catalog;
@@ -141,7 +145,13 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
             <View
               pointerEvents="box-none"
               testID="lobby-minigame-entry-wrap"
-              style={lobbyStyles.entryWrap}
+              style={[
+                lobbyStyles.entryWrap,
+                {
+                  left: Math.max(24, insets.left + 16),
+                  bottom: Math.max(24, insets.bottom + 16),
+                },
+              ]}
             >
               <MinigameEntryButton
                 variant="capsule"
@@ -160,8 +170,6 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
 const lobbyStyles = StyleSheet.create({
   entryWrap: {
     position: 'absolute',
-    left: 24,
-    bottom: 24,
     zIndex: V2_LAYERS.floatingControl,
   },
 });
