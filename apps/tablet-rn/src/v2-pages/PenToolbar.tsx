@@ -1,12 +1,13 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Platform, StyleSheet, View, type ViewStyle } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
 import { Gesture, GestureDetector, PointerType } from 'react-native-gesture-handler';
-import { runOnJS } from 'react-native-reanimated';
+import { runOnJS, useSharedValue } from 'react-native-reanimated';
 import Svg, { Polyline } from 'react-native-svg';
 import { AndroidLiquidGlass } from '../components/AndroidLiquidGlass';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { straightenStrokePoints } from '../data/readerNotes';
 import { APP_MOTION } from '../theme/appMotion';
-import { Rise, V2Pressable } from '../v2/kit';
+import { type KeyDownEventLike, Rise, V2Pressable, webKeyProps } from '../v2/kit';
 import { V2_PEN, fade, mix, useV2 } from '../v2/theme';
 import { ExtraIconButton } from './icons';
 
@@ -19,6 +20,10 @@ export interface InkStroke {
   highlighter: boolean;
   /** 归一化坐标 `[0..100, 0..141.4]`，对应 viewBox `0 0 100 141.4` */
   points: Array<[number, number]>;
+  /** 可选归一化笔宽（对应 viewBox 宽 100） */
+  width?: number;
+  /** 是否触发按住变直线 */
+  straightened?: boolean;
 }
 
 export const PEN_COLORS: ReadonlyArray<{ id: PenColorId; label: string; color: string }> = [
@@ -30,6 +35,20 @@ export const PEN_COLORS: ReadonlyArray<{ id: PenColorId; label: string; color: s
 const STYLUS_POINTER_TYPE = PointerType?.STYLUS ?? 1;
 const TOUCH_POINTER_TYPE = PointerType?.TOUCH ?? 0;
 const WEB_PEN_BLUR = { backdropFilter: 'blur(24px)' } as object;
+const MIN_WIDTH_RATIO = 0.1;
+const MAX_WIDTH_RATIO = 1;
+const DEFAULT_WIDTH_RATIO = 0.45;
+const WIDTH_STEP = 0.15;
+const SLIDER_TRACK_HEIGHT = 56;
+const STRAIGHTEN_HOLD_MS = 450;
+const STRAIGHTEN_HOLD_SLOP = 4;
+const STRAIGHTEN_MIN_LENGTH = 16;
+
+export function computeInkStrokeWidth(penWidthRatio: number, highlighter: boolean): number {
+  const clamped = Math.max(MIN_WIDTH_RATIO, Math.min(MAX_WIDTH_RATIO, penWidthRatio));
+  const base = (0.0032 + clamped * 0.0068) * VIEW_W;
+  return highlighter ? base * 7.0 : base;
+}
 
 /**
  * 写入门槛纯函数：手写笔始终可写；手指仅在开启「手指书写」时可写；
@@ -52,18 +71,21 @@ export interface PenToolbarProps {
   visible: boolean;
   tool: PenTool;
   color: string;
+  penWidthRatio?: number;
   canUndo: boolean;
   canRedo: boolean;
   onChangeTool: (tool: PenTool) => void;
   onChangeColor: (color: string) => void;
+  onChangePenWidthRatio?: (ratio: number) => void;
   onUndo: () => void;
   onRedo: () => void;
   onClose?: () => void;
 }
 
-/** 悬浮画笔工具条（对应设计稿 .pen）：钢笔/荧光笔/橡皮擦、三色圆点、撤销/重做。 */
+/** 悬浮画笔工具条（对应设计稿 .pen）：钢笔/荧光笔/橡皮擦、三色圆点、笔画粗细滑块、撤销/重做。 */
 export function PenToolbar(p: PenToolbarProps) {
   const { c, dark, glass, dt, dr, reduced } = useV2();
+  const [sliderFocused, setSliderFocused] = useState(false);
   useAndroidBack(50, Boolean(p.visible && p.onClose), () => {
     p.onClose?.();
     return true;
@@ -76,6 +98,47 @@ export function PenToolbar(p: PenToolbarProps) {
     { key: 'hl', icon: 'hl', label: '荧光笔' },
     { key: 'rub', icon: 'rub', label: '橡皮擦' },
   ];
+
+  const widthRatio = Math.max(
+    MIN_WIDTH_RATIO,
+    Math.min(MAX_WIDTH_RATIO, p.penWidthRatio ?? DEFAULT_WIDTH_RATIO),
+  );
+  const thumbBottom = Math.round(widthRatio * SLIDER_TRACK_HEIGHT);
+
+  const setClampedWidthRatio = (next: number) => {
+    const clamped = Math.round(Math.max(MIN_WIDTH_RATIO, Math.min(MAX_WIDTH_RATIO, next)) * 100) / 100;
+    p.onChangePenWidthRatio?.(clamped);
+  };
+
+  const stepWidth = (delta: -1 | 1) => {
+    setClampedWidthRatio(widthRatio + delta * WIDTH_STEP);
+  };
+
+  const updateSliderFromY = (y: number) => {
+    const ratio = Math.max(MIN_WIDTH_RATIO, Math.min(MAX_WIDTH_RATIO, 1 - y / SLIDER_TRACK_HEIGHT));
+    setClampedWidthRatio(ratio);
+  };
+
+  const handleSliderKeyDown = (e: KeyDownEventLike) => {
+    const key = e.key ?? e.nativeEvent?.key;
+    if (key === 'ArrowUp' || key === 'ArrowRight') {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      stepWidth(1);
+    } else if (key === 'ArrowDown' || key === 'ArrowLeft') {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      stepWidth(-1);
+    } else if (key === 'Home') {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      setClampedWidthRatio(MIN_WIDTH_RATIO);
+    } else if (key === 'End') {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      setClampedWidthRatio(MAX_WIDTH_RATIO);
+    }
+  };
 
   return (
     <View testID="pen-toolbar" pointerEvents="box-none" style={[styles.wrap, { top: 86 + dt, right: 30 + dr }]}>
@@ -141,6 +204,87 @@ export function PenToolbar(p: PenToolbarProps) {
             </V2Pressable>
           );
         })}
+        {p.onChangePenWidthRatio && (
+          <View style={styles.widthGroup}>
+            <View style={[styles.divider, { backgroundColor: c.hair }]} />
+            <V2Pressable
+              testID="pen-width-inc"
+              feedback="scale"
+              accessibilityRole="button"
+              accessibilityLabel="加粗笔画"
+              accessibilityState={{ disabled: widthRatio >= MAX_WIDTH_RATIO }}
+              disabled={widthRatio >= MAX_WIDTH_RATIO}
+              hitSlop={6}
+              onPress={() => stepWidth(1)}
+              style={[styles.widthStepBtn, widthRatio >= MAX_WIDTH_RATIO && { opacity: 0.35 }]}
+            >
+              <View style={styles.plusWrap}>
+                <View style={[styles.plusBarH, { backgroundColor: c.ink2 }]} />
+                <View style={[styles.plusBarV, { backgroundColor: c.ink2 }]} />
+              </View>
+            </V2Pressable>
+            <Pressable
+              testID="pen-width-slider"
+              accessible
+              accessibilityRole="adjustable"
+              accessibilityLabel="笔画粗细"
+              accessibilityValue={{ min: 10, max: 100, now: Math.round(widthRatio * 100) }}
+              accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+              onAccessibilityAction={e => {
+                if (e.nativeEvent.actionName === 'increment') stepWidth(1);
+                else if (e.nativeEvent.actionName === 'decrement') stepWidth(-1);
+              }}
+              onFocus={() => setSliderFocused(true)}
+              onBlur={() => setSliderFocused(false)}
+              {...webKeyProps(handleSliderKeyDown)}
+              style={[
+                styles.widthSliderHit,
+                sliderFocused && { borderWidth: 2, borderColor: c.acc, borderRadius: 10 },
+              ]}
+            >
+              <View
+                testID="pen-width-slider-drag"
+                style={styles.widthSliderDrag}
+                onStartShouldSetResponder={() => true}
+                onMoveShouldSetResponder={() => true}
+                onResponderGrant={e => updateSliderFromY(e.nativeEvent.locationY)}
+                onResponderMove={e => updateSliderFromY(e.nativeEvent.locationY)}
+              >
+                <View pointerEvents="none" style={[styles.widthTrack, { backgroundColor: c.hair }]}>
+                  <View
+                    style={[
+                      styles.widthFill,
+                      { height: thumbBottom, backgroundColor: c.acc },
+                    ]}
+                  />
+                  <View
+                    style={[
+                      styles.widthThumb,
+                      {
+                        bottom: Math.max(-6, Math.min(SLIDER_TRACK_HEIGHT - 6, thumbBottom - 6)),
+                        backgroundColor: c.acc,
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
+            </Pressable>
+            <V2Pressable
+              testID="pen-width-dec"
+              feedback="scale"
+              accessibilityRole="button"
+              accessibilityLabel="调细笔画"
+              accessibilityState={{ disabled: widthRatio <= MIN_WIDTH_RATIO }}
+              disabled={widthRatio <= MIN_WIDTH_RATIO}
+              hitSlop={6}
+              onPress={() => stepWidth(-1)}
+              style={[styles.widthStepBtn, widthRatio <= MIN_WIDTH_RATIO && { opacity: 0.35 }]}
+            >
+              <View style={[styles.plusBarH, { backgroundColor: c.ink2 }]} />
+            </V2Pressable>
+            <View style={[styles.divider, { backgroundColor: c.hair }]} />
+          </View>
+        )}
         <ExtraIconButton
           testID="pen-undo"
           icon="undo"
@@ -170,6 +314,7 @@ export interface InkCanvasOverlayProps {
   strokes: readonly InkStroke[];
   tool: PenTool;
   color: string;
+  penWidthRatio?: number;
   penBarOpen: boolean;
   fingerWriting: boolean;
   enabled: boolean;
@@ -177,6 +322,9 @@ export interface InkCanvasOverlayProps {
   onCommitStroke?: (stroke: InkStroke) => void;
   onEraseAt?: (pt: [number, number]) => void;
   onStylusActivate?: () => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  onStraightenDraft?: () => void;
 }
 
 const VIEW_W = 100;
@@ -199,11 +347,21 @@ function encodePoints(points: readonly [number, number][]): string {
   return points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
 }
 
-/** 纸面矢量墨迹层（对应设计稿 .ink）：笔随时写，手指需开「手指书写」。 */
+type StraightenHoldState = {
+  startX: number;
+  startY: number;
+  anchorX: number;
+  anchorY: number;
+  straight: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+};
+
+/** 纸面矢量墨迹层（对应设计稿 .ink）：笔随时写，手指需开「手指书写」，支持按住变直线与双指撤销/三指重做。 */
 export function InkCanvasOverlay({
   strokes,
   tool,
   color,
+  penWidthRatio,
   penBarOpen,
   fingerWriting,
   enabled,
@@ -211,48 +369,146 @@ export function InkCanvasOverlay({
   onCommitStroke,
   onEraseAt,
   onStylusActivate,
+  onUndo,
+  onRedo,
+  onStraightenDraft,
 }: InkCanvasOverlayProps) {
   const { c } = useV2();
   const [draft, setDraft] = useState<InkStroke | null>(null);
   const [size, setSize] = useState({ w: 461, h: 652 });
   const draftRef = useRef<InkStroke | null>(null);
+  const holdRef = useRef<StraightenHoldState | null>(null);
   const activeWebPointer = useRef<number | null>(null);
-  const latest = useRef({ tool, color, penBarOpen, fingerWriting, onCommitStroke, onEraseAt, onStylusActivate });
-  latest.current = { tool, color, penBarOpen, fingerWriting, onCommitStroke, onEraseAt, onStylusActivate };
+  const stylusDownSV = useSharedValue(0);
+  const latest = useRef({
+    tool,
+    color,
+    penWidthRatio,
+    penBarOpen,
+    fingerWriting,
+    onCommitStroke,
+    onEraseAt,
+    onStylusActivate,
+    onUndo,
+    onRedo,
+    onStraightenDraft,
+  });
+  latest.current = {
+    tool,
+    color,
+    penWidthRatio,
+    penBarOpen,
+    fingerWriting,
+    onCommitStroke,
+    onEraseAt,
+    onStylusActivate,
+    onUndo,
+    onRedo,
+    onStraightenDraft,
+  };
   const canvasW = size.w;
   const canvasH = size.h;
 
-  const beginPoint = (pt: [number, number], isStylus: boolean) => {
+  const clearHoldTimer = () => {
+    if (holdRef.current?.timer !== undefined) {
+      clearTimeout(holdRef.current.timer);
+      holdRef.current.timer = undefined;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      clearHoldTimer();
+      holdRef.current = null;
+    };
+  }, []);
+
+  const beginPoint = (rawX: number, rawY: number, isStylus: boolean) => {
+    clearHoldTimer();
+    holdRef.current = null;
+    const pt = normalizeInkPoint(rawX, rawY, canvasW, canvasH);
     if (isStylus) latest.current.onStylusActivate?.();
     if (latest.current.tool === 'rub') {
       latest.current.onEraseAt?.(pt);
       return;
     }
+    const isHl = latest.current.tool === 'hl';
     const next: InkStroke = {
       id: `st-${Date.now()}-${Math.round(Math.random() * 1e6)}`,
       color: latest.current.color,
-      highlighter: latest.current.tool === 'hl',
+      highlighter: isHl,
+      width:
+        latest.current.penWidthRatio !== undefined
+          ? computeInkStrokeWidth(latest.current.penWidthRatio, isHl)
+          : undefined,
       points: [pt],
+    };
+    holdRef.current = {
+      startX: rawX,
+      startY: rawY,
+      anchorX: rawX,
+      anchorY: rawY,
+      straight: false,
     };
     draftRef.current = next;
     setDraft(next);
   };
 
-  const extendPoint = (pt: [number, number]) => {
+  const extendPoint = (rawX: number, rawY: number) => {
+    const pt = normalizeInkPoint(rawX, rawY, canvasW, canvasH);
     if (latest.current.tool === 'rub') {
       latest.current.onEraseAt?.(pt);
       return;
     }
     const cur = draftRef.current;
     if (!cur) return;
+    const hold = holdRef.current;
+
+    if (hold?.straight) {
+      const first = cur.points[0]!;
+      const next: InkStroke = { ...cur, straightened: true, points: [first, pt] };
+      draftRef.current = next;
+      setDraft(next);
+      return;
+    }
+
     const prev = cur.points[cur.points.length - 1];
-    if (prev && Math.hypot(prev[0] - pt[0], prev[1] - pt[1]) < 0.25) return;
-    const next: InkStroke = { ...cur, points: [...cur.points, pt] };
-    draftRef.current = next;
-    setDraft(next);
+    if (!prev || Math.hypot(prev[0] - pt[0], prev[1] - pt[1]) >= 0.25) {
+      const next: InkStroke = { ...cur, points: [...cur.points, pt] };
+      draftRef.current = next;
+      setDraft(next);
+    }
+
+    if (!hold) return;
+    if (Math.hypot(rawX - hold.startX, rawY - hold.startY) < STRAIGHTEN_MIN_LENGTH) {
+      clearHoldTimer();
+      return;
+    }
+    if (hold.timer !== undefined && Math.hypot(rawX - hold.anchorX, rawY - hold.anchorY) <= STRAIGHTEN_HOLD_SLOP) {
+      return;
+    }
+    clearHoldTimer();
+    hold.anchorX = rawX;
+    hold.anchorY = rawY;
+    hold.timer = setTimeout(() => {
+      if (holdRef.current !== hold) return;
+      const activeDraft = draftRef.current;
+      if (!activeDraft || activeDraft.points.length < 2) return;
+      hold.straight = true;
+      const straightened: InkStroke = {
+        ...activeDraft,
+        straightened: true,
+        points: straightenStrokePoints(activeDraft.points),
+      };
+      draftRef.current = straightened;
+      setDraft(straightened);
+      latest.current.onStraightenDraft?.();
+    }, STRAIGHTEN_HOLD_MS);
   };
 
   const finishStroke = (cancel: boolean) => {
+    clearHoldTimer();
+    holdRef.current = null;
     const cur = draftRef.current;
     draftRef.current = null;
     setDraft(null);
@@ -261,14 +517,26 @@ export function InkCanvasOverlay({
     }
   };
 
-  const pan = useMemo(() => {
-    const g = Gesture.Pan()
+  const triggerUndo = () => {
+    latest.current.onUndo?.();
+  };
+
+  const triggerRedo = () => {
+    latest.current.onRedo?.();
+  };
+
+  const composedGesture = useMemo(() => {
+    const pan = Gesture.Pan()
       .enabled(enabled)
       .minDistance(0)
       .onTouchesDown((e, manager) => {
         'worklet';
         const first = e.allTouches?.[0] as { pointerType?: number } | undefined;
         const type = e.pointerType ?? first?.pointerType;
+        const hasStylus =
+          type === STYLUS_POINTER_TYPE ||
+          Boolean(e.allTouches?.some(t => (t as { pointerType?: number }).pointerType === STYLUS_POINTER_TYPE));
+        if (hasStylus) stylusDownSV.value = 1;
         const multiple = (e.numberOfTouches ?? e.allTouches?.length ?? 0) > 1;
         const typeStr = type === STYLUS_POINTER_TYPE ? 'pen' : type === TOUCH_POINTER_TYPE ? 'touch' : undefined;
         if (multiple || !shouldCaptureInk(typeStr, fingerWriting, penBarOpen, false)) {
@@ -280,8 +548,7 @@ export function InkCanvasOverlay({
       })
       .onStart(e => {
         'worklet';
-        const pt = normalizeInkPoint(e.x, e.y, canvasW, canvasH);
-        runOnJS(beginPoint)(pt, e.pointerType === STYLUS_POINTER_TYPE);
+        runOnJS(beginPoint)(e.x, e.y, e.pointerType === STYLUS_POINTER_TYPE);
       })
       .onUpdate(e => {
         'worklet';
@@ -289,16 +556,58 @@ export function InkCanvasOverlay({
           runOnJS(finishStroke)(true);
           return;
         }
-        runOnJS(extendPoint)(normalizeInkPoint(e.x, e.y, canvasW, canvasH));
+        runOnJS(extendPoint)(e.x, e.y);
       })
       .onFinalize((_, ok) => {
         'worklet';
+        stylusDownSV.value = 0;
         runOnJS(finishStroke)(ok === false);
       });
-    g.maxPointers?.(1);
-    return g;
+    pan.maxPointers?.(1);
+
+    const makeHistoryTap = (count: 2 | 3, hasHandler: boolean, apply: () => void) => {
+      if (typeof Gesture.Tap !== 'function') return null;
+      let tap = Gesture.Tap().enabled(enabled && hasHandler);
+      if (typeof tap.maxDistance === 'function') tap = tap.maxDistance(8);
+      if (typeof tap.maxDuration === 'function') tap = tap.maxDuration(250);
+      if (typeof tap.onTouchesDown === 'function') {
+        tap = tap.onTouchesDown((e, manager) => {
+          'worklet';
+          const first = e.allTouches?.[0] as { pointerType?: number } | undefined;
+          const type = e.pointerType ?? first?.pointerType;
+          const hasStylus =
+            stylusDownSV.value === 1 ||
+            type === STYLUS_POINTER_TYPE ||
+            Boolean(e.allTouches?.some(t => (t as { pointerType?: number }).pointerType === STYLUS_POINTER_TYPE));
+          const touchCount = e.numberOfTouches ?? e.allTouches?.length ?? 0;
+          if (hasStylus || touchCount > count) {
+            manager.fail();
+          }
+        });
+      }
+      if (typeof tap.onEnd === 'function') {
+        tap = tap.onEnd((_e, ok) => {
+          'worklet';
+          if (ok && stylusDownSV.value === 0) runOnJS(apply)();
+        });
+      }
+      tap.minPointers?.(count);
+      return tap;
+    };
+
+    const undoTap = makeHistoryTap(2, Boolean(onUndo), triggerUndo);
+    const redoTap = makeHistoryTap(3, Boolean(onRedo), triggerRedo);
+    if (
+      undoTap &&
+      redoTap &&
+      typeof Gesture.Exclusive === 'function' &&
+      typeof Gesture.Simultaneous === 'function'
+    ) {
+      return Gesture.Simultaneous(pan, Gesture.Exclusive(redoTap, undoTap));
+    }
+    return pan;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, fingerWriting, penBarOpen, canvasW, canvasH]);
+  }, [enabled, fingerWriting, penBarOpen, canvasW, canvasH, Boolean(onUndo), Boolean(onRedo), stylusDownSV]);
 
   const allStrokes = draft ? [...strokes, draft] : strokes;
 
@@ -316,13 +625,19 @@ export function InkCanvasOverlay({
           darkPaper && st.color.toLowerCase() === V2_PEN.ink.toLowerCase()
             ? c.paperNightReadInk
             : st.color;
+        const resolvedWidth =
+          typeof st.width === 'number' && Number.isFinite(st.width) && st.width > 0
+            ? st.width
+            : st.highlighter
+              ? 2.6
+              : 0.42;
         return (
           <Polyline
             key={st.id}
             points={encodePoints(st.points)}
             fill="none"
             stroke={strokeColor}
-            strokeWidth={st.highlighter ? 2.6 : 0.42}
+            strokeWidth={resolvedWidth}
             strokeOpacity={st.highlighter ? 0.34 : 1}
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -359,13 +674,13 @@ export function InkCanvasOverlay({
           const el = e.currentTarget as unknown as { setPointerCapture?: (id: number) => void };
           el.setPointerCapture?.(pointerId);
           activeWebPointer.current = pointerId;
-          beginPoint(normalizeInkPoint(offsetX, offsetY, canvasW, canvasH), pointerType === 'pen');
+          beginPoint(offsetX, offsetY, pointerType === 'pen');
         }}
         onPointerMove={e => {
           const { pointerId, offsetX, offsetY } = e.nativeEvent;
           if (activeWebPointer.current !== pointerId) return;
           e.stopPropagation?.();
-          extendPoint(normalizeInkPoint(offsetX, offsetY, canvasW, canvasH));
+          extendPoint(offsetX, offsetY);
         }}
         onPointerUp={e => {
           const { pointerId } = e.nativeEvent;
@@ -391,7 +706,7 @@ export function InkCanvasOverlay({
   }
 
   return (
-    <GestureDetector gesture={pan}>
+    <GestureDetector gesture={composedGesture}>
       <View
         testID="ink-canvas-overlay"
         pointerEvents="auto"
@@ -428,5 +743,70 @@ const styles = StyleSheet.create({
     borderRadius: 23,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  divider: {
+    width: 26,
+    height: 1,
+    marginVertical: 2,
+  },
+  widthGroup: {
+    alignItems: 'center',
+    gap: 2,
+  },
+  widthStepBtn: {
+    width: 34,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  plusWrap: {
+    width: 12,
+    height: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  plusBarH: {
+    width: 10,
+    height: 1.8,
+    borderRadius: 1,
+  },
+  plusBarV: {
+    position: 'absolute',
+    width: 1.8,
+    height: 10,
+    borderRadius: 1,
+  },
+  widthSliderHit: {
+    width: 44,
+    height: 64,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  widthSliderDrag: {
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  widthTrack: {
+    width: 3,
+    height: SLIDER_TRACK_HEIGHT,
+    borderRadius: 1.5,
+    position: 'relative',
+  },
+  widthFill: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderRadius: 1.5,
+  },
+  widthThumb: {
+    position: 'absolute',
+    left: -4.5,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
   },
 });

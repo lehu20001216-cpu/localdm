@@ -7,6 +7,7 @@ import { pageImageSource, seatImageSource } from '../data/pageImages';
 import { isNativePencilKitAvailable, PencilKitBridge } from '../data/nativeBridge';
 import { readerPaging } from '../data/readerPaging';
 import { computeReaderStageLayout, readerInkPage } from '../utils/readerLayout';
+import { useNativePencilHistory } from '../utils/useNativePencilHistory';
 import { dur } from '../theme/design';
 import { playSfx } from '../utils/sfx';
 import { useV2 } from '../v2/theme';
@@ -127,6 +128,12 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
   const writable = page > 0 && page <= opened && app.pageAvailable(paging.sourcePage(page), b.pageKind);
   const key = b.pageKind + '_' + paging.sourcePage(page);
   const inkPage = readerInkPage(b.pageKind, paging.sourcePage(page));
+  const { history: nativeHistory, refresh: refreshNativeHistory } = useNativePencilHistory(
+    native && writable,
+    app.pencilSessionKey,
+    app.pencilRoleKey,
+    key,
+  );
   const watchNotes = useCallback((listener: () => void) => notes.subscribe(listener), [notes]);
   const readNotes = useCallback(() => {
     const bookmarksKey = notes.bookmarkedPages ? [...notes.bookmarkedPages].sort((a, b) => a - b).join(',') : '';
@@ -136,6 +143,7 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
     return [
       notes.tool,
       notes.penColorKey,
+      notes.penWidthRatio ?? 0.45,
       notes.canUndo(inkPage),
       notes.canRedo(inkPage),
       notes.strokesFor(inkPage).length,
@@ -223,8 +231,11 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
   const inkKey = (isRole ? 'role' : b.pageKind === 'truth' ? 'truth' : 'manual') + '-' + page;
   const ink: InkStroke[] = writable ? notes.strokesFor(inkPage).map((stroke, n) => ({
     id: key + ':' + n, color: stroke.color, highlighter: stroke.tool === 'highlighter',
+    width: Number.isFinite(stroke.width) && stroke.width > 0 ? stroke.width * 100 : undefined,
     points: stroke.points.map(p => [p.x * 100, p.y * 141.4]),
   })) : [];
+  const canUndo = writable && (native ? nativeHistory.canUndo || notes.canUndo(inkPage) : notes.canUndo(inkPage));
+  const canRedo = writable && (native ? nativeHistory.canRedo || notes.canRedo(inkPage) : notes.canRedo(inkPage));
   const hideChrome = Boolean(b.hideChrome);
   const stageInfo = isRole ? app.currentStageUnsealInfo : null;
   const stageLayout = computeReaderStageLayout({
@@ -277,8 +288,10 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
       onChangeManualTab={tab => { playSfx('tap'); app.setViewingTruthInHandbook(tab === 'truth'); }}
       layout={layout} onChangeLayout={onLayout} paperTone={controls.settings.paperTone} flipMode={controls.settings.flipMode}
       strokesByKey={{ [inkKey]: ink }} penTool={tool === 'eraser' ? 'rub' : tool === 'highlighter' ? 'hl' : 'pen'}
-      penColor={shade?.color ?? PEN_COLORS[0]!.color} penBarOpen={!native && b.penOpen} fingerWriting={fingerWriting}
-      canUndo={writable && notes.canUndo(inkPage)} canRedo={writable && notes.canRedo(inkPage)}
+      penColor={shade?.color ?? PEN_COLORS[0]!.color}
+      penWidthRatio={notes.penWidthRatio ?? 0.45}
+      penBarOpen={!native && b.penOpen} fingerWriting={fingerWriting}
+      canUndo={canUndo} canRedo={canRedo}
       onTogglePenBar={() => pen(native ? !app.pencilToolPickerVisible : !b.penOpen)}
       onToggleFingerWriting={onToggleFingerWriting}
       onChangePenTool={t => notes.selectTool(t === 'rub' ? 'eraser' : t === 'hl' ? 'highlighter' : 'pen')}
@@ -286,21 +299,38 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
         const id = PEN_COLORS.find(n => color === n.color)?.id;
         if (id) notes.setPenColorKey(id === 'red' ? 'warn' : id);
       }}
+      onChangePenWidthRatio={ratio => notes.setPenWidthRatio?.(ratio)}
       onCommitStroke={(id, stroke) => {
         if (!writable || id !== inkKey || !stroke.points.length) return;
         if (notes.tool === 'off') notes.selectTool('pen');
         const [start, ...rest] = stroke.points;
         notes.beginStroke(inkPage, start![0], start![1], 100, 141.4);
         for (const [x, y] of rest) notes.extendStroke(x, y, 100, 141.4);
-        notes.endStroke();
+        notes.endStroke(Boolean(stroke.straightened));
       }}
       onEraseAt={(id, [x, y]) => { if (id === inkKey && writable) notes.eraseNear(inkPage, { x: x / 100, y: y / 141.4 }); }}
-      onUndo={id => { if (id === inkKey && writable) notes.undoStroke(inkPage); }}
-      onRedo={id => { if (id === inkKey && writable) notes.redoStroke(inkPage); }}
+      onUndo={id => {
+        if (id !== inkKey || !writable) return;
+        if (native) {
+          void PencilKitBridge.undo?.(key)?.then(() => refreshNativeHistory());
+        }
+        if (notes.canUndo(inkPage)) {
+          notes.undoStroke(inkPage);
+        }
+      }}
+      onRedo={id => {
+        if (id !== inkKey || !writable) return;
+        if (native) {
+          void PencilKitBridge.redo?.(key)?.then(() => refreshNativeHistory());
+        }
+        if (notes.canRedo(inkPage)) {
+          notes.redoStroke(inkPage);
+        }
+      }}
       onClearPage={id => {
         if (!writable || id !== inkKey) return;
         notes.clearPageStrokes(inkPage);
-        void PencilKitBridge.clearPage(app.pencilSessionKey, app.pencilRoleKey, key);
+        void PencilKitBridge.clearPage(app.pencilSessionKey, app.pencilRoleKey, key)?.then(() => refreshNativeHistory());
       }}
       jumpOpen={b.jumpOpen} onChangeJumpOpen={b.onJump}
       noteEntries={noteEntries}

@@ -31,6 +31,18 @@ final class PageInkHistory {
     order.removeAll { $0 == key }
   }
 
+  func canUndo(_ key: InkPage) -> Bool {
+    !(stacks[key]?.past.isEmpty ?? true)
+  }
+
+  func canRedo(_ key: InkPage) -> Bool {
+    !(stacks[key]?.future.isEmpty ?? true)
+  }
+
+  func historyState(_ key: InkPage) -> (canUndo: Bool, canRedo: Bool) {
+    (canUndo(key), canRedo(key))
+  }
+
   func keep(session: String?) {
     for key in order where key.session != session { clear(key) }
   }

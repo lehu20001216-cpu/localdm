@@ -399,6 +399,7 @@ final class PencilCanvasManager: NSObject, PKToolPickerObserver {
   private var activeViews = NSHashTable<LocalDmPencilKitCanvasView>.weakObjects()
   private weak var focusedView: LocalDmPencilKitCanvasView?
   private var lastSelectedTool: PKTool?
+  var onHistoryStateChanged: ((_ sessionKey: String, _ roleId: String, _ pageKey: String, _ canUndo: Bool, _ canRedo: Bool) -> Void)?
 
   override init() {
     super.init()
@@ -470,6 +471,18 @@ final class PencilCanvasManager: NSObject, PKToolPickerObserver {
   func redo(pageKey: String?) { targetView(pageKey: pageKey)?.performRedo() }
   func resetZoom(pageKey: String?) { targetView(pageKey: pageKey)?.resetZoomScale() }
 
+  func historyState(sessionKey: String, roleId: String, pageKey: String?) -> [String: Bool] {
+    let key = (pageKey?.isEmpty == false) ? pageKey! : (focusedView?.pageKey ?? "")
+    guard !key.isEmpty else { return ["canUndo": false, "canRedo": false] }
+    let state = PageInkHistory.shared.historyState(InkPage(session: sessionKey, role: roleId, page: key))
+    return ["canUndo": state.canUndo, "canRedo": state.canRedo]
+  }
+
+  func notifyHistoryChanged(sessionKey: String, roleId: String, pageKey: String) {
+    let state = PageInkHistory.shared.historyState(InkPage(session: sessionKey, role: roleId, page: pageKey))
+    onHistoryStateChanged?(sessionKey, roleId, pageKey, state.canUndo, state.canRedo)
+  }
+
   func clearPage(sessionKey: String, roleId: String, pageKey: String?) {
     let key = (pageKey?.isEmpty == false) ? pageKey! : (focusedView?.pageKey ?? "")
     guard !key.isEmpty else { return }
@@ -478,6 +491,7 @@ final class PencilCanvasManager: NSObject, PKToolPickerObserver {
     for view in activeViews.allObjects where view.matches(sessionKey: sessionKey, roleId: roleId, pageKey: key) {
       view.clearCanvas()
     }
+    notifyHistoryChanged(sessionKey: sessionKey, roleId: roleId, pageKey: key)
   }
 
   func broadcastDrawing(_ canonicalDrawing: PKDrawing, from sender: LocalDmPencilKitCanvasView, sessionKey: String, roleId: String, pageKey: String) {
@@ -513,6 +527,7 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
   let onSecondFingerCancellation = EventDispatcher()
   let onDismissDragUpdate = EventDispatcher()
   let onDismissDragEnd = EventDispatcher()
+  let onHistoryChanged = EventDispatcher()
 
   private let scrollView = UIScrollView()
   private let contentContainer = UIView()
@@ -1008,6 +1023,13 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     guard let target = PageInkHistory.shared.step(inkPage, from: lastCanonicalDrawing, redo: redo) else { return }
     applyCanonicalDrawing(target)
     publishDrawing()
+    emitHistoryState()
+  }
+
+  private func emitHistoryState() {
+    let state = PageInkHistory.shared.historyState(inkPage)
+    onHistoryChanged(["pageKey": pageKey, "canUndo": state.canUndo, "canRedo": state.canRedo])
+    PencilCanvasManager.shared.notifyHistoryChanged(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
   }
 
   func resetZoomScale() {
@@ -1023,6 +1045,8 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     saveWorkItem?.cancel()
     saveWorkItem = nil
     applyCanonicalDrawing(canonicalDrawing)
+    let state = PageInkHistory.shared.historyState(inkPage)
+    onHistoryChanged(["pageKey": pageKey, "canUndo": state.canUndo, "canRedo": state.canRedo])
   }
 
   private func applyCanonicalDrawing(_ canonicalDrawing: PKDrawing) {
@@ -1065,6 +1089,8 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     canvasView.drawingGestureRecognizer.isEnabled = !rejectFingerSequence
     canvasView.undoManager?.removeAllActions()
     applyCanonicalDrawing(PKDrawing())
+    let state = PageInkHistory.shared.historyState(inkPage)
+    onHistoryChanged(["pageKey": pageKey, "canUndo": state.canUndo, "canRedo": state.canRedo])
   }
 
   func applyTool(_ tool: PKTool) { canvasView.tool = tool }
@@ -1308,6 +1334,8 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
       self.applyCanonicalDrawing(drawing)
       self.inkLoaded = true
       self.canvasView.drawingGestureRecognizer.isEnabled = !self.rejectFingerSequence
+      let state = PageInkHistory.shared.historyState(self.inkPage)
+      self.onHistoryChanged(["pageKey": self.pageKey, "canUndo": state.canUndo, "canRedo": state.canRedo])
     }
   }
 
@@ -1362,6 +1390,7 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     isLoadingDrawing = false
     lastCanonicalDrawing = PencilGeometry.rescale(final, from: drawingScale, to: 1)
     publishDrawing()
+    emitHistoryState()
   }
 
   private func scheduleSave() {
@@ -1393,6 +1422,24 @@ public class LocalDmPencilKitModule: Module {
   public func definition() -> ModuleDefinition {
     Name("LocalDmPencilKit")
 
+    Events("onHistoryChanged")
+
+    OnCreate {
+      PencilCanvasManager.shared.onHistoryStateChanged = { [weak self] sessionKey, roleId, pageKey, canUndo, canRedo in
+        self?.sendEvent("onHistoryChanged", [
+          "sessionKey": sessionKey,
+          "roleId": roleId,
+          "pageKey": pageKey,
+          "canUndo": canUndo,
+          "canRedo": canRedo,
+        ])
+      }
+    }
+
+    OnDestroy {
+      PencilCanvasManager.shared.onHistoryStateChanged = nil
+    }
+
     AsyncFunction("setToolPickerVisible") { (visible: Bool) in
       DispatchQueue.main.async { PencilCanvasManager.shared.setToolPickerVisible(visible) }
     }
@@ -1401,6 +1448,12 @@ public class LocalDmPencilKitModule: Module {
     }
     AsyncFunction("redo") { (pageKey: String?) in
       DispatchQueue.main.async { PencilCanvasManager.shared.redo(pageKey: pageKey) }
+    }
+    AsyncFunction("getHistoryState") { (sessionKey: String, roleId: String, pageKey: String?, promise: Promise) in
+      DispatchQueue.main.async {
+        let state = PencilCanvasManager.shared.historyState(sessionKey: sessionKey, roleId: roleId, pageKey: pageKey)
+        promise.resolve(state)
+      }
     }
     AsyncFunction("clearPage") { (sessionKey: String, roleId: String, pageKey: String?) in
       DispatchQueue.main.async {
@@ -1450,7 +1503,7 @@ public class LocalDmPencilKitModule: Module {
     }
 
     View(LocalDmPencilKitCanvasView.self) {
-      Events("onReady", "onZoomChanged", "onTap", "onEdgePage", "onLongPress", "onPencilTouch", "onSecondFingerCancellation", "onDismissDragUpdate", "onDismissDragEnd")
+      Events("onReady", "onZoomChanged", "onTap", "onEdgePage", "onLongPress", "onPencilTouch", "onSecondFingerCancellation", "onDismissDragUpdate", "onDismissDragEnd", "onHistoryChanged")
 
       Prop("sessionKey") { (view: LocalDmPencilKitCanvasView, v: String) in view.nextSessionKey = v }
       Prop("roleId") { (view: LocalDmPencilKitCanvasView, v: String) in view.nextRoleId = v }
