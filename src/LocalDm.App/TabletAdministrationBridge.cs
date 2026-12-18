@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows.Threading;
@@ -10,17 +12,49 @@ using LocalDm.Tablet;
 
 namespace LocalDm.App;
 
-public sealed class TabletAdministrationBridge(
-    LibraryViewModel library, SessionViewModel session, Dispatcher dispatcher,
-    Func<ScriptPackage, Task> open, Func<ScriptPackage, Task> restart) : ITabletAdministration
+public sealed class TabletAdministrationBridge : ITabletAdministration
 {
+    private readonly record struct TabletOptionCacheKey(
+        string PackageId,
+        string Version,
+        string Identity,
+        string CoverHash,
+        long LastWriteTimeUtcTicks);
+
+    private readonly LibraryViewModel _library;
+    private readonly SessionViewModel _session;
+    private readonly Dispatcher _dispatcher;
+    private readonly Func<ScriptPackage, Task> _open;
+    private readonly Func<ScriptPackage, Task> _restart;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly ConcurrentDictionary<TabletOptionCacheKey, TabletPackageOption> _optionCache = new();
+    private long _cacheGeneration;
     public Func<Task>? EndSession { get; init; }
     public HostViewModel? Host { get; init; }
     internal Func<LibraryPackageRow, TabletPackageOption> ProjectTabletOption { get; init; } =
         LibraryPreviewProjection.CreateTabletOption;
     private readonly HashSet<string> _hostOperations = new(StringComparer.Ordinal);
     private int _hostGeneration = -1;
+
+    public TabletAdministrationBridge(
+        LibraryViewModel library, SessionViewModel session, Dispatcher dispatcher,
+        Func<ScriptPackage, Task> open, Func<ScriptPackage, Task> restart)
+    {
+        _library = library;
+        _session = session;
+        _dispatcher = dispatcher;
+        _open = open;
+        _restart = restart;
+        _library.PackagesChanged += OnLibraryPackagesChanged;
+    }
+
+    private void OnLibraryPackagesChanged(object? sender, EventArgs e)
+    {
+        Interlocked.Increment(ref _cacheGeneration);
+        _optionCache.Clear();
+    }
+
+    internal int CachedOptionCount => _optionCache.Count;
 
     public static TabletHostActions ReadHostActions(HostViewModel host) => new(
         host.ShowOpeningSpeech && host.OpeningSpeechCommand.CanExecute(null),
@@ -91,33 +125,96 @@ public sealed class TabletAdministrationBridge(
 
     public async Task<IReadOnlyList<TabletPackageOption>> PackagesAsync(CancellationToken cancellationToken)
     {
-        var readyRows = await dispatcher.InvokeAsync(
-            () => library.Packages
-                .Where(p => p.CanStart && p.Package.Validation == PackageValidationState.Ready)
-                .ToArray(),
+        long generation = 0;
+        var readyRows = await _dispatcher.InvokeAsync(
+            () =>
+            {
+                generation = Volatile.Read(ref _cacheGeneration);
+                return _library.Packages
+                    .Where(p => p.CanStart && p.Package.Validation == PackageValidationState.Ready)
+                    .ToArray();
+            },
             DispatcherPriority.Normal,
             cancellationToken);
 
         if (readyRows.Length == 0)
         {
+            if (Volatile.Read(ref _cacheGeneration) == generation)
+            {
+                _optionCache.Clear();
+            }
             return [];
         }
 
         return await Task.Run<IReadOnlyList<TabletPackageOption>>(() =>
         {
             var options = new TabletPackageOption[readyRows.Length];
+            var activeKeys = new HashSet<TabletOptionCacheKey>();
             for (var i = 0; i < readyRows.Length; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var row = readyRows[i];
-                var option = ProjectTabletOption(row);
-                options[i] = row.ApprovedCover is { } cover
-                    ? option with { PublicCoverBinding = CoverBinding(row.Package, cover.Hash) }
-                    : option;
+                var cover = row.ApprovedCover;
+                var key = BuildCacheKey(row, cover);
+                activeKeys.Add(key);
+                if (!_optionCache.TryGetValue(key, out var cached))
+                {
+                    var projected = ProjectTabletOption(row);
+                    cached = cover is not null
+                        ? projected with { PublicCoverBinding = CoverBinding(row.Package, cover.Hash) }
+                        : projected;
+                    if (Volatile.Read(ref _cacheGeneration) == generation)
+                    {
+                        _optionCache[key] = cached;
+                        if (Volatile.Read(ref _cacheGeneration) != generation)
+                        {
+                            _optionCache.TryRemove(new KeyValuePair<TabletOptionCacheKey, TabletPackageOption>(key, cached));
+                        }
+                    }
+                }
+                options[i] = cached;
+            }
+
+            if (Volatile.Read(ref _cacheGeneration) == generation)
+            {
+                foreach (var existingKey in _optionCache.Keys)
+                {
+                    if (Volatile.Read(ref _cacheGeneration) != generation)
+                    {
+                        break;
+                    }
+                    if (!activeKeys.Contains(existingKey))
+                    {
+                        _optionCache.TryRemove(existingKey, out _);
+                    }
+                }
             }
 
             return options;
         }, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static TabletOptionCacheKey BuildCacheKey(LibraryPackageRow row, PublicCover? cover)
+    {
+        long lastWriteTicks = row.FileLastWriteTimeUtcTicks;
+        if (!string.IsNullOrWhiteSpace(row.FilePath))
+        {
+            try
+            {
+                lastWriteTicks = File.GetLastWriteTimeUtc(row.FilePath).Ticks;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                // Keep snapshot timestamp fallback when file stat fails.
+            }
+        }
+
+        return new TabletOptionCacheKey(
+            row.Package.PackageId,
+            row.Package.Version,
+            row.Package.Identity,
+            cover?.Hash ?? string.Empty,
+            lastWriteTicks);
     }
 
     // 冻结包身份、版本与本次核准成品共同绑定；不把原始审核字段投影到平板。
@@ -127,39 +224,39 @@ public sealed class TabletAdministrationBridge(
 
     public bool HasWaitingPublicCover(TabletCoverPackageKey waitingPackage)
     {
-        var current = session.ReadSnapshot();
+        var current = _session.ReadSnapshot();
         return current.Session?.State == SessionState.Prepared && current.Package is { } package &&
-            TabletCoverPackageKey.From(package) == waitingPackage && library.PublicCoverFor(package) is not null;
+            TabletCoverPackageKey.From(package) == waitingPackage && _library.PublicCoverFor(package) is not null;
     }
 
     public async Task<TabletApprovedCover?> ReadPublicCoverAsync(TabletCoverPackageKey? waitingPackage,
         string? lobbyPackageId, string? lobbyBinding, CancellationToken cancellationToken) =>
-        await dispatcher.InvokeAsync<TabletApprovedCover?>(() =>
+        await _dispatcher.InvokeAsync<TabletApprovedCover?>(() =>
         {
             if (waitingPackage is not null)
             {
-                var current = session.ReadSnapshot();
+                var current = _session.ReadSnapshot();
                 if (current.Session is not { State: SessionState.Prepared } waiting || current.Package is not { } package ||
                     TabletCoverPackageKey.From(package) != waitingPackage ||
-                    library.PublicCoverFor(package) is not { } approved) return null;
+                    _library.PublicCoverFor(package) is not { } approved) return null;
                 return new(CoverBinding(package, approved.Hash), approved.Jpeg, () =>
                 {
-                    var latest = session.ReadSnapshot();
+                    var latest = _session.ReadSnapshot();
                     return latest.Session?.SessionId == waiting.SessionId &&
                         latest.Session?.State == SessionState.Prepared && latest.Package is { } stillWaiting &&
                         TabletCoverPackageKey.From(stillWaiting) == waitingPackage && approved.AppliesTo(stillWaiting);
                 });
             }
 
-            var matches = library.Packages.Where(row => row.CanStart && row.PackageId == lobbyPackageId)
+            var matches = _library.Packages.Where(row => row.CanStart && row.PackageId == lobbyPackageId)
                 .Take(2).ToArray();
             if (matches.Length != 1 || matches[0].ApprovedCover is not { } cover) return null;
             var selected = matches[0].Package;
             var binding = CoverBinding(selected, cover.Hash);
             if (binding != lobbyBinding) return null;
-            bool IsStillSelectable() => dispatcher.Invoke(() =>
+            bool IsStillSelectable() => _dispatcher.Invoke(() =>
             {
-                var current = library.Packages.Where(row => row.CanStart && row.PackageId == lobbyPackageId)
+                var current = _library.Packages.Where(row => row.CanStart && row.PackageId == lobbyPackageId)
                     .Take(2).ToArray();
                 return current.Length == 1 && TabletCoverPackageKey.From(current[0].Package) == TabletCoverPackageKey.From(selected)
                     && current[0].ApprovedCover == cover;
@@ -173,9 +270,9 @@ public sealed class TabletAdministrationBridge(
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            return await dispatcher.InvokeAsync(() =>
+            return await _dispatcher.InvokeAsync(() =>
             {
-                var p = session.Projection;
+                var p = _session.Projection;
                 var lobby = context.PhaseId.Length == 0 && context.ExpectedRevision == 0;
                 var current = lobby
                     ? (p?.SessionId ?? string.Empty) == context.SessionId
@@ -199,15 +296,15 @@ public sealed class TabletAdministrationBridge(
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            var task = await dispatcher.InvokeAsync(async () =>
+            var task = await _dispatcher.InvokeAsync(async () =>
             {
-                var p = session.Projection;
+                var p = _session.Projection;
                 var lobby = action == "open" && (p?.SessionId ?? string.Empty) == context.SessionId &&
                     context.PhaseId.Length == 0 && context.ExpectedRevision == 0;
                 if (!authorized() || (!lobby && (p is null || p.SessionId != context.SessionId ||
                     p.CurrentPhase.PhaseId != context.PhaseId || p.Revision != context.ExpectedRevision)))
                     return new TabletFlowActionResult(false, "STALE_CONTEXT", "对局状态或管理员权限已变化，请刷新后重试。", 409);
-                if (session.Busy)
+                if (_session.Busy)
                     return new TabletFlowActionResult(false, "BUSY", "主持正在忙，请稍候。", 409);
                 if (action is "opening" or "ask-status" or "ask-rules" or "replay" or "resume-script" or "skip-one-script" or "pause-script" or "set-autonomy" or "confirm-correction" or "dismiss-correction")
                     return ExecuteHostAction(action, packageId, context);
@@ -217,10 +314,10 @@ public sealed class TabletAdministrationBridge(
                     await EndSession();
                     return new TabletFlowActionResult(true, "COMMITTED", "已结束本局，返回大厅。", 200);
                 }
-                var package = action == "restart" ? session.Package : library.Packages.FirstOrDefault(x => x.CanStart && x.PackageId == packageId)?.Package;
+                var package = action == "restart" ? _session.Package : _library.Packages.FirstOrDefault(x => x.CanStart && x.PackageId == packageId)?.Package;
                 if (package is null)
                     return new TabletFlowActionResult(false, "NOT_FOUND", "剧本不可用。", 404);
-                if (action == "restart") await restart(package); else await open(package);
+                if (action == "restart") await _restart(package); else await _open(package);
                 return new TabletFlowActionResult(true, "COMMITTED", "操作完成，请重新认领角色。", 200);
             }, DispatcherPriority.Normal, cancellationToken);
             return await task;
@@ -240,15 +337,15 @@ public sealed class TabletAdministrationBridge(
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            var task = await dispatcher.InvokeAsync(async () =>
+            var task = await _dispatcher.InvokeAsync(async () =>
             {
                 if (!authorized())
                     return new TabletReconcileResult(false, "NOT_ADMIN", "只有管理员可以对齐对局状态。", 403);
-                if (session.Busy)
+                if (_session.Busy)
                     return new TabletReconcileResult(false, "BUSY", "主持正在忙，请稍候。", 409);
 
-                var currentPackage = session.Package;
-                var currentProjection = session.Projection;
+                var currentPackage = _session.Package;
+                var currentProjection = _session.Projection;
                 var currentStoryId = currentPackage is not null ? PackageTabletContent.ReaderStoryId(currentPackage) : null;
                 var requestedPhaseId = string.IsNullOrWhiteSpace(request.PhaseId) ? null : request.PhaseId.Trim();
                 var matchesCurrent = currentPackage is not null && currentProjection is not null && (
@@ -277,8 +374,8 @@ public sealed class TabletAdministrationBridge(
                             StoryState: TabletStoryState.Ready.ToString());
                     }
 
-                    var phaseAligned = await session.ReconcilePhaseAsync(requestedPhaseId!, cancellationToken);
-                    var updatedProjection = session.Projection;
+                    var phaseAligned = await _session.ReconcilePhaseAsync(requestedPhaseId!, cancellationToken);
+                    var updatedProjection = _session.Projection;
                     if (!phaseAligned || updatedProjection is null)
                     {
                         return new TabletReconcileResult(false, "FAILED", "阶段对齐未完成，请刷新后重试。", 409);
@@ -297,7 +394,7 @@ public sealed class TabletAdministrationBridge(
                         StoryState: TabletStoryState.Ready.ToString());
                 }
 
-                var targetRow = library.Packages.FirstOrDefault(x =>
+                var targetRow = _library.Packages.FirstOrDefault(x =>
                     x.CanStart && (
                         (!string.IsNullOrWhiteSpace(request.PackageId) && string.Equals(x.PackageId, request.PackageId, StringComparison.Ordinal)) ||
                         (!string.IsNullOrWhiteSpace(request.StoryId) && string.Equals(PackageTabletContent.ReaderStoryId(x.Package), request.StoryId, StringComparison.Ordinal))));
@@ -306,9 +403,9 @@ public sealed class TabletAdministrationBridge(
                     return new TabletReconcileResult(false, "NOT_FOUND", "电脑端未找到平板当前激活的剧本。", 404);
                 }
 
-                await open(targetRow.Package);
-                var openedPackage = session.Package;
-                var openedProjection = session.Projection;
+                await _open(targetRow.Package);
+                var openedPackage = _session.Package;
+                var openedProjection = _session.Projection;
                 if (openedPackage is null ||
                     openedProjection is null ||
                     !string.Equals(openedPackage.PackageId, targetRow.Package.PackageId, StringComparison.Ordinal))
@@ -320,13 +417,13 @@ public sealed class TabletAdministrationBridge(
                     targetRow.Package.Phases.Any(p => string.Equals(p.PhaseId, requestedPhaseId, StringComparison.Ordinal)) &&
                     !string.Equals(openedProjection.CurrentPhase.PhaseId, requestedPhaseId, StringComparison.Ordinal))
                 {
-                    var phaseAligned = await session.ReconcilePhaseAsync(requestedPhaseId, cancellationToken);
-                    if (!phaseAligned || session.Projection is null)
+                    var phaseAligned = await _session.ReconcilePhaseAsync(requestedPhaseId, cancellationToken);
+                    if (!phaseAligned || _session.Projection is null)
                     {
                         return new TabletReconcileResult(false, "FAILED", "阶段对齐未完成，请刷新后重试。", 409);
                     }
                 }
-                var alignedProjection = session.Projection;
+                var alignedProjection = _session.Projection;
                 if (alignedProjection is null)
                 {
                     return new TabletReconcileResult(false, "FAILED", "对局状态未就绪，请刷新后重试。", 409);
