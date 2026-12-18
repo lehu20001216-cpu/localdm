@@ -1,11 +1,24 @@
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import { Platform } from 'react-native';
 
+export interface PencilKitHistoryState {
+  canUndo: boolean;
+  canRedo: boolean;
+}
+
+export interface PencilKitHistoryEvent extends PencilKitHistoryState {
+  sessionKey: string;
+  roleId: string;
+  pageKey: string;
+}
+
 export interface PencilKitNativeModule {
   renderRolePdfPage?(sessionKey: string, roleId: string, page: number, base64: string): Promise<string>;
   setToolPickerVisible(visible: boolean): Promise<void>;
   undo(pageKey?: string | null): Promise<void>;
   redo(pageKey?: string | null): Promise<void>;
+  getHistoryState?(sessionKey: string, roleId: string, pageKey?: string | null): Promise<PencilKitHistoryState>;
+  addListener?(eventName: 'onHistoryChanged', listener: (event: PencilKitHistoryEvent) => void): { remove: () => void };
   clearPage(sessionKey: string, roleId: string, pageKey?: string | null): Promise<void>;
   clearSession(keepSessionKey?: string | null): Promise<void>;
   preloadImages(urls: string[], deviceHeader?: string | null, secretHeader?: string | null): Promise<void>;
@@ -179,6 +192,39 @@ export const PencilKitBridge = {
       await mod.redo(pageKey ?? null);
     } catch {
       // ignore
+    }
+  },
+  async getHistoryState(
+    sessionKey: string,
+    roleId: string,
+    pageKey?: string | null,
+  ): Promise<PencilKitHistoryState> {
+    const mod = getNativePencilKitModule();
+    if (!mod?.getHistoryState) return { canUndo: false, canRedo: false };
+    try {
+      const res = await mod.getHistoryState(sessionKey, roleId, pageKey ?? null);
+      return {
+        canUndo: Boolean(res?.canUndo),
+        canRedo: Boolean(res?.canRedo),
+      };
+    } catch {
+      return { canUndo: false, canRedo: false };
+    }
+  },
+  addHistoryListener(listener: (event: PencilKitHistoryEvent) => void): () => void {
+    const mod = getNativePencilKitModule();
+    if (!mod?.addListener) return () => {};
+    try {
+      const sub = mod.addListener('onHistoryChanged', listener);
+      return () => {
+        try {
+          sub?.remove?.();
+        } catch {
+          // ignore
+        }
+      };
+    } catch {
+      return () => {};
     }
   },
   async clearPage(sessionKey: string, roleId: string, pageKey?: string | null): Promise<void> {

@@ -114,6 +114,7 @@ export interface ReaderViewProps {
   strokesByKey: Readonly<Record<string, readonly InkStroke[]>>;
   penTool: PenTool;
   penColor: string;
+  penWidthRatio?: number;
   penBarOpen: boolean;
   /** 笔工具是否处于激活态（iPad 原生 PencilKit 时与 JS penBarOpen 解耦） */
   penActive?: boolean;
@@ -124,6 +125,7 @@ export interface ReaderViewProps {
   onToggleFingerWriting?: () => void;
   onChangePenTool: (tool: PenTool) => void;
   onChangePenColor: (color: string) => void;
+  onChangePenWidthRatio?: (ratio: number) => void;
   onCommitStroke: (pageKey: string, stroke: InkStroke) => void;
   onEraseAt: (pageKey: string, pt: [number, number]) => void;
   onUndo: (pageKey: string) => void;
@@ -712,7 +714,7 @@ function DeckLeafSlot({
 
 /** 第二版「角色本」与「手册/真相」通用阅读器：支持单页 3D、双页捏合跨页、适宽、长按拆封、放大手写、跳页、PDF 导出与阅读设置。 */
 export function ReaderView(p: ReaderViewProps) {
-  const { c, dark, w, h, tall, s, dt, db, dl, dr } = useV2();
+  const { c, dark, w, h, tall, s, dt, db, dl, dr, reduced } = useV2();
 
   const [localZoom, setLocalZoom] = useState<number | null>(null);
   const [localJump, setLocalJump] = useState(false);
@@ -734,6 +736,51 @@ export function ReaderView(p: ReaderViewProps) {
   const setJumpOpen = p.onChangeJumpOpen ?? setLocalJump;
   const notesOpen = p.notesOpen !== undefined ? p.notesOpen : localNotesOpen;
   const setNotesOpen = p.onChangeNotesOpen ?? setLocalNotesOpen;
+  const notesDrawerWidth = Math.min(400, Math.max(300, Math.round(w * (tall ? 0.58 : 0.34))));
+  const notesSwipeX = useSharedValue(0);
+
+  useEffect(() => {
+    notesSwipeX.value = 0;
+  }, [notesOpen, notesDrawerWidth, notesSwipeX]);
+
+  const closeNotesDrawer = useCallback(() => {
+    setNotesOpen(false);
+  }, [setNotesOpen]);
+
+  const notesSwipeClose = useMemo(() => {
+    const pan = Gesture.Pan()
+      .enabled(notesOpen)
+      .activeOffsetX(18)
+      .failOffsetY([-14, 14])
+      .onUpdate(e => {
+        notesSwipeX.value = Math.max(0, e.translationX);
+      })
+      .onEnd((e, success) => {
+        if (!success) return;
+        if (e.translationX > notesDrawerWidth * 0.3 || e.velocityX > 500) {
+          if (reduced) {
+            notesSwipeX.value = 0;
+            runOnJS(closeNotesDrawer)();
+          } else {
+            notesSwipeX.value = withTiming(notesDrawerWidth, APP_MOTION.fadeQuick, ok => {
+              if (ok) runOnJS(closeNotesDrawer)();
+              else notesSwipeX.value = withSpring(0);
+            });
+          }
+        } else {
+          notesSwipeX.value = reduced ? 0 : withSpring(0);
+        }
+      })
+      .onFinalize((_, ok) => {
+        if (!ok) notesSwipeX.value = reduced ? 0 : withSpring(0);
+      });
+    pan.maxPointers?.(1);
+    return pan;
+  }, [notesOpen, notesDrawerWidth, reduced, notesSwipeX, closeNotesDrawer]);
+
+  const notesPanelAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: reduced ? 0 : notesSwipeX.value }],
+  }));
 
   useEffect(() => {
     if (!jumpOpen) setJumpFilter('all');
@@ -1360,6 +1407,7 @@ export function ReaderView(p: ReaderViewProps) {
             strokes={strokes}
             tool={p.penTool}
             color={p.penColor}
+            penWidthRatio={p.penWidthRatio}
             penBarOpen={p.penBarOpen}
             fingerWriting={p.fingerWriting}
             enabled={inkEnabled}
@@ -1367,6 +1415,12 @@ export function ReaderView(p: ReaderViewProps) {
             onCommitStroke={st => p.onCommitStroke(pageKey, st)}
             onEraseAt={pt => p.onEraseAt(pageKey, pt)}
             onStylusActivate={p.onStylusActivate}
+            onUndo={() => {
+              if (p.canUndo) p.onUndo(pageKey);
+            }}
+            onRedo={() => {
+              if (p.canRedo) p.onRedo(pageKey);
+            }}
           />
         )}
 
@@ -1641,8 +1695,9 @@ export function ReaderView(p: ReaderViewProps) {
                   />
                   <HoldIconButton
                     testID="zoom-clear-hold-btn"
+                    holdMs={1100}
                     icon="trash"
-                    label="按住清空"
+                    label="清空本页"
                     onDone={() => p.onClearPage(pageKey)}
                   />
                 </>
@@ -1731,6 +1786,7 @@ export function ReaderView(p: ReaderViewProps) {
                         strokes={strokes}
                         tool={p.penTool}
                         color={p.penColor}
+                        penWidthRatio={p.penWidthRatio}
                         penBarOpen={p.penBarOpen}
                         fingerWriting={p.fingerWriting}
                         enabled
@@ -1738,6 +1794,12 @@ export function ReaderView(p: ReaderViewProps) {
                         onCommitStroke={st => p.onCommitStroke(pageKey, st)}
                         onEraseAt={pt => p.onEraseAt(pageKey, pt)}
                         onStylusActivate={p.onStylusActivate}
+                        onUndo={() => {
+                          if (p.canUndo) p.onUndo(pageKey);
+                        }}
+                        onRedo={() => {
+                          if (p.canRedo) p.onRedo(pageKey);
+                        }}
                       />
                     )}
                   </>
@@ -2012,7 +2074,6 @@ export function ReaderView(p: ReaderViewProps) {
       : allEntries;
     const draft = p.noteDraft ?? '';
     const canSave = currentPageNum !== null && draft.trim().length > 0 && Boolean(p.onAddNote);
-    const drawerWidth = Math.min(400, Math.max(300, Math.round(w * (tall ? 0.58 : 0.34))));
     const notesBottomPad = notesKeyboardHeight > 0 ? Math.max(20 + db, notesKeyboardHeight + 12) : 20 + db;
 
     return (
@@ -2032,21 +2093,30 @@ export function ReaderView(p: ReaderViewProps) {
           style={[StyleSheet.absoluteFill, { backgroundColor: fade(0.42) }]}
           {...WEB_NON_FOCUSABLE_PROPS}
         />
-        <View
-          testID="reader-notes-panel"
-          style={[
-            styles.notesPanel,
-            {
-              width: drawerWidth,
-              paddingTop: 20 + dt,
-              paddingBottom: notesBottomPad,
-              backgroundColor: mix(c.pop, 0.96),
-              borderLeftColor: c.hair,
-              boxShadow: SHADOW.dialog,
-            },
-            Platform.OS === 'web' ? WEB_BLUR_22 : null,
-          ]}
-        >
+        <GestureDetector gesture={notesSwipeClose}>
+          <Animated.View
+            testID="reader-notes-swipe"
+            style={[
+              styles.notesPanelSlide,
+              { width: notesDrawerWidth },
+              notesPanelAnimStyle,
+            ]}
+          >
+            <View
+              testID="reader-notes-panel"
+              style={[
+                styles.notesPanel,
+                {
+                  width: notesDrawerWidth,
+                  paddingTop: 20 + dt,
+                  paddingBottom: notesBottomPad,
+                  backgroundColor: mix(c.pop, 0.96),
+                  borderLeftColor: c.hair,
+                  boxShadow: SHADOW.dialog,
+                },
+                Platform.OS === 'web' ? WEB_BLUR_22 : null,
+              ]}
+            >
           <View style={[styles.notesHeader, { borderBottomColor: c.hair }]}>
             <View style={styles.notesTitleRow}>
               <ExtraIcon name="note" size={20} color={c.acc} />
@@ -2199,7 +2269,9 @@ export function ReaderView(p: ReaderViewProps) {
               </View>
             </View>
           </View>
-        </View>
+            </View>
+          </Animated.View>
+        </GestureDetector>
       </WebDialogContainer>
     );
   };
@@ -2266,7 +2338,7 @@ export function ReaderView(p: ReaderViewProps) {
               />
             )}
             {p.stageSlot && penActive && canMarkActivePage && (
-              <HoldIconButton testID="reader-clear-ink-hold" holdMs={1200} icon="trash" label="清空本页笔迹"
+              <HoldIconButton testID="reader-clear-ink-hold" holdMs={1100} icon="trash" label="清空本页"
                 onDone={() => p.onClearPage(activeKey)} />
             )}
             <ExtraIconButton
@@ -2406,10 +2478,12 @@ export function ReaderView(p: ReaderViewProps) {
         visible={penToolbarVisible}
         tool={p.penTool}
         color={p.penColor}
+        penWidthRatio={p.penWidthRatio}
         canUndo={p.canUndo}
         canRedo={p.canRedo}
         onChangeTool={p.onChangePenTool}
         onChangeColor={p.onChangePenColor}
+        onChangePenWidthRatio={p.onChangePenWidthRatio}
         onUndo={() => p.onUndo(zoomIndex !== null && p.pages[zoomIndex] ? pageKeyFor(p.pages[zoomIndex]!) : activeKey)}
         onRedo={() => p.onRedo(zoomIndex !== null && p.pages[zoomIndex] ? pageKeyFor(p.pages[zoomIndex]!) : activeKey)}
         onClose={() => {
@@ -2698,11 +2772,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  notesPanel: {
+  notesPanelSlide: {
     position: 'absolute',
     top: 0,
     bottom: 0,
     right: 0,
+  },
+  notesPanel: {
+    flex: 1,
     borderLeftWidth: 1,
     paddingHorizontal: 20,
     justifyContent: 'space-between',

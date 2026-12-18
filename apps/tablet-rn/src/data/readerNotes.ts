@@ -52,6 +52,11 @@ export type InkTool = 'off' | 'pen' | 'highlighter' | 'eraser';
 export type PenWidthPreset = 'thin' | 'medium' | 'thick';
 export type PenColorKey = 'ink' | 'brass' | 'warn';
 
+export function straightenStrokePoints<T>(points: readonly T[]): T[] {
+  if (points.length < 2) return [...points];
+  return [points[0]!, points[points.length - 1]!];
+}
+
 export interface InkPoint {
   x: number;
   y: number;
@@ -970,9 +975,8 @@ export class ReaderNotes {
 
   straightenDraft(): void {
     if (!this.draft || this.straight || this.draft.points.length < 2) return;
-    const points = this.draft.points;
     this.straight = true;
-    this.draft = { ...this.draft, points: [points[0]!, points[points.length - 1]!] };
+    this.draft = { ...this.draft, points: straightenStrokePoints(this.draft.points) };
     this.notifyDraft();
   }
 
