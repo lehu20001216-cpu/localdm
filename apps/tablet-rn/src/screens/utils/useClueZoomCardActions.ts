@@ -5,15 +5,18 @@ import type { ClueZoomCardActions } from '../../v2/ClueZoom';
 
 type Session = ReturnType<typeof useAppState>;
 
-function fallbackRecalledCard(cardId: string): ClueCard {
-  return {
-    cardId,
-    displayName: '',
-    groupName: '',
-    sourceOrder: 0,
-    hasBack: false,
-    isAvailable: false,
-  };
+function isCatalogLoaded(app: Session): boolean {
+  const catalog = app.catalog;
+  if (!catalog || !Array.isArray(catalog.cards)) return false;
+  if (catalog.cards.length > 0) return true;
+  return Boolean(
+    app.online ||
+      catalog.storyState === 'Ready' ||
+      catalog.storyTitle ||
+      catalog.sessionId ||
+      (typeof catalog.generation === 'number' && catalog.generation > 0) ||
+      (catalog.roles?.length ?? 0) > 0,
+  );
 }
 
 /**
@@ -30,18 +33,27 @@ export function useClueZoomCardActions(app: Session): ClueZoomCardActions {
   }, [app.readerNotes]);
 
   const mine = app.catalog?.mine ?? app.myRoleId;
-  const catalogCards = app.catalog?.cards;
-  const catalogRoles = app.catalog?.roles;
+  const catalog = app.catalog;
+  const catalogCards = catalog?.cards;
+  const catalogRoles = catalog?.roles;
+  const online = app.online;
+  const messages = app.messages;
+  const whisperMessages = app.whisperMessages;
+  const catalogLoaded = isCatalogLoaded(app);
 
   return useMemo<ClueZoomCardActions>(() => {
+    // 显式引用以保证消息列表或在线态变化时重新生成 cardActions，驱动大图「相关记录」实时刷新。
+    void messages;
+    void whisperMessages;
+    void online;
     const otherRoles: Role[] = (catalogRoles ?? []).filter((r) => r.roleId !== mine);
     return {
       notesRevision,
       otherRoles,
       resolveCard: (cardId: string) =>
-        catalogCards?.find((c) => c.cardId === cardId) ?? fallbackRecalledCard(cardId),
+        catalogCards?.find((c) => c.cardId === cardId),
       isRecalled: (cardId: string) => {
-        if (!catalogCards || catalogCards.length === 0) return false;
+        if (!catalogLoaded || !catalogCards) return false;
         const found = catalogCards.find((c) => c.cardId === cardId);
         return !found || !found.isAvailable;
       },
@@ -65,5 +77,15 @@ export function useClueZoomCardActions(app: Session): ClueZoomCardActions {
           }),
         ),
     };
-  }, [app, catalogCards, catalogRoles, mine, notesRevision]);
+  }, [
+    app,
+    catalogCards,
+    catalogLoaded,
+    catalogRoles,
+    messages,
+    mine,
+    notesRevision,
+    online,
+    whisperMessages,
+  ]);
 }

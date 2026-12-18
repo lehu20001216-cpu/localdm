@@ -7,6 +7,10 @@ import { ChatMessageBlocks } from '../src/components/ChatMessageBlocks';
 import { FullscreenCardViewer } from '../src/components/FullscreenCardViewer';
 import { TalkScreen } from '../src/screens/TalkScreen';
 import { WhisperScreen } from '../src/screens/WhisperScreen';
+import { PrivateChatPort, PublicChatPort } from '../src/screens/ChatPort';
+import { useClueZoomCardActions } from '../src/screens/utils/useClueZoomCardActions';
+import type { V2Clue } from '../src/v2/ClueCard';
+import { CluesView } from '../src/v2/CluesView';
 import { ClueZoom, type ClueZoomCardActions } from '../src/v2/ClueZoom';
 import { V2Provider } from '../src/v2/theme';
 import { ChatCore } from '../src/v2-pages/ChatCore';
@@ -18,7 +22,9 @@ let mockApp: any;
 const mockPrefs = new Map<string, string>();
 const mockTextInputHandlers = new Map<string, (v: string) => void>();
 const mockLayoutHandlers = new Map<string, (e: { nativeEvent: { layout: { y: number } } }) => void>();
+const mockContentSizeHandlers = new Map<string, (w: number, h: number) => void>();
 const mockScrollToSpy = jest.fn();
+const mockScrollToEndSpy = jest.fn();
 const gestureHandlers: Array<{
   kind: string;
   minDurationMs?: number;
@@ -325,10 +331,28 @@ jest.mock('react-native', () => {
         },
         children,
       ),
-    ScrollView: React.forwardRef(({ children, testID }: { children?: React.ReactNode; testID?: string }, ref: any) => {
-      if (ref && typeof ref === 'object') ref.current = { scrollToEnd: () => {}, scrollTo: mockScrollToSpy };
-      return React.createElement('div', { 'data-testid': testID }, children);
-    }),
+    ScrollView: React.forwardRef(
+      (
+        {
+          children,
+          testID,
+          onContentSizeChange,
+        }: {
+          children?: React.ReactNode;
+          testID?: string;
+          onContentSizeChange?: (w: number, h: number) => void;
+        },
+        ref: any,
+      ) => {
+        if (ref && typeof ref === 'object') {
+          ref.current = { scrollToEnd: mockScrollToEndSpy, scrollTo: mockScrollToSpy };
+        }
+        if (testID && onContentSizeChange) {
+          mockContentSizeHandlers.set(testID, onContentSizeChange);
+        }
+        return React.createElement('div', { 'data-testid': testID }, children);
+      },
+    ),
     FlatList: React.forwardRef(
       (
         {
@@ -1652,6 +1676,473 @@ describe('V2 真实入口接入（ClueZoom + ChatCore）与边界稳健性', () 
       });
       expect(mockScrollToSpy).toHaveBeenCalledWith({ y: 272, animated: true });
       expect(onFocusMessageHandled).toHaveBeenCalledTimes(1);
+    }),
+  );
+
+  test(
+    '第 2 轮联动 1（P0）：PublicChatPort / PrivateChatPort -> ChatCore 真实联动 AppState 消费 pendingFocusMessage 并定位消息，不与自动滚底冲突',
+    withDom(async (container, root) => {
+      mockScrollToSpy.mockClear();
+      mockScrollToEndSpy.mockClear();
+      mockLayoutHandlers.clear();
+      mockContentSizeHandlers.clear();
+
+      const state = new AppState();
+      state.online = true;
+      state.myRoleId = 'role-a';
+      state.catalog = {
+        ...state.catalog,
+        storyTitle: '测试剧本',
+        storyState: 'Ready',
+        generation: 1,
+        sessionId: 'sess-1',
+        roles: ROLES,
+        cards: CARDS,
+        mine: 'role-a',
+      };
+      const pubMessages: PublicMessage[] = [
+        {
+          sequence: 1,
+          messageId: 'pub-1',
+          kind: 'Text',
+          author: 'Player',
+          speakerRoleId: 'role-a',
+          speakerName: '林小姐',
+          isPeer: false,
+          text: '第一条公聊',
+          createdAt: new Date(1000),
+        },
+        {
+          sequence: 2,
+          messageId: 'pub-2',
+          kind: 'Text',
+          author: 'Player',
+          speakerRoleId: 'role-a',
+          speakerName: '林小姐',
+          isPeer: false,
+          text: '附卡目标公聊',
+          blocks: [{ kind: 'clue_card', cards: [{ cardId: 'card-1', label: '书房字条' }] }],
+          createdAt: new Date(2000),
+        },
+      ];
+      state.messages = pubMessages;
+      state.whisperMessages = [
+        {
+          sequence: 5,
+          role: 'user',
+          text: '附卡目标私聊',
+          blocks: [{ kind: 'clue_card', cards: [{ cardId: 'card-1', label: '书房字条' }] }],
+          createdAt: new Date(3000),
+        },
+      ];
+      mockApp = state;
+
+      const chrome = {
+        offlineTabs: null,
+        justReconnected: false,
+        onDevices: jest.fn(),
+        onDownload: jest.fn(),
+      };
+      const baseComposer = {
+        draft: '',
+        onDraftChange: jest.fn(),
+        attachedCardIds: [] as string[],
+        onAttachCardsChange: jest.fn(),
+        onSend: jest.fn(),
+        voiceState: 'idle' as const,
+        onMicPress: jest.fn(),
+      };
+
+      // 1）公聊跳转：AppState.jumpToMessage('talk', 2) -> PublicChatPort -> ChatCore
+      state.jumpToMessage('talk', 2);
+      expect(state.pendingFocusMessage).toEqual({ channel: 'talk', sequence: 2 });
+
+      await act(async () => {
+        root.render(
+          <V2Provider dark={false} glass="regular" reduced={false}>
+            <PublicChatPort
+              chrome={chrome}
+              binding={{
+                composer: { ...baseComposer, onRequestHint: jest.fn() },
+                available: CARDS,
+                messages: pubMessages,
+                advance: null,
+                question: React.createElement(() => null) as any,
+                onReplay: jest.fn(),
+                tip: null,
+                onDismiss: jest.fn(),
+              }}
+            />
+          </V2Provider>,
+        );
+      });
+
+      // 目标行尚未 layout 前，onContentSizeChange 不应抢先 scrollToEnd 覆盖目标跳转
+      await act(async () => {
+        mockContentSizeHandlers.get('chat-scroll-list')?.(800, 1200);
+      });
+      expect(mockScrollToEndSpy).not.toHaveBeenCalled();
+
+      // 目标行 layout 后，精准滚动并消费掉 state.pendingFocusMessage
+      const pubOnLayout = mockLayoutHandlers.get('chat-msg-row-pub-2');
+      expect(pubOnLayout).toBeDefined();
+      await act(async () => {
+        pubOnLayout?.({ nativeEvent: { layout: { y: 420 } } });
+      });
+      expect(mockScrollToSpy).toHaveBeenCalledWith({ y: 372, animated: true });
+      expect(state.pendingFocusMessage).toBeNull();
+
+      // 2）私聊跳转：AppState.jumpToMessage('whisper', 5) -> PrivateChatPort -> ChatCore
+      mockScrollToSpy.mockClear();
+      mockLayoutHandlers.clear();
+      state.jumpToMessage('whisper', 5);
+      expect(state.pendingFocusMessage).toEqual({ channel: 'whisper', sequence: 5 });
+
+      await act(async () => {
+        root.render(
+          <V2Provider dark={false} glass="regular" reduced={false}>
+            <PrivateChatPort
+              chrome={chrome}
+              binding={{
+                composer: { ...baseComposer, pendingReply: false },
+                available: CARDS,
+                failed: null,
+                retry: jest.fn(),
+              }}
+            />
+          </V2Provider>,
+        );
+      });
+
+      const whisperOnLayout = mockLayoutHandlers.get('chat-msg-row-5');
+      expect(whisperOnLayout).toBeDefined();
+      await act(async () => {
+        whisperOnLayout?.({ nativeEvent: { layout: { y: 240 } } });
+      });
+      expect(mockScrollToSpy).toHaveBeenCalledWith({ y: 192, animated: true });
+      expect(state.pendingFocusMessage).toBeNull();
+    }),
+  );
+
+  test(
+    '第 2 轮联动 2（P1）：ClueZoom「相关记录」或「给某某看」浮层打开时点卡面只关浮层、绝不翻面不关大图',
+    withDom(async (container, root) => {
+      gestureHandlers.length = 0;
+      const onFlip = jest.fn();
+      const onClose = jest.fn();
+      const clue: V2Clue = {
+        id: 'card-1',
+        group: '书房',
+        order: 1,
+        ratio: 1.5,
+        backRatio: 1.5,
+        hasBack: true,
+        showBack: false,
+        opened: true,
+        seen: false,
+        fresh: false,
+      };
+      const cardActions: ClueZoomCardActions = {
+        resolveCard: () => CARDS[0],
+        isRecalled: () => false,
+        otherRoles: ROLES.slice(1),
+        relatedMessagesForCard: () => [],
+        relatedNotesForCard: () => [],
+        onAskHost: jest.fn(),
+        onShareToRole: jest.fn(async () => ({ ok: true, message: 'ok' })),
+        onJumpToChannel: jest.fn(),
+        onAddCardNote: jest.fn(() => true),
+      };
+
+      await act(async () => {
+        root.render(
+          <V2Provider dark={false} glass="regular" reduced={false}>
+            <ClueZoom
+              album={[clue]}
+              index={0}
+              from={null}
+              total={1}
+              positionOf={() => 1}
+              onStep={jest.fn()}
+              image={() => null}
+              groupName={(g) => g}
+              onFlip={onFlip}
+              onToggleSeen={jest.fn()}
+              onClose={onClose}
+              onShown={jest.fn()}
+              cardActions={cardActions}
+            />
+          </V2Provider>,
+        );
+      });
+
+      const getTap = () => [...gestureHandlers].reverse().find((g) => g.kind === 'Tap');
+      // 1180x820 画布中心 (590, 382) 位于卡片区域内
+      const cardCenter = { x: 590, y: 382 };
+
+      // 打开「相关记录」浮层后点卡面：只关浮层，不翻面、不关大图
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="card-action-related"]')!.click();
+      });
+      expect(container.querySelector('[data-testid="card-related-records-sheet"]')).not.toBeNull();
+      await act(async () => {
+        getTap()?.onEnd?.(cardCenter, true);
+      });
+      expect(container.querySelector('[data-testid="card-related-records-sheet"]')).toBeNull();
+      expect(onFlip).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+
+      // 打开「给某某看」浮层后点卡面：只关浮层，不翻面、不关大图
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="card-action-share-role"]')!.click();
+      });
+      expect(container.querySelector('[data-testid="card-share-role-popover"]')).not.toBeNull();
+      await act(async () => {
+        getTap()?.onEnd?.(cardCenter, true);
+      });
+      expect(container.querySelector('[data-testid="card-share-role-popover"]')).toBeNull();
+      expect(onFlip).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+
+      // 浮层都关闭后再点卡面：恢复正常翻面
+      await act(async () => {
+        getTap()?.onEnd?.(cardCenter, true);
+      });
+      expect(onFlip).toHaveBeenCalledWith('card-1');
+      expect(onClose).not.toHaveBeenCalled();
+    }),
+  );
+
+  test(
+    '第 2 轮联动 3（P1）：useClueZoomCardActions + ClueZoom + AppState 在「给某某看」后实时刷新相关记录计数与列表',
+    withDom(async (container, root) => {
+      const state = new AppState();
+      state.online = true;
+      state.myRoleId = 'role-a';
+      (state as unknown as { _sessionId: string | null; _generation: number | null })._sessionId = 'sess-1';
+      (state as unknown as { _sessionId: string | null; _generation: number | null })._generation = 2;
+      state.ui = {
+        ...state.ui,
+        sessionId: 'sess-1',
+        contentGeneration: 2,
+      };
+      state.catalog = {
+        ...state.catalog,
+        storyTitle: '测试剧本',
+        storyState: 'Ready',
+        generation: 2,
+        sessionId: 'sess-1',
+        roles: ROLES,
+        cards: CARDS,
+        mine: 'role-a',
+      };
+      state.api = {
+        device: 'dev-1',
+        shareCardWhisper: jest.fn(async (payload: any) => ({
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              ok: true,
+              code: 'OK',
+              message: '已通过私聊发给 顾先生',
+              sentMessage: {
+                sequence: 77,
+                role: 'user',
+                text: '我给 顾先生 看了线索「书房字条」',
+                createdAt: new Date(5000).toISOString(),
+                blocks: [
+                  { kind: 'text', text: '我给 顾先生 看了线索「书房字条」' },
+                  { kind: 'clue_card', cards: [{ cardId: payload.cardId, label: '书房字条' }] },
+                ],
+              },
+            }),
+        })),
+      } as any;
+
+      const clue: V2Clue = {
+        id: 'card-1',
+        group: '书房',
+        order: 1,
+        ratio: 1.5,
+        backRatio: 1.5,
+        hasBack: true,
+        showBack: true,
+        opened: true,
+        seen: false,
+        fresh: false,
+      };
+
+      function LiveClueZoomHarness() {
+        const [, setRev] = React.useState(0);
+        React.useEffect(() => state.subscribe(() => setRev((r) => r + 1)), []);
+        const cardActions = useClueZoomCardActions(state);
+        return (
+          <V2Provider dark={false} glass="regular" reduced={false}>
+            <ClueZoom
+              album={[clue]}
+              index={0}
+              from={null}
+              total={1}
+              positionOf={() => 1}
+              onStep={jest.fn()}
+              image={() => null}
+              groupName={(g) => g}
+              onFlip={jest.fn()}
+              onToggleSeen={jest.fn()}
+              onClose={jest.fn()}
+              onShown={jest.fn()}
+              cardActions={cardActions}
+            />
+          </V2Provider>
+        );
+      }
+
+      await act(async () => {
+        root.render(<LiveClueZoomHarness />);
+      });
+
+      const relatedBtn = () => container.querySelector<HTMLButtonElement>('[data-testid="card-action-related"]')!;
+      expect(relatedBtn().textContent).toBe('相关记录');
+
+      // 在大图里点击「给某某看」并选择顾先生
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="card-action-share-role"]')!.click();
+      });
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="card-share-role-role-b"]')!.click();
+      });
+
+      // 不关闭大图，「相关记录」按钮计数立刻刷新为 1，展开后立刻看到刚发出的私聊记录
+      expect(relatedBtn().textContent).toContain('1');
+      await act(async () => {
+        relatedBtn().click();
+      });
+      expect(container.querySelector('[data-testid="card-related-records-sheet"]')?.textContent).toContain(
+        '我给 顾先生 看了线索「书房字条」',
+      );
+    }),
+  );
+
+  test(
+    '第 2 轮联动 4（P1）：最后一张可用卡在 V2 CluesView 大图查看期间被收回并清空目录时，原地保留大图、展示「已收回」并使用分组名编号兜底',
+    withDom(async (container, root) => {
+      const state = new AppState();
+      state.online = true;
+      state.myRoleId = 'role-a';
+      state.catalog = {
+        ...state.catalog,
+        storyTitle: '测试剧本',
+        storyState: 'Ready',
+        generation: 2,
+        sessionId: 'sess-1',
+        roles: ROLES,
+        cards: [CARDS[0]!],
+        mine: 'role-a',
+      };
+      state.messages = [
+        {
+          sequence: 3,
+          messageId: 'pub-last-card',
+          kind: 'Text',
+          author: 'Player',
+          speakerRoleId: 'role-a',
+          speakerName: '林小姐',
+          isPeer: false,
+          text: '我问过这张书房字条',
+          blocks: [{ kind: 'clue_card', cards: [{ cardId: 'card-1', label: '书房字条' }] }],
+          createdAt: new Date(2000),
+        },
+      ];
+
+      function LiveCluesViewHarness() {
+        const [, setRev] = React.useState(0);
+        React.useEffect(() => state.subscribe(() => setRev((r) => r + 1)), []);
+        const cardActions = useClueZoomCardActions(state);
+        const clues: V2Clue[] = state.catalog.cards
+          .filter((c) => c.isAvailable)
+          .map((c) => ({
+            id: c.cardId,
+            group: c.groupName,
+            order: c.sourceOrder,
+            ratio: 1.5,
+            backRatio: 1.5,
+            hasBack: c.hasBack,
+            showBack: true,
+            opened: true,
+            seen: false,
+            fresh: false,
+          }));
+        const groups = [{ key: '书房', paused: clues.length === 0 }];
+        return (
+          <V2Provider dark={false} glass="regular" reduced={false}>
+            <CluesView
+              frame={{
+                onSection: jest.fn(),
+                fresh: [],
+                seat: { name: '林小姐', avatar: null, admin: false },
+                onSeat: jest.fn(),
+                onDevices: jest.fn(),
+                phase: { number: 1, name: '一搜' },
+                onPhase: jest.fn(),
+                network: 'online',
+                onReconnect: jest.fn(),
+                onSettings: jest.fn(),
+              }}
+              clues={clues}
+              groups={groups}
+              groupName={(g) => `${g}组`}
+              image={() => null}
+              matches={() => true}
+              layout="fan"
+              onLayout={jest.fn()}
+              onFlip={jest.fn()}
+              onToggleSeen={jest.fn()}
+              onShown={jest.fn()}
+              onViewer={jest.fn()}
+              scope="sess-1|2|role-a"
+              openId="card-1"
+              onOpened={jest.fn()}
+              toast={null}
+              cardActions={cardActions}
+            />
+          </V2Provider>
+        );
+      }
+
+      await act(async () => {
+        root.render(<LiveCluesViewHarness />);
+      });
+
+      // 大图已打开且当前未收回
+      expect(container.querySelector('[data-testid="clue-zoom-bar"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="viewer-recalled-state"]')).toBeNull();
+
+      // 主持人收回最后一张可用卡，目录 cards 变空
+      await act(async () => {
+        state.catalog = { ...state.catalog, cards: [] };
+        state.notify();
+      });
+
+      // CluesView 不应提前 return EmptyCards 卸载 ClueZoom；原地展示「已收回」与「相关记录」
+      expect(container.querySelector('[data-testid="clue-zoom-bar"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="viewer-recalled-state"]')?.textContent).toContain('已收回');
+      expect(container.querySelector<HTMLButtonElement>('[data-testid="card-action-ask-host"]')?.disabled).toBe(true);
+      expect(container.querySelector<HTMLButtonElement>('[data-testid="card-action-share-role"]')?.disabled).toBe(true);
+      // resolveCard 返回 undefined，使 ClueZoom 分组名+编号兜底与相关记录标题保持完整
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="card-action-related"]')!.click();
+      });
+      const relatedText = container.querySelector('[data-testid="card-related-records-sheet"]')?.textContent ?? '';
+      expect(relatedText).toContain('书房组');
+      expect(relatedText).toContain('编号 1');
+      expect(relatedText).toContain('我问过这张书房字条');
+
+      // FullscreenCardViewer 在已加载目录被清空时同样判定为已收回
+      mockApp = state;
+      await act(async () => {
+        root.render(<FullscreenCardViewer card={CARDS[0]} onClose={jest.fn()} />);
+      });
+      expect(container.querySelector('[data-testid="viewer-recalled-state"]')?.textContent).toContain('已收回');
     }),
   );
 });

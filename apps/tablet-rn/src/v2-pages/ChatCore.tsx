@@ -501,14 +501,14 @@ export function ChatCore(p: ChatCoreProps) {
 
   const handleContentSizeChange = useCallback((_w: number, ch: number) => {
     metricsRef.current.contentH = ch;
-    if (followingRef.current) {
+    if (followingRef.current && !pendingFocusIdRef.current) {
       scrollRef.current?.scrollToEnd({ animated: false });
     }
   }, []);
 
   const handleLayoutScroll = useCallback((e: { nativeEvent: { layout: { height: number } } }) => {
     metricsRef.current.layoutH = e.nativeEvent.layout.height;
-    if (followingRef.current) {
+    if (followingRef.current && !pendingFocusIdRef.current) {
       scrollRef.current?.scrollToEnd({ animated: false });
     }
   }, []);

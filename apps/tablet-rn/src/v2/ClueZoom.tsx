@@ -226,6 +226,11 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
   };
   const flip = () => {
     if (Date.now() < suppressTapUntil.current) return;
+    if (relatedOpen || shareOpen) {
+      setRelatedOpen(false);
+      setShareOpen(false);
+      return;
+    }
     if (!clue || isRecalled) return;
     if (!clue.hasBack && clue.showBack) setPeek(true); else p.onFlip(clue.id);
   };

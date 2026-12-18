@@ -112,7 +112,19 @@ export function FullscreenCardViewer({
   const [, setNotesRev] = useState(0);
   const peekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const catalogCards = app.catalog?.cards;
+  const catalog = app.catalog;
+  const catalogCards = catalog?.cards;
+  const catalogLoaded = Boolean(
+    catalog &&
+      Array.isArray(catalogCards) &&
+      (catalogCards.length > 0 ||
+        app.online ||
+        catalog.storyState === 'Ready' ||
+        catalog.storyTitle ||
+        catalog.sessionId ||
+        (typeof catalog.generation === 'number' && catalog.generation > 0) ||
+        (catalog.roles?.length ?? 0) > 0),
+  );
   const latestCard = activeCard
     ? catalogCards && catalogCards.length > 0
       ? catalogCards.find((c) => c.cardId === activeCard.cardId) ?? activeCard
@@ -121,8 +133,8 @@ export function FullscreenCardViewer({
   const isRecalled = Boolean(
     activeCard &&
       (!activeCard.isAvailable ||
-        (catalogCards &&
-          catalogCards.length > 0 &&
+        (catalogLoaded &&
+          catalogCards &&
           !catalogCards.some((c) => c.cardId === activeCard.cardId && c.isAvailable))),
   );
 

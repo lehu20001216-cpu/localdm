@@ -183,12 +183,36 @@ export function CluesView(p: CluesViewProps) {
   }, [live, active]);
   const shared = { image: p.image, groupName, onFlip: p.onFlip, onToggleSeen: p.onToggleSeen, onToggleBookmark: p.onToggleBookmark, onShown: p.onShown };
 
+  const hasActiveZoom = Boolean(zoom && zoomId && zoomIds.includes(zoomId));
+
   if (!clues.length) {
+    if (!hasActiveZoom || !zoom || !zoomId) {
+      return (
+        <Frame {...p.frame} section="cards" overlay={p.toast ? <Toast text={p.toast} bottom={200 + db} /> : undefined}>
+          <ScreenHeading level={1} visuallyHidden testID="clues-screen-heading">线索</ScreenHeading>
+          <EmptyCards />
+        </Frame>
+      );
+    }
     return (
-      <Frame {...p.frame} section="cards" overlay={p.toast ? <Toast text={p.toast} bottom={200 + db} /> : undefined}>
-        <ScreenHeading level={1} visuallyHidden testID="clues-screen-heading">线索</ScreenHeading>
-        <EmptyCards />
-      </Frame>
+      <View style={StyleSheet.absoluteFill}>
+        <Frame {...p.frame} section="cards">
+          <ScreenHeading level={1} visuallyHidden testID="clues-screen-heading">线索</ScreenHeading>
+          <EmptyCards />
+        </Frame>
+        <ClueZoom
+          {...shared}
+          cardActions={p.cardActions}
+          album={zoomAlbum}
+          index={zoomIds.indexOf(zoomId)}
+          from={zoom.from}
+          total={Math.max(clues.length, zoomAlbum.length)}
+          positionOf={clue => byId.get(clue.id)?.at ?? (zoomIds.indexOf(clue.id) + 1)}
+          onStep={index => setZoom({ ...zoom, ids: zoomIds, index, from: null })}
+          onClose={() => setZoom(null)}
+        />
+        {p.toast && <Toast text={p.toast} bottom={110 + db} />}
+      </View>
     );
   }
   const extraFilterH = Math.max(0, filterHeight - 46);
