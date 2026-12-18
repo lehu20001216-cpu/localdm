@@ -249,7 +249,7 @@ export function WhisperScreen({
       setMessageMenuTarget(null);
       app.prefillComposer?.({
         target: 'whisper',
-        mentionHost: true,
+        mentionHost: false,
         quote: { speakerName: target.speakerName, text: target.text },
       });
     },
@@ -650,6 +650,24 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
     pendingWhisper,
     streamingWhisper,
   ]);
+
+  const app = useAppState();
+  const pendingFocusSequence = useAppSelector((s) =>
+    s.pendingFocusMessage?.channel === 'whisper' ? s.pendingFocusMessage.sequence : null,
+  );
+  useEffect(() => {
+    if (pendingFocusSequence === null) return;
+    const targetSeq = app.consumePendingFocusMessage?.('whisper');
+    if (targetSeq === null || targetSeq === undefined) return;
+    const idx = messages.findIndex((m) => m.sequence === targetSeq);
+    if (idx < 0) return;
+    const list = (listProps as { ref?: { current?: { scrollToIndex?: (opts: { index: number; animated?: boolean; viewPosition?: number }) => void } | null } }).ref?.current;
+    try {
+      list?.scrollToIndex?.({ index: idx, animated: true, viewPosition: 0.5 });
+    } catch {
+      // ignore scroll bounds when list is not yet measured
+    }
+  }, [app, listProps, messages, pendingFocusSequence]);
 
   const hasFlatList =
     typeof FlatList === 'function' || (typeof FlatList === 'object' && FlatList !== null);
@@ -1245,6 +1263,7 @@ const WhisperMessageRow = React.memo(function WhisperMessageRow({
               blocks={message.blocks!}
               source="whisper"
               deliveryId={message.sequence}
+              messageKey={`whisper-${message.sequence}`}
               isHost
               textStyle={hostTextStyle}
               textColor={palette.ink}
@@ -1284,6 +1303,7 @@ const WhisperMessageRow = React.memo(function WhisperMessageRow({
             blocks={message.blocks!}
             source="whisper"
             deliveryId={message.sequence}
+            messageKey={`whisper-${message.sequence}`}
             isHost={false}
             textStyle={meTextStyle}
             textColor={palette.ink}

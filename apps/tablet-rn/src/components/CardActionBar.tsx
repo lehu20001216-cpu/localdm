@@ -17,6 +17,9 @@ export interface CardActionBarProps {
   otherRoles: readonly Role[];
   relatedCount: number;
   relatedOpen: boolean;
+  shareOpen?: boolean;
+  onShareOpenChange?: (open: boolean) => void;
+  onBarHeightChange?: (height: number) => void;
   onToggleSeen: () => void;
   onAskHost: () => void;
   onShareToRole: (role: Role) => Promise<{ ok: boolean; message: string }>;
@@ -37,22 +40,36 @@ export function CardActionBar({
   otherRoles,
   relatedCount,
   relatedOpen,
+  shareOpen: controlledShareOpen,
+  onShareOpenChange,
+  onBarHeightChange,
   onToggleSeen,
   onAskHost,
   onShareToRole,
   onToggleRelated,
 }: CardActionBarProps) {
   const palette = useTheme();
-  const [shareOpen, setShareOpen] = useState(false);
+  const [uncontrolledShareOpen, setUncontrolledShareOpen] = useState(false);
+  const shareOpen = controlledShareOpen ?? uncontrolledShareOpen;
+  const setShareOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === 'function' ? next(shareOpen) : next;
+    if (onShareOpenChange) {
+      onShareOpenChange(resolved);
+    } else {
+      setUncontrolledShareOpen(resolved);
+    }
+  };
   const [sharingRoleId, setSharingRoleId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ text: string; isError?: boolean } | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
-    setShareOpen(false);
+    if (!onShareOpenChange) {
+      setUncontrolledShareOpen(false);
+    }
     setSharingRoleId(null);
-  }, [card.cardId]);
+  }, [card.cardId, onShareOpenChange]);
 
   useEffect(
     () => () => {
@@ -176,7 +193,14 @@ export function CardActionBar({
         </View>
       ) : null}
 
-      <View style={styles.barRow}>
+      <View
+        testID="card-action-bar-row"
+        style={styles.barRow}
+        onLayout={(e) => {
+          const h = Math.ceil(e.nativeEvent.layout.height);
+          if (h > 0) onBarHeightChange?.(h);
+        }}
+      >
         <ActionPressable
           testID="viewer-seen-btn"
           {...toggleButtonA11y(seen)}

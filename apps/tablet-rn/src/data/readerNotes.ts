@@ -413,10 +413,55 @@ export class ReaderNotes {
     return `localdm.${kind}.v1.${encodeURIComponent(this.sessionId!)}${genSegment}::${encodeURIComponent(this.roleId!)}`;
   }
 
+  private legacyScopeKey(kind: string): string {
+    return `localdm.${kind}.v1.${encodeURIComponent(this.sessionId!)}::${encodeURIComponent(this.roleId!)}`;
+  }
+
   private scratchScopeKey(): string {
     const genSegment = this.generation !== null ? `::g${this.generation}` : '';
     const base = `localdm.scratch.v1.${encodeURIComponent(this.sessionId!)}${genSegment}::${encodeURIComponent(this.roleId!)}`;
     return this.deviceId ? `${base}::${encodeURIComponent(this.deviceId)}` : base;
+  }
+
+  private legacyScratchScopeKey(): string {
+    const base = `localdm.scratch.v1.${encodeURIComponent(this.sessionId!)}::${encodeURIComponent(this.roleId!)}`;
+    return this.deviceId ? `${base}::${encodeURIComponent(this.deviceId)}` : base;
+  }
+
+  private legacyClaimKey(): string {
+    return `localdm.gen-claim.v1.${encodeURIComponent(this.sessionId!)}::${encodeURIComponent(this.roleId!)}`;
+  }
+
+  private scratchLegacyClaimKey(): string {
+    const base = `localdm.scratch-gen-claim.v1.${encodeURIComponent(this.sessionId!)}::${encodeURIComponent(this.roleId!)}`;
+    return this.deviceId ? `${base}::${encodeURIComponent(this.deviceId)}` : base;
+  }
+
+  private async prepareLegacyClaim(
+    notesClaimKey: string,
+    scratchClaimKey: string,
+    generation: number,
+    priorWrites: Promise<void>,
+  ): Promise<{ notesAndInk: boolean; scratch: boolean }> {
+    await priorWrites;
+    const genStr = String(generation);
+    const [notesClaimed, scratchClaimed] = await Promise.all([
+      getPref(notesClaimKey).catch(() => null),
+      getPref(scratchClaimKey).catch(() => null),
+    ]);
+    const notesAndInk = notesClaimed === null || notesClaimed === genStr;
+    const scratch = scratchClaimed === null || scratchClaimed === genStr;
+    const claimWrites: Promise<void>[] = [];
+    if (notesClaimed === null) {
+      claimWrites.push(setPref(notesClaimKey, genStr).catch(() => {}));
+    }
+    if (scratchClaimed === null) {
+      claimWrites.push(setPref(scratchClaimKey, genStr).catch(() => {}));
+    }
+    if (claimWrites.length > 0) {
+      await Promise.all(claimWrites);
+    }
+    return { notesAndInk, scratch };
   }
 
   private pageKey(page: number): string {
@@ -551,20 +596,53 @@ export class ReaderNotes {
     // Snapshot prior pending writes before starting reads so concurrent edits
     // chained onto this.pendingWrites during restore cannot deadlock reads.
     const priorWrites = this.pendingWrites.catch(() => {});
+    const legacyClaim =
+      nextGeneration !== null
+        ? this.prepareLegacyClaim(
+            this.legacyClaimKey(),
+            this.scratchLegacyClaimKey(),
+            nextGeneration,
+            priorWrites,
+          )
+        : null;
     const ink = {
-      pages: this.loadInkPages(this.scopeKey('ink') + '.page.', priorWrites),
+      pages: this.loadInkPages(
+        this.scopeKey('ink') + '.page.',
+        nextGeneration !== null ? this.legacyScopeKey('ink') + '.page.' : null,
+        legacyClaim,
+        priorWrites,
+      ),
       replaced: new Set<number>(),
     };
     const scratch = {
-      pages: this.loadScratchPages(this.scratchScopeKey() + '.page.', priorWrites),
+      pages: this.loadScratchPages(
+        this.scratchScopeKey() + '.page.',
+        nextGeneration !== null ? this.legacyScratchScopeKey() + '.page.' : null,
+        legacyClaim,
+        priorWrites,
+      ),
       replaced: new Set<number>(),
     };
     const notes = this.loadNotes(
       this.scopeKey('notebook'),
       this.scopeKey('notebook-draft'),
       this.scopeKey('bookmarks'),
+      nextGeneration !== null
+        ? {
+            notebookKey: this.legacyScopeKey('notebook'),
+            draftKey: this.legacyScopeKey('notebook-draft'),
+            bookmarksKey: this.legacyScopeKey('bookmarks'),
+          }
+        : null,
+      legacyClaim,
       priorWrites,
     );
+    if (legacyClaim) {
+      this.pendingWrites = this.pendingWrites
+        .catch(() => {})
+        .then(() => Promise.all([legacyClaim, ink.pages, scratch.pages, notes]).then(() => {}))
+        .catch(() => {});
+    }
 
     const restore: ActiveRestore = {
       done: Promise.resolve(),
@@ -644,13 +722,27 @@ export class ReaderNotes {
     notebookKey: string,
     draftKey: string,
     bookmarksKey: string,
+    legacyKeys: { notebookKey: string; draftKey: string; bookmarksKey: string } | null,
+    legacyClaim: Promise<{ notesAndInk: boolean; scratch: boolean }> | null,
     priorWrites: Promise<void>,
   ): Promise<NotesRestoreData> {
     await priorWrites;
+    const allowLegacy = legacyKeys !== null && legacyClaim !== null ? (await legacyClaim).notesAndInk : false;
+    const readWithMigration = async (newKey: string, legacyKey: string | null): Promise<string | null> => {
+      const current = await getPref(newKey).catch(() => null);
+      if (current !== null || !allowLegacy || !legacyKey || legacyKey === newKey) {
+        return current;
+      }
+      const legacy = await getPref(legacyKey).catch(() => null);
+      if (legacy !== null) {
+        await setPref(newKey, legacy).catch(() => {});
+      }
+      return legacy;
+    };
     const [rawNotebook, rawDraft, rawBookmarks] = await Promise.all([
-      getPref(notebookKey).catch(() => null),
-      getPref(draftKey).catch(() => null),
-      getPref(bookmarksKey).catch(() => null),
+      readWithMigration(notebookKey, legacyKeys?.notebookKey ?? null),
+      readWithMigration(draftKey, legacyKeys?.draftKey ?? null),
+      readWithMigration(bookmarksKey, legacyKeys?.bookmarksKey ?? null),
     ]);
 
     let entries: NotebookEntry[] = [];
@@ -708,67 +800,126 @@ export class ReaderNotes {
     return { entries, draftText, bookmarks };
   }
 
-  private async loadInkPages(inkPrefix: string, priorWrites: Promise<void>): Promise<Map<number, InkStroke[]>> {
+  private async loadInkPages(
+    inkPrefix: string,
+    legacyInkPrefix: string | null,
+    legacyClaim: Promise<{ notesAndInk: boolean; scratch: boolean }> | null,
+    priorWrites: Promise<void>,
+  ): Promise<Map<number, InkStroke[]>> {
     const pages = new Map<number, InkStroke[]>();
     await priorWrites;
-    for (const key of await getAllPrefKeys()) {
+    const allowLegacy =
+      legacyInkPrefix !== null && legacyInkPrefix !== inkPrefix && legacyClaim !== null
+        ? (await legacyClaim).notesAndInk
+        : false;
+    const allKeys = await getAllPrefKeys();
+    const parseInk = (raw: string): InkStroke[] | null => {
+      try {
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return null;
+        return parsed.map((item) => ({
+          tool: (item.tool as InkTool) || 'pen',
+          color: String(item.color ?? APP_COLORS.tintC0392B),
+          width: Number(item.width ?? 0.004),
+          points: Array.isArray(item.points)
+            ? item.points.map((pt: { x?: unknown; y?: unknown }) => ({
+                x: Number(pt.x ?? 0),
+                y: Number(pt.y ?? 0),
+              }))
+            : [],
+        }));
+      } catch {
+        return null;
+      }
+    };
+
+    for (const key of allKeys) {
       if (!key.startsWith(inkPrefix)) continue;
       const page = Number.parseInt(key.slice(inkPrefix.length), 10);
       if (!Number.isSafeInteger(page) || page === 0) continue;
       const raw = await getPref(key);
       if (!raw) continue;
-      try {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          pages.set(page, parsed.map((item) => ({
-            tool: (item.tool as InkTool) || 'pen',
-            color: String(item.color ?? APP_COLORS.tintC0392B),
-            width: Number(item.width ?? 0.004),
-            points: Array.isArray(item.points)
-              ? item.points.map((pt: { x?: unknown; y?: unknown }) => ({
-                  x: Number(pt.x ?? 0),
-                  y: Number(pt.y ?? 0),
-                }))
-              : [],
-          })));
+      const parsed = parseInk(raw);
+      if (parsed) pages.set(page, parsed);
+    }
+
+    if (allowLegacy && legacyInkPrefix) {
+      for (const key of allKeys) {
+        if (!key.startsWith(legacyInkPrefix)) continue;
+        const page = Number.parseInt(key.slice(legacyInkPrefix.length), 10);
+        if (!Number.isSafeInteger(page) || page === 0 || pages.has(page)) continue;
+        const raw = await getPref(key);
+        if (!raw) continue;
+        const parsed = parseInk(raw);
+        if (parsed) {
+          pages.set(page, parsed);
+          await setPref(`${inkPrefix}${page}`, raw).catch(() => {});
         }
-      } catch {
-        // Skip malformed cache entries.
       }
     }
     return pages;
   }
 
-  private async loadScratchPages(scratchPrefix: string, priorWrites: Promise<void>): Promise<Map<number, InkStroke[]>> {
+  private async loadScratchPages(
+    scratchPrefix: string,
+    legacyScratchPrefix: string | null,
+    legacyClaim: Promise<{ notesAndInk: boolean; scratch: boolean }> | null,
+    priorWrites: Promise<void>,
+  ): Promise<Map<number, InkStroke[]>> {
     const pages = new Map<number, InkStroke[]>();
     await priorWrites;
+    const allowLegacy =
+      legacyScratchPrefix !== null && legacyScratchPrefix !== scratchPrefix && legacyClaim !== null
+        ? (await legacyClaim).scratch
+        : false;
     let keys: readonly string[];
     try {
       keys = await getAllPrefKeys();
     } catch {
       return pages;
     }
+    const readScratchKey = async (key: string): Promise<{ raw: string; strokes: InkStroke[] } | null> => {
+      let raw: string | null;
+      try {
+        raw = await getPref(key);
+      } catch {
+        return null;
+      }
+      if (!raw) return null;
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        const sanitized = sanitizeStoredStrokes(parsed, APP_COLORS.nightText, 0.0045);
+        if (sanitized && sanitized.length > 0) {
+          return { raw, strokes: sanitized };
+        }
+      } catch {
+        // Degrade gracefully when persisted scratch data is corrupted.
+      }
+      return null;
+    };
+
     for (const key of keys) {
       if (!key.startsWith(scratchPrefix)) continue;
       const rawPage = key.slice(scratchPrefix.length);
       if (!/^-?\d+$/.test(rawPage)) continue;
       const page = Number(rawPage);
       if (!Number.isSafeInteger(page) || page === 0) continue;
-      let raw: string | null;
-      try {
-        raw = await getPref(key);
-      } catch {
-        continue;
-      }
-      if (!raw) continue;
-      try {
-        const parsed: unknown = JSON.parse(raw);
-        const sanitized = sanitizeStoredStrokes(parsed, APP_COLORS.nightText, 0.0045);
-        if (sanitized && sanitized.length > 0) {
-          pages.set(page, sanitized);
+      const loaded = await readScratchKey(key);
+      if (loaded) pages.set(page, loaded.strokes);
+    }
+
+    if (allowLegacy && legacyScratchPrefix) {
+      for (const key of keys) {
+        if (!key.startsWith(legacyScratchPrefix)) continue;
+        const rawPage = key.slice(legacyScratchPrefix.length);
+        if (!/^-?\d+$/.test(rawPage)) continue;
+        const page = Number(rawPage);
+        if (!Number.isSafeInteger(page) || page === 0 || pages.has(page)) continue;
+        const loaded = await readScratchKey(key);
+        if (loaded) {
+          pages.set(page, loaded.strokes);
+          await setPref(`${scratchPrefix}${page}`, loaded.raw).catch(() => {});
         }
-      } catch {
-        // Degrade gracefully when persisted scratch data is corrupted.
       }
     }
     return pages;
@@ -1317,10 +1468,16 @@ export function formatQuotedComposerDraft(
   options: { mentionHost?: boolean; quote?: { speakerName: string; text: string } },
   maxLength = 300,
 ): string {
+  const hostTag = `@${HOST_MENTION}`;
+  let body = existingDraft.trimStart();
+  const hasHostMention = body.includes(hostTag);
+  const keepHostFirst = Boolean(options.mentionHost) || hasHostMention;
+  if (hasHostMention) {
+    body = body.replace(hostTag, '').replace(/\s{2,}/g, ' ').trimStart();
+  }
   const parts: string[] = [];
-  const hasHostMention = existingDraft.includes(`@${HOST_MENTION}`);
-  if (options.mentionHost && !hasHostMention) {
-    parts.push(`@${HOST_MENTION}`);
+  if (keepHostFirst) {
+    parts.push(hostTag);
   }
   if (options.quote) {
     const cleanText = options.quote.text.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
@@ -1334,7 +1491,6 @@ export function formatQuotedComposerDraft(
     }
   }
   const prefix = parts.length > 0 ? `${parts.join(' ')} ` : '';
-  const body = existingDraft.trimStart();
   const combined = body.length > 0 ? `${prefix}${body}` : prefix;
   return combined.length > maxLength ? combined.slice(0, maxLength) : combined;
 }

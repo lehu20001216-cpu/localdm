@@ -1229,6 +1229,111 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         }
     }
 
+    public async Task<TabletShareCardMessages?> TryAppendPrivateCardShareAsync(
+        string sessionId,
+        string senderRoleId,
+        string senderText,
+        IReadOnlyList<ChatMessageBlock>? senderBlocks,
+        string targetRoleId,
+        string targetText,
+        IReadOnlyList<ChatMessageBlock>? targetBlocks,
+        Func<bool> isCurrent,
+        ConditionalPrivateMessageCommit commitIfCurrent,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId)
+            || string.IsNullOrWhiteSpace(senderRoleId)
+            || string.IsNullOrWhiteSpace(targetRoleId)
+            || string.IsNullOrWhiteSpace(senderText)
+            || string.IsNullOrWhiteSpace(targetText))
+        {
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "私聊出示线索卡缺少对局、角色或文本。");
+        }
+
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var transaction = BeginImmediateTransaction(connection);
+            if (!isCurrent()) return null;
+
+            async Task<long> NextSequenceAsync(string role)
+            {
+                await using var latest = connection.CreateCommand();
+                latest.Transaction = transaction;
+                latest.CommandText = "SELECT COALESCE(MAX(sequence), 0) FROM private_messages WHERE session_id = $session AND role_id = $role";
+                latest.Parameters.AddWithValue("$session", sessionId);
+                latest.Parameters.AddWithValue("$role", role);
+                return Convert.ToInt64(await latest.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture) + 1;
+            }
+
+            var targetSequence = await NextSequenceAsync(targetRoleId).ConfigureAwait(false);
+            var senderSequence = await NextSequenceAsync(senderRoleId).ConfigureAwait(false);
+            var createdAt = DateTimeOffset.UtcNow;
+            var createdAtText = createdAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+
+            var trimmedTargetText = targetText.Trim();
+            var trimmedSenderText = senderText.Trim();
+            await InsertPrivateMessageAsync(
+                connection,
+                transaction,
+                sessionId,
+                targetRoleId,
+                targetSequence,
+                "assistant",
+                trimmedTargetText,
+                ChatMessageBlockJson.Serialize(targetBlocks),
+                createdAtText,
+                cancellationToken).ConfigureAwait(false);
+            await InsertPrivateMessageAsync(
+                connection,
+                transaction,
+                sessionId,
+                senderRoleId,
+                senderSequence,
+                "user",
+                trimmedSenderText,
+                ChatMessageBlockJson.Serialize(senderBlocks),
+                createdAtText,
+                cancellationToken).ConfigureAwait(false);
+
+            if (!isCurrent()) return null;
+            FaultInjector?.Invoke(TransactionFaultPoint.BeforeCommit);
+            if (!commitIfCurrent(isCurrent, () =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                FaultInjector?.Invoke(TransactionFaultPoint.BeforePrivateMessageCommit);
+                transaction.Commit();
+            }))
+            {
+                return null;
+            }
+
+            var targetMessage = new PrivateMessage
+            {
+                Sequence = targetSequence,
+                Role = PrivateMessageRole.Assistant,
+                Content = trimmedTargetText,
+                CreatedAt = createdAt,
+                Blocks = targetBlocks is { Count: > 0 } ? targetBlocks : null,
+            };
+            var senderMessage = new PrivateMessage
+            {
+                Sequence = senderSequence,
+                Role = PrivateMessageRole.User,
+                Content = trimmedSenderText,
+                CreatedAt = createdAt,
+                Blocks = senderBlocks is { Count: > 0 } ? senderBlocks : null,
+            };
+            return new TabletShareCardMessages(targetMessage, senderMessage);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
     public async Task<IReadOnlyList<PrivateMessage>> ReadPrivateMessagesAsync(
         string sessionId,
         string roleId,

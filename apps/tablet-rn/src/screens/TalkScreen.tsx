@@ -778,6 +778,24 @@ const TalkMessageList = React.memo(function TalkMessageList({
     ],
   );
 
+  const app = useAppState();
+  const pendingFocusSequence = useAppSelector((s) =>
+    s.pendingFocusMessage?.channel === 'talk' ? s.pendingFocusMessage.sequence : null,
+  );
+  useEffect(() => {
+    if (pendingFocusSequence === null) return;
+    const targetSeq = app.consumePendingFocusMessage?.('talk');
+    if (targetSeq === null || targetSeq === undefined) return;
+    const idx = presentations.findIndex((p) => p.message.sequence === targetSeq);
+    if (idx < 0) return;
+    const list = (listProps as { ref?: { current?: { scrollToIndex?: (opts: { index: number; animated?: boolean; viewPosition?: number }) => void } | null } }).ref?.current;
+    try {
+      list?.scrollToIndex?.({ index: idx, animated: true, viewPosition: 0.5 });
+    } catch {
+      // ignore scroll bounds when list is not yet measured
+    }
+  }, [app, listProps, pendingFocusSequence, presentations]);
+
   const hasFlatList =
     typeof FlatList === 'function' || (typeof FlatList === 'object' && FlatList !== null);
 
@@ -2467,6 +2485,7 @@ const MessageRow = React.memo(function MessageRow({
             <ChatMessageBlocks
               blocks={displayBlocks!}
               source="chat"
+              messageKey={message.messageId || String(message.sequence)}
               isHost
               stackGap={isPortrait ? 14 : 12}
               textStyle={hostTextStyle}
@@ -2531,6 +2550,7 @@ const MessageRow = React.memo(function MessageRow({
             <ChatMessageBlocks
               blocks={displayBlocks!}
               source="chat"
+              messageKey={message.messageId || String(message.sequence)}
               isHost
               textStyle={meTextStyle}
               textColor={palette.ink}
@@ -2595,6 +2615,7 @@ const MessageRow = React.memo(function MessageRow({
               <ChatMessageBlocks
                 blocks={displayBlocks!}
                 source="chat"
+                messageKey={message.messageId || String(message.sequence)}
                 isHost
                 textStyle={meTextStyle}
                 textColor={palette.ink}
@@ -2687,6 +2708,7 @@ const MessageRow = React.memo(function MessageRow({
           <ChatMessageBlocks
             blocks={displayBlocks!}
             source="chat"
+            messageKey={message.messageId || String(message.sequence)}
             isHost={false}
             textStyle={meTextStyle}
             textColor={palette.ink}

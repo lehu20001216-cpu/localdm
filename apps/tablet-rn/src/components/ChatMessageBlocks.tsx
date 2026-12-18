@@ -65,6 +65,7 @@ export interface ChatMessageBlocksProps {
   blocks: readonly ChatMessageBlock[];
   source: 'chat' | 'whisper';
   deliveryId?: number;
+  messageKey?: string;
   isHost: boolean;
   textStyle?: StyleProp<TextStyle>;
   textColor: string;
@@ -130,6 +131,7 @@ export function ChatMessageBlocks({
   blocks,
   source,
   deliveryId,
+  messageKey,
   isHost,
   textStyle,
   textColor,
@@ -222,7 +224,7 @@ export function ChatMessageBlocks({
           return (
             <Pressable
               key={item.key}
-              testID="chat-msg-text-body"
+              testID={messageKey ? `chat-msg-text-body-${messageKey}-${item.key}` : `chat-msg-text-body-${item.key}`}
               delayLongPress={380}
               onLongPress={onLongPressText}
             >

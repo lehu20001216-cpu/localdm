@@ -22,7 +22,7 @@ export interface CardRelatedRecordsSheetProps {
   cardTitle: string;
   messages: readonly CardRelatedMessage[];
   notes: readonly NotebookEntry[];
-  onJumpToChannel: (channel: 'talk' | 'whisper') => void;
+  onJumpToChannel: (channel: 'talk' | 'whisper', sequence?: number) => void;
   onAddNote: (text: string) => boolean;
   onClose: () => void;
 }
@@ -129,7 +129,7 @@ export function CardRelatedRecordsSheet({
                 accessibilityLabel={`跳到${msg.channel === 'whisper' ? '私聊' : '公聊'}查看：${msg.text}`}
                 onPress={() => {
                   playSfx('tap');
-                  onJumpToChannel(msg.channel);
+                  onJumpToChannel(msg.channel, msg.sequence);
                 }}
                 style={[styles.recordItem, { backgroundColor: itemBg, borderColor: designAlpha(accent, 0.16) }]}
               >

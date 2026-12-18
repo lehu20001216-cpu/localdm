@@ -5,7 +5,7 @@ const { JSDOM } = require('jsdom');
 import { FullscreenCardViewer } from '../src/components/FullscreenCardViewer';
 import { TalkScreen } from '../src/screens/TalkScreen';
 import { WhisperScreen } from '../src/screens/WhisperScreen';
-import { formatQuotedComposerDraft } from '../src/data/appState';
+import { AppState, formatQuotedComposerDraft } from '../src/data/appState';
 import { ReaderNotes } from '../src/data/readerNotes';
 import type { ClueCard, PrivateMessage, PublicMessage, Role } from '../src/data/models';
 
@@ -446,8 +446,6 @@ function makeMockApp(overrides: Partial<any> = {}) {
     hostMentionOnly: true,
     taskIdentityEpoch: 1,
     talkReadSignal: 1,
-    api: null,
-    showDemoMode: true,
     section: 'talk',
     pendingComposerPrefill: null,
     catalog: {
@@ -515,11 +513,47 @@ function makeMockApp(overrides: Partial<any> = {}) {
       app.notify();
       return cur;
     }),
-    shareCardViaWhisper: jest.fn(async (card: ClueCard, role: Role) => ({
-      ok: true,
-      message: `已通过私聊发给 ${role.displayName}`,
-      cardId: card.cardId,
-    })),
+    pendingFocusMessage: null as { channel: 'talk' | 'whisper'; sequence: number } | null,
+    jumpToMessage: jest.fn((channel: 'talk' | 'whisper', sequence?: number) => {
+      app.pendingFocusMessage = typeof sequence === 'number' ? { channel, sequence } : null;
+      app.select(channel);
+    }),
+    consumePendingFocusMessage: jest.fn((channel: 'talk' | 'whisper') => {
+      const cur = app.pendingFocusMessage;
+      if (!cur || cur.channel !== channel) return null;
+      app.pendingFocusMessage = null;
+      return cur.sequence;
+    }),
+    showDemoMode: false,
+    api: {
+      device: 'dev-1',
+      whisper: jest.fn(async () => ({
+        status: 500,
+        text: async () => 'MUST NOT CALL AI WHISPER',
+      })),
+      shareCardWhisper: jest.fn(async (payload: any) => ({
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            ok: true,
+            code: 'OK',
+            message: `已通过私聊发给 ${ROLES.find((r) => r.roleId === payload.targetRoleId)?.displayName ?? payload.targetRoleId}`,
+            sentMessage: {
+              sequence: 99,
+              role: 'user',
+              text: `我给 ${ROLES.find((r) => r.roleId === payload.targetRoleId)?.displayName ?? payload.targetRoleId} 看了线索「书房字条」`,
+              createdAt: new Date(5000).toISOString(),
+              blocks: [
+                { kind: 'text', text: '我给 顾先生 看了线索「书房字条」' },
+                { kind: 'clue_card', cards: [{ cardId: payload.cardId, label: '书房字条' }] },
+              ],
+            },
+          }),
+      })),
+    },
+    shareCardViaWhisper(card: ClueCard, role: Role) {
+      return AppState.prototype.shareCardViaWhisper.call(app, card, role);
+    },
     relatedMessagesForCard: jest.fn((cardId: string) => {
       const out: any[] = [];
       for (const m of app.messages as PublicMessage[]) {
@@ -597,7 +631,51 @@ describe('ReaderNotes 扩展 NotebookEntry 与隔离键', () => {
     expect(restoredMsg?.page).toBe(0);
   });
 
-  test('formatQuotedComposerDraft 生成追问与普通回复草稿且不重复 @主持人', () => {
+  test('P0-2：进行中对局升级到带 generation 隔离键时无缝恢复旧无代数据，换代后不串入旧数据', async () => {
+    // 升级前：旧无代键中已有笔记、草稿、书签、笔迹、草稿纸
+    mockPrefs.set(
+      'localdm.notebook.v1.sess-upgrade::role-a',
+      JSON.stringify([{ id: 'old-note', page: 2, text: '升级前的推理笔记', createdAt: '10:00' }]),
+    );
+    mockPrefs.set('localdm.notebook-draft.v1.sess-upgrade::role-a', '升级前的草稿内容');
+    mockPrefs.set('localdm.bookmarks.v1.sess-upgrade::role-a', JSON.stringify([2, 5]));
+    mockPrefs.set(
+      'localdm.ink.v1.sess-upgrade::role-a.page.2',
+      JSON.stringify([{ tool: 'pen', color: '#111', width: 0.004, points: [{ x: 0.1, y: 0.2 }, { x: 0.3, y: 0.4 }] }]),
+    );
+    mockPrefs.set(
+      'localdm.scratch.v1.sess-upgrade::role-a::dev-1.page.1',
+      JSON.stringify([{ tool: 'pen', color: '#222', width: 0.0045, points: [{ x: 0.2, y: 0.2 }, { x: 0.5, y: 0.5 }] }]),
+    );
+
+    const notes = new ReaderNotes();
+    // 首次升级到 generation=1：应无缝恢复并迁移到 ::g1:: 新键
+    await notes.bind('sess-upgrade', 'role-a', 'dev-1', 1);
+    await notes.flush();
+    expect(notes.entries).toHaveLength(1);
+    expect(notes.entries[0]?.text).toBe('升级前的推理笔记');
+    expect(notes.draftText).toBe('升级前的草稿内容');
+    expect(notes.isBookmarked(2)).toBe(true);
+    expect(notes.isBookmarked(5)).toBe(true);
+    expect(notes.committedStrokesFor(2)).toHaveLength(1);
+    expect(notes.scratchStrokesFor(1)).toHaveLength(1);
+    expect(mockPrefs.get('localdm.notebook.v1.sess-upgrade::g1::role-a')).toContain('升级前的推理笔记');
+
+    // 换代/重开局（generation=2）：旧无代键已被 generation=1 认领，绝不能串入 generation=2
+    await notes.bind('sess-upgrade', 'role-a', 'dev-1', 2);
+    expect(notes.entries).toHaveLength(0);
+    expect(notes.draftText).toBe('');
+    expect(notes.bookmarkedPages.size).toBe(0);
+    expect(notes.committedStrokesFor(2)).toHaveLength(0);
+    expect(notes.scratchStrokesFor(1)).toHaveLength(0);
+
+    // 切回 generation=1：迁移后的新键数据仍在
+    await notes.bind('sess-upgrade', 'role-a', 'dev-1', 1);
+    expect(notes.entries).toHaveLength(1);
+    expect(notes.draftText).toBe('升级前的草稿内容');
+  });
+
+  test('formatQuotedComposerDraft 生成追问与普通回复草稿且保持 @主持人 在最前面', () => {
     expect(
       formatQuotedComposerDraft('', {
         mentionHost: true,
@@ -615,6 +693,14 @@ describe('ReaderNotes 扩展 NotebookEntry 与隔离键', () => {
     expect(
       formatQuotedComposerDraft('@主持人 请确认时间', { mentionHost: true }),
     ).toBe('@主持人 请确认时间');
+
+    // 已有 @主持人 的草稿再引用消息时，@主持人 保持在最前面
+    expect(
+      formatQuotedComposerDraft('@主持人 请确认时间', {
+        mentionHost: true,
+        quote: { speakerName: '顾先生', text: '钥匙在书房' },
+      }),
+    ).toBe('@主持人 「顾先生：钥匙在书房」 请确认时间');
   });
 });
 
@@ -675,15 +761,22 @@ describe('卡片大图操作栏（FullscreenCardViewer + CardActionBar + 相关�
       });
       expect(onFlip).toHaveBeenCalledTimes(2);
 
-      // 给某某看：列出其他角色（不含自己 role-a），点击后发普通私聊并给轻量提示
+      // 给某某看：走真实 AppState.shareCardViaWhisper -> /tablet/whisper/share-card，绝不调 AI whisper
       const shareBtn = container.querySelector<HTMLButtonElement>('[data-testid="card-action-share-role"]')!;
       await act(async () => shareBtn.click());
       expect(container.querySelector('[data-testid="card-share-role-role-a"]')).toBeNull();
       const roleBBtn = container.querySelector<HTMLButtonElement>('[data-testid="card-share-role-role-b"]')!;
       expect(roleBBtn).not.toBeNull();
       await act(async () => roleBBtn.click());
-      expect(mockApp.shareCardViaWhisper).toHaveBeenCalledWith(CARDS[0], ROLES[1]);
-      expect(container.querySelector('[data-testid="card-action-feedback"]')?.textContent).toContain('顾先生');
+      expect(mockApp.api.shareCardWhisper).toHaveBeenCalledWith({
+        targetRoleId: 'role-b',
+        cardId: 'card-1',
+        sessionId: 'sess-1',
+        generation: 2,
+        roleId: 'role-a',
+      });
+      expect(mockApp.api.whisper).not.toHaveBeenCalled();
+      expect(container.querySelector('[data-testid="card-action-feedback"]')?.textContent).toContain('已通过私聊发给 顾先生');
 
       // 相关记录：列出公聊 + 私聊附卡消息 + 挂在卡上的笔记，支持新增笔记与跳对话
       const relatedBtn = container.querySelector<HTMLButtonElement>('[data-testid="card-action-related"]')!;
@@ -701,9 +794,10 @@ describe('卡片大图操作栏（FullscreenCardViewer + CardActionBar + 相关�
       await act(async () => noteSubmit.click());
       expect(mockApp.readerNotes.entriesForCard('card-1').some((e: any) => e.text === '签名少了一笔')).toBe(true);
 
-      // 点击私聊相关记录 -> 跳到私聊并关闭大图
+      // 点击私聊相关记录 -> 传 sequence 跳到私聊并关闭大图
       const whisperRec = container.querySelector<HTMLButtonElement>('[data-testid="related-msg-whisper:3"]')!;
       await act(async () => whisperRec.click());
+      expect(mockApp.jumpToMessage).toHaveBeenCalledWith('whisper', 3);
       expect(mockApp.select).toHaveBeenCalledWith('whisper');
       expect(onClose).toHaveBeenCalledTimes(1);
 
@@ -715,8 +809,43 @@ describe('卡片大图操作栏（FullscreenCardViewer + CardActionBar + 相关�
   );
 
   test(
-    '已收回线索卡显示「已收回」状态不崩溃，禁用问主持人与给某某看',
+    'P1-1：展开「相关记录」或「给某某看」浮层时，点外部空白或卡面只先收起浮层，不关大图不翻面',
     withDom(async (container, root) => {
+      const onClose = jest.fn();
+      const onFlip = jest.fn();
+      mockApp = makeMockApp();
+      await act(async () => {
+        root.render(<FullscreenCardViewer card={CARDS[0]} onFlip={onFlip} onClose={onClose} />);
+      });
+      const tap = [...gestureHandlers].reverse().find((g) => g.kind === 'Tap');
+
+      // 展开「相关记录」，点空白区域 -> 仅收起浮层，不关闭大图
+      const relatedBtn = container.querySelector<HTMLButtonElement>('[data-testid="card-action-related"]')!;
+      await act(async () => relatedBtn.click());
+      expect(container.querySelector('[data-testid="card-related-records-sheet"]')).not.toBeNull();
+      await act(async () => {
+        tap?.onEnd?.({ x: 10, y: 10 }, true);
+      });
+      expect(container.querySelector('[data-testid="card-related-records-sheet"]')).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+
+      // 展开「给某某看」，点卡面区域 -> 仅收起浮层，不翻面
+      const shareBtn = container.querySelector<HTMLButtonElement>('[data-testid="card-action-share-role"]')!;
+      await act(async () => shareBtn.click());
+      expect(container.querySelector('[data-testid="card-share-role-popover"]')).not.toBeNull();
+      await act(async () => {
+        tap?.onEnd?.({ x: 590, y: 410 }, true);
+      });
+      expect(container.querySelector('[data-testid="card-share-role-popover"]')).toBeNull();
+      expect(onFlip).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+    }),
+  );
+
+  test(
+    'P1-3：已收回线索卡显示「已收回」状态不崩溃，禁用问主持人与给某某看，且禁止点击/长按翻面',
+    withDom(async (container, root) => {
+      const onFlip = jest.fn();
       const recalledCard: ClueCard = { ...CARDS[0]!, isAvailable: false };
       mockApp = makeMockApp({
         catalog: {
@@ -725,14 +854,46 @@ describe('卡片大图操作栏（FullscreenCardViewer + CardActionBar + 相关�
         },
       });
       await act(async () => {
-        root.render(<FullscreenCardViewer card={recalledCard} onClose={jest.fn()} />);
+        root.render(<FullscreenCardViewer card={recalledCard} onFlip={onFlip} onClose={jest.fn()} />);
       });
       expect(container.querySelector('[data-testid="viewer-recalled-state"]')?.textContent).toContain('已收回');
       expect(container.querySelector<HTMLButtonElement>('[data-testid="card-action-ask-host"]')?.disabled).toBe(true);
       expect(container.querySelector<HTMLButtonElement>('[data-testid="card-action-share-role"]')?.disabled).toBe(true);
       expect(container.querySelector<HTMLButtonElement>('[data-testid="card-action-related"]')?.disabled).toBe(false);
+
+      // 点击卡面与 420ms 长按均不得翻面或上报服务端
+      const tap = [...gestureHandlers].reverse().find((g) => g.kind === 'Tap');
+      const longPress = [...gestureHandlers].reverse().find((g) => g.kind === 'LongPress');
+      await act(async () => {
+        tap?.onEnd?.({ x: 590, y: 410 }, true);
+        longPress?.onStart?.();
+      });
+      expect(onFlip).not.toHaveBeenCalled();
+      expect(mockApp.recordCardView).not.toHaveBeenCalled();
     }),
   );
+
+  test('P0-1：真实 AppState.shareCardViaWhisper 在接口失败时返回清晰中文错误且不调 AI whisper', async () => {
+    mockApp = makeMockApp({
+      api: {
+        device: 'dev-1',
+        whisper: jest.fn(),
+        shareCardWhisper: jest.fn(async () => ({
+          status: 403,
+          text: async () =>
+            JSON.stringify({ ok: false, code: 'CARD_NOT_ALLOWED', message: '当前还不能出示这张线索卡。' }),
+        })),
+      },
+    });
+    const res = await mockApp.shareCardViaWhisper(CARDS[0]!, ROLES[1]!);
+    expect(res.ok).toBe(false);
+    expect(res.message).toBe('当前还不能出示这张线索卡。');
+    expect(mockApp.api.whisper).not.toHaveBeenCalled();
+
+    const selfRes = await mockApp.shareCardViaWhisper(CARDS[0]!, ROLES[0]!);
+    expect(selfRes.ok).toBe(false);
+    expect(selfRes.message).toContain('自己');
+  });
 });
 
 describe('消息正文长按菜单（公聊 + 私聊）与旧手势防回退', () => {
@@ -791,8 +952,9 @@ describe('消息正文长按菜单（公聊 + 私聊）与旧手势防回退', (
       expect(mockApp.readerNotes.entries[0]?.sourceMessageId).toBe('host-1');
       expect(container.querySelector('[data-testid="talk-tip-pill"]')?.textContent).toContain('已记入笔记');
 
-      // 2）长按同伴消息正文 -> 点「追问」填充 @主持人 + 引文
-      const peerTextBody = container.querySelector('[data-testid="chat-msg-text-body"]')!;
+      // 2）长按同伴消息正文 -> 点「追问」填充 @主持人 + 引文（testID 带消息唯一标识）
+      const peerTextBody = container.querySelector('[data-testid="chat-msg-text-body-2-text-0"]')!;
+      expect(peerTextBody).not.toBeNull();
       await act(async () => triggerLongPress(peerTextBody));
       const followUpBtn = container.querySelector<HTMLButtonElement>('[data-testid="message-menu-followup"]')!;
       await act(async () => followUpBtn.click());
@@ -882,13 +1044,14 @@ describe('消息正文长按菜单（公聊 + 私聊）与旧手势防回退', (
       const body = container.querySelector('[data-testid="whisper-msg-text-5"]')!;
       expect(body).not.toBeNull();
 
-      // 回复 -> 普通引用草稿
+      // 追问 -> 私聊不强拼 @主持人
       await act(async () => triggerLongPress(body));
-      const replyBtn = container.querySelector<HTMLButtonElement>('[data-testid="message-menu-reply"]')!;
-      await act(async () => replyBtn.click());
+      const followUpBtn = container.querySelector<HTMLButtonElement>('[data-testid="message-menu-followup"]')!;
+      await act(async () => followUpBtn.click());
       await rerender();
       const input = container.querySelector<HTMLInputElement>('input[aria-label="输入私聊内容"]')!;
       expect(input.value).toBe('「主持人：只有你知道地下室钥匙的位置」 ');
+      expect(input.value).not.toContain('@主持人');
 
       // 记下 -> 写入 NotebookEntry（sourceChannel = whisper）并显示轻量提示
       await act(async () => triggerLongPress(body));

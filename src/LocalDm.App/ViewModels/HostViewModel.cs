@@ -2778,6 +2778,85 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         CancellationToken cancellationToken) =>
         ReplyWhisperCoreAsync(sessionId, roleId, userText, attachedCards, commitIfCurrent, onStreamText, cancellationToken);
 
+    /// <summary>玩家向同局另一位角色私聊出示线索卡：校验发送方权限后写入目标与发送方私聊记录，绝不触发 AI 主持人回复。</summary>
+    public async Task<TabletShareCardMessages?> ShareCardWhisperForTabletAsync(
+        string sessionId,
+        string senderRoleId,
+        string senderRoleName,
+        string targetRoleId,
+        string targetRoleName,
+        ClueCardRef card,
+        ConditionalShareCardCommit commitIfCurrent,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(card);
+        if (string.Equals(senderRoleId, targetRoleId, StringComparison.Ordinal))
+        {
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "不能把线索卡私聊出示给自己。");
+        }
+
+        var whisperSessionGeneration = Volatile.Read(ref _whisperSessionGeneration);
+        var (package, session) = RequireWhisperSession(sessionId, senderRoleId);
+        var targetRole = package.Roles.FirstOrDefault(role => string.Equals(role.RoleId, targetRoleId, StringComparison.Ordinal));
+        if (targetRole is null)
+        {
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "目标角色不存在。");
+        }
+
+        if (_store is not IPrivateMessageStore privateStore)
+        {
+            throw new DomainRuleException(DomainErrorCode.STORAGE_FAILED, "本局存档不支持私聊记录。");
+        }
+
+        var tabletContent = EffectiveTabletContent(package);
+        if (tabletContent is null)
+        {
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "当前无法校验附带线索卡。");
+        }
+
+        var validation = ChatBlockSanitizer.ValidatePlayerAttachments(
+            [card.CardId],
+            new ChatBlockSanitizationContext
+            {
+                Content = tabletContent,
+                Package = package,
+                Session = session,
+                IsPrivate = true,
+                RoleId = senderRoleId,
+                HasCardGrant = HasCardGrant,
+            });
+        if (!validation.Ok || validation.Cards.Count == 0)
+        {
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, validation.Message);
+        }
+
+        var verifiedCard = validation.Cards[0];
+        var resolvedSenderName = string.IsNullOrWhiteSpace(senderRoleName)
+            ? senderRoleId
+            : senderRoleName.Trim();
+        var resolvedTargetName = string.IsNullOrWhiteSpace(targetRoleName)
+            ? targetRole.RoleId
+            : targetRoleName.Trim();
+        var cardLabel = string.IsNullOrWhiteSpace(verifiedCard.Label) ? verifiedCard.CardId : verifiedCard.Label.Trim();
+
+        var targetText = $"{resolvedSenderName}给你看了一条线索「{cardLabel}」";
+        var senderText = $"我给 {resolvedTargetName} 看了线索「{cardLabel}」";
+        var targetBlocks = BuildPlayerMessageBlocks(targetText, [verifiedCard]);
+        var senderBlocks = BuildPlayerMessageBlocks(senderText, [verifiedCard]);
+
+        return await commitIfCurrent((isCurrent, commit) => privateStore.TryAppendPrivateCardShareAsync(
+            session.SessionId,
+            senderRoleId,
+            senderText,
+            senderBlocks,
+            targetRoleId,
+            targetText,
+            targetBlocks,
+            () => whisperSessionGeneration == Volatile.Read(ref _whisperSessionGeneration) && isCurrent(),
+            commit,
+            cancellationToken)).ConfigureAwait(false);
+    }
+
     private async Task<PrivateMessage?> ReplyWhisperCoreAsync(
         string sessionId,
         string roleId,
