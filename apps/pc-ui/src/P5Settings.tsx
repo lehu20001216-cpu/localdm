@@ -603,6 +603,12 @@ export function P5Settings({
     }).catch(() => {
       speedInFlightRef.current = false
       speedLastSentRef.current = null
+      if (speedPendingRef.current !== null && speedTimerRef.current === null) {
+        const next = speedPendingRef.current
+        speedPendingRef.current = null
+        dispatchSpeechSpeed(next)
+        return
+      }
       if (speedMountedRef.current && !speedDraggingRef.current && speedPendingRef.current === null) {
         setSpeedDraft(serverSpeechSpeedRef.current)
       }
@@ -1817,7 +1823,7 @@ export function P5Settings({
                         </div>
                         <p>{setup.diagnostics.mineru.summary} — {setup.diagnostics.mineru.detail}</p>
                         <div className="p5-recovery-actions">
-                          <button type="button" className="tx" disabled={checking} onClick={() => void runDiagnostics()}>
+                          <button type="button" className="tx" disabled={activeChecking} onClick={() => void runDiagnostics()}>
                             重新检查
                           </button>
                         </div>

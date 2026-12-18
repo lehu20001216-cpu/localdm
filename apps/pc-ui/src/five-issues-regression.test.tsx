@@ -233,6 +233,62 @@ describe('Issue 2: 语速按钮连点合并与设置页滑块防抖回滚', () =
     })
     expect(slider.value).toBe('1')
   })
+
+  it('设置页 settings-speech-speed-slider 在途请求 reject 时自动冲刷排队中的新语速', async () => {
+    vi.useFakeTimers()
+    const deferreds: Array<{ resolve: (ok: boolean) => void; reject: (err: Error) => void }> = []
+    const sent: PcActionRequest[] = []
+    const run = vi.fn((req: PcActionRequest) => {
+      sent.push(req)
+      if (req.command === 'host.set-speech-speed') {
+        return new Promise<boolean>((resolve, reject) => {
+          deferreds.push({ resolve, reject })
+        })
+      }
+      return Promise.resolve(true)
+    })
+
+    const initial = makeHostSnapshot({ page: 'settings', setup: { speechSpeed: 1 } })
+    const { rerender } = render(
+      <TooltipProvider>
+        <ProductionSettings state={initial} run={run} />
+      </TooltipProvider>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '主持人' }))
+    const slider = screen.getByTestId('settings-speech-speed-slider') as HTMLInputElement
+
+    // First drag & release -> dispatches 1.2
+    fireEvent.pointerDown(slider)
+    fireEvent.change(slider, { target: { value: '1.2' } })
+    fireEvent.pointerUp(slider)
+    expect(sent.filter((c) => c.command === 'host.set-speech-speed')).toHaveLength(1)
+
+    // While 1.2 is in-flight, user drags & releases to 1.4 -> queued in speedPendingRef with timer cleared
+    fireEvent.pointerDown(slider)
+    fireEvent.change(slider, { target: { value: '1.4' } })
+    fireEvent.pointerUp(slider)
+    expect(sent.filter((c) => c.command === 'host.set-speech-speed')).toHaveLength(1)
+
+    // First promise rejects -> should immediately flush queued 1.4 instead of stranding it
+    await act(async () => {
+      deferreds.shift()?.reject(new Error('ipc-error'))
+    })
+    const speedCmds = sent.filter((c) => c.command === 'host.set-speech-speed')
+    expect(speedCmds).toHaveLength(2)
+    expect((speedCmds[1] as { payload: { speed: number } }).payload.speed).toBe(1.4)
+
+    // Resolve second request -> idle snapshot sync works again
+    await act(async () => {
+      deferreds.shift()?.resolve(true)
+    })
+    rerender(
+      <TooltipProvider>
+        <ProductionSettings state={makeHostSnapshot({ page: 'settings', setup: { speechSpeed: 1.4 } })} run={run} />
+      </TooltipProvider>,
+    )
+    expect(slider.value).toBe('1.4')
+  })
 })
 
 describe('Issue 3: HoldButton 异步状态复位与离线管理员撤销', () => {
@@ -478,5 +534,33 @@ describe('Issue 5: 统一宿主诊断管线与实时状态渲染', () => {
     )
     expect(screen.getByText(/5 项正常 · 0 项需关注/)).toBeInTheDocument()
     expect(screen.getByText(/可用 3 个音色/)).toBeInTheDocument()
+  })
+
+  it('宿主侧诊断检查中时，文档识别修复引导卡的重新检查按钮保持禁用', () => {
+    const run = vi.fn(async () => true)
+    const snap = makeHostSnapshot({
+      page: 'settings',
+      setup: {
+        diagnostics: {
+          checking: true,
+          checkedAt: '2026-12-17T08:00:00Z',
+          ocr: { status: 'ok', errorCode: '', summary: 'OCR 就绪', detail: 'ocr ok', elapsedMs: 110 },
+          mineru: { status: 'error', errorCode: 'missing-mineru', summary: '未找到文档工具', detail: '请安装 MinerU', elapsedMs: 90 },
+          voices: { status: 'ok', errorCode: '', summary: '可用 2 个音色', detail: 'voices ok', elapsedMs: 35 },
+          dictation: { status: 'ok', errorCode: '', summary: '听写可用', detail: 'mic ok', elapsedMs: 45 },
+          models: { status: 'ok', errorCode: '', summary: '可用 2 个模型', detail: 'models ok', elapsedMs: 180 },
+        },
+      },
+    })
+
+    render(
+      <TooltipProvider>
+        <ProductionSettings state={snap} run={run} />
+      </TooltipProvider>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '诊断' }))
+    const recoveryCard = screen.getByRole('region', { name: '文档识别组件引导修复' })
+    expect(within(recoveryCard).getByRole('button', { name: '重新检查' })).toBeDisabled()
   })
 })

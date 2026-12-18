@@ -244,8 +244,8 @@ public sealed class BgmSpeedSettingsDiagnosticsRegressionTests : IDisposable
         Assert.Equal(DictationMode.PushToTalk, persisted.DictationMode);
         Assert.Equal(1400, persisted.DictationVadSilenceMs);
         Assert.False(persisted.Motion);
-        Assert.Equal("", persisted.ModelId);
-        Assert.Equal("", persisted.VoiceId);
+        Assert.Null(persisted.ModelId);
+        Assert.Null(persisted.VoiceId);
 
         // Backward-compatible settings.theme still works
         var themeReceipt = router.Dispatch(new PcRequest(
