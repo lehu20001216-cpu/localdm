@@ -54,6 +54,7 @@ export interface WaitingViewProps {
   adminNotice?: boolean;
   tip?: string | null;
   onDismissTip?: () => void;
+  floatingOverlay?: React.ReactNode;
 }
 
 const READINESS_LABELS: ReadonlyArray<readonly [keyof WaitingReadiness, string]> = [
@@ -372,6 +373,7 @@ export function WaitingView(p: WaitingViewProps) {
         )}
       </MainRegion>
 
+      {!devicesOpen && !p.settingsModal?.visible ? p.floatingOverlay : null}
       {!p.onOpenDevices && (
         <DevicesModal
           visible={devicesOpen}

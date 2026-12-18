@@ -64,6 +64,7 @@ export interface LobbyViewProps {
   adminNotice?: boolean;
   tip?: string | null;
   onDismissTip?: () => void;
+  floatingOverlay?: React.ReactNode;
 }
 
 export function circularOffset(index: number, active: number, total: number): number {
@@ -658,6 +659,7 @@ export function LobbyView(p: LobbyViewProps) {
         </MainRegion>
       )}
 
+      {!modalOpen ? p.floatingOverlay : null}
       {p.tip ? <Toast text={p.tip} bottom={120 + db} onPress={p.onDismissTip} /> : null}
       {!p.onOpenDevices && (
         <DevicesModal
