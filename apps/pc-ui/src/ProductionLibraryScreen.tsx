@@ -8,10 +8,12 @@ import {
   readLocalLastPlayed,
   readPersistedSelection,
   recordLocalLastPlayed,
-  shelfCoverUrl,
   sortShelfRows,
   writePersistedSelection,
 } from './shelf-layout'
+
+// shortcut: 用户 12-19 决定书架一律用书名占位、不显示封面图；要恢复就改回 shelf-layout 的 shelfCoverUrl
+const shelfCoverUrl = (url: string | null | undefined): null => (void url, null)
 import {
   coverThemeToCssVars,
   deriveCoverSurfaceTheme,

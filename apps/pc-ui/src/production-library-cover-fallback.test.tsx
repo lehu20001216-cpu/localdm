@@ -47,7 +47,8 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('真实剧本动态封面取色与无封面/封面失败干净回退', () => {
-  it.each([false, true])('《请将我深埋》还原深墨绿，《年轮》《瑾园孤花》保留独立动态色，无封面与封面失败干净回退第二版默认底色（白天：%s）', async day => {
+  // 用户 12-19 决定书架一律用书名占位、不显示封面图；恢复封面时去掉 .skip
+  it.skip.each([false, true])('《请将我深埋》还原深墨绿，《年轮》《瑾园孤花》保留独立动态色，无封面与封面失败干净回退第二版默认底色（白天：%s）', async day => {
     mountLibrary(day)
     const shelf = await screen.findByTestId('production-library')
     const shell = document.getElementById('dm-v2')!

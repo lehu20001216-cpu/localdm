@@ -380,7 +380,9 @@ describe('PC 端剧本库 3D 书架', () => {
     expect(bookToneIndex(-4)).toBe(0)
   })
 
-  it('公开缩略图只用内联栅格；非法地址和强调色回退且全部视图不加载原件', async () => {
+  // 用户 12-19 决定书架一律用书名占位、不显示封面图；恢复封面时去掉 .skip
+
+  it.skip('公开缩略图只用内联栅格；非法地址和强调色回退且全部视图不加载原件', async () => {
     const png = 'data:image/png;base64,iVBORw0KGgo='
     const jpeg = 'data:image/jpeg;base64,/9j/2Q=='
     const sources = [jpeg, png, 'data:image/svg+xml,<svg/>', '/private/page', 'https://invalid.example/asset', 'file:///local.png']
@@ -397,7 +399,9 @@ describe('PC 端剧本库 3D 书架', () => {
     expect(within(dialog).getAllByRole('listitem')).toHaveLength(sources.length)
   })
 
-  it('自定义 coverUrl / accentColor / 兜底色调正确映射属性与 CSS 变量，且双主题令牌对比度 >= 4.5:1', async () => {
+  // 用户 12-19 决定书架一律用书名占位、不显示封面图；恢复封面时去掉 .skip
+
+  it.skip('自定义 coverUrl / accentColor / 兜底色调正确映射属性与 CSS 变量，且双主题令牌对比度 >= 4.5:1', async () => {
     const customRows: PcLibraryRow[] = [
       { key: { packageId: 'p-tone', packageVersion: '1.0', identity: 'i1' }, title: '测试剧本 01', playerCount: 4, canStart: true },
       { key: { packageId: 'p-accent', packageVersion: '1.0', identity: 'i2' }, title: '测试剧本 02', playerCount: 5, canStart: true, accentColor: '#8E2B33' },

@@ -756,7 +756,7 @@ public sealed class ImportInventoryTests : IDisposable
     }
 
     [Fact]
-    public async Task Posters_in_ignored_or_clue_groups_are_still_used_as_main_poster()
+    public async Task Ignored_group_poster_is_still_main_poster_but_clue_group_image_is_not()
     {
         var ct = TestContext.Current.CancellationToken;
         var story = Directory.CreateDirectory(Path.Combine(_root, "grp-story")).FullName;
@@ -779,8 +779,8 @@ public sealed class ImportInventoryTests : IDisposable
         Assert.True(bg.IsMainPoster);
 
         var prop = Assert.Single(ignored.Entries, e => e.RelativePath == "道具/海报.jpg");
-        Assert.Equal(ImportFileDisposition.CoverCandidate, prop.Disposition);
-        Assert.True(prop.IsMainPoster);
+        Assert.Equal(ImportFileDisposition.ClueCard, prop.Disposition);
+        Assert.False(prop.IsMainPoster);
         Assert.Equal(ImportFileDisposition.ClueCard, Assert.Single(ignored.Entries, e => e.RelativePath == "道具/人物卡正.jpg").Disposition);
     }
 

@@ -13,7 +13,9 @@ internal static class PublicCoverImage
         var clean = IsJpeg(bytes) ? DecodeJpeg(bytes) : DecodePng(bytes);
         var thumb = Resize(clean, 192);
         var palette = CoverAtmosphere.Sample(Pixels(thumb));
-        return (Encode(Resize(clean, 1280), 88), "data:image/jpeg;base64," + Convert.ToBase64String(Encode(thumb, 78)), palette);
+        // 书架中间大卡约 370×560，2 倍屏要 1100 像素以上：直接用 1280 版，192 缩略图只用来取色
+        var jpeg = Encode(Resize(clean, 1280), 88);
+        return (jpeg, "data:image/jpeg;base64," + Convert.ToBase64String(jpeg), palette);
     }
 
     /// <summary>生成不含元数据的标准化 PNG 副本。</summary>

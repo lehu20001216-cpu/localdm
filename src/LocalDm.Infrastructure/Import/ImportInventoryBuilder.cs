@@ -1043,9 +1043,6 @@ public static class ImportInventoryBuilder
                 case ScriptGroupKind.Role:
                     return (ImportFileDisposition.Role, "角色本", null);
                 case ScriptGroupKind.Material:
-                    // 线索组里文件名就叫「海报」之类的图（如道具/海报.jpg）也当主海报；线索卡提取另走分组，不受影响
-                    if (ScriptFileTypes.IsImage(relativePath) && IsMainPosterName(relativePath))
-                        return (ImportFileDisposition.CoverCandidate, "主海报，自动用作书架封面（可在看详情里换封面）", null);
                     return (ImportFileDisposition.ClueCard, "线索卡", null);
                 case ScriptGroupKind.Ignore:
                     // 不进正文与线索卡，但仍按内容判断用途（用户要求：全部导入，用到啥取啥）
@@ -1153,7 +1150,7 @@ public static class ImportInventoryBuilder
     private static bool IsMainPosterName(string relativePath)
     {
         var stem = Path.GetFileNameWithoutExtension(relativePath).Trim().ToLowerInvariant();
-        return ContainsAny(stem, MainPosterKeywords) || stem is "海报" or "poster";
+        return ContainsAny(stem, MainPosterKeywords);
     }
 
     private static void RefineMainPosterReasons(List<ImportInventoryEntry> entries)
