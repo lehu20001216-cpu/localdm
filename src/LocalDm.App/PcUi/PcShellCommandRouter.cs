@@ -144,12 +144,16 @@ public static class PcSeats
         }).ToArray();
 }
 public sealed record PcTabletAddress(string Url, string Kind, string AdapterName, bool HasGateway, int Rank, bool Recommended);
+public sealed record PcTabletTakeoverPin(string ActivePin, string Countdown, string StatusText, bool IsActive, bool IsLockedOut, int RemainingAttempts);
+public sealed record PcTabletFirewall(string State, string StatusText, string HintText, string CommandText, bool IsBusy, bool CanConfigure);
 public sealed record PcTabletState(bool Running, string Summary, string Status, string? Error,
     string LocalUrl, IReadOnlyList<string> JoinedRoles, IReadOnlyList<string>? Addresses = null,
     string? SelectedAddress = null, IReadOnlyList<PcTabletRole>? Roles = null, string GrantStatus = "",
     int AdminCount = 0, string? QrCodeDataUrl = null,
     IReadOnlyList<PcTabletDevice>? Devices = null, IReadOnlyList<PcSeat>? Seats = null,
     IReadOnlyList<PcTabletAddress>? AddressItems = null,
+    PcTabletTakeoverPin? TakeoverPin = null,
+    PcTabletFirewall? Firewall = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? StoryControlMode = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SyncState = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SyncedStoryTitle = null,
@@ -511,6 +515,20 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcSeats.Project(tablet.TabletContent.Roles, seats?.ClaimedRoles.ToArray() ?? [],
                 seats?.HeldSeats ?? [], seats?.ConnectedDevices() ?? []),
             tablet.AddressItems.Select(a => new PcTabletAddress(a.Url, a.Kind, a.AdapterName, a.HasGateway, a.Rank, a.Recommended)).ToArray(),
+            new PcTabletTakeoverPin(
+                tablet.ActiveTakeoverPin,
+                tablet.TakeoverPinCountdown,
+                tablet.TakeoverPinStatusText,
+                tablet.IsTakeoverPinActive,
+                tablet.IsTakeoverPinLockedOut,
+                tablet.TakeoverPinRemainingAttempts),
+            new PcTabletFirewall(
+                tablet.FirewallState.ToString(),
+                tablet.FirewallStatusText,
+                tablet.FirewallHintText,
+                tablet.FirewallCommandText,
+                tablet.IsFirewallBusy,
+                tablet.CanConfigureFirewall),
             storyControlMode,
             syncState,
             string.IsNullOrWhiteSpace(syncedStoryTitle) ? null : syncedStoryTitle,
@@ -1195,6 +1213,12 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             if (row < 0 || row >= tablet.Addresses.Count) return false;
             tablet.SelectedAddress = tablet.Addresses[row]; return true;
         }
+        if (op == "generate-takeover-pin") return Run(tablet.GenerateTakeoverPinCommand);
+        if (op == "revoke-takeover-pin") return Run(tablet.RevokeTakeoverPinCommand);
+        if (op == "check-firewall") return Run(tablet.CheckFirewallCommand);
+        if (op == "configure-firewall") return Run(tablet.ConfigureFirewallCommand);
+        if (op == "copy-firewall-command") return Run(tablet.CopyFirewallCommand);
+        if (op == "open-firewall-settings") return Run(tablet.OpenFirewallSettingsCommand);
         if (!shell.IsSetupActive && !shell.IsHostActive) return false;
         if (op == "clear-admins") return Run(tablet.ClearAdminsCommand, tablet.AdminCount > 0);
         if (op == "device-admin")

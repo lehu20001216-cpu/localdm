@@ -3547,6 +3547,23 @@ export class AppState {
     }
   }
 
+  async takeoverAdmin(pin: string): Promise<import('./api').AdminTakeoverResult> {
+    const api = this.api;
+    if (!api) {
+      return {
+        ok: false,
+        isAdmin: false,
+        code: 'NETWORK_ERROR',
+        message: '未连上电脑，请先检查局域网连接。',
+      };
+    }
+    const result = await api.takeoverAdmin(pin);
+    if (result.ok && api === this.api) {
+      await this.refreshNow();
+    }
+    return result;
+  }
+
   /**
    * 断线重连时以平板当前激活剧本与阶段为准向后端发起对齐，
    * 防止 PC 重启或残留旧状态反向覆盖平板。

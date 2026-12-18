@@ -69,6 +69,7 @@ export interface PhaseDrawerProps {
     | 'opening' | 'ask-status' | 'ask-rules', boolean>>;
   onRequestStories?: () => Promise<boolean>;
   onHoldSound?: (name: 'down' | 'done') => void;
+  onRequestTakeover?: () => void;
 }
 
 const CONFIRM_COPY: Record<PhaseConfirmKind, { title: string; body: string; action: string }> = {
@@ -638,10 +639,24 @@ export function PhaseDrawer(p: PhaseDrawerProps) {
             </>
           ) : (
             <View testID="phase-player-footer" style={styles.footerPlayer}>
-              <ChatAvatarThumb avatar={p.adminAvatar} size={56} />
-              <Text style={[styles.footerPlayerLabel, { color: c.ink }]}>
-                {p.adminName ? '管理员是' + p.adminName : '还没有管理员，请在电脑上选一位'}
-              </Text>
+              <View style={styles.footerPlayerRow}>
+                <ChatAvatarThumb avatar={p.adminAvatar} size={56} />
+                <Text style={[styles.footerPlayerLabel, { color: c.ink }]}>
+                  {p.adminName ? '管理员是' + p.adminName : '还没有管理员，请在电脑上选一位'}
+                </Text>
+              </View>
+              {p.onRequestTakeover ? (
+                <V2Pressable
+                  testID="phase-takeover-admin-btn"
+                  feedback="scale"
+                  accessibilityRole="button"
+                  accessibilityLabel="接管管理员"
+                  onPress={p.onRequestTakeover}
+                  style={[styles.footerTakeoverBtn, { borderColor: c.acc, backgroundColor: c.soft }]}
+                >
+                  <Text style={[styles.footerTakeoverText, { color: c.acc }]}>接管管理员</Text>
+                </V2Pressable>
+              ) : null}
             </View>
           )}
         </Animated.View>
@@ -832,10 +847,13 @@ const styles = StyleSheet.create({
     lineHeight: 30,
   },
   footerPlayer: {
+    gap: 14,
+    paddingTop: 20,
+  },
+  footerPlayerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 20,
-    paddingTop: 20,
   },
   footerPlayerLabel: {
     flex: 1,
@@ -844,6 +862,18 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     fontSize: 21,
     lineHeight: 30,
+  },
+  footerTakeoverBtn: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 16,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  footerTakeoverText: {
+    fontFamily: SONG,
+    fontWeight: '600',
+    fontSize: 15,
   },
   toolBar: {
     flexDirection: 'row',

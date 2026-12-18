@@ -1780,6 +1780,7 @@ public sealed class TabletSpikeState
 
         string? newAdminId = null;
         bool persisted;
+        AdminTakeoverResult? earlyNotifyResult = null;
         lock (_adminPersistenceGate)
         {
             Dictionary<string, string> snapshot;
@@ -1805,49 +1806,73 @@ public sealed class TabletSpikeState
                 if (now > _adminTakeoverPinExpiresAt)
                 {
                     _adminTakeoverPinHash = null;
-                    return new AdminTakeoverResult(AdminTakeoverStatus.Expired, 0);
+                    earlyNotifyResult = new AdminTakeoverResult(AdminTakeoverStatus.Expired, 0);
+                    snapshot = [];
+                    previous = [];
                 }
-
-                var normalizedPin = pin?.Trim() ?? string.Empty;
-                var validFormat = normalizedPin.Length == 6 && normalizedPin.All(char.IsAsciiDigit);
-                var matched = validFormat
-                    && FixedTimeHexEquals(_adminTakeoverPinHash, HashCredential("admin-takeover-pin:" + normalizedPin));
-                if (!matched)
+                else
                 {
-                    _adminTakeoverPinFailures++;
-                    if (_adminTakeoverPinFailures >= MaxAdminTakeoverPinFailures)
+                    var normalizedPin = pin?.Trim() ?? string.Empty;
+                    var validFormat = normalizedPin.Length == 6 && normalizedPin.All(char.IsAsciiDigit);
+                    var matched = validFormat
+                        && FixedTimeHexEquals(_adminTakeoverPinHash, HashCredential("admin-takeover-pin:" + normalizedPin));
+                    if (!matched)
                     {
-                        _adminTakeoverPinLockedOut = true;
-                        _adminTakeoverPinHash = null;
-                        RunLog.Write("Tablet", "动态管理员接管码连续错误达上限，已锁定");
-                        return new AdminTakeoverResult(AdminTakeoverStatus.LockedOut, 0);
+                        _adminTakeoverPinFailures++;
+                        if (_adminTakeoverPinFailures >= MaxAdminTakeoverPinFailures)
+                        {
+                            _adminTakeoverPinLockedOut = true;
+                            _adminTakeoverPinHash = null;
+                            RunLog.Write("Tablet", "动态管理员接管码连续错误达上限，已锁定");
+                            earlyNotifyResult = new AdminTakeoverResult(AdminTakeoverStatus.LockedOut, 0);
+                        }
+                        else
+                        {
+                            earlyNotifyResult = new AdminTakeoverResult(
+                                AdminTakeoverStatus.InvalidPin,
+                                MaxAdminTakeoverPinFailures - _adminTakeoverPinFailures);
+                        }
+
+                        snapshot = [];
+                        previous = [];
                     }
-
-                    return new AdminTakeoverResult(
-                        AdminTakeoverStatus.InvalidPin,
-                        MaxAdminTakeoverPinFailures - _adminTakeoverPinFailures);
+                    else
+                    {
+                        previous = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
+                        newAdminId = HashCredential(deviceKey);
+                        _adminCredentials.Clear();
+                        _adminCredentials[newAdminId] = session.CredentialHash;
+                        session.LastSeen = now;
+                        session.OfflineNonce = null;
+                        snapshot = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
+                    }
                 }
-
-                previous = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
-                newAdminId = HashCredential(deviceKey);
-                _adminCredentials.Clear();
-                _adminCredentials[newAdminId] = session.CredentialHash;
-                session.LastSeen = now;
-                session.OfflineNonce = null;
-                snapshot = new Dictionary<string, string>(_adminCredentials, StringComparer.Ordinal);
             }
 
-            persisted = CommitAdmins(snapshot, previous);
-            if (persisted)
+            if (earlyNotifyResult is not null)
             {
-                lock (_claimGate)
+                persisted = false;
+            }
+            else
+            {
+                persisted = CommitAdmins(snapshot, previous);
+                if (persisted)
                 {
-                    _adminTakeoverPinHash = null;
-                    _adminTakeoverPinExpiresAt = default;
-                    _adminTakeoverPinFailures = 0;
-                    _adminTakeoverPinLockedOut = false;
+                    lock (_claimGate)
+                    {
+                        _adminTakeoverPinHash = null;
+                        _adminTakeoverPinExpiresAt = default;
+                        _adminTakeoverPinFailures = 0;
+                        _adminTakeoverPinLockedOut = false;
+                    }
                 }
             }
+        }
+
+        if (earlyNotifyResult is not null)
+        {
+            RaiseChanged();
+            return earlyNotifyResult;
         }
 
         if (!persisted)
