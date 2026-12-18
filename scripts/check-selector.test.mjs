@@ -10,6 +10,7 @@ import { resolveScope } from './resolve-ci-scope.mjs'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(here, '..')
 const checkPs1Path = path.join(repoRoot, 'scripts', 'check.ps1')
+const reviewBranchPs1Path = path.join(repoRoot, 'scripts', 'review-branch.ps1')
 const resolveScopePath = path.join(repoRoot, 'scripts', 'resolve-ci-scope.mjs')
 const fullCheckYmlPath = path.join(repoRoot, '.github', 'workflows', 'full-check.yml')
 const runJestCiPath = path.join(repoRoot, 'apps', 'tablet-rn', 'scripts', 'run-jest-ci.cjs')
@@ -41,7 +42,7 @@ test('scripts/check.ps1 contract: tablet-rn ESLint in incremental and -Full mode
   // 1. Selector contract check uses $allStaged so -Frontend runs do not strip scripts/ paths
   assert.match(
     script,
-    /if\s*\(!\$Plan\s*-and\s*\(\$allStaged\s*-match\s*'\^\(scripts\/\(check\\\.ps1\|check-selector\\\.test\\\.mjs\)\|apps\/tablet-rn\/scripts\/run-jest-ci\\\.cjs\)\$'\)\)/,
+    /if\s*\(!\$Plan\s*-and\s*\(\$allStaged\s*-match\s*'\^\(scripts\/\(check\\\.ps1\|check-selector\\\.test\\\.mjs\|resolve-ci-scope\\\.mjs\)\|apps\/tablet-rn\/scripts\/run-jest-ci\\\.cjs\)\$'\)\)/,
   )
 
   // 2. Incremental mode runs pnpm run lint for both pc-ui and tablet-rn without a pc-ui-only guard
@@ -341,9 +342,16 @@ test('resolve-ci-scope.mjs: shared apps/ modules, workspace/app manifests, scrip
   assert.match(out, /^dotnet_ui=true$/m)
 })
 
-test('CI workflow and scripts/check.ps1 wire shared scope resolver and both script test suites', () => {
+test('CI workflow, scripts/check.ps1, and scripts/review-branch.ps1 wire shared scope resolver and both script test suites', () => {
   const workflow = fs.readFileSync(fullCheckYmlPath, 'utf8')
-  const checkPs1 = fs.readFileSync(checkPs1Path, 'utf8')
+  const checkPs1Bytes = fs.readFileSync(checkPs1Path)
+  const checkPs1 = checkPs1Bytes.toString('utf8')
+  const reviewBranchPs1 = fs.readFileSync(reviewBranchPs1Path, 'utf8')
+
+  // Windows PowerShell 5.1 needs UTF-8 BOM to parse Chinese string literals in check.ps1
+  assert.equal(checkPs1Bytes[0], 0xef, 'scripts/check.ps1 must start with UTF-8 BOM')
+  assert.equal(checkPs1Bytes[1], 0xbb, 'scripts/check.ps1 must start with UTF-8 BOM')
+  assert.equal(checkPs1Bytes[2], 0xbf, 'scripts/check.ps1 must start with UTF-8 BOM')
 
   assert.match(workflow, /node scripts\/resolve-ci-scope\.mjs/)
   assert.match(workflow, /python3 -m unittest scripts\/test_validate_tablet_ipa\.py -v/)
@@ -351,6 +359,19 @@ test('CI workflow and scripts/check.ps1 wire shared scope resolver and both scri
 
   assert.match(checkPs1, /scripts\/resolve-ci-scope\.mjs/)
   assert.match(checkPs1, /Resolve-PythonCommand/)
+  assert.match(checkPs1, /Get-Command python3, python -All -ErrorAction SilentlyContinue/)
+  assert.match(checkPs1, /& \$candidate\.Source --version \*>\$null/)
+  assert.match(checkPs1, /\$global:LASTEXITCODE = 0\s+return \$null/)
   assert.match(checkPs1, /scripts\/build-blind-review-bundle\.test\.mjs/)
   assert.match(checkPs1, /scripts\/test_validate_tablet_ipa\.py/)
+
+  // review-branch.ps1 must copy resolve-ci-scope.mjs alongside check.ps1 into the isolated worktree
+  assert.match(
+    reviewBranchPs1,
+    /Copy-Item\s+\(Join-Path\s+\$repoRoot\s+'scripts\/check\.ps1'\)\s+\(Join-Path\s+\$worktree\s+'scripts\/check\.ps1'\)\s+-Force/,
+  )
+  assert.match(
+    reviewBranchPs1,
+    /Copy-Item\s+\(Join-Path\s+\$repoRoot\s+'scripts\/resolve-ci-scope\.mjs'\)\s+\(Join-Path\s+\$worktree\s+'scripts\/resolve-ci-scope\.mjs'\)\s+-Force/,
+  )
 })

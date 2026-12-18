@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$StagedOnly,
     [switch]$Quick,
     [switch]$Full,
@@ -58,8 +58,22 @@ function Get-Filter([string[]]$names) {
 }
 
 function Resolve-PythonCommand {
-    $cmd = Get-Command python3, python -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($cmd) { return $cmd.Source }
+    $candidates = @(Get-Command python3, python -All -ErrorAction SilentlyContinue)
+    foreach ($candidate in $candidates) {
+        if (-not $candidate.Source) { continue }
+        try {
+            $global:LASTEXITCODE = 0
+            & $candidate.Source --version *>$null
+            if ($LASTEXITCODE -eq 0) {
+                $global:LASTEXITCODE = 0
+                return $candidate.Source
+            }
+        }
+        catch {
+            # 忽略无法启动的候选解释器（如 Windows Store 占位 stub），继续探测下一个。
+        }
+    }
+    $global:LASTEXITCODE = 0
     return $null
 }
 
@@ -217,13 +231,9 @@ try {
             node --test scripts/design-evidence.test.mjs
             Test-Step '验收证据与移植规则'
         }
-        if (!$Plan -and ($allStaged -match '^(scripts/(check\.ps1|check-selector\.test\.mjs)|apps/tablet-rn/scripts/run-jest-ci\.cjs)$')) {
+        if (!$Plan -and ($allStaged -match '^(scripts/(check\.ps1|check-selector\.test\.mjs|resolve-ci-scope\.mjs)|apps/tablet-rn/scripts/run-jest-ci\.cjs)$')) {
             node --test scripts/check-selector.test.mjs
-            Test-Step '增量选测回退与跳过防护契约'
-        }
-        if (!$Plan -and ($allStaged -match '^scripts/resolve-ci-scope\.mjs$')) {
-            node --test scripts/check-selector.test.mjs
-            Test-Step '共享范围解析器契约'
+            Test-Step '增量选测回退、共享范围解析器与跳过防护契约'
         }
         if (!$Plan -and ($allStaged -match '^scripts/build-blind-review-bundle(\.test)?\.mjs$')) {
             node --test scripts/build-blind-review-bundle.test.mjs
