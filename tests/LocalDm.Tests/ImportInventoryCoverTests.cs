@@ -337,9 +337,25 @@ public sealed class ImportInventoryCoverTests : IDisposable
         File.WriteAllBytes(posterPath, posterA);
         File.WriteAllBytes(Path.Combine(story, "3.开本资料", "背景.png"), posterA);
 
+        var roleSourcePath = Path.Combine(_root.FullName, "synthetic-role.png");
+        File.WriteAllBytes(roleSourcePath, posterA);
+
         var basePkg = SyntheticPackage.Create();
         var secondRole = basePkg.Roles[0] with { RoleId = "role-second" };
-        basePkg = basePkg with { Roles = [basePkg.Roles[0], secondRole] };
+        basePkg = basePkg with
+        {
+            SourceFiles =
+            [
+                basePkg.SourceFiles[0] with
+                {
+                    PrivatePath = roleSourcePath,
+                    ContentHash = TabletAssetBuilder.ComputeFileHash(roleSourcePath),
+                    PageCount = 1,
+                },
+            ],
+            Spans = [.. basePkg.Spans.Select(s => s with { PageNumber = 1 })],
+            Roles = [basePkg.Roles[0], secondRole],
+        };
         var role0 = basePkg.Roles[0].RoleId;
         var role1 = basePkg.Roles[1].RoleId;
         var validRoles = basePkg.Roles.Select(r => r.RoleId).ToHashSet(StringComparer.Ordinal);
