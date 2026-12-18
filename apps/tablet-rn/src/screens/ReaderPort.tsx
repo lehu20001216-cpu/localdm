@@ -145,13 +145,10 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
   useSyncExternalStore(watchBoard, readBoard, readBoard);
   useEffect(() => {
     if (!personalBoard || !app.sessionId || !app.myRoleId) return;
-    if (!notes.isBound) {
-      void notes.bind?.(app.sessionId, app.myRoleId);
+    if (!notes.isBound || !personalBoard.isBound) {
+      void app.bindReaderNotes();
     }
-    if (!personalBoard.isBound) {
-      void personalBoard.bind?.(app.sessionId, app.myRoleId, app.boardIsolationScope?.generation ?? null);
-    }
-  }, [notes, personalBoard, app.sessionId, app.myRoleId, app.boardIsolationScope]);
+  }, [app, notes, personalBoard, app.sessionId, app.myRoleId]);
   useEffect(() => {
     if (!native) return;
     if (!app.sessionId || !app.myRoleId) {
