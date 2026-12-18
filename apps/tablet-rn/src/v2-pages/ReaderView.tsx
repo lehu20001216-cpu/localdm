@@ -969,6 +969,7 @@ export function ReaderView(p: ReaderViewProps) {
   );
 
   const [zoomedIn, setZoomedIn] = useState(false);
+  const [measuredZoomScrollH, setMeasuredZoomScrollH] = useState<number | null>(null);
   const zoomScale = useSharedValue(1);
   const savedZoomScale = useSharedValue(1);
   const zoomTx = useSharedValue(0);
@@ -976,9 +977,21 @@ export function ReaderView(p: ReaderViewProps) {
   const savedZoomTx = useSharedValue(0);
   const savedZoomTy = useSharedValue(0);
   const zoomPinching = useSharedValue(false);
+  const zoomPanStartX = useSharedValue(0);
+  const zoomPanStartY = useSharedValue(0);
+  const zoomPanTracking = useSharedValue(false);
+  const zoomPanActivated = useSharedValue(false);
+
+  const zoomScrollH = measuredZoomScrollH ?? Math.max(120, h - dt - 56);
+  const zoomViewportHeightSV = useSharedValue(zoomScrollH);
+
+  useEffect(() => {
+    zoomViewportHeightSV.value = zoomScrollH;
+  }, [zoomScrollH, zoomViewportHeightSV]);
 
   useEffect(() => {
     setZoomedIn(false);
+    if (zoomIndex === null) setMeasuredZoomScrollH(null);
     zoomScale.value = 1;
     savedZoomScale.value = 1;
     zoomTx.value = 0;
@@ -986,7 +999,20 @@ export function ReaderView(p: ReaderViewProps) {
     savedZoomTx.value = 0;
     savedZoomTy.value = 0;
     zoomPinching.value = false;
-  }, [zoomIndex, zoomScale, savedZoomScale, zoomTx, zoomTy, savedZoomTx, savedZoomTy, zoomPinching]);
+    zoomPanTracking.value = false;
+    zoomPanActivated.value = false;
+  }, [
+    zoomIndex,
+    zoomScale,
+    savedZoomScale,
+    zoomTx,
+    zoomTy,
+    savedZoomTx,
+    savedZoomTy,
+    zoomPinching,
+    zoomPanTracking,
+    zoomPanActivated,
+  ]);
 
   const zoomItem = zoomIndex !== null ? p.pages[zoomIndex] : undefined;
   const zoomSealed = Boolean(zoomItem && isPageSealed(zoomItem));
@@ -996,9 +1022,19 @@ export function ReaderView(p: ReaderViewProps) {
 
   const zoomGesture = useMemo(() => {
     const stylusType = PointerType?.STYLUS ?? 1;
-    const captureTouchForInk = p.fingerWriting || (Platform.OS === 'web' && p.penBarOpen);
-    const pinch = Gesture.Pinch()
-      .enabled(zoomIndex !== null && !zoomSealed)
+    const captureTouchForInk = !zoomSealed && (p.fingerWriting || (Platform.OS === 'web' && p.penBarOpen));
+    let pinch = Gesture.Pinch().enabled(zoomIndex !== null && !zoomSealed);
+    if (typeof (pinch as { onTouchesDown?: unknown }).onTouchesDown === 'function') {
+      pinch = pinch.onTouchesDown((e, stateManager) => {
+        'worklet';
+        const first = e.allTouches?.[0] as { pointerType?: number } | undefined;
+        const type = e.pointerType ?? first?.pointerType;
+        if (type === stylusType) {
+          stateManager.fail();
+        }
+      });
+    }
+    pinch = pinch
       .onUpdate(e => {
         'worklet';
         if (e.pointerType === stylusType) return;
@@ -1015,11 +1051,10 @@ export function ReaderView(p: ReaderViewProps) {
           zoomViewportW,
           zoomViewportH,
           w,
-          h,
+          zoomViewportHeightSV.value,
         );
         zoomTx.value = bounds.tx;
         zoomTy.value = bounds.ty;
-        runOnJS(setZoomedIn)(nextScale > 1.05);
       })
       .onEnd((e, ok) => {
         'worklet';
@@ -1049,8 +1084,74 @@ export function ReaderView(p: ReaderViewProps) {
       });
 
     let pan = Gesture.Pan().enabled(zoomIndex !== null && !captureTouchForInk);
-    if (!zoomedIn) {
-      pan = pan.activeOffsetX([-32, 32]).failOffsetY([-22, 22]);
+    if (typeof (pan as { manualActivation?: unknown }).manualActivation === 'function') {
+      pan = pan.manualActivation(true);
+    }
+    if (typeof (pan as { onTouchesDown?: unknown }).onTouchesDown === 'function') {
+      pan = pan.onTouchesDown((e, stateManager) => {
+        'worklet';
+        const first = e.allTouches?.[0] as
+          | { pointerType?: number; x?: number; y?: number; absoluteX?: number; absoluteY?: number }
+          | undefined;
+        const type = e.pointerType ?? first?.pointerType;
+        const touchCount = e.numberOfTouches ?? e.allTouches?.length ?? 1;
+        if (type === stylusType || touchCount > 1 || zoomPinching.value) {
+          zoomPanTracking.value = false;
+          zoomPanActivated.value = false;
+          stateManager.fail();
+          return;
+        }
+        zoomPanStartX.value = first?.absoluteX ?? first?.x ?? 0;
+        zoomPanStartY.value = first?.absoluteY ?? first?.y ?? 0;
+        zoomPanTracking.value = true;
+        zoomPanActivated.value = false;
+      });
+    }
+    if (typeof (pan as { onTouchesMove?: unknown }).onTouchesMove === 'function') {
+      pan = pan.onTouchesMove((e, stateManager) => {
+        'worklet';
+        const first = e.allTouches?.[0] as
+          | { pointerType?: number; x?: number; y?: number; absoluteX?: number; absoluteY?: number }
+          | undefined;
+        const type = e.pointerType ?? first?.pointerType;
+        const touchCount = e.numberOfTouches ?? e.allTouches?.length ?? 1;
+        if (type === stylusType || touchCount > 1 || zoomPinching.value) {
+          zoomPanTracking.value = false;
+          zoomPanActivated.value = false;
+          stateManager.fail();
+          return;
+        }
+        if (!zoomPanTracking.value || zoomPanActivated.value) return;
+        const curX = first?.absoluteX ?? first?.x ?? zoomPanStartX.value;
+        const curY = first?.absoluteY ?? first?.y ?? zoomPanStartY.value;
+        const dx = curX - zoomPanStartX.value;
+        const dy = curY - zoomPanStartY.value;
+        if (zoomScale.value > 1.05) {
+          if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+            zoomPanActivated.value = true;
+            stateManager.activate();
+          }
+          return;
+        }
+        if (Math.abs(dy) > 22 && Math.abs(dy) > Math.abs(dx)) {
+          zoomPanTracking.value = false;
+          stateManager.fail();
+          return;
+        }
+        if (Math.abs(dx) > 32 && Math.abs(dx) > Math.abs(dy)) {
+          zoomPanActivated.value = true;
+          stateManager.activate();
+        }
+      });
+    }
+    if (typeof (pan as { onTouchesUp?: unknown }).onTouchesUp === 'function') {
+      pan = pan.onTouchesUp((_e, stateManager) => {
+        'worklet';
+        if (!zoomPanActivated.value) {
+          zoomPanTracking.value = false;
+          stateManager.fail();
+        }
+      });
     }
     pan = pan
       .onUpdate(e => {
@@ -1066,7 +1167,7 @@ export function ReaderView(p: ReaderViewProps) {
             zoomViewportW,
             zoomViewportH,
             w,
-            h,
+            zoomViewportHeightSV.value,
           );
           zoomTx.value = bounded.tx;
           zoomTy.value = bounded.ty;
@@ -1090,7 +1191,7 @@ export function ReaderView(p: ReaderViewProps) {
             zoomViewportW,
             zoomViewportH,
             w,
-            h,
+            zoomViewportHeightSV.value,
           );
           savedZoomTx.value = zoomTx.value = bounded.tx;
           savedZoomTy.value = zoomTy.value = bounded.ty;
@@ -1102,14 +1203,28 @@ export function ReaderView(p: ReaderViewProps) {
         if (Math.abs(e.translationX) > 48 && Math.abs(e.translationX) > Math.abs(e.translationY) * 1.3) {
           runOnJS(stepPage)(e.translationX < 0 ? 1 : -1);
         }
+      })
+      .onFinalize(() => {
+        'worklet';
+        zoomPanTracking.value = false;
+        zoomPanActivated.value = false;
       });
 
-    const rawTap = Gesture.Tap().enabled(zoomIndex !== null && !zoomSealed && !captureTouchForInk);
-    const doubleTap = (
-      typeof (rawTap as { numberOfTaps?: (n: number) => typeof rawTap }).numberOfTaps === 'function'
-        ? (rawTap as { numberOfTaps: (n: number) => typeof rawTap }).numberOfTaps(2)
-        : rawTap
-    ).onEnd((e, ok) => {
+    let doubleTap = Gesture.Tap().enabled(zoomIndex !== null && !zoomSealed && !captureTouchForInk);
+    if (typeof (doubleTap as { numberOfTaps?: unknown }).numberOfTaps === 'function') {
+      doubleTap = doubleTap.numberOfTaps(2);
+    }
+    if (typeof (doubleTap as { onTouchesDown?: unknown }).onTouchesDown === 'function') {
+      doubleTap = doubleTap.onTouchesDown((e, stateManager) => {
+        'worklet';
+        const first = e.allTouches?.[0] as { pointerType?: number } | undefined;
+        const type = e.pointerType ?? first?.pointerType;
+        if (type === stylusType) {
+          stateManager.fail();
+        }
+      });
+    }
+    doubleTap = doubleTap.onEnd((e, ok) => {
       'worklet';
       if (ok === false || e.pointerType === stylusType) return;
       if (zoomScale.value > 1.05) {
@@ -1131,7 +1246,6 @@ export function ReaderView(p: ReaderViewProps) {
   }, [
     zoomIndex,
     zoomSealed,
-    zoomedIn,
     p.fingerWriting,
     p.penBarOpen,
     stepPage,
@@ -1142,10 +1256,14 @@ export function ReaderView(p: ReaderViewProps) {
     savedZoomTx,
     savedZoomTy,
     zoomPinching,
+    zoomPanStartX,
+    zoomPanStartY,
+    zoomPanTracking,
+    zoomPanActivated,
     zoomViewportW,
     zoomViewportH,
+    zoomViewportHeightSV,
     w,
-    h,
   ]);
 
   const zoomPageAnimStyle = useAnimatedStyle(() => ({
@@ -1534,6 +1652,13 @@ export function ReaderView(p: ReaderViewProps) {
             <ScrollView
               testID="reader-zoom-scroll"
               scrollEnabled={!zoomedIn}
+              onLayout={e => {
+                const lh = e?.nativeEvent?.layout?.height;
+                if (typeof lh === 'number' && lh > 0) {
+                  zoomViewportHeightSV.value = lh;
+                  setMeasuredZoomScrollH(prev => (prev !== null && Math.abs(prev - lh) < 1 ? prev : lh));
+                }
+              }}
               style={styles.overlayScroll}
               contentContainerStyle={[
                 styles.zoomScroll,
