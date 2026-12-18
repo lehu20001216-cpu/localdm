@@ -1,8 +1,21 @@
+export interface PencilKitHistoryState {
+  canUndo: boolean;
+  canRedo: boolean;
+}
+
+export interface PencilKitHistoryEvent extends PencilKitHistoryState {
+  sessionKey: string;
+  roleId: string;
+  pageKey: string;
+}
+
 export interface PencilKitNativeModule {
   renderRolePdfPage?(sessionKey: string, roleId: string, page: number, base64: string): Promise<string>;
   setToolPickerVisible(visible: boolean): Promise<void>;
   undo(pageKey?: string | null): Promise<void>;
   redo(pageKey?: string | null): Promise<void>;
+  getHistoryState?(sessionKey: string, roleId: string, pageKey?: string | null): Promise<PencilKitHistoryState>;
+  addListener?(eventName: 'onHistoryChanged', listener: (event: PencilKitHistoryEvent) => void): { remove: () => void };
   clearPage(sessionKey: string, roleId: string, pageKey?: string | null): Promise<void>;
   clearSession(keepSessionKey?: string | null): Promise<void>;
   preloadImages(urls: string[], deviceHeader?: string | null, secretHeader?: string | null): Promise<void>;
@@ -83,6 +96,16 @@ export const PencilKitBridge = {
   async setToolPickerVisible(_visible: boolean): Promise<void> {},
   async undo(_pageKey?: string | null): Promise<void> {},
   async redo(_pageKey?: string | null): Promise<void> {},
+  async getHistoryState(
+    _sessionKey: string,
+    _roleId: string,
+    _pageKey?: string | null,
+  ): Promise<PencilKitHistoryState> {
+    return { canUndo: false, canRedo: false };
+  },
+  addHistoryListener(_listener: (event: PencilKitHistoryEvent) => void): () => void {
+    return () => {};
+  },
   async clearPage(_sessionKey: string, _roleId: string, _pageKey?: string | null): Promise<void> {},
   async clearSession(_keepSessionKey?: string | null): Promise<void> {},
   async preloadImages(

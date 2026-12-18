@@ -149,8 +149,9 @@ try {
             }
         }
 
-        # 用主仓库当前的 check.ps1，不用分支自带的：分支拉得早就会缺后来加的检查（11-29 两条分支漏查 RN）
+        # 用主仓库当前的 check.ps1 与 resolve-ci-scope.mjs，不用分支自带的：分支拉得早就会缺后来加的检查（11-29 两条分支漏查 RN）
         Copy-Item (Join-Path $repoRoot 'scripts/check.ps1') (Join-Path $worktree 'scripts/check.ps1') -Force
+        Copy-Item (Join-Path $repoRoot 'scripts/resolve-ci-scope.mjs') (Join-Path $worktree 'scripts/resolve-ci-scope.mjs') -Force
         if ($Blind) { Write-Host "==> 检查脚本来自主仓库（盲审模式）" }
         else { Write-Host "==> 检查脚本来自主仓库 $(git -C $repoRoot rev-parse --short HEAD)" }
 

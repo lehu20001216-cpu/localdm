@@ -49,6 +49,7 @@ import {
 } from '../utils/readerLayout';
 import { readerDecision } from '../utils/readerDecision';
 import { readerDrag } from '../utils/readerDrag';
+import { useNativePencilHistory } from '../utils/useNativePencilHistory';
 import { NativePencilCanvas } from '../components/NativePencilCanvas';
 import { NightFilterImage } from '../components/NightFilterImage';
 import { FallbackInkPad, PensBar } from '../components/PensBar';
@@ -3308,6 +3309,24 @@ function FullscreenReaderOverlay({
 
   const undoFallback = () => app.readerNotes?.undoStroke?.(inkPage);
   const redoFallback = () => app.readerNotes?.redoStroke?.(inkPage);
+  const watchFsNotes = useCallback(
+    (listener: () => void) =>
+      typeof app.readerNotes?.subscribe === 'function' ? app.readerNotes.subscribe(listener) : () => {},
+    [app.readerNotes],
+  );
+  const readFsNotesHistory = useCallback(
+    () => `${Boolean(app.readerNotes?.canUndo?.(inkPage))}:${Boolean(app.readerNotes?.canRedo?.(inkPage))}`,
+    [app.readerNotes, inkPage],
+  );
+  useSyncExternalStore(watchFsNotes, readFsNotesHistory, readFsNotesHistory);
+  const { history: nativeFsHistory, refresh: refreshNativeFsHistory } = useNativePencilHistory(
+    useNativeRoleCanvas && !sealed,
+    app.pencilSessionKey,
+    app.pencilRoleKey,
+    pageKey,
+  );
+  const canFsUndo = !sealed && (useNativeRoleCanvas ? nativeFsHistory.canUndo : Boolean(app.readerNotes?.canUndo?.(inkPage)));
+  const canFsRedo = !sealed && (useNativeRoleCanvas ? nativeFsHistory.canRedo : Boolean(app.readerNotes?.canRedo?.(inkPage)));
   const historyTap = (count: number, apply: () => void) => attachStylusGuard(
     Gesture.Tap().enabled(supportsInk && decision.twoTap === 'undo').minPointers(count).maxDistance(8).maxDuration(250)
       .onEnd((_e, ok) => {
@@ -3769,14 +3788,18 @@ function FullscreenReaderOverlay({
                   testID="fs-undo-btn"
                   accessibilityRole="button"
                   accessibilityLabel={`撤销第 ${page} 页笔画`}
+                  accessibilityState={{ disabled: !canFsUndo }}
+                  disabled={!canFsUndo}
                   hitSlop={6}
                   onPress={() => {
+                    if (!canFsUndo) return;
                     playSfx('tap');
-                    if (useNativeRoleCanvas) void PencilKitBridge.undo(pageKey);
-                    else undoFallback();
+                    if (useNativeRoleCanvas) {
+                      void PencilKitBridge.undo?.(pageKey)?.then(() => refreshNativeFsHistory());
+                    } else undoFallback();
                   }}
                 >
-                  <GlassSurface borderRadius={20} style={styles.fsToolBtn}>
+                  <GlassSurface borderRadius={20} style={[styles.fsToolBtn, !canFsUndo && { opacity: 0.42 }]}>
                     <AppIcon name="undo" size={16} color={palette.ink} />
                   </GlassSurface>
                 </ActionPressable>
@@ -3784,15 +3807,19 @@ function FullscreenReaderOverlay({
                   testID="fs-redo-btn"
                   accessibilityRole="button"
                   accessibilityLabel={`重做第 ${page} 页笔画`}
+                  accessibilityState={{ disabled: !canFsRedo }}
+                  disabled={!canFsRedo}
                   hitSlop={6}
                   onPress={() => {
+                    if (!canFsRedo) return;
                     playSfx('tap');
                     setClearedTick(0);
-                    if (useNativeRoleCanvas) void PencilKitBridge.redo(pageKey);
-                    else redoFallback();
+                    if (useNativeRoleCanvas) {
+                      void PencilKitBridge.redo?.(pageKey)?.then(() => refreshNativeFsHistory());
+                    } else redoFallback();
                   }}
                 >
-                  <GlassSurface borderRadius={20} style={styles.fsToolBtn}>
+                  <GlassSurface borderRadius={20} style={[styles.fsToolBtn, !canFsRedo && { opacity: 0.42 }]}>
                     <AppIcon name="redo" size={16} color={palette.ink} />
                   </GlassSurface>
                 </ActionPressable>

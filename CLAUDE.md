@@ -36,7 +36,7 @@
 - 画稿、改界面、翻新页面前先读 `DESIGN.md`，先发它要求的三行再动手。
 - UI/UX review & mockup-adaptation standards: `CODING_STANDARDS.md`
 - Active v2 UI design oracle (PC + Tablet HTML): `.local/design/第二版/` (legacy `docs/ui-redesign/` is retired; PC shares Chromium WebView2 and ports design HTML/CSS/SVG directly)
-- Behavioral safety invariants & mutation probe: `docs/INVARIANTS.md` + `python .dev-data/invariants/mutate.py --check`
+- Behavioral safety invariants & mutation probe: `docs/INVARIANTS.md` + `python scripts/invariants/mutate.py --check`
 
 ## Rules and what enforces them
 | Rule | Enforced by |
