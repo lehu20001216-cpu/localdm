@@ -48,7 +48,7 @@ internal static class ReviewedArtwork
         }
 
         // 2. 来自「开本资料」海报的封面候选：必须与入库清单中的 CoverCandidate 哈希和固定路径完全吻合；
-        //    仅用于 LibraryCoverPicker 预览票据确认，PublicCoverStore.Load 不自动公开此类资产。
+        //    其中主海报由 PublicCoverStore.Load 自动当封面，其余候选只经 LibraryCoverPicker 预览票据确认后公开。
         if (package.ImportInventory is { Entries.Count: > 0 } inventory && tablet.CoverCandidateAssetIds is { Count: > 0 } coverIds)
         {
             var coverEntriesById = new Dictionary<string, ImportInventoryEntry>(StringComparer.Ordinal);
@@ -101,6 +101,18 @@ internal static class ReviewedArtwork
         }
 
         return result;
+    }
+
+    /// <summary>导入时判定为主海报、且通过 <see cref="Eligible"/> 哈希与路径校验的封面候选。</summary>
+    internal static TabletAsset? MainPoster(ScriptPackage package)
+    {
+        var ids = package.ImportInventory?.Entries
+            .Where(e => e.IsMainPoster && e.Disposition == ImportFileDisposition.CoverCandidate)
+            .Select(e => "cover-candidate-" + Digest(Encoding.UTF8.GetBytes(e.RelativePath)))
+            .ToHashSet(StringComparer.Ordinal);
+        return ids is { Count: > 0 }
+            ? Eligible(package).FirstOrDefault(a => a.Kind == TabletAssetKind.CoverCandidate && ids.Contains(a.AssetId))
+            : null;
     }
 
     internal static string Digest(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));

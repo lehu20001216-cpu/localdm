@@ -254,6 +254,8 @@ public sealed class ImportInventoryTests : IDisposable
 
         var poster = Assert.Single(inventory.Entries, e => e.RelativePath == "3.开本资料/背景.jpg");
         Assert.Equal(ImportFileDisposition.CoverCandidate, poster.Disposition);
+        Assert.True(poster.IsMainPoster);
+        Assert.DoesNotContain(inventory.Entries, e => e.IsMainPoster && e.RelativePath != poster.RelativePath);
         Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(posterBytes)), poster.Sha256);
         // 与 zip 中重复成员 SHA-256 相同，仅登记一次并标明重复来源
         Assert.NotNull(poster.DuplicateSources);

@@ -76,6 +76,10 @@ public sealed record ImportInventoryEntry
     /// <summary>标记歌单/音频等文件在最终流程中是否未被任何环节用到（PC 详情页置于顶部提示）。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IsUnused { get; init; }
+
+    /// <summary>导入时判定为主海报（官方宣传图）的封面候选；书架自动用它当封面。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsMainPoster { get; init; }
 }
 
 /// <summary>从勘误 docx / txt 解析出的纯文本组织者材料。</summary>

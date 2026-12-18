@@ -54,7 +54,12 @@ internal static class PublicCoverStore
             if (CoverSelectionStore.Load(packagesDir, package) is { } manualCover)
                 return manualCover;
 
-            // 2a. 从剧本包清单中自动选取第一张可用图片（开本资料海报只作封面候选，须经 LibraryCoverPicker 预览票据确认后才可公开）
+            // 2a. 导入时判定的主海报（官方宣传图）自动当封面（用户 12-19 决定）
+            if (ReviewedArtwork.MainPoster(package) is { } poster
+                && TryLoadFromImageFile(package, ReviewedArtwork.Resolve(root, package, poster), root, isExternal: false) is { } posterCover)
+                return posterCover;
+
+            // 2b. 其余可用图片；未判为主海报的开本资料海报须经 LibraryCoverPicker 预览票据确认后才可公开
             foreach (var asset in ReviewedArtwork.Eligible(package))
             {
                 if (asset.Kind == TabletAssetKind.CoverCandidate) continue;
@@ -63,11 +68,11 @@ internal static class PublicCoverStore
                     return assetCover;
             }
 
-            // 2b. 直接扫描 assets/<fingerprint>/（兼容旧包或未登记进清单的已提取图片）
+            // 2c. 直接扫描 assets/<fingerprint>/（兼容旧包或未登记进清单的已提取图片）
             if (TryLoadFromAssetsDirectory(package, root) is { } scannedCover)
                 return scannedCover;
 
-            // 2c. 直接从来源图片或 PDF 首页提取封面
+            // 2d. 直接从来源图片或 PDF 首页提取封面
             if (TryLoadFromSourceFiles(package, root) is { } sourceCover)
                 return sourceCover;
 

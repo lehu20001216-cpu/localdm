@@ -15,7 +15,7 @@ namespace LocalDm.Infrastructure.Import;
 /// 2. .zip 压缩包自身占一行（容器），并展开所有文件成员按 SHA-256 去重：
 ///    与文件夹中已有文件或已登记成员哈希相同的成员不再新增行，而是在保留行上标明重复来源；
 /// 3. 严格满足 Entries.Count == FolderFileCount + UniqueZipMemberCount，且每个相对路径恰好出现一次；
-/// 4. 主海报进书架封面候选（不自动公开）；角色海报按文件名自动对应或人工指定进公开立绘（不放出角色本页）；
+/// 4. 主海报自动当书架封面；角色海报按文件名自动对应或人工指定进公开立绘（不放出角色本页）；
 /// 5. 勘误 docx/txt 解析成纯文本；BGM 歌单与用法截图经本机 OCR 识别并按歌单顺序模糊匹配音频。
 /// </summary>
 public static class ImportInventoryBuilder
@@ -452,7 +452,7 @@ public static class ImportInventoryBuilder
 
     /// <summary>
     /// 将清单中的海报封面候选（.jpg/.jpeg/.png）落盘到平板资产目录的 <c>cover-candidates/</c> 下，
-    /// 供 <c>ReviewedArtwork.Eligible</c> 与 <c>LibraryCoverPicker</c> 预览票据确认使用（不自动公开）。
+    /// 供 <c>ReviewedArtwork.Eligible</c> 与 <c>LibraryCoverPicker</c> 预览票据确认使用（主海报由 PublicCoverStore 自动当封面）。
     /// 跨平台实现，不依赖 WIC/WinRT。
     /// </summary>
     public static IReadOnlyList<TabletAsset> MaterializeCoverCandidates(
@@ -1105,7 +1105,7 @@ public static class ImportInventoryBuilder
                 // 5b. 文件名明确含「背景」「主海报」「封面」→ 主海报封面候选
                 if (ContainsAny(lowerFileName, MainPosterKeywords))
                 {
-                    return (ImportFileDisposition.CoverCandidate, "主海报，已加入书架封面候选（需经预览票据确认后才公开）", null);
+                    return (ImportFileDisposition.CoverCandidate, "主海报，自动用作书架封面（可在看详情里换封面）", null);
                 }
 
                 // 5c. 文件名包含唯一角色名 → 自动对应为角色海报
@@ -1147,8 +1147,17 @@ public static class ImportInventoryBuilder
 
     private static void RefineMainPosterReasons(List<ImportInventoryEntry> entries)
     {
+        for (var i = 0; i < entries.Count; i++)
+        {
+            if (entries[i].Disposition == ImportFileDisposition.CoverCandidate
+                && ContainsAny(Path.GetFileName(entries[i].RelativePath).ToLowerInvariant(), MainPosterKeywords))
+            {
+                entries[i] = entries[i] with { IsMainPoster = true };
+            }
+        }
+
         var hasRolePoster = entries.Any(e => e.Disposition == ImportFileDisposition.RolePoster);
-        if (!hasRolePoster)
+        if (!hasRolePoster || entries.Any(e => e.IsMainPoster))
         {
             return;
         }
@@ -1165,14 +1174,11 @@ public static class ImportInventoryBuilder
         if (unmatchedCoverIndices.Count == 1)
         {
             var idx = unmatchedCoverIndices[0];
-            var entry = entries[idx];
-            if (!entry.Reason.Contains("主海报", StringComparison.Ordinal))
+            entries[idx] = entries[idx] with
             {
-                entries[idx] = entry with
-                {
-                    Reason = "海报组唯一未对应角色的图片，判定为主海报并加入书架封面候选（需经预览票据确认后才公开）",
-                };
-            }
+                IsMainPoster = true,
+                Reason = "海报组唯一未对应角色的图片，判定为主海报，自动用作书架封面（可在看详情里换封面）",
+            };
         }
     }
 

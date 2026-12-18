@@ -145,6 +145,48 @@ public sealed class ImportInventoryCoverTests : IDisposable
     }
 
     [Fact]
+    public async Task Main_poster_is_auto_published_and_tampered_poster_is_not()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var basePkg = PackageWithPosterAndTruth(out var posterAsset, out var truthAsset);
+        var inventory = basePkg.ImportInventory!;
+        var p = basePkg with
+        {
+            ImportInventory = inventory with
+            {
+                Entries = [inventory.Entries[0] with { IsMainPoster = true }, .. inventory.Entries.Skip(1)],
+            },
+        };
+
+        Directory.CreateDirectory(Packages);
+        File.WriteAllText(Frozen, JsonSerializer.Serialize(p));
+        var posterPath = ReviewedArtwork.Resolve(_root.FullName, p, posterAsset);
+        Directory.CreateDirectory(Path.GetDirectoryName(posterPath)!);
+        File.WriteAllBytes(posterPath, PosterPng());
+
+        Assert.Equal(posterAsset.AssetId, ReviewedArtwork.MainPoster(p)?.AssetId);
+        Assert.NotNull(PublicCoverStore.Load(Packages, p));
+
+        // 哈希对不上（被篡改）的主海报不自动公开，也不退到真相页
+        var tampered = p with
+        {
+            Tablet = p.Tablet! with
+            {
+                Assets = new Dictionary<string, TabletAsset>(p.Tablet.Assets, StringComparer.Ordinal)
+                {
+                    [posterAsset.AssetId] = posterAsset with { ContentHash = new string('0', 64) },
+                },
+            },
+        };
+        Assert.Null(ReviewedArtwork.MainPoster(tampered));
+
+        var library = new LibraryViewModel(Packages);
+        await library.LoadAsync(ct);
+        Assert.NotNull(library.PublicCoverFor(p));
+        Assert.NotEqual(truthAsset.AssetId, ReviewedArtwork.MainPoster(p)!.AssetId);
+    }
+
+    [Fact]
     public void Library_preview_projection_exposes_inventory_and_handles_legacy_packages()
     {
         var legacy = SyntheticPackage.Create();

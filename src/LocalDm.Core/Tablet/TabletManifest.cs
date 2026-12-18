@@ -335,7 +335,7 @@ public enum TabletAssetKind
     /// <summary>经审核可用于选角的公开人物图片。</summary>
     PublicRoleIntroduction = 5,
 
-    /// <summary>来自开本资料海报的书架封面候选（须经预览票据确认后才可公开，不自动公开）。</summary>
+    /// <summary>来自开本资料海报的书架封面候选（主海报自动当封面，其余须经预览票据确认后才可公开）。</summary>
     CoverCandidate = 6,
 }
 

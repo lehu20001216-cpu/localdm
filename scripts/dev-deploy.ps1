@@ -21,6 +21,7 @@ param(
     [switch]$SkipDesignOracle,  # 仅在用户明确授权跳过界面真值签字检查时显式传入
     [switch]$SkipSsot,  # 仅应急跳过单一真相指针校验
     [switch]$AllowDirty,  # 显式允许脏工作区部署
+    [switch]$AllowDrift,  # 仅应急跳过「HEAD 必须等于 origin/main」门禁
     [switch]$SkipChecks,  # 兼容旧调用，默认仅构建
     [switch]$SkipWalk,  # 兼容旧调用，默认不要求走查记录
     [switch]$StopRunning,
@@ -39,6 +40,16 @@ if (!$Rollback -and !$SkipSsot) {
     if ($AllowDirty) { $ssotArgs += '--allow-dirty' }
     & node @ssotArgs
     if ($LASTEXITCODE -ne 0) { throw '当前工作树不符合 scripts/active-candidate.json 单一真相指针，禁止从散落工作树部署（请先切回候选分支/更新指针，或应急传 -SkipSsot）。' }
+}
+# 硬门禁：HEAD 必须与 origin/main 完全一致。云端合入的 PR 不会自己到本机，本机提交不推云端也会被下次同步冲掉
+if (!$Rollback -and !$AllowDrift) {
+    git -C $repoRoot fetch origin --quiet
+    if ($LASTEXITCODE -ne 0) { throw '拉取 origin 失败，无法核对本机与云端是否一致。联网后重试，或应急传 -AllowDrift。' }
+    $driftRaw = (git -C $repoRoot rev-list --left-right --count 'HEAD...origin/main' | Out-String).Trim()
+    if ($driftRaw -notmatch '^(\d+)\s+(\d+)$') { throw "无法比较 HEAD 与 origin/main：$driftRaw" }
+    if ($Matches[1] -ne '0' -or $Matches[2] -ne '0') {
+        throw "当前 HEAD 相对 origin/main 领先 $($Matches[1]) 个未推送提交、落后 $($Matches[2]) 个云端提交，禁止部署。先合并 origin/main 并推送，或应急传 -AllowDrift。"
+    }
 }
 if ($RequireWalk -and !$Rollback) {
     & node (Join-Path $repoRoot 'scripts\story-walk.mjs') --check
@@ -88,15 +99,6 @@ if ($unmergedBranches.Count -gt 0) {
     Write-Host "==> 注意：以下本地分支尚未合入当前分支（请确认是否需要先合并）：$($unmergedBranches -join ', ')" -ForegroundColor Yellow
 }
 
-# 预检：提醒 HEAD 相对 origin/main 的领先（未推送）与落后提交数，避免发包遗漏本地或云端修复
-$driftRaw = (git -C $repoRoot rev-list --left-right --count 'HEAD...origin/main' 2>$null | Out-String).Trim()
-if ($driftRaw -match '^(\d+)\s+(\d+)$') {
-    $aheadCount = [int]$Matches[1]
-    $behindCount = [int]$Matches[2]
-    if ($aheadCount -gt 0 -or $behindCount -gt 0) {
-        Write-Host "==> 注意：当前 HEAD 相对 origin/main 领先 $aheadCount 个未推送提交、落后 $behindCount 个云端提交（发正式包前请先核对合并）。" -ForegroundColor Yellow
-    }
-}
 
 # 保护 packages.lock.json：-r win-x64 还原会修改锁文件导致 git 工作树变脏，结束后无条件写回原始字节
 # 只在已知 .NET 源码和测试目录查找锁文件，不遍历用户数据目录。
