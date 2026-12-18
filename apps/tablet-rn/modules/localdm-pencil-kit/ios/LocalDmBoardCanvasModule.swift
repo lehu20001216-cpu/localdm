@@ -123,16 +123,21 @@ enum LocalDmBoardStrokeCodec {
     var strokeDTOs: [LocalDmBoardStrokeDTO] = []
     strokeDTOs.reserveCapacity(drawing.strokes.count)
     for (idx, stroke) in drawing.strokes.enumerated() {
+      let t = stroke.transform
+      let isIdentity = t.isIdentity
+      let scaleX = isIdentity ? 1.0 : max(0.001, hypot(t.a, t.b))
+      let scaleY = isIdentity ? 1.0 : max(0.001, hypot(t.c, t.d))
       var pts: [LocalDmBoardStrokePointDTO] = []
       pts.reserveCapacity(stroke.path.count)
       for pt in stroke.path {
+        let loc = isIdentity ? pt.location : pt.location.applying(t)
         pts.append(
           LocalDmBoardStrokePointDTO(
-            x: Double(pt.location.x),
-            y: Double(pt.location.y),
+            x: Double(loc.x),
+            y: Double(loc.y),
             timeOffset: pt.timeOffset,
-            width: Double(pt.size.width),
-            height: Double(pt.size.height),
+            width: Double(pt.size.width * scaleX),
+            height: Double(pt.size.height * scaleY),
             opacity: Double(pt.opacity),
             force: Double(pt.force),
             azimuth: Double(pt.azimuth),
@@ -189,7 +194,8 @@ enum LocalDmBoardStrokeCodec {
       )
       let ink = PKInk(decodeInkType(item.inkType), color: color)
       let path = PKStrokePath(controlPoints: pkPoints, creationDate: Date())
-      strokes.append(PKStroke(ink: ink, path: path))
+      // Points are already baked into drawing coordinates on export; import with identity transform to avoid double-applying.
+      strokes.append(PKStroke(ink: ink, path: path, transform: .identity))
     }
     return (PKDrawing(strokes: strokes), strokes.count, totalPoints)
   }
@@ -527,13 +533,21 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
     readOnlyCanvasView.backgroundColor = .clear
     readOnlyCanvasView.isOpaque = false
     readOnlyCanvasView.isUserInteractionEnabled = false
+    readOnlyCanvasView.isScrollEnabled = false
+    readOnlyCanvasView.contentSize = contentSize
+    readOnlyCanvasView.minimumZoomScale = 0.5
+    readOnlyCanvasView.maximumZoomScale = 3.0
+    readOnlyCanvasView.layer.anchorPoint = .zero
     readOnlyCanvasView.frame = CGRect(origin: .zero, size: contentSize)
 
     elementLayer.backgroundColor = .clear
-    elementLayer.frame = CGRect(origin: .zero, size: contentSize)
+    elementLayer.layer.anchorPoint = .zero
+    elementLayer.bounds = CGRect(origin: .zero, size: contentSize)
+    elementLayer.layer.position = .zero
 
     canvasView.insertSubview(readOnlyCanvasView, at: 0)
     canvasView.insertSubview(elementLayer, at: 0)
+    syncContentLayers()
     addSubview(canvasView)
 
     let blankLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleBlankLongPress(_:)))
@@ -561,15 +575,41 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
   public override func layoutSubviews() {
     super.layoutSubviews()
     canvasView.frame = bounds
+    syncContentLayers()
+  }
+
+  /// Keep readOnlyCanvasView and elementLayer aligned with PKCanvasView's zoomScale (0.5–3.0) and content origin.
+  private func syncContentLayers() {
+    let scale = max(canvasView.minimumZoomScale, min(canvasView.maximumZoomScale, canvasView.zoomScale))
+    let scaledSize = CGSize(width: contentSize.width * scale, height: contentSize.height * scale)
+
+    readOnlyCanvasView.frame = CGRect(origin: .zero, size: scaledSize)
+    if abs(readOnlyCanvasView.zoomScale - scale) > 0.0001 {
+      readOnlyCanvasView.zoomScale = scale
+    }
+    readOnlyCanvasView.contentOffset = .zero
+
+    elementLayer.transform = CGAffineTransform(scaleX: scale, y: scale)
+    elementLayer.layer.position = .zero
+  }
+
+  public func scrollViewDidScroll(_ scrollView: UIScrollView) {
+    guard scrollView === canvasView else { return }
+    syncContentLayers()
+  }
+
+  public func scrollViewDidZoom(_ scrollView: UIScrollView) {
+    guard scrollView === canvasView else { return }
+    syncContentLayers()
   }
 
   @objc private func handleBlankLongPress(_ recognizer: UILongPressGestureRecognizer) {
     guard recognizer.state == .began, !nextReadOnly else { return }
-    let ptInCanvas = recognizer.location(in: canvasView)
+    let ptInContent = recognizer.location(in: elementLayer)
     let ptInSelf = recognizer.location(in: self)
     onBlankLongPress([
-      "x": Double(max(12, ptInCanvas.x)),
-      "y": Double(max(12, ptInCanvas.y)),
+      "x": Double(max(12, ptInContent.x)),
+      "y": Double(max(12, ptInContent.y)),
       "viewX": Double(max(12, ptInSelf.x)),
       "viewY": Double(max(12, ptInSelf.y)),
     ])
@@ -602,6 +642,7 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
       let decoded = LocalDmBoardStrokeCodec.importDrawing(from: nextReadOnlyStrokesJson)
       readOnlyCanvasView.drawing = decoded.drawing
     }
+    syncContentLayers()
   }
 
   private func applyElements(json: String) {
@@ -688,9 +729,12 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
   }
 
   func scrollToPoint(x: Double, y: Double) {
+    let scale = max(canvasView.minimumZoomScale, min(canvasView.maximumZoomScale, canvasView.zoomScale))
+    let maxX = max(0, contentSize.width * scale - bounds.width)
+    let maxY = max(0, contentSize.height * scale - bounds.height)
     let target = CGPoint(
-      x: max(0, min(contentSize.width - bounds.width, CGFloat(x) - bounds.width * 0.35)),
-      y: max(0, min(contentSize.height - bounds.height, CGFloat(y) - bounds.height * 0.35))
+      x: max(0, min(maxX, CGFloat(x) * scale - bounds.width * 0.35)),
+      y: max(0, min(maxY, CGFloat(y) * scale - bounds.height * 0.35))
     )
     canvasView.setContentOffset(target, animated: true)
   }
