@@ -88,7 +88,9 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
         {
             long? playedAt = lastPlayed is not null && lastPlayed.TryGetValue(row.Package.PackageId, out var ts) ? ts : null;
             var cover = row.ApprovedCover;
-            var (readinessSummary, _) = LibraryPreviewProjection.DescribeReadiness(row);
+            var readinessSummary = row.HasValidPrecomputedReadiness
+                ? row.PrecomputedReadinessSummary
+                : LibraryPreviewProjection.DescribeReadiness(row).Summary;
             return new PcLibraryRow(
                 new PcPackageKey(row.Package.PackageId, row.Package.Version, row.Package.Identity),
                 row.Package.Title, row.Package.PlayerCount,

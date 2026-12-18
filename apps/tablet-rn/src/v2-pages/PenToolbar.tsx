@@ -63,7 +63,7 @@ export interface PenToolbarProps {
 
 /** 悬浮画笔工具条（对应设计稿 .pen）：钢笔/荧光笔/橡皮擦、三色圆点、撤销/重做。 */
 export function PenToolbar(p: PenToolbarProps) {
-  const { c, dark, glass, dt, reduced } = useV2();
+  const { c, dark, glass, dt, dr, reduced } = useV2();
   useAndroidBack(50, Boolean(p.visible && p.onClose), () => {
     p.onClose?.();
     return true;
@@ -78,7 +78,7 @@ export function PenToolbar(p: PenToolbarProps) {
   ];
 
   return (
-    <View testID="pen-toolbar" pointerEvents="box-none" style={[styles.wrap, { top: 86 + dt }]}>
+    <View testID="pen-toolbar" pointerEvents="box-none" style={[styles.wrap, { top: 86 + dt, right: 30 + dr }]}>
       <Rise
         from={18}
         duration={APP_MOTION.ringEnter.duration}

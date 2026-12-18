@@ -1,9 +1,20 @@
 import React, { act } from 'react';
 import { TalkScreen } from '../src/screens/TalkScreen';
 import { defaultAppleSpeechController } from '../src/data/appleSpeechStrategy';
+import {
+  DEFAULT_VOICE_BACKGROUND_INTERRUPTED_MESSAGE,
+  DEFAULT_VOICE_INACTIVE_INTERRUPTED_MESSAGE,
+} from '../src/data/useVoiceRecorderController';
 
 let mockApp: any;
 let latestOnChangeText: ((v: string) => void) | undefined;
+let mockAppStateCurrentState = 'active';
+let mockAppStateListener: ((state: string) => void) | null = null;
+
+function emitAppState(nextState: string): void {
+  mockAppStateCurrentState = nextState;
+  mockAppStateListener?.(nextState);
+}
 
 const mockAppleSpeechModule = {
   isAvailable: jest.fn(async () => true),
@@ -121,6 +132,19 @@ jest.mock('react-native', () => {
   const React = require('react');
   return {
     Platform: { OS: 'ios' },
+    AppState: {
+      get currentState() {
+        return mockAppStateCurrentState;
+      },
+      addEventListener: (_event: string, listener: (state: string) => void) => {
+        mockAppStateListener = listener;
+        return {
+          remove: () => {
+            if (mockAppStateListener === listener) mockAppStateListener = null;
+          },
+        };
+      },
+    },
     Keyboard: { addListener: () => ({ remove: () => {} }) },
     StyleSheet: {
       create: (styles: unknown) => styles,
@@ -166,17 +190,20 @@ jest.mock('react-native', () => {
       disabled,
       accessibilityLabel,
       accessibilityRole,
+      testID,
     }: {
       children: React.ReactNode;
       onPress?: () => void;
       disabled?: boolean;
       accessibilityLabel?: string;
       accessibilityRole?: string;
+      testID?: string;
     }) => React.createElement('button', {
       onClick: onPress,
       disabled,
       role: accessibilityRole,
       'aria-label': accessibilityLabel,
+      'data-testid': testID,
     }, children),
   };
 });
@@ -434,5 +461,103 @@ describe('TalkScreen 端侧苹果语音识别与防坏胶囊集成', () => {
       expect(stopSpeaking).toHaveBeenCalledTimes(1);
       expect(order[0]).toBe('stopSpeaking');
       expect(order[1]).toBe('startRecording');
+    }));
+
+  test('公屏录音中切后台/失活超过 5 秒后切回前台，中断提示仍持久保留并在用户重新交互后清除', () =>
+    withDom(async (container, root) => {
+      jest.useFakeTimers();
+      mockAppStateCurrentState = 'active';
+      mockAppStateListener = null;
+      mockAudioRecorder.record.mockClear();
+      try {
+        mockApp = createAppMock({
+          api: {
+            postAudio: jest.fn(),
+            notifySpeechStarted: jest.fn(async () => ({ status: 200 })),
+            notifySpeechEnded: jest.fn(async () => ({ status: 200 })),
+          },
+        });
+
+        await act(async () => {
+          root.render(<TalkScreen isActive />);
+          await Promise.resolve();
+        });
+
+        // 开始录音
+        const micBtn = container.querySelector<HTMLButtonElement>('button[aria-label="语音输入"]')!;
+        expect(micBtn).not.toBeNull();
+        await act(async () => {
+          micBtn.click();
+          await Promise.resolve();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(mockAudioRecorder.record).toHaveBeenCalledTimes(1);
+
+        // 切后台中断录音，推进 5500ms（超过 4200ms 普通 tip 消失时间）再切回前台
+        await act(async () => {
+          emitAppState('background');
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        await act(async () => {
+          jest.advanceTimersByTime(5500);
+          await Promise.resolve();
+        });
+        await act(async () => {
+          emitAppState('active');
+          await Promise.resolve();
+        });
+
+        const pillAfterBg = container.querySelector<HTMLButtonElement>('[data-testid="talk-tip-pill"]');
+        expect(pillAfterBg).not.toBeNull();
+        expect(pillAfterBg?.textContent).toContain(DEFAULT_VOICE_BACKGROUND_INTERRUPTED_MESSAGE);
+
+        // 用户开始输入文字后，持久中断提示应立即清除
+        await act(async () => {
+          latestOnChangeText?.('回来了');
+          await Promise.resolve();
+        });
+        expect(container.querySelector('[data-testid="talk-tip-pill"]')).toBeNull();
+
+        // 再次录音并在失活（如切页/弹层遮挡）超过 5 秒后恢复，提示同样持久保留，点击关闭后清除
+        const micBtnAgain = container.querySelector<HTMLButtonElement>('button[aria-label="语音输入"]')!;
+        await act(async () => {
+          micBtnAgain.click();
+          await Promise.resolve();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(mockAudioRecorder.record).toHaveBeenCalledTimes(2);
+
+        await act(async () => {
+          root.render(<TalkScreen isActive={false} />);
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        await act(async () => {
+          jest.advanceTimersByTime(5500);
+          await Promise.resolve();
+        });
+        await act(async () => {
+          root.render(<TalkScreen isActive />);
+          await Promise.resolve();
+        });
+
+        const pillAfterInactive = container.querySelector<HTMLButtonElement>('[data-testid="talk-tip-pill"]');
+        expect(pillAfterInactive).not.toBeNull();
+        expect(pillAfterInactive?.textContent).toContain(DEFAULT_VOICE_INACTIVE_INTERRUPTED_MESSAGE);
+
+        await act(async () => {
+          pillAfterInactive!.click();
+          await Promise.resolve();
+        });
+        expect(container.querySelector('[data-testid="talk-tip-pill"]')).toBeNull();
+      } finally {
+        mockAppStateCurrentState = 'active';
+        mockAppStateListener = null;
+        jest.clearAllTimers();
+        jest.useRealTimers();
+      }
     }));
 });

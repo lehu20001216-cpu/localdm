@@ -97,6 +97,10 @@ export function mergeVoiceDraftText(
 }
 
 export type VoiceMode = 'idle' | 'preparing' | 'recording' | 'transcribing';
+export type VoiceInterruptionReason = 'inactive' | 'background' | 'error';
+
+export const DEFAULT_VOICE_INACTIVE_INTERRUPTED_MESSAGE = '已离开当前页面，录音已中断，返回后可重新录音';
+export const DEFAULT_VOICE_BACKGROUND_INTERRUPTED_MESSAGE = '应用进入后台或熄屏，录音已中断，请重新录音';
 
 export interface VoiceUploadResponse {
   status: number;
@@ -111,6 +115,8 @@ export interface VoiceRecorderMessages {
   forbidden?: string;
   emptyRecognition: string;
   emptyFallback?: string;
+  inactiveInterrupted?: string;
+  backgroundInterrupted?: string;
 }
 
 export interface VoiceRecorderControllerApp extends TaskIdentitySource {
@@ -128,10 +134,12 @@ export interface VoiceRecorderControllerConfig<TBefore = void> {
   app: VoiceRecorderControllerApp;
   hostBusy: boolean;
   hostSpeaking: boolean;
+  isActive?: boolean;
   canStart?: () => boolean;
   getDraft: () => string;
   messages: VoiceRecorderMessages;
   onError: (message: string) => void;
+  onInterrupted?: (reason: VoiceInterruptionReason, message: string) => void;
   onStartAttempt?: () => void;
   onBeforeRecord?: (identity: TabletTaskIdentity) => Promise<TBefore>;
   onRecordStarted?: (identity: TabletTaskIdentity, beforeResult: TBefore) => void;
@@ -148,18 +156,30 @@ export interface VoiceRecorderControllerConfig<TBefore = void> {
   onFinally?: () => void;
 }
 
+export interface VoiceCancelOptions {
+  reason?: VoiceInterruptionReason;
+  message?: string;
+}
+
 export interface VoiceRecorderController {
   voiceMode: VoiceMode;
   voiceActive: boolean;
   voiceBusy: boolean;
   secs: number;
+  interruptionReason: VoiceInterruptionReason | null;
+  interruptionMessage: string | null;
+  clearInterruption: () => void;
   startVoice: () => Promise<void>;
   stopVoice: () => Promise<void>;
-  cancelVoice: () => Promise<void>;
+  cancelVoice: (options?: VoiceCancelOptions) => Promise<void>;
   toggleVoice: () => void;
 }
 
-type InternalPhase = 'idle' | 'preparing' | 'cancelled' | 'recording' | 'stopping';
+type InternalPhase = 'idle' | 'preparing' | 'recording' | 'stopping';
+
+function isAppStateForeground(): boolean {
+  return !AppState?.currentState || AppState.currentState === 'active';
+}
 
 function resetAudioModeBestEffort(): Promise<void> {
   return setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {});
@@ -178,11 +198,15 @@ export function useVoiceRecorderController<TBefore = void>(
   config: VoiceRecorderControllerConfig<TBefore>,
 ): VoiceRecorderController {
   const { app } = config;
+  const isActive = config.isActive ?? true;
   const configRef = useRef(config);
   configRef.current = config;
 
   const [voiceMode, setVoiceMode] = useState<VoiceMode>('idle');
+  const [cancelling, setCancelling] = useState(false);
   const [secs, setSecs] = useState(0);
+  const [interruptionReason, setInterruptionReason] = useState<VoiceInterruptionReason | null>(null);
+  const [interruptionMessage, setInterruptionMessage] = useState<string | null>(null);
 
   const expoRecorder = useAudioRecorder(PCM_16K_PRESET);
   const androidRecorder = useAndroidPcmRecorder();
@@ -195,12 +219,47 @@ export function useVoiceRecorderController<TBefore = void>(
   const phaseRef = useRef<InternalPhase>('idle');
   const voiceModeRef = useRef<VoiceMode>('idle');
   const recordingIdentityRef = useRef<TabletTaskIdentity | null>(null);
+  const preparedRecorderRef = useRef<typeof recorder | null>(null);
+  const attemptIdRef = useRef(0);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
   const mountedRef = useRef(true);
   const stopRef = useRef<() => Promise<void>>(async () => {});
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
 
   const updateVoiceMode = useCallback((next: VoiceMode) => {
     voiceModeRef.current = next;
     if (mountedRef.current) setVoiceMode(next);
+  }, []);
+
+  const clearInterruption = useCallback(() => {
+    if (!mountedRef.current) return;
+    setInterruptionReason(null);
+    setInterruptionMessage(null);
+  }, []);
+
+  const reportInterruption = useCallback((reason: VoiceInterruptionReason, message: string) => {
+    if (mountedRef.current) {
+      setInterruptionReason(reason);
+      setInterruptionMessage(message);
+    }
+    configRef.current.onInterrupted?.(reason, message);
+    configRef.current.onError(message);
+  }, []);
+
+  const notifySessionEndedBestEffort = useCallback(async (identity: TabletTaskIdentity | null) => {
+    try {
+      await configRef.current.onSessionEnded?.(identity);
+    } catch {
+      // Best-effort server session cleanup; never wedge local recorder locks.
+    }
   }, []);
 
   useEffect(() => {
@@ -209,33 +268,73 @@ export function useVoiceRecorderController<TBefore = void>(
     }
   }, []);
 
-  const cancelVoice = useCallback(async (): Promise<void> => {
+  const cancelVoice = useCallback(async (options?: VoiceCancelOptions): Promise<void> => {
     const mode = phaseRef.current;
-    if (mode === 'preparing') {
-      phaseRef.current = 'cancelled';
-      recordingIdentityRef.current = null;
-      updateVoiceMode('idle');
-      await resetAudioModeBestEffort();
+    if (mode !== 'preparing' && mode !== 'recording') {
       return;
     }
-    if (mode === 'recording') {
+    attemptIdRef.current += 1;
+    clearTimer();
+    if (mountedRef.current) setSecs(0);
+
+    if (mode === 'preparing') {
       phaseRef.current = 'stopping';
-      const oldIdentity = recordingIdentityRef.current;
+      if (mountedRef.current) setCancelling(true);
       recordingIdentityRef.current = null;
+      const prepared = preparedRecorderRef.current;
+      preparedRecorderRef.current = null;
       updateVoiceMode('idle');
-      void configRef.current.onSessionEnded?.(oldIdentity);
-      const activeRecorder = recorderRef.current;
+      if (options?.reason && options?.message) {
+        reportInterruption(options.reason, options.message);
+      }
       try {
-        await stopRecorderWithTimeout(activeRecorder.stop());
-        deleteTempFileBestEffort(activeRecorder.uri);
-      } catch {
-        deleteTempFileBestEffort(activeRecorder.uri);
-      } finally {
-        phaseRef.current = 'idle';
+        if (prepared) {
+          try {
+            await stopRecorderWithTimeout(prepared.stop());
+          } catch {
+            // ignore
+          }
+          deleteTempFileBestEffort(prepared.uri);
+        }
         await resetAudioModeBestEffort();
+      } finally {
+        preparedRecorderRef.current = null;
+        if (phaseRef.current === 'stopping') {
+          phaseRef.current = 'idle';
+        }
+        if (mountedRef.current) setCancelling(false);
+      }
+      return;
+    }
+
+    phaseRef.current = 'stopping';
+    if (mountedRef.current) setCancelling(true);
+    const oldIdentity = recordingIdentityRef.current;
+    recordingIdentityRef.current = null;
+    const activeRecorder = preparedRecorderRef.current ?? recorderRef.current;
+    preparedRecorderRef.current = null;
+    updateVoiceMode('idle');
+    if (options?.reason && options?.message) {
+      reportInterruption(options.reason, options.message);
+    }
+    void notifySessionEndedBestEffort(oldIdentity);
+    try {
+      await stopRecorderWithTimeout(activeRecorder.stop());
+      deleteTempFileBestEffort(activeRecorder.uri);
+    } catch {
+      deleteTempFileBestEffort(activeRecorder.uri);
+    } finally {
+      try {
+        await resetAudioModeBestEffort();
+      } finally {
+        preparedRecorderRef.current = null;
+        if (phaseRef.current === 'stopping') {
+          phaseRef.current = 'idle';
+        }
+        if (mountedRef.current) setCancelling(false);
       }
     }
-  }, [updateVoiceMode]);
+  }, [clearTimer, notifySessionEndedBestEffort, reportInterruption, updateVoiceMode]);
 
   const startVoice = useCallback(async (): Promise<void> => {
     const cfg = configRef.current;
@@ -244,6 +343,7 @@ export function useVoiceRecorderController<TBefore = void>(
       return;
     }
     if (phaseRef.current !== 'idle' || voiceModeRef.current === 'transcribing') return;
+    if (!isActiveRef.current || !isAppStateForeground()) return;
     if (cfg.canStart && !cfg.canStart()) return;
     if (cfg.hostBusy && !cfg.hostSpeaking) {
       cfg.onError('主持人正在回应，请稍后再试');
@@ -258,36 +358,71 @@ export function useVoiceRecorderController<TBefore = void>(
       return;
     }
 
+    clearInterruption();
+    const attemptId = ++attemptIdRef.current;
     recordingIdentityRef.current = identity;
-    const isPreparing = () => phaseRef.current === 'preparing';
-    const wasCancelled = () => phaseRef.current === 'cancelled';
-    const isCurrent = () =>
+    const isCurrentAttempt = () =>
       mountedRef.current &&
+      attemptIdRef.current === attemptId &&
+      phaseRef.current === 'preparing' &&
+      isActiveRef.current &&
+      isAppStateForeground() &&
       recordingIdentityRef.current === identity &&
       isTaskIdentityCurrent(configRef.current.app, identity);
 
+    const isPhaseIdle = () => phaseRef.current === 'idle';
+
     const finishPreparation = () => {
+      if (attemptIdRef.current !== attemptId) return;
       void resetAudioModeBestEffort();
       phaseRef.current = 'idle';
       recordingIdentityRef.current = null;
+      preparedRecorderRef.current = null;
       updateVoiceMode('idle');
+    };
+
+    const cleanupStalePreparedRecorder = async (activeRecorder: typeof recorder) => {
+      if (preparedRecorderRef.current === activeRecorder) {
+        preparedRecorderRef.current = null;
+      }
+      // Only stop the shared recorder if no newer recording attempt has taken ownership.
+      if (attemptIdRef.current === attemptId || phaseRef.current === 'idle') {
+        try {
+          await stopRecorderWithTimeout(activeRecorder.stop());
+        } catch {
+          // ignore
+        }
+        deleteTempFileBestEffort(activeRecorder.uri);
+        await resetAudioModeBestEffort();
+      }
     };
 
     phaseRef.current = 'preparing';
     updateVoiceMode('preparing');
     cfg.onStartAttempt?.();
 
+    let preparedRecorder: typeof recorder | null = null;
+    let audioModeEnabled = false;
     try {
       const { granted } = await requestRecordingPermissionsAsync();
-      if (!granted || !isPreparing() || !isCurrent()) {
-        if (!granted && isCurrent()) configRef.current.onError('请允许使用麦克风');
+      if (!granted || !isCurrentAttempt()) {
+        if (!granted && mountedRef.current && attemptIdRef.current === attemptId && isTaskIdentityCurrent(configRef.current.app, identity)) {
+          reportInterruption('error', '请允许使用麦克风');
+        }
         finishPreparation();
         return;
       }
 
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-      if (!isPreparing() || !isCurrent()) {
-        finishPreparation();
+      audioModeEnabled = true;
+      if (!isCurrentAttempt()) {
+        if (attemptIdRef.current !== attemptId) {
+          if (isPhaseIdle()) {
+            await resetAudioModeBestEffort();
+          }
+        } else {
+          finishPreparation();
+        }
         return;
       }
 
@@ -297,27 +432,19 @@ export function useVoiceRecorderController<TBefore = void>(
 
       const activeRecorder = recorderRef.current;
       await activeRecorder.prepareToRecordAsync();
-      if (!isPreparing() || !isCurrent()) {
-        try {
-          await stopRecorderWithTimeout(activeRecorder.stop());
-        } catch {
-          // ignore
-        }
-        deleteTempFileBestEffort(activeRecorder.uri);
+      preparedRecorder = activeRecorder;
+      if (!isCurrentAttempt()) {
+        await cleanupStalePreparedRecorder(activeRecorder);
         finishPreparation();
         return;
       }
+      preparedRecorderRef.current = activeRecorder;
 
       const beforeResult = configRef.current.onBeforeRecord
         ? await configRef.current.onBeforeRecord(identity)
         : (undefined as TBefore);
-      if (!isPreparing() || !isCurrent()) {
-        try {
-          await stopRecorderWithTimeout(activeRecorder.stop());
-        } catch {
-          // ignore
-        }
-        deleteTempFileBestEffort(activeRecorder.uri);
+      if (!isCurrentAttempt()) {
+        await cleanupStalePreparedRecorder(activeRecorder);
         finishPreparation();
         return;
       }
@@ -327,11 +454,24 @@ export function useVoiceRecorderController<TBefore = void>(
       updateVoiceMode('recording');
       configRef.current.onRecordStarted?.(identity, beforeResult);
     } catch (e) {
-      const cancelled = wasCancelled() || !isCurrent();
+      const wasCurrent =
+        mountedRef.current &&
+        attemptIdRef.current === attemptId &&
+        isActiveRef.current &&
+        isAppStateForeground() &&
+        recordingIdentityRef.current === identity &&
+        isTaskIdentityCurrent(configRef.current.app, identity);
+      if (preparedRecorder) {
+        await cleanupStalePreparedRecorder(preparedRecorder);
+      } else if (audioModeEnabled && attemptIdRef.current !== attemptId && isPhaseIdle()) {
+        await resetAudioModeBestEffort();
+      }
       finishPreparation();
-      if (!cancelled) configRef.current.onError(`录音失败：${String(e)}`);
+      if (wasCurrent) {
+        reportInterruption('error', `录音失败：${String(e)}`);
+      }
     }
-  }, [updateVoiceMode]);
+  }, [clearInterruption, reportInterruption, updateVoiceMode]);
 
   const stopVoice = useCallback(async (): Promise<void> => {
     if (phaseRef.current === 'preparing') {
@@ -339,6 +479,7 @@ export function useVoiceRecorderController<TBefore = void>(
       return;
     }
     if (phaseRef.current !== 'recording') return;
+    clearTimer();
     phaseRef.current = 'stopping';
     const identity = recordingIdentityRef.current;
     const isCurrent = () =>
@@ -349,6 +490,8 @@ export function useVoiceRecorderController<TBefore = void>(
 
     updateVoiceMode('transcribing');
     const clipCleanup: { current: (() => void) | null } = { current: null };
+    const activeRecorder = preparedRecorderRef.current ?? recorderRef.current;
+    preparedRecorderRef.current = null;
 
     try {
       await finishVoiceInputTask<
@@ -357,7 +500,6 @@ export function useVoiceRecorderController<TBefore = void>(
       >({
         isCurrent,
         stopAndRead: async () => {
-          const activeRecorder = recorderRef.current;
           let stopped = false;
           try {
             await stopRecorderWithTimeout(activeRecorder.stop());
@@ -488,16 +630,20 @@ export function useVoiceRecorderController<TBefore = void>(
         },
       });
     } catch (e) {
-      if (isCurrent()) configRef.current.onError(`语音识别失败：${String(e)}`);
+      if (isCurrent()) {
+        reportInterruption('error', `语音识别失败：${String(e)}`);
+      }
     } finally {
       clipCleanup.current?.();
-      await configRef.current.onSessionEnded?.(identity);
+      await notifySessionEndedBestEffort(identity);
       phaseRef.current = 'idle';
       recordingIdentityRef.current = null;
+      preparedRecorderRef.current = null;
+      clearTimer();
       configRef.current.onFinally?.();
       updateVoiceMode('idle');
     }
-  }, [cancelVoice, updateVoiceMode]);
+  }, [cancelVoice, clearTimer, notifySessionEndedBestEffort, reportInterruption, updateVoiceMode]);
 
   stopRef.current = stopVoice;
 
@@ -510,10 +656,23 @@ export function useVoiceRecorderController<TBefore = void>(
   }, [startVoice, stopVoice]);
 
   useEffect(() => {
+    isActiveRef.current = isActive;
+    if (!isActive && (phaseRef.current === 'preparing' || phaseRef.current === 'recording')) {
+      void cancelVoice({
+        reason: 'inactive',
+        message: configRef.current.messages.inactiveInterrupted ?? DEFAULT_VOICE_INACTIVE_INTERRUPTED_MESSAGE,
+      });
+    }
+  }, [isActive, cancelVoice]);
+
+  useEffect(() => {
     if (typeof AppState?.addEventListener !== 'function') return;
     const sub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'background') {
-        void cancelVoice();
+      if (nextState !== 'active' && (phaseRef.current === 'preparing' || phaseRef.current === 'recording')) {
+        void cancelVoice({
+          reason: 'background',
+          message: configRef.current.messages.backgroundInterrupted ?? DEFAULT_VOICE_BACKGROUND_INTERRUPTED_MESSAGE,
+        });
       }
     });
     return () => {
@@ -528,6 +687,7 @@ export function useVoiceRecorderController<TBefore = void>(
   }, [app, app.api, app.sessionId, app.generation, app.myRoleId, app.taskIdentityEpoch, cancelVoice]);
 
   useEffect(() => {
+    clearTimer();
     if (voiceMode !== 'preparing' && voiceMode !== 'recording') {
       setSecs(0);
       return;
@@ -535,26 +695,54 @@ export function useVoiceRecorderController<TBefore = void>(
     const t0 = Date.now();
     const id = setInterval(() => {
       const s = Math.floor((Date.now() - t0) / 1000);
-      setSecs(s);
+      if (mountedRef.current) setSecs(s);
       if (s >= VOICE_MAX_DURATION_SECONDS) {
-        clearInterval(id);
+        clearTimer();
         void stopRef.current();
       }
     }, 250);
-    return () => clearInterval(id);
-  }, [voiceMode]);
+    timerRef.current = id;
+    return () => {
+      if (timerRef.current === id) {
+        clearInterval(id);
+        timerRef.current = null;
+      } else {
+        clearInterval(id);
+      }
+    };
+  }, [voiceMode, clearTimer]);
 
   useEffect(
     () => () => {
       mountedRef.current = false;
+      attemptIdRef.current += 1;
+      clearTimer();
       const mode = phaseRef.current;
       if (mode === 'preparing') {
-        phaseRef.current = 'cancelled';
-        void resetAudioModeBestEffort();
+        phaseRef.current = 'idle';
+        const prepared = preparedRecorderRef.current;
+        preparedRecorderRef.current = null;
+        if (prepared) {
+          void stopRecorderWithTimeout(prepared.stop())
+            .then(() => {
+              deleteTempFileBestEffort(prepared.uri);
+            })
+            .catch(() => {
+              deleteTempFileBestEffort(prepared.uri);
+            })
+            .finally(() => {
+              void resetAudioModeBestEffort();
+            });
+        } else {
+          void resetAudioModeBestEffort();
+        }
       } else if (mode === 'recording') {
         phaseRef.current = 'stopping';
-        void configRef.current.onSessionEnded?.(recordingIdentityRef.current);
-        const activeRecorder = recorderRef.current;
+        const oldIdentity = recordingIdentityRef.current;
+        recordingIdentityRef.current = null;
+        void notifySessionEndedBestEffort(oldIdentity);
+        const activeRecorder = preparedRecorderRef.current ?? recorderRef.current;
+        preparedRecorderRef.current = null;
         void stopRecorderWithTimeout(activeRecorder.stop())
           .then(() => {
             deleteTempFileBestEffort(activeRecorder.uri);
@@ -567,14 +755,17 @@ export function useVoiceRecorderController<TBefore = void>(
           });
       }
     },
-    [],
+    [clearTimer, notifySessionEndedBestEffort],
   );
 
   return {
     voiceMode,
     voiceActive: voiceMode === 'preparing' || voiceMode === 'recording',
-    voiceBusy: voiceMode === 'transcribing',
+    voiceBusy: voiceMode === 'transcribing' || cancelling,
     secs,
+    interruptionReason,
+    interruptionMessage,
+    clearInterruption,
     startVoice,
     stopVoice,
     cancelVoice,

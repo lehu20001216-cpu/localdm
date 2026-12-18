@@ -152,6 +152,18 @@ public sealed record TabletGroupPreparationState
 {
     public required string GroupName { get; init; }
 
+    /// <summary>清洗后的简洁中文展示名称（由 AI 或离线确定性规则生成）；旧包为空。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DisplayName { get; init; }
+
+    /// <summary>按游戏推进流程重排后的分组顺序（0 起）；旧包为空。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? SortOrder { get; init; }
+
+    /// <summary>分组清洗与排序的来源标记：ai / heuristic；旧包为空。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? OrganizationSource { get; init; }
+
     public required TabletGroupReadiness Readiness { get; init; }
 
     /// <summary>未准备好时占第一位的原因（最该先处理的那个）。</summary>

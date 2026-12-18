@@ -4,6 +4,7 @@ import { useAndroidBack } from '../components/androidSystemUi';
 import { WebDialogContainer } from '../components/WebDialogContainer';
 import { APP_MOTION } from '../theme/appMotion';
 import { IconButton, Rise, TextButton } from '../v2/kit';
+import { V2_LAYERS } from '../v2/layers';
 import { SHADOW, SONG, mix, useV2 } from '../v2/theme';
 import { BackdropBlur, ChatAvatarButton, type ChatAvatarSource, HoldUnderlineText } from './kitExtra';
 
@@ -43,7 +44,7 @@ export function RoleSeatModal(p: RoleSeatModalProps) {
       accessibilityLabel={p.roleName}
       testID="role-seat-modal"
       accessibilityViewIsModal
-      style={[StyleSheet.absoluteFill, styles.center, { zIndex: 62 }]}
+      style={[StyleSheet.absoluteFill, styles.center, { zIndex: V2_LAYERS.modal }]}
     >
       <BackdropBlur opacity={0.6} blurPx={10} onPress={p.onClose} label="关闭座位管理" />
       <Rise
