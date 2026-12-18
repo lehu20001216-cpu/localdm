@@ -71,6 +71,7 @@ export interface ChatMessageBlocksProps {
   stackGap?: number;
   onOpenCards?: (album: ChatClueAlbum) => void;
   onOpenPhotoViewer?: (req: PhotoViewerOpenRequest) => void;
+  onLongPressText?: () => void;
   fanSpreadOpen?: boolean;
   audioOverrides?: Readonly<Record<string, { playing?: boolean; fraction?: number }>>;
   mentionNames?: readonly string[];
@@ -135,6 +136,7 @@ export function ChatMessageBlocks({
   stackGap = 12,
   onOpenCards,
   onOpenPhotoViewer,
+  onLongPressText,
   fanSpreadOpen = false,
   audioOverrides,
   mentionNames,
@@ -203,8 +205,8 @@ export function ChatMessageBlocks({
         }
         const { block } = item;
         if (block.kind === 'text') {
-          return (
-            <Text key={item.key} style={textStyle}>
+          const textNode = (
+            <Text style={textStyle}>
               {isHost ? <HostClueText text={block.text} color={textColor} names={mentionNames} open={onOpenCards} /> : renderMarkdownBold(
                 block.text,
                 textColor,
@@ -213,6 +215,19 @@ export function ChatMessageBlocks({
                   : undefined,
               )}
             </Text>
+          );
+          if (!onLongPressText) {
+            return <React.Fragment key={item.key}>{textNode}</React.Fragment>;
+          }
+          return (
+            <Pressable
+              key={item.key}
+              testID="chat-msg-text-body"
+              delayLongPress={380}
+              onLongPress={onLongPressText}
+            >
+              {textNode}
+            </Pressable>
           );
         }
         if (block.kind === 'action_card') {

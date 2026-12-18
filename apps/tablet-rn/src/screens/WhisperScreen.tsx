@@ -7,6 +7,7 @@ import {
   FlatList,
   Keyboard,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -36,9 +37,11 @@ import { AvatarPicker } from '../components/AvatarPicker';
 import { ChatAvatar } from '../components/ChatAvatar';
 import { FullscreenCardViewer } from '../components/FullscreenCardViewer';
 import { GlassSurface } from '../components/GlassSurface';
+import { MessageBodyMenu, type MessageBodyMenuTarget } from '../components/MessageBodyMenu';
 import { renderMarkdownBold } from '../components/markdownText';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { useAppState } from '../data/AppStateContext';
+import { formatQuotedComposerDraft } from '../data/readerNotes';
 import { useAppSelector } from '../data/useAppSelector';
 import { useVoiceRecorderController } from '../data/useVoiceRecorderController';
 import type { TabletApi } from '../data/api';
@@ -126,6 +129,9 @@ export function WhisperScreen({
     app.streamingWhisper != null, 'whisper',
   );
   const [viewerState, setViewerState] = useState<ChatClueAlbum | null>(null);
+  const [messageMenuTarget, setMessageMenuTarget] = useState<MessageBodyMenuTarget | null>(null);
+  const [statusTip, setStatusTip] = useState<string | null>(null);
+  const tipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [failedWhisper, setFailedWhisper] = useState<FailedWhisperItem | null>(null);
   const [composerHeight, setComposerHeight] = useState(0);
   const keyboardInset = useKeyboardInset();
@@ -223,6 +229,62 @@ export function WhisperScreen({
     setAvatarTarget(null);
   }, [app]);
 
+  useEffect(
+    () => () => {
+      if (tipTimerRef.current) clearTimeout(tipTimerRef.current);
+    },
+    [],
+  );
+
+  const showTip = useCallback((msg: string) => {
+    setStatusTip(msg);
+    if (tipTimerRef.current) clearTimeout(tipTimerRef.current);
+    tipTimerRef.current = setTimeout(() => {
+      setStatusTip(null);
+    }, 3200);
+  }, []);
+
+  const handleFollowUpMessage = useCallback(
+    (target: MessageBodyMenuTarget) => {
+      setMessageMenuTarget(null);
+      app.prefillComposer?.({
+        target: 'whisper',
+        mentionHost: true,
+        quote: { speakerName: target.speakerName, text: target.text },
+      });
+    },
+    [app],
+  );
+
+  const handleReplyMessage = useCallback(
+    (target: MessageBodyMenuTarget) => {
+      setMessageMenuTarget(null);
+      app.prefillComposer?.({
+        target: 'whisper',
+        mentionHost: false,
+        quote: { speakerName: target.speakerName, text: target.text },
+      });
+    },
+    [app],
+  );
+
+  const handleSaveMessageNote = useCallback(
+    (target: MessageBodyMenuTarget) => {
+      setMessageMenuTarget(null);
+      const entry = app.readerNotes?.addMessageNote?.({
+        quote: target.text,
+        speakerName: target.speakerName,
+        phaseTitle: app.ui?.phaseTitle ?? null,
+        sourceMessageId: target.id,
+        sourceChannel: 'whisper',
+        roleId: target.roleId ?? null,
+        cardId: target.cardId ?? null,
+      });
+      showTip(entry ? '已记入笔记' : '认领角色后可记入笔记');
+    },
+    [app, showTip],
+  );
+
   const composer = (
     <WhisperComposer
         renderInput={renderChat ? input => renderChat({
@@ -298,7 +360,20 @@ export function WhisperScreen({
         api={app.api}
         onPressMeAvatar={openMeAvatar}
         onPressHostAvatar={openHostAvatar}
+        onLongPressMessageText={setMessageMenuTarget}
       />
+
+      {statusTip ? (
+        <ActionPressable
+          testID="whisper-tip-pill"
+          accessibilityRole="button"
+          accessibilityLabel={`关闭提示：${statusTip}`}
+          onPress={() => setStatusTip(null)}
+          style={[styles.tipPill, { backgroundColor: palette.ink }]}
+        >
+          <Text style={{ color: palette.bg, fontSize: 13, fontFamily: FONT.sans }}>{statusTip}</Text>
+        </ActionPressable>
+      ) : null}
 
       {readingHistory ? (
         <Animated.View style={[styles.latestWrap, latestStyle]}>
@@ -352,6 +427,14 @@ export function WhisperScreen({
           onClose={closeAvatarPicker}
         />
       ) : null}
+
+      <MessageBodyMenu
+        target={messageMenuTarget}
+        onFollowUp={handleFollowUpMessage}
+        onReply={handleReplyMessage}
+        onSaveNote={handleSaveMessageNote}
+        onClose={() => setMessageMenuTarget(null)}
+      />
     </View>
   );
 }
@@ -377,6 +460,7 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
   api,
   onPressMeAvatar,
   onPressHostAvatar,
+  onLongPressMessageText,
 }: {
   messages: readonly PrivateMessage[];
   pendingWhisper: { requestId: string; text: string; attachedCardIds: string[]; createdAt: Date } | null;
@@ -398,6 +482,7 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
   api?: TabletApi | null;
   onPressMeAvatar?: () => void;
   onPressHostAvatar?: () => void;
+  onLongPressMessageText?: (target: MessageBodyMenuTarget) => void;
 }) {
   const palette = useTheme();
   const hasMessages = messages.length > 0 || Boolean(pendingWhisper) || Boolean(failedWhisper);
@@ -422,6 +507,7 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
     () => (mine ? roles.find((r) => r.roleId === mine) : undefined),
     [mine, roles],
   );
+  const myRoleName = myRole?.displayName ?? null;
   const meAvatar = useMemo(
     () => resolveMyAvatar(meChoice, myRole, roles, useSeatPhotos),
     [meChoice, myRole, roles, useSeatPhotos],
@@ -453,9 +539,11 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
         onPressMeAvatar={onPressMeAvatar}
         onPressHostAvatar={onPressHostAvatar}
         onOpenCards={onOpenCards}
+        onLongPressMessageText={onLongPressMessageText}
+        myRoleName={myRoleName}
       />
     ),
-    [api, hostAvatar, meAvatar, onOpenCards, onPressHostAvatar, onPressMeAvatar],
+    [api, hostAvatar, meAvatar, myRoleName, onLongPressMessageText, onOpenCards, onPressHostAvatar, onPressMeAvatar],
   );
 
   const pendingFooter = useMemo(() => {
@@ -606,6 +694,8 @@ const WhisperMessageList = React.memo(function WhisperMessageList({
           onPressMeAvatar={onPressMeAvatar}
           onPressHostAvatar={onPressHostAvatar}
           onOpenCards={onOpenCards}
+          onLongPressMessageText={onLongPressMessageText}
+          myRoleName={myRoleName}
         />
       ))}
       {pendingFooter}
@@ -657,6 +747,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
   const myRoleId = useAppSelector((s) => s.myRoleId);
   const sessionId = useAppSelector((s) => s.sessionId);
   const generation = useAppSelector((s) => s.generation);
+  const pendingComposerPrefill = useAppSelector((s) => s.pendingComposerPrefill);
   useAppSelector((s) => s.taskIdentityEpoch);
   useAppSelector((s) => s.api);
   const hostSpeaking = useAppSelector((s) => s.hostSpeaking);
@@ -798,6 +889,32 @@ const WhisperComposer = React.memo(function WhisperComposer({
       updateAttachedCardIds(selectedCards.map((c) => c.cardId));
     }
   }, [attachedCardIds.length, selectedCards, updateAttachedCardIds]);
+
+  const attachedCardIdsRef = useRef(attachedCardIds);
+  attachedCardIdsRef.current = attachedCardIds;
+  useEffect(() => {
+    if (!pendingComposerPrefill || pendingComposerPrefill.target !== 'whisper') return;
+    const consumed = app.consumeComposerPrefill?.('whisper');
+    if (!consumed) return;
+    if (consumed.cardId) {
+      const current = attachedCardIdsRef.current;
+      if (current.includes(consumed.cardId)) {
+        setError('这张线索卡已在附件里');
+      } else if (current.length >= MAX_ATTACHED_CARDS) {
+        setError(`一次最多附带 ${MAX_ATTACHED_CARDS} 张线索卡，已满`);
+      } else {
+        updateAttachedCardIds([...current, consumed.cardId]);
+      }
+    }
+    if (consumed.mentionHost || consumed.quote) {
+      const nextText = formatQuotedComposerDraft(draftRef.current, {
+        mentionHost: consumed.mentionHost,
+        quote: consumed.quote,
+      });
+      draftRef.current = nextText;
+      updateDraft(nextText);
+    }
+  }, [app, pendingComposerPrefill, updateAttachedCardIds, updateDraft]);
 
   const handleToggleDraftCard = useCallback((cardId: string) => {
     setPickerDraftIds((prev) => {
@@ -1047,6 +1164,8 @@ const WhisperMessageRow = React.memo(function WhisperMessageRow({
   onPressMeAvatar,
   onPressHostAvatar,
   onOpenCards,
+  onLongPressMessageText,
+  myRoleName = null,
 }: {
   message: PrivateMessage;
   showHeader?: boolean;
@@ -1057,6 +1176,8 @@ const WhisperMessageRow = React.memo(function WhisperMessageRow({
   onPressMeAvatar?: () => void;
   onPressHostAvatar?: () => void;
   onOpenCards: (album: ChatClueAlbum) => void;
+  onLongPressMessageText?: (target: MessageBodyMenuTarget) => void;
+  myRoleName?: string | null;
 }) {
   const palette = useTheme();
   const enter = useSharedValue(0);
@@ -1080,6 +1201,25 @@ const WhisperMessageRow = React.memo(function WhisperMessageRow({
   );
 
   const hasBlocks = Boolean(message.blocks && message.blocks.length > 0);
+  const firstCardId = useMemo(() => {
+    const clueBlock = message.blocks?.find((b) => b.kind === 'clue_card');
+    return clueBlock && clueBlock.kind === 'clue_card' ? (clueBlock.cards[0]?.cardId ?? null) : null;
+  }, [message.blocks]);
+  const handleLongPressTextBody = useMemo(() => {
+    if (!onLongPressMessageText || message.pending) return undefined;
+    const text = message.text.trim();
+    if (!text) return undefined;
+    const speakerName = message.role === 'assistant' ? '主持人' : (myRoleName ?? '我');
+    return () =>
+      onLongPressMessageText({
+        id: `whisper:${message.sequence}`,
+        channel: 'whisper',
+        speakerName,
+        text,
+        roleId: null,
+        cardId: firstCardId,
+      });
+  }, [firstCardId, message.pending, message.role, message.sequence, message.text, myRoleName, onLongPressMessageText]);
 
   if (message.role === 'assistant') {
     return (
@@ -1109,7 +1249,18 @@ const WhisperMessageRow = React.memo(function WhisperMessageRow({
               textStyle={hostTextStyle}
               textColor={palette.ink}
               onOpenCards={onOpenCards}
+              onLongPressText={handleLongPressTextBody}
             />
+          ) : handleLongPressTextBody ? (
+            <Pressable
+              testID={`whisper-msg-text-${message.sequence}`}
+              delayLongPress={380}
+              onLongPress={handleLongPressTextBody}
+            >
+              <Text style={hostTextStyle}>
+                <HostClueText text={message.text} color={palette.ink} open={onOpenCards} />
+              </Text>
+            </Pressable>
           ) : (
             <Text style={hostTextStyle}>
               <HostClueText text={message.text} color={palette.ink} open={onOpenCards} />
@@ -1137,7 +1288,16 @@ const WhisperMessageRow = React.memo(function WhisperMessageRow({
             textStyle={meTextStyle}
             textColor={palette.ink}
             onOpenCards={onOpenCards}
+            onLongPressText={handleLongPressTextBody}
           />
+        ) : handleLongPressTextBody ? (
+          <Pressable
+            testID={`whisper-msg-text-${message.sequence}`}
+            delayLongPress={380}
+            onLongPress={handleLongPressTextBody}
+          >
+            <Text style={meTextStyle}>{message.text}</Text>
+          </Pressable>
         ) : (
           <Text style={meTextStyle}>{message.text}</Text>
         )}
@@ -1194,6 +1354,15 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
   },
   latestWrap: { position: 'absolute', alignSelf: 'center' },
+  tipPill: {
+    position: 'absolute',
+    alignSelf: 'center',
+    top: 124,
+    paddingHorizontal: SPACE[4],
+    paddingVertical: SPACE[2],
+    borderRadius: 20,
+    zIndex: 20,
+  },
   whisperScroll: { flex: 1 },
   whisperContent: {
     flexGrow: 1,

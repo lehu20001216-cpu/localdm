@@ -59,6 +59,7 @@ import {
   type CardViewState,
   type Catalog,
   type ChatMessageBlock,
+  type ClueCard,
   type DraftPaperStyle,
   emptyCatalog,
   emptyRoleBook,
@@ -557,6 +558,27 @@ export function isPendingWhisperConfirmed(
   return false;
 }
 
+export interface ComposerPrefill {
+  id: number;
+  target: 'talk' | 'whisper';
+  cardId?: string;
+  mentionHost?: boolean;
+  quote?: {
+    speakerName: string;
+    text: string;
+  };
+}
+
+export interface CardRelatedMessage {
+  id: string;
+  channel: 'talk' | 'whisper';
+  sequence: number;
+  text: string;
+  createdAt: Date;
+}
+
+export { formatQuotedComposerDraft } from './readerNotes';
+
 export class AppState {
   static readonly pollEveryMs = 2000;
   static readonly pollHealthySseMs = 10000;
@@ -601,6 +623,8 @@ export class AppState {
   streamingWhisper: { requestId: string; text: string } | null = null;
   private readonly confirmedWhisperRequests = new Set<string>();
   readonly readerNotes = new ReaderNotes();
+  pendingComposerPrefill: ComposerPrefill | null = null;
+  private composerPrefillSeq = 0;
   readonly cardViews = new Map<string, CardViewState>();
   private readonly lastServerCardViews = new Map<string, CardViewState>();
   private readonly cardViewLocalSeq = new Map<string, number>();
@@ -1523,6 +1547,7 @@ export class AppState {
         this._sessionId ?? 'prototype-session',
         this.myRoleId ?? this.catalog.mine ?? 'prototype-role',
         this.api?.device ?? null,
+        this._generation ?? this.catalog.generation,
       ),
       this.restoreScratchpad(),
     ]);
@@ -3883,6 +3908,97 @@ export class AppState {
     if (this.pendingFocusCardId === null) return;
     this.pendingFocusCardId = null;
     this.notify();
+  }
+
+  askHostWithCard(cardId: string): void {
+    const trimmed = cardId.trim();
+    if (!trimmed) return;
+    this.pendingComposerPrefill = {
+      id: ++this.composerPrefillSeq,
+      target: 'talk',
+      cardId: trimmed,
+      mentionHost: true,
+    };
+    this.select('talk');
+  }
+
+  prefillComposer(prefill: Omit<ComposerPrefill, 'id'>): void {
+    this.pendingComposerPrefill = {
+      ...prefill,
+      id: ++this.composerPrefillSeq,
+    };
+    this.notify();
+  }
+
+  consumeComposerPrefill(target: 'talk' | 'whisper'): ComposerPrefill | null {
+    const current = this.pendingComposerPrefill;
+    if (!current || current.target !== target) return null;
+    this.pendingComposerPrefill = null;
+    this.notify();
+    return current;
+  }
+
+  async shareCardViaWhisper(
+    card: ClueCard,
+    targetRole: Role,
+  ): Promise<{ ok: boolean; message: string }> {
+    if (!card.isAvailable) {
+      return { ok: false, message: '这张线索卡已收回，无法出示' };
+    }
+    const roleName = targetRole.displayName.trim() || targetRole.roleId;
+    const cardLabel = card.displayName.trim() || `线索 ${card.sourceOrder}`;
+    const text = `给 ${roleName} 看线索卡「${cardLabel}」`;
+    const res = await this.whisper(text, {
+      attachedCardIds: [card.cardId],
+      attachedCardId: card.cardId,
+    });
+    if (res.ok) {
+      return { ok: true, message: `已通过私聊发给 ${roleName}` };
+    }
+    return res;
+  }
+
+  relatedMessagesForCard(cardId: string): CardRelatedMessage[] {
+    const trimmed = cardId.trim();
+    if (!trimmed) return [];
+    const mine = this.catalog.mine ?? this.myRoleId;
+    const out: CardRelatedMessage[] = [];
+    const hasCardBlock = (blocks?: readonly ChatMessageBlock[]) =>
+      Boolean(blocks?.some((b) => b.kind === 'clue_card' && b.cards.some((c) => c.cardId === trimmed)));
+
+    for (const msg of this.messages) {
+      const isMine =
+        msg.author === 'Player' &&
+        !msg.isPeer &&
+        (!msg.speakerRoleId || !mine || msg.speakerRoleId === mine);
+      if (!isMine || !hasCardBlock(msg.blocks)) continue;
+      out.push({
+        id: `talk:${msg.messageId ?? msg.sequence}`,
+        channel: 'talk',
+        sequence: msg.sequence,
+        text: msg.text,
+        createdAt: msg.createdAt,
+      });
+    }
+
+    for (const msg of this.whisperMessages) {
+      if (msg.role !== 'user' || !hasCardBlock(msg.blocks)) continue;
+      out.push({
+        id: `whisper:${msg.sequence}`,
+        channel: 'whisper',
+        sequence: msg.sequence,
+        text: msg.text,
+        createdAt: msg.createdAt,
+      });
+    }
+
+    out.sort((a, b) => {
+      const ta = a.createdAt instanceof Date ? a.createdAt.getTime() : 0;
+      const tb = b.createdAt instanceof Date ? b.createdAt.getTime() : 0;
+      if (tb !== ta) return tb - ta;
+      return b.sequence - a.sequence;
+    });
+    return out;
   }
 
   jumpToPage(mode: 'role' | 'manual', page: number): void {
