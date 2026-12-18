@@ -16,7 +16,7 @@ export interface SharedBoardPendingItem {
   createdAt: number;
 }
 
-export type SharedBoardDeliveryHandler = (item: SharedBoardPendingItem) => void;
+export type SharedBoardDeliveryHandler = (item: SharedBoardPendingItem) => unknown;
 
 /**
  * 共享黑板待贴队列与投递钩子（供第 3 批共享黑板直接消费）。
@@ -72,11 +72,17 @@ export class SharedBoardPendingQueue {
       scopeKey: key,
       createdAt: Date.now(),
     };
-    this.items = [...this.items, item];
-    try {
-      this.deliveryHandler?.(item);
-    } catch {
-      // Never crash caller if downstream shared-board consumer throws
+    let consumed = false;
+    if (this.deliveryHandler) {
+      try {
+        consumed = this.deliveryHandler(item) === true;
+      } catch {
+        // Never crash caller if downstream shared-board consumer throws
+        consumed = false;
+      }
+    }
+    if (!consumed) {
+      this.items = [...this.items, item];
     }
     this.notify();
     return item;

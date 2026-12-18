@@ -362,6 +362,236 @@ public sealed class TabletSharedBoardTests
         }
     }
 
+    [Fact]
+    public async Task Duplicate_element_or_stroke_id_is_rejected_and_cannot_hijack_authorship()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dbPath = Path.Combine(Path.GetTempPath(), $"localdm-shared-board-dup-{Guid.NewGuid():N}.db");
+        try
+        {
+            var store = new SessionStore(dbPath);
+            var content = NewContent();
+            var state = new TabletSpikeState(content);
+            state.SyncSession("session-board-dup");
+            Assert.True(state.TryClaim("dev-a", "role-a"));
+            Assert.True(state.TryClaim("dev-b", "role-b"));
+
+            var feed = new EmptyFeed("session-board-dup");
+            var speech = new TabletSpeechService(state, new NoopSpeech(), TimeProvider.System, feed);
+            using var stream = new TabletEventStream(
+                new StaticUiSource("session-board-dup"),
+                feed,
+                speech,
+                state,
+                fallbackPollInterval: TimeSpan.FromMinutes(5));
+            var service = new TabletSharedBoardService(state, store, stream);
+
+            var idA = state.CaptureCurrentTaskIdentity("dev-a");
+            var idB = state.CaptureCurrentTaskIdentity("dev-b");
+
+            // Role A creates an element and a stroke.
+            Assert.True((await service.AppendEventAsync("dev-a", idA, "op-a-el", SharedBoardEventKinds.AddElement,
+                JsonElementFrom(new { element = new { id = "el-dup", kind = "text", text = "A的内容", x = 100, y = 100, width = 200, height = 80 } }), ct)).Ok);
+            Assert.True((await service.AppendEventAsync("dev-a", idA, "op-a-st", SharedBoardEventKinds.AddStroke,
+                JsonElementFrom(new { stroke = new { id = "stroke-dup", color = "#fff", width = 3, points = new[] { new { x = 10, y = 10 }, new { x = 50, y = 50 } } } }), ct)).Ok);
+
+            // Role B tries to overwrite the element ID with a new clientOpId -> rejected 409.
+            var hijackEl = await service.AppendEventAsync("dev-b", idB, "op-b-hijack-el", SharedBoardEventKinds.AddElement,
+                JsonElementFrom(new { element = new { id = "el-dup", kind = "text", text = "B试图篡改", x = 100, y = 100, width = 200, height = 80 } }), ct);
+            Assert.False(hijackEl.Ok);
+            Assert.Equal(409, hijackEl.HttpStatus);
+            Assert.Equal("ELEMENT_ALREADY_EXISTS", hijackEl.Code);
+
+            // Role B tries to overwrite the stroke ID with a new clientOpId -> rejected 409.
+            var hijackStroke = await service.AppendEventAsync("dev-b", idB, "op-b-hijack-st", SharedBoardEventKinds.AddStroke,
+                JsonElementFrom(new { stroke = new { id = "stroke-dup", color = "#f00", width = 3, points = new[] { new { x = 1, y = 1 }, new { x = 2, y = 2 } } } }), ct);
+            Assert.False(hijackStroke.Ok);
+            Assert.Equal(409, hijackStroke.HttpStatus);
+            Assert.Equal("STROKE_ALREADY_EXISTS", hijackStroke.Code);
+
+            // Role B still CANNOT delete Role A's element or stroke (authorship intact).
+            var bDelEl = await service.AppendEventAsync("dev-b", idB, "op-b-del-el", SharedBoardEventKinds.DeleteElement,
+                JsonElementFrom(new { elementId = "el-dup" }), ct);
+            Assert.False(bDelEl.Ok);
+            Assert.Equal(403, bDelEl.HttpStatus);
+            Assert.Equal("FORBIDDEN_NOT_AUTHOR", bDelEl.Code);
+
+            var bDelStroke = await service.AppendEventAsync("dev-b", idB, "op-b-del-st", SharedBoardEventKinds.DeleteStroke,
+                JsonElementFrom(new { strokeIds = new[] { "stroke-dup" } }), ct);
+            Assert.False(bDelStroke.Ok);
+            Assert.Equal(403, bDelStroke.HttpStatus);
+            Assert.Equal("FORBIDDEN_NOT_AUTHOR", bDelStroke.Code);
+
+            // Persisted event stream only has Role A's 2 events.
+            var events = await store.ReadSharedBoardEventsAsync("session-board-dup", idA.Generation, 0, ct);
+            Assert.Equal(2, events.Count);
+        }
+        finally
+        {
+            CleanupSqlite(dbPath);
+        }
+    }
+
+    [Fact]
+    public async Task Card_element_enforces_CanReadCard_and_blocks_unreleased_or_private_cards()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dbPath = Path.Combine(Path.GetTempPath(), $"localdm-shared-board-card-{Guid.NewGuid():N}.db");
+        try
+        {
+            var store = new SessionStore(dbPath);
+            var content = new GatedCardContent(NewContent());
+            var state = new TabletSpikeState(content);
+            state.SyncSession("session-board-card");
+            Assert.True(state.SetSessionStarted("session-board-card", true, "session-board-card"));
+            Assert.True(state.TryClaim("dev-a", "role-a"));
+            Assert.True(state.TryClaim("dev-b", "role-b"));
+            // Grant private card only to role-b.
+            Assert.True(state.SetCardGrant("card-private-b", "role-b", true));
+
+            var feed = new EmptyFeed("session-board-card");
+            var speech = new TabletSpeechService(state, new NoopSpeech(), TimeProvider.System, feed);
+            using var stream = new TabletEventStream(
+                new StaticUiSource("session-board-card"),
+                feed,
+                speech,
+                state,
+                fallbackPollInterval: TimeSpan.FromMinutes(5));
+            var service = new TabletSharedBoardService(state, store, stream);
+
+            var idA = state.CaptureCurrentTaskIdentity("dev-a");
+            var idB = state.CaptureCurrentTaskIdentity("dev-b");
+
+            // Missing cardId -> 400.
+            var missingId = await service.AppendEventAsync("dev-a", idA, "op-card-empty", SharedBoardEventKinds.AddElement,
+                JsonElementFrom(new { element = new { id = "el-c0", kind = "card", cardId = "", x = 10, y = 10, width = 180, height = 220 } }), ct);
+            Assert.False(missingId.Ok);
+            Assert.Equal(400, missingId.HttpStatus);
+            Assert.Equal("INVALID_CARD_ID", missingId.Code);
+
+            // Non-existent card -> 403.
+            var unknownCard = await service.AppendEventAsync("dev-a", idA, "op-card-unknown", SharedBoardEventKinds.AddElement,
+                JsonElementFrom(new { element = new { id = "el-c1", kind = "card", cardId = "card-does-not-exist", x = 10, y = 10, width = 180, height = 220 } }), ct);
+            Assert.False(unknownCard.Ok);
+            Assert.Equal(403, unknownCard.HttpStatus);
+            Assert.Equal("FORBIDDEN_CARD", unknownCard.Code);
+
+            // Unreleased (unavailable) card -> 403.
+            var unreleased = await service.AppendEventAsync("dev-a", idA, "op-card-unrel", SharedBoardEventKinds.AddElement,
+                JsonElementFrom(new { element = new { id = "el-c2", kind = "card", cardId = "card-unreleased", x = 10, y = 10, width = 180, height = 220 } }), ct);
+            Assert.False(unreleased.Ok);
+            Assert.Equal(403, unreleased.HttpStatus);
+            Assert.Equal("FORBIDDEN_CARD", unreleased.Code);
+
+            // Private card granted only to role-b -> role-a rejected with 403.
+            var privateByA = await service.AppendEventAsync("dev-a", idA, "op-card-priv-a", SharedBoardEventKinds.AddElement,
+                JsonElementFrom(new { element = new { id = "el-c3", kind = "card", cardId = "card-private-b", x = 10, y = 10, width = 180, height = 220 } }), ct);
+            Assert.False(privateByA.Ok);
+            Assert.Equal(403, privateByA.HttpStatus);
+            Assert.Equal("FORBIDDEN_CARD", privateByA.Code);
+
+            // Private card by authorized role-b -> 200 OK.
+            var privateByB = await service.AppendEventAsync("dev-b", idB, "op-card-priv-b", SharedBoardEventKinds.AddElement,
+                JsonElementFrom(new { element = new { id = "el-c4", kind = "card", cardId = "card-private-b", x = 10, y = 10, width = 180, height = 220 } }), ct);
+            Assert.True(privateByB.Ok);
+
+            // Only the 1 authorized event was written to SQLite.
+            var persisted = await store.ReadSharedBoardEventsAsync("session-board-card", idA.Generation, 0, ct);
+            Assert.Single(persisted);
+        }
+        finally
+        {
+            CleanupSqlite(dbPath);
+        }
+    }
+
+    [Fact]
+    public async Task Clear_mine_unbinds_foreign_strokes_bound_to_cleared_elements()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dbPath = Path.Combine(Path.GetTempPath(), $"localdm-shared-board-clear-{Guid.NewGuid():N}.db");
+        try
+        {
+            var store = new SessionStore(dbPath);
+            var content = NewContent();
+            var state = new TabletSpikeState(content);
+            state.SyncSession("session-board-clear");
+            Assert.True(state.TryClaim("dev-a", "role-a"));
+            Assert.True(state.TryClaim("dev-b", "role-b"));
+
+            var feed = new EmptyFeed("session-board-clear");
+            var speech = new TabletSpeechService(state, new NoopSpeech(), TimeProvider.System, feed);
+            using var stream = new TabletEventStream(
+                new StaticUiSource("session-board-clear"),
+                feed,
+                speech,
+                state,
+                fallbackPollInterval: TimeSpan.FromMinutes(5));
+            var service = new TabletSharedBoardService(state, store, stream);
+
+            var idA = state.CaptureCurrentTaskIdentity("dev-a");
+            var idB = state.CaptureCurrentTaskIdentity("dev-b");
+
+            Assert.True((await service.AppendEventAsync("dev-a", idA, "op-el", SharedBoardEventKinds.AddElement,
+                JsonElementFrom(new { element = new { id = "sticker-clear", kind = "sticker", x = 50, y = 50, width = 200, height = 140 } }), ct)).Ok);
+            Assert.True((await service.AppendEventAsync("dev-b", idB, "op-sb", SharedBoardEventKinds.AddStroke,
+                JsonElementFrom(new { stroke = new { id = "stroke-b-on-a", color = "#8fd3c8", width = 3, boundElementId = "sticker-clear", points = new[] { new { x = 60, y = 60 }, new { x = 90, y = 90 } } } }), ct)).Ok);
+
+            var clearRes = await service.AppendEventAsync("dev-a", idA, "op-clear-a", SharedBoardEventKinds.ClearMine,
+                JsonElementFrom(new { }), ct);
+            Assert.True(clearRes.Ok);
+
+            // Role B's stroke must remain alive and transformable even after Role A cleared its sticker.
+            var transformB = await service.AppendEventAsync("dev-b", idB, "op-move-sb", SharedBoardEventKinds.TransformStrokes,
+                JsonElementFrom(new { strokeIds = new[] { "stroke-b-on-a" }, dx = 20, dy = 15 }), ct);
+            Assert.True(transformB.Ok);
+        }
+        finally
+        {
+            CleanupSqlite(dbPath);
+        }
+    }
+
+    private sealed class GatedCardContent(SpikeTabletContent inner) : ITabletContent
+    {
+        private readonly IReadOnlyList<TabletCatalogItem> _cards =
+        [
+            ..inner.Cards,
+            new TabletCatalogItem
+            {
+                CardId = "card-unreleased",
+                DisplayName = "未发放线索",
+                Label = "未发放线索",
+                GroupName = "暗室",
+                SourceOrder = 2,
+                IsAvailable = false,
+            },
+            new TabletCatalogItem
+            {
+                CardId = "card-private-b",
+                DisplayName = "陆先生私密信",
+                Label = "陆先生私密信",
+                GroupName = "暗室",
+                SourceOrder = 3,
+                IsAvailable = true,
+            },
+        ];
+
+        public string StoryTitle => inner.StoryTitle;
+        public IReadOnlyList<TabletRole> Roles => inner.Roles;
+        public IReadOnlyList<TabletCatalogItem> Cards => _cards;
+        public IReadOnlyDictionary<string, RoleBookText> RoleBooks => inner.RoleBooks;
+
+        public bool RequiresCardGrant(string cardId) =>
+            string.Equals(cardId, "card-private-b", StringComparison.Ordinal);
+
+        public bool TryGetCardImage(string cardId, TabletCardSide side, out byte[] bytes, out string contentType, out TabletQueryFailure failure) =>
+            inner.TryGetCardImage(cardId, side, out bytes, out contentType, out failure);
+
+        public bool TryGetRoleSourcePage(string roleId, int pageNumber, out byte[] bytes, out string contentType) =>
+            inner.TryGetRoleSourcePage(roleId, pageNumber, out bytes, out contentType);
+    }
+
     private static JsonElement JsonElementFrom(object value)
     {
         var json = JsonSerializer.Serialize(value);

@@ -232,7 +232,7 @@ public sealed class TabletSharedBoardService(
                 return new TabletSharedBoardWriteResult(200, "OK", "操作已同步", existingOp, Deduplicated: true, index.LatestSeq);
             }
 
-            var validation = ValidateAndNormalizePayload(normalizedKind, payload, identity.RoleId, index);
+            var validation = ValidateAndNormalizePayload(normalizedKind, payload, identity.RoleId, deviceKey, index);
             if (!validation.Ok)
             {
                 return new TabletSharedBoardWriteResult(validation.HttpStatus, validation.Code, validation.Message, null, false, index.LatestSeq);
@@ -378,10 +378,11 @@ public sealed class TabletSharedBoardService(
 
     private sealed record PayloadValidation(bool Ok, int HttpStatus, string Code, string Message, string? NormalizedPayloadJson = null);
 
-    private static PayloadValidation ValidateAndNormalizePayload(
+    private PayloadValidation ValidateAndNormalizePayload(
         string kind,
         JsonElement rawPayload,
         string authorRoleId,
+        string deviceKey,
         BoardIndex index)
     {
         if (rawPayload.ValueKind != JsonValueKind.Object)
@@ -407,6 +408,10 @@ public sealed class TabletSharedBoardService(
                 if (string.IsNullOrEmpty(strokeId))
                 {
                     return new PayloadValidation(false, 400, "INVALID_STROKE", "笔画缺少编号。");
+                }
+                if (index.Strokes.ContainsKey(strokeId))
+                {
+                    return new PayloadValidation(false, 409, "STROKE_ALREADY_EXISTS", "笔画编号已存在，不能覆盖已有笔迹。");
                 }
                 if (strokeObj["points"] is not JsonArray pts || pts.Count == 0)
                 {
@@ -451,6 +456,24 @@ public sealed class TabletSharedBoardService(
                 if (string.IsNullOrEmpty(elId))
                 {
                     return new PayloadValidation(false, 400, "INVALID_ELEMENT", "元素缺少编号。");
+                }
+                if (index.Elements.ContainsKey(elId))
+                {
+                    return new PayloadValidation(false, 409, "ELEMENT_ALREADY_EXISTS", "元素编号已存在，不能覆盖已有内容。");
+                }
+                var elKind = elObj["kind"]?.GetValue<string>()?.Trim();
+                if (string.Equals(elKind, "card", StringComparison.OrdinalIgnoreCase))
+                {
+                    var cardId = elObj["cardId"]?.GetValue<string>()?.Trim();
+                    if (string.IsNullOrEmpty(cardId))
+                    {
+                        return new PayloadValidation(false, 400, "INVALID_CARD_ID", "线索卡缺少有效编号。");
+                    }
+                    if (!state.CanReadCard(deviceKey, cardId))
+                    {
+                        return new PayloadValidation(false, 403, "FORBIDDEN_CARD", "当前角色无权查看或粘贴该线索卡。");
+                    }
+                    elObj["cardId"] = cardId;
                 }
                 elObj["authorRoleId"] = authorRoleId;
                 return new PayloadValidation(true, 200, "OK", "OK", node.ToJsonString(CompactJson));
@@ -639,7 +662,7 @@ public sealed class TabletSharedBoardService(
                     if (payload["stroke"] is JsonObject sObj)
                     {
                         var id = sObj["id"]?.GetValue<string>()?.Trim();
-                        if (!string.IsNullOrEmpty(id))
+                        if (!string.IsNullOrEmpty(id) && !index.Strokes.ContainsKey(id))
                         {
                             index.Strokes[id] = new StrokeMeta
                             {
@@ -670,7 +693,7 @@ public sealed class TabletSharedBoardService(
                     if (payload["element"] is JsonObject eObj)
                     {
                         var id = eObj["id"]?.GetValue<string>()?.Trim();
-                        if (!string.IsNullOrEmpty(id))
+                        if (!string.IsNullOrEmpty(id) && !index.Elements.ContainsKey(id))
                         {
                             index.Elements[id] = new ElementMeta
                             {
@@ -726,7 +749,10 @@ public sealed class TabletSharedBoardService(
                 }
 
                 case SharedBoardEventKinds.ClearMine:
-                    foreach (var elId in ReadStringList(payload, "removedElementIds", null))
+                {
+                    var removedElIds = ReadStringList(payload, "removedElementIds", null);
+                    var removedElSet = new HashSet<string>(removedElIds, StringComparer.Ordinal);
+                    foreach (var elId in removedElIds)
                     {
                         if (index.Elements.TryGetValue(elId, out var e)) e.Deleted = true;
                     }
@@ -734,7 +760,18 @@ public sealed class TabletSharedBoardService(
                     {
                         if (index.Strokes.TryGetValue(sid, out var s)) s.Deleted = true;
                     }
+                    if (removedElSet.Count > 0)
+                    {
+                        foreach (var s in index.Strokes.Values)
+                        {
+                            if (!s.Deleted && s.BoundElementId is not null && removedElSet.Contains(s.BoundElementId))
+                            {
+                                s.BoundElementId = null;
+                            }
+                        }
+                    }
                     break;
+                }
 
                 case SharedBoardEventKinds.RestoreMine:
                     foreach (var elId in ReadStringList(payload, "restoredElementIds", null))

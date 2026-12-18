@@ -700,4 +700,576 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
       root.unmount();
     });
   });
+
+  test('P0-3: reconnect gap backfill does not jump lastSeq over 6,7,8 when offline op commits as seq=9', async () => {
+    const server = createFakeServer();
+    const store = new SharedBoardStore(server.transport);
+    await store.bind('sess-1', 'role-a', 1);
+
+    // Seed initial contiguous events seq 1..5
+    for (let i = 1; i <= 5; i++) {
+      await server.transport.postEvent({
+        clientOpId: `seed-${i}`,
+        kind: 'add_element',
+        roleId: 'role-b',
+        payload: {
+          element: {
+            id: `el-seed-${i}`,
+            kind: 'text',
+            authorRoleId: 'role-b',
+            x: 50 + i * 20,
+            y: 50,
+            width: 140,
+            height: 60,
+            text: `初始-${i}`,
+          },
+        },
+      });
+    }
+    await store.syncFromServer();
+    expect(store.elements).toHaveLength(5);
+
+    // Go offline and enqueue 1 local op
+    server.setOnline(false);
+    const localEl = store.addTextBox({ text: '我离线写的-9', x: 300, y: 300 });
+    expect(localEl).not.toBeNull();
+    expect(store.pendingCount).toBe(1);
+
+    // Meanwhile another player writes seq 6, 7, 8 directly to server
+    server.setOnline(true);
+    for (let i = 6; i <= 8; i++) {
+      await server.transport.postEvent({
+        clientOpId: `remote-${i}`,
+        kind: 'add_element',
+        roleId: 'role-b',
+        payload: {
+          element: {
+            id: `el-remote-${i}`,
+            kind: 'text',
+            authorRoleId: 'role-b',
+            x: 100 + i * 20,
+            y: 200,
+            width: 140,
+            height: 60,
+            text: `他人写入-${i}`,
+          },
+        },
+      });
+    }
+
+    // Reconnect and flush first -> local op gets seq=9, gap 6,7,8 MUST be auto-fetched!
+    const flushed = await store.flushPendingOps();
+    expect(flushed.sent).toBe(1);
+    expect(flushed.remaining).toBe(0);
+
+    const ids = store.elements.map((e) => e.id);
+    expect(ids).toContain('el-remote-6');
+    expect(ids).toContain('el-remote-7');
+    expect(ids).toContain('el-remote-8');
+    expect(ids).toContain(localEl!.id);
+    expect(store.elements).toHaveLength(9);
+
+    // Also verify out-of-order SSE event (seq=11 while lastSeq=9 and seq=10 exists on server) triggers gap sync
+    await server.transport.postEvent({
+      clientOpId: 'remote-10',
+      kind: 'add_element',
+      roleId: 'role-b',
+      payload: {
+        element: {
+          id: 'el-remote-10',
+          kind: 'text',
+          authorRoleId: 'role-b',
+          x: 420,
+          y: 200,
+          width: 140,
+          height: 60,
+          text: '漏掉的-10',
+        },
+      },
+    });
+    const res11 = await server.transport.postEvent({
+      clientOpId: 'remote-11',
+      kind: 'add_element',
+      roleId: 'role-b',
+      payload: {
+        element: {
+          id: 'el-remote-11',
+          kind: 'text',
+          authorRoleId: 'role-b',
+          x: 460,
+          y: 200,
+          width: 140,
+          height: 60,
+          text: '先到的-11',
+        },
+      },
+    });
+    store.applyIncomingServerEvent(res11.body!.event as SharedBoardEvent);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(store.elements.map((e) => e.id)).toContain('el-remote-10');
+    expect(store.elements.map((e) => e.id)).toContain('el-remote-11');
+  });
+
+  test('P0-4: iOS native SharedBoardCanvas aligns events, sticker/card DTOs, toolPicker, syncUndoState, and lasso mode', async () => {
+    mockPlatformOS = 'ios';
+    mockNativeBoardAvailable = true;
+
+    const onSyncNativeOwnStrokes = jest.fn();
+    const onDeleteElement = jest.fn();
+    const onOpenCard = jest.fn();
+    const onJumpToSource = jest.fn();
+    const onUpdateElementText = jest.fn();
+    const onPasteAt = jest.fn();
+
+    const elements = [
+      {
+        id: 'el-sticker-1',
+        kind: 'sticker' as const,
+        authorRoleId: 'role-a',
+        x: 50,
+        y: 60,
+        width: 200,
+        height: 140,
+        imageDataUri: 'data:image/png;base64,AAA',
+        sourceLabel: '角色本 第 2 页',
+        sourcePage: 2,
+        sourceRoleId: 'role-a',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 'el-card-live',
+        kind: 'card' as const,
+        authorRoleId: 'role-b',
+        cardId: 'card-1',
+        x: 280,
+        y: 60,
+        width: 180,
+        height: 220,
+        sourceLabel: '书房钥匙',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 'el-card-recalled',
+        kind: 'card' as const,
+        authorRoleId: 'role-b',
+        cardId: 'card-gone',
+        x: 480,
+        y: 60,
+        width: 180,
+        height: 220,
+        sourceLabel: '旧线索',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 'el-text-other',
+        kind: 'text' as const,
+        authorRoleId: 'role-b',
+        x: 80,
+        y: 260,
+        width: 200,
+        height: 90,
+        text: '他人文字',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const { container, root } = setupDom();
+    const renderNative = (toolMode: 'pen' | 'lasso' = 'pen') =>
+      React.createElement(
+        V2Provider,
+        null,
+        React.createElement(SharedBoardCanvas, {
+          currentRoleId: 'role-a',
+          elements,
+          ownStrokes: [],
+          otherStrokes: [],
+          toolMode,
+          penColor: '#f4f1e6',
+          zoomScale: 1,
+          showToolPicker: true,
+          canUndo: true,
+          canRedo: false,
+          hasClipboardItem: true,
+          lassoSelection: null,
+          resolveRoleName: (r) => (r === 'role-b' ? '陈管家' : '林医生'),
+          resolveCardDisplay: (cardId) =>
+            cardId === 'card-1'
+              ? {
+                  card: {
+                    cardId: 'card-1',
+                    displayName: '书房钥匙',
+                    groupName: '一层',
+                    sourceOrder: 1,
+                    isAvailable: true,
+                    hasBack: true,
+                  } as any,
+                  view: { seen: true, showBack: true, version: 2 },
+                  frontUri: 'http://host/front.png',
+                  backUri: 'http://host/back.png',
+                }
+              : { card: null, view: null, frontUri: null, backUri: null },
+          onCommitStroke: jest.fn(),
+          onSyncNativeOwnStrokes,
+          onEraseAt: jest.fn(),
+          onMoveElement: jest.fn(),
+          onUpdateElementText,
+          onDeleteElement,
+          onDeleteStroke: jest.fn(),
+          onCopyElement: jest.fn(),
+          onOpenCard,
+          onJumpToSource,
+          onSelectLasso: jest.fn(),
+          onMoveLasso: jest.fn(),
+          onCopyLasso: jest.fn(),
+          onClearLasso: jest.fn(),
+          onPasteAt,
+        }),
+      );
+
+    await act(async () => {
+      root.render(renderNative('pen'));
+    });
+
+    expect(mockLastNativeBoardProps).not.toBeNull();
+    expect(mockLastNativeBoardProps!.showToolPicker).toBe(true);
+    expect(mockLastNativeBoardProps!.readOnly).toBe(false);
+    expect(mockBoardCanvasBridge.syncUndoState).toHaveBeenCalledWith(expect.any(String), true, false);
+
+    // Sticker kind must stay 'sticker' (not 'capture'); cards carry imageDataUri/showBack/recalled
+    const parsedElements = JSON.parse(mockLastNativeBoardProps!.elementsJson);
+    expect(parsedElements[0].kind).toBe('sticker');
+    expect(parsedElements[0].canDelete).toBe(true);
+    expect(parsedElements[1]).toMatchObject({
+      kind: 'card',
+      imageDataUri: 'http://host/back.png',
+      showBack: true,
+      recalled: false,
+      canDelete: false,
+    });
+    expect(parsedElements[2]).toMatchObject({
+      kind: 'card',
+      recalled: true,
+    });
+
+    // onDrawingCommitted reads nativeEvent.json
+    const nativeJson = JSON.stringify({
+      version: 1,
+      strokes: [
+        {
+          id: 'pk-0',
+          inkType: 'pen',
+          color: { r: 1, g: 1, b: 1, a: 1 },
+          points: [{ x: 10, y: 20, timeOffset: 0, width: 3, height: 3, opacity: 1, force: 1, azimuth: 0, altitude: 1 }],
+        },
+      ],
+    });
+    await act(async () => {
+      mockLastNativeBoardProps!.onDrawingCommitted({ nativeEvent: { json: nativeJson } });
+    });
+    expect(onSyncNativeOwnStrokes).toHaveBeenCalledTimes(1);
+
+    // onElementDeleteRequested allows own, blocks other
+    await act(async () => {
+      mockLastNativeBoardProps!.onElementDeleteRequested({ nativeEvent: { id: 'el-text-other' } });
+      mockLastNativeBoardProps!.onElementDeleteRequested({ nativeEvent: { id: 'el-sticker-1' } });
+    });
+    expect(onDeleteElement).toHaveBeenCalledTimes(1);
+    expect(onDeleteElement).toHaveBeenCalledWith('el-sticker-1');
+
+    // onElementJumpSource delegates to onJumpToSource
+    await act(async () => {
+      mockLastNativeBoardProps!.onElementJumpSource({ nativeEvent: { id: 'el-sticker-1' } });
+    });
+    expect(onJumpToSource).toHaveBeenCalledWith(elements[0]);
+
+    // onElementSelected opens live card or opens text editor (including others' text!)
+    await act(async () => {
+      mockLastNativeBoardProps!.onElementSelected({ nativeEvent: { id: 'el-card-live' } });
+    });
+    expect(onOpenCard).toHaveBeenCalledWith('card-1');
+
+    await act(async () => {
+      mockLastNativeBoardProps!.onElementSelected({ nativeEvent: { id: 'el-text-other' } });
+    });
+    expect(container.querySelector('[data-testid="shared-board-native-text-editor"]')).not.toBeNull();
+
+    // onElementLongPress opens attribution menu; onBlankLongPress opens paste menu
+    await act(async () => {
+      mockLastNativeBoardProps!.onElementLongPress({ nativeEvent: { id: 'el-text-other', x: 90, y: 100 } });
+    });
+    expect(container.querySelector('[data-testid="shared-board-attribution-menu"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="shared-board-menu-delete"]')).toBeNull();
+
+    await act(async () => {
+      mockLastNativeBoardProps!.onBlankLongPress({ nativeEvent: { x: 120, y: 140, viewX: 80, viewY: 90 } });
+    });
+    const pasteBtn = container.querySelector('[data-testid="shared-board-paste-here"]') as HTMLElement;
+    expect(pasteBtn).not.toBeNull();
+    await act(async () => {
+      pasteBtn.click();
+    });
+    expect(onPasteAt).toHaveBeenCalledWith(120, 140);
+
+    // Switching to lasso mode disables PencilKit drawing & toolPicker and mounts lasso overlay
+    await act(async () => {
+      root.render(renderNative('lasso'));
+    });
+    expect(mockLastNativeBoardProps!.readOnly).toBe(true);
+    expect(mockLastNativeBoardProps!.showToolPicker).toBe(false);
+    expect(container.querySelector('[data-testid="shared-board-native-lasso-overlay"]')).not.toBeNull();
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  test('P0-5: allows editing/moving other role elements and lasso-moving other role strokes per ADR 0001', async () => {
+    const store = new SharedBoardStore();
+    await store.bind('sess-1', 'role-a', 1);
+
+    // Role B adds a text element and a freehand stroke
+    store.applyIncomingServerEvent({
+      seq: 1,
+      eventId: 'evt-b-el',
+      clientOpId: 'op-b-el',
+      kind: 'add_element',
+      authorRoleId: 'role-b',
+      payload: {
+        element: {
+          id: 'el-b-text',
+          kind: 'text',
+          authorRoleId: 'role-b',
+          x: 120,
+          y: 120,
+          width: 180,
+          height: 80,
+          text: '陈管家原始笔记',
+        },
+      },
+      createdAt: new Date().toISOString(),
+    });
+    store.applyIncomingServerEvent({
+      seq: 2,
+      eventId: 'evt-b-st',
+      clientOpId: 'op-b-st',
+      kind: 'add_stroke',
+      authorRoleId: 'role-b',
+      payload: {
+        stroke: {
+          id: 'stroke-b-free',
+          authorRoleId: 'role-b',
+          color: '#8fd3c8',
+          width: 3,
+          points: [
+            { x: 150, y: 240 },
+            { x: 210, y: 260 },
+          ],
+        },
+      },
+      createdAt: new Date().toISOString(),
+    });
+
+    // Role A can move & edit Role B's text element, but CANNOT delete it
+    expect(store.moveElement('el-b-text', 200, 180)).toBe(true);
+    expect(store.elements.find((e) => e.id === 'el-b-text')?.x).toBe(200);
+    expect(store.updateElementText('el-b-text', '林医生补充后笔记')).toBe(true);
+    expect(store.elements.find((e) => e.id === 'el-b-text')?.text).toBe('林医生补充后笔记');
+    expect(store.deleteElement('el-b-text').ok).toBe(false);
+
+    // Lasso selects Role B's stroke AND moves it together
+    const sel = store.selectInRect({ x: 100, y: 100, width: 250, height: 220 });
+    expect(sel.elementIds).toContain('el-b-text');
+    expect(sel.strokeIds).toContain('stroke-b-free');
+    expect(store.moveLassoSelection(sel, 40, 25)).toBe(true);
+    expect(store.otherStrokes.find((s) => s.id === 'stroke-b-free')?.points[0]).toMatchObject({
+      x: 190,
+      y: 265,
+    });
+
+    // UI: clicking another role's text box enters edit mode
+    mockApp = createMockApp(store);
+    const { container, root } = setupDom();
+    await act(async () => {
+      root.render(React.createElement(BoardScreen));
+    });
+    const trigger = container.querySelector('[data-testid="shared-board-element-trigger-el-b-text"]') as HTMLElement;
+    expect(trigger).not.toBeNull();
+    await act(async () => {
+      trigger.click();
+    });
+    expect(container.querySelector('[data-testid="shared-board-element-input-el-b-text"]')).not.toBeNull();
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  test('P1-1: SharedBoardPendingQueue removes synchronously consumed items so later drain does not double-post', async () => {
+    const store = new SharedBoardStore();
+    await store.bind('sess-1', 'role-a', 1);
+    const queue = new SharedBoardPendingQueue();
+    queue.setDeliveryHandler((item) => store.ingestPendingQueueItem(item) !== null);
+
+    const scope = { sessionId: 'sess-1', generation: 1, roleId: 'role-a' };
+    queue.enqueue(scope, {
+      kind: 'reader-capture',
+      imageDataUri: 'data:image/png;base64,CCCC',
+      sourcePage: 2,
+      sourceRoleId: 'role-a',
+      sourceLabel: '角色本 第 2 页',
+    });
+
+    // Consumed synchronously -> queue must now be empty so subsequent bindReaderNotes().drain() posts nothing
+    expect(store.elements).toHaveLength(1);
+    expect(queue.list(scope)).toHaveLength(0);
+    const drained = queue.drain(scope);
+    expect(drained).toHaveLength(0);
+    for (const item of drained) {
+      store.ingestPendingQueueItem(item);
+    }
+    expect(store.elements).toHaveLength(1);
+  });
+
+  test('P1-2: copying and pasting a clue card on shared board preserves real cardId and renders live card', async () => {
+    const store = new SharedBoardStore();
+    await store.bind('sess-1', 'role-a', 1);
+    const original = store.addCardReference({
+      cardId: 'card-1',
+      sourceLabel: '书房钥匙',
+      x: 100,
+      y: 100,
+    });
+    expect(original).not.toBeNull();
+
+    mockApp = createMockApp(store);
+    const { container, root } = setupDom();
+    await act(async () => {
+      root.render(React.createElement(BoardScreen));
+    });
+
+    // Open attribution menu on card and click Copy
+    const cardTrigger = container.querySelector(`[data-testid="shared-board-element-trigger-${original!.id}"]`) as HTMLElement;
+    await act(async () => {
+      cardTrigger.dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    });
+    const copyBtn = container.querySelector('[data-testid="shared-board-menu-copy"]') as HTMLElement;
+    expect(copyBtn).not.toBeNull();
+    await act(async () => {
+      copyBtn.click();
+    });
+
+    const clipItem = mockApp.appClipboard.read(mockApp.boardIsolationScope);
+    expect(clipItem?.kind).toBe('card');
+    expect(clipItem?.cardId).toBe('card-1');
+
+    // Paste from toolbar
+    const pasteBtn = container.querySelector('[data-testid="shared-tool-paste"]') as HTMLElement;
+    expect(pasteBtn).not.toBeNull();
+    await act(async () => {
+      pasteBtn.click();
+    });
+
+    expect(store.elements).toHaveLength(2);
+    expect(store.elements[1]?.kind).toBe('card');
+    expect(store.elements[1]?.cardId).toBe('card-1');
+    // Must render live card (not recalled)
+    expect(container.querySelector(`[data-testid="shared-card-live-${store.elements[1]!.id}"]`)).not.toBeNull();
+    expect(container.querySelector(`[data-testid="shared-card-recalled-${store.elements[1]!.id}"]`)).toBeNull();
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  test('P1-3: shared board sticker source jump-back allows own unlocked page and blocks other role or locked page', async () => {
+    const store = new SharedBoardStore();
+    await store.bind('sess-1', 'role-a', 1);
+
+    const ownUnlocked = store.addSticker({
+      imageDataUri: 'data:image/png;base64,AAA',
+      sourceLabel: '角色本 第 2 页',
+      sourcePage: 2,
+      sourceRoleId: 'role-a',
+      x: 80,
+      y: 80,
+    });
+    const ownLocked = store.addSticker({
+      imageDataUri: 'data:image/png;base64,BBB',
+      sourceLabel: '角色本 第 8 页',
+      sourcePage: 8,
+      sourceRoleId: 'role-a',
+      x: 340,
+      y: 80,
+    });
+    store.applyIncomingServerEvent({
+      seq: 1,
+      eventId: 'evt-other-sticker',
+      clientOpId: 'op-other-sticker',
+      kind: 'add_element',
+      authorRoleId: 'role-b',
+      payload: {
+        element: {
+          id: 'el-other-sticker',
+          kind: 'sticker',
+          authorRoleId: 'role-b',
+          imageDataUri: 'data:image/png;base64,CCC',
+          sourceLabel: '角色本 第 2 页',
+          sourcePage: 2,
+          sourceRoleId: 'role-b',
+          x: 600,
+          y: 80,
+          width: 220,
+          height: 150,
+        },
+      },
+      createdAt: new Date().toISOString(),
+    });
+
+    mockApp = createMockApp(store);
+    mockApp.openedPages = 4;
+    mockApp.rolePageCount = 10;
+
+    const { container, root } = setupDom();
+    await act(async () => {
+      root.render(React.createElement(BoardScreen));
+    });
+
+    // 1. Own unlocked page -> jumps to reader page 2
+    const ownUnlockedBtn = container.querySelector(`[data-testid="shared-board-source-${ownUnlocked!.id}"]`) as HTMLElement;
+    expect(ownUnlockedBtn).not.toBeNull();
+    await act(async () => {
+      ownUnlockedBtn.click();
+    });
+    expect(mockApp.setPage).toHaveBeenCalledWith(2);
+    expect(mockApp.select).toHaveBeenCalledWith('book');
+
+    mockApp.setPage.mockClear();
+    mockApp.select.mockClear();
+
+    // 2. Own locked page (8 > openedPages 4) -> blocked
+    const ownLockedBtn = container.querySelector(`[data-testid="shared-board-source-${ownLocked!.id}"]`) as HTMLElement;
+    await act(async () => {
+      ownLockedBtn.click();
+    });
+    expect(mockApp.setPage).not.toHaveBeenCalled();
+    expect(mockApp.select).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('尚未拆封');
+
+    // 3. Other role's sticker -> blocked
+    const otherBtn = container.querySelector('[data-testid="shared-board-source-el-other-sticker"]') as HTMLElement;
+    await act(async () => {
+      otherBtn.click();
+    });
+    expect(mockApp.setPage).not.toHaveBeenCalled();
+    expect(mockApp.select).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('其他角色');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
 });

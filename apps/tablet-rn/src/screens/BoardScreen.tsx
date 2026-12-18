@@ -100,7 +100,7 @@ function BoardScreenContent({
       void app.bindReaderNotes();
     }
     if (app.online) {
-      void app.sharedBoard.flushPendingOps().then(() => app.sharedBoard.syncFromServer());
+      void app.sharedBoard.syncFromServer().then(() => app.sharedBoard.flushPendingOps());
     }
     return () => {
       app.sharedBoard.setViewing(false);
@@ -194,7 +194,8 @@ function BoardScreenContent({
       } else if (el.kind === 'card' && el.cardId) {
         app.appClipboard.write(scope, {
           kind: 'card',
-          text: el.text ?? el.sourceLabel ?? el.cardId,
+          cardId: el.cardId,
+          text: el.cardId,
           sourcePage: 0,
           sourceRoleId: el.authorRoleId,
           sourceLabel: el.sourceLabel ?? el.cardId,
@@ -220,9 +221,10 @@ function BoardScreenContent({
       .map((id: string) => app.sharedBoard.elements.find((e) => e.id === id))
       .filter((e): e is SharedBoardElement => Boolean(e))
       .map((e) => e.text || e.sourceLabel || (e.kind === 'card' ? '线索卡' : '贴图'));
+    const selectedStrokeCount = (lassoSelection.strokeIds ?? lassoSelection.ownStrokeIds).length;
     app.appClipboard.write(scope, {
       kind: 'text',
-      text: texts.length > 0 ? texts.join('\n') : `套索内容（${lassoSelection.ownStrokeIds.length} 笔）`,
+      text: texts.length > 0 ? texts.join('\n') : `套索内容（${selectedStrokeCount} 笔）`,
       sourcePage: 0,
       sourceRoleId: currentRoleId,
       sourceLabel: '共享黑板整理',
@@ -273,6 +275,34 @@ function BoardScreenContent({
       }
     },
     [app, showToast],
+  );
+
+  const handleSharedJumpToSource = useCallback(
+    (el: SharedBoardElement) => {
+      if (el.kind === 'card' && el.cardId) {
+        app.jumpToCard(el.cardId);
+        return;
+      }
+      const sourcePage = el.sourcePage ?? 0;
+      if (sourcePage > 0) {
+        const check = validateSourceJumpBack({
+          entry: {
+            page: sourcePage,
+            sourceRoleId: el.sourceRoleId ?? el.authorRoleId,
+          },
+          currentRoleId: currentRoleId ?? null,
+          openedPages: app.openedPages,
+          totalPages: app.rolePageCount,
+        });
+        if (!check.allowed) {
+          showToast(check.message ?? '无法跳转出处', 2200);
+          return;
+        }
+        app.setPage(sourcePage);
+        app.select('book');
+      }
+    },
+    [app, currentRoleId, showToast],
   );
 
   const viewers = app.sharedBoard.viewers;
@@ -387,6 +417,8 @@ function BoardScreenContent({
               toolMode={toolMode}
               penColor={penColor}
               zoomScale={zoomScale}
+              allowFingerDrawing={toolMode === 'pen'}
+              showToolPicker={subTab === 'shared' && toolMode !== 'lasso'}
               canUndo={app.sharedBoard.canUndo}
               canRedo={app.sharedBoard.canRedo}
               hasClipboardItem={app.appClipboard.hasItem(app.boardIsolationScope)}
@@ -402,6 +434,7 @@ function BoardScreenContent({
               onDeleteStroke={(id) => app.sharedBoard.deleteOwnStroke(id)}
               onCopyElement={handleCopyElement}
               onOpenCard={(cardId) => app.jumpToCard(cardId)}
+              onJumpToSource={handleSharedJumpToSource}
               onSelectLasso={(rect: BoardRect) => setLassoSelection(app.sharedBoard.selectInRect(rect))}
               onMoveLasso={(dx, dy) => {
                 if (!lassoSelection) return;

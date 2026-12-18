@@ -686,7 +686,7 @@ export class AppState {
   constructor() {
     this.sharedBoard.subscribe(() => this.notify());
     this.sharedBoardQueue.setDeliveryHandler((item) => {
-      this.sharedBoard.ingestPendingQueueItem(item);
+      return this.sharedBoard.ingestPendingQueueItem(item) !== null;
     });
     void this.ensureAvatarsLoaded();
   }
@@ -1363,7 +1363,7 @@ export class AppState {
       this._connectionHealth = 'online';
       if (prevHealth !== 'online') {
         if (this.stage === 'inGame') {
-          void this.sharedBoard.flushPendingOps().then(() => this.sharedBoard.syncFromServer());
+          void this.sharedBoard.syncFromServer().then(() => this.sharedBoard.flushPendingOps());
         }
         this.notify();
       }
@@ -1620,7 +1620,7 @@ export class AppState {
       this.sharedBoard.ingestPendingQueueItem(item);
     }
     if (this.api && this.online && this.stage === 'inGame') {
-      void this.sharedBoard.flushPendingOps().then(() => this.sharedBoard.syncFromServer());
+      void this.sharedBoard.syncFromServer().then(() => this.sharedBoard.flushPendingOps());
     }
   }
 
@@ -4682,7 +4682,7 @@ export class AppState {
       this.reconnectAttempt = 0;
       this.clearRetryTimer();
       if (wasOffline && this.api && this.stage === 'inGame') {
-        void this.sharedBoard.flushPendingOps().then(() => this.sharedBoard.syncFromServer());
+        void this.sharedBoard.syncFromServer().then(() => this.sharedBoard.flushPendingOps());
       }
     } else {
       if (this._connectionHealth !== 'offline') {

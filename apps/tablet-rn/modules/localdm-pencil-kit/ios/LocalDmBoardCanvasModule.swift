@@ -70,7 +70,7 @@ struct LocalDmBoardStrokeDocumentDTO: Codable {
 
 struct LocalDmBoardElementDTO: Codable {
   let id: String
-  let kind: String // "sticker" | "text"
+  let kind: String // "sticker" | "text" | "card"
   let x: Double
   let y: Double
   let width: Double
@@ -80,6 +80,9 @@ struct LocalDmBoardElementDTO: Codable {
   let sourceLabel: String?
   let dimmed: Bool?
   let canDelete: Bool?
+  let recalled: Bool?
+  let showBack: Bool?
+  let authorLabel: String?
 }
 
 enum LocalDmBoardStrokeCodec {
@@ -311,21 +314,53 @@ private class LocalDmBoardElementView: UIView, UIGestureRecognizerDelegate {
   func configure(item: LocalDmBoardElementDTO) {
     currentKind = item.kind
     let isSticker = item.kind == "sticker"
-    backgroundColor = isSticker
-      ? UIColor(red: 0.95, green: 0.94, blue: 0.92, alpha: 0.96)
-      : UIColor(red: 0.14, green: 0.18, blue: 0.16, alpha: 0.92)
-
-    stickerImageView.isHidden = !isSticker
-    textLabel.isHidden = isSticker
+    let isCard = item.kind == "card"
+    let isRecalledCard = isCard && (item.recalled == true)
 
     if isSticker {
-      if item.imageDataUri != currentImageDataUri {
-        currentImageDataUri = item.imageDataUri
-        stickerImageView.image = Self.decodeImage(from: item.imageDataUri)
+      backgroundColor = UIColor(red: 0.95, green: 0.94, blue: 0.92, alpha: 0.96)
+    } else if isCard {
+      backgroundColor = UIColor(red: 0.09, green: 0.12, blue: 0.11, alpha: 0.96)
+    } else {
+      backgroundColor = UIColor(red: 0.14, green: 0.18, blue: 0.16, alpha: 0.92)
+    }
+
+    if isSticker {
+      stickerImageView.isHidden = false
+      textLabel.isHidden = true
+      loadElementImage(from: item.imageDataUri)
+    } else if isCard {
+      if isRecalledCard {
+        currentImageDataUri = nil
+        stickerImageView.image = nil
+        stickerImageView.isHidden = true
+        textLabel.isHidden = false
+        textLabel.textAlignment = .center
+        textLabel.textColor = UIColor(red: 0.96, green: 0.95, blue: 0.90, alpha: 0.56)
+        let sub = item.sourceLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        textLabel.text = (sub?.isEmpty == false) ? "已收回\n\(sub!)" : "已收回\n这张线索卡已被主持人收回"
+      } else if let uri = item.imageDataUri, !uri.isEmpty {
+        stickerImageView.isHidden = false
+        textLabel.isHidden = true
+        loadElementImage(from: uri)
+      } else {
+        currentImageDataUri = nil
+        stickerImageView.image = nil
+        stickerImageView.isHidden = true
+        textLabel.isHidden = false
+        textLabel.textAlignment = .center
+        textLabel.textColor = UIColor(red: 0.95, green: 0.93, blue: 0.88, alpha: 1.0)
+        let title = item.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let faceSuffix = (item.showBack == true) ? "（背面）" : ""
+        textLabel.text = (title.isEmpty ? "线索卡" : title) + faceSuffix
       }
     } else {
       currentImageDataUri = nil
       stickerImageView.image = nil
+      stickerImageView.isHidden = true
+      textLabel.isHidden = false
+      textLabel.textAlignment = .left
+      textLabel.textColor = UIColor(red: 0.95, green: 0.93, blue: 0.88, alpha: 1.0)
       let rawText = item.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       textLabel.text = rawText.isEmpty ? "点击输入笔记内容" : rawText
     }
@@ -333,6 +368,9 @@ private class LocalDmBoardElementView: UIView, UIGestureRecognizerDelegate {
     if let label = item.sourceLabel, !label.isEmpty {
       sourceBadgeView.isHidden = false
       sourceBadgeLabel.text = label
+    } else if let author = item.authorLabel, !author.isEmpty {
+      sourceBadgeView.isHidden = false
+      sourceBadgeLabel.text = author
     } else {
       sourceBadgeView.isHidden = true
       sourceBadgeLabel.text = nil
@@ -341,6 +379,29 @@ private class LocalDmBoardElementView: UIView, UIGestureRecognizerDelegate {
     deleteBadgeView.isHidden = (item.canDelete == false)
     alpha = (item.dimmed ?? false) ? 0.22 : 1.0
     setNeedsLayout()
+  }
+
+  private func loadElementImage(from uriOrBase64: String?) {
+    if uriOrBase64 == currentImageDataUri {
+      return
+    }
+    currentImageDataUri = uriOrBase64
+    guard let raw = uriOrBase64, !raw.isEmpty else {
+      stickerImageView.image = nil
+      return
+    }
+    if raw.hasPrefix("http://") || raw.hasPrefix("https://"), let url = URL(string: raw) {
+      stickerImageView.image = nil
+      URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+        guard let data = data, let img = UIImage(data: data) else { return }
+        DispatchQueue.main.async {
+          guard let self = self, self.currentImageDataUri == raw else { return }
+          self.stickerImageView.image = img
+        }
+      }.resume()
+      return
+    }
+    stickerImageView.image = Self.decodeImage(from: raw)
   }
 
   private static func decodeImage(from uriOrBase64: String?) -> UIImage? {

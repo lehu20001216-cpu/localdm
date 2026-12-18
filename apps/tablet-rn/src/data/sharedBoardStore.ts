@@ -111,6 +111,9 @@ interface PersistedSharedBoardSnapshot {
 export interface SharedBoardLassoSelection {
   rect: BoardRect;
   elementIds: string[];
+  /** All selected strokes (including other roles' strokes per ADR 0001). */
+  strokeIds: string[];
+  /** @deprecated Alias of strokeIds kept for backward compatibility. */
   ownStrokeIds: string[];
 }
 
@@ -659,6 +662,11 @@ export class SharedBoardStore {
               if (s.authorRoleId === authorRoleId) deletedStrokes.add(sid);
             }
           }
+          for (const [sid, s] of strokesById) {
+            if (!deletedStrokes.has(sid) && s.boundElementId && deletedElements.has(s.boundElementId)) {
+              strokesById.set(sid, { ...s, boundElementId: null, boundEntryId: null });
+            }
+          }
           break;
         }
         case 'restore_mine': {
@@ -972,13 +980,16 @@ export class SharedBoardStore {
         height: item.height ?? 150,
       });
     }
-    if (item.kind === 'card' && item.text) {
-      return this.addCardReference({
-        cardId: item.text,
-        sourceLabel: item.sourceLabel,
-        x,
-        y,
-      });
+    if (item.kind === 'card') {
+      const copiedCardId = item.cardId?.trim() || item.text?.trim() || '';
+      if (copiedCardId) {
+        return this.addCardReference({
+          cardId: copiedCardId,
+          sourceLabel: item.sourceLabel,
+          x,
+          y,
+        });
+      }
     }
     return this.addTextBox({
       text: item.text ?? item.sourceLabel ?? '',
@@ -1086,18 +1097,19 @@ export class SharedBoardStore {
       .filter((el) => rectsIntersect(el, rect))
       .map((el) => el.id);
     const boundElementSet = new Set(elementIds);
-    // 整理框选：选区内的自己笔迹（未随选区贴图自动移动的） + 选区内的元素
-    const ownStrokeIds = this.ownStrokes
+    // 整理框选：选区内全部未随选区元素自动移动的笔迹（含他人笔迹，遵循 ADR 0001） + 选区内元素
+    const strokeIds = this.strokesList
       .filter((s) => !s.boundElementId || !boundElementSet.has(s.boundElementId))
       .filter((s) => strokeIntersectsRect(s, rect))
       .map((s) => s.id);
-    return { rect, elementIds, ownStrokeIds };
+    return { rect, elementIds, strokeIds, ownStrokeIds: strokeIds };
   }
 
   moveLassoSelection(selection: SharedBoardLassoSelection, dx: number, dy: number): boolean {
     const rdx = Math.round(dx);
     const rdy = Math.round(dy);
     if (rdx === 0 && rdy === 0) return false;
+    const strokeIds = selection.strokeIds ?? selection.ownStrokeIds ?? [];
     const elementMoves: Array<{ elementId: string; fromX: number; fromY: number; toX: number; toY: number }> = [];
     for (const elId of selection.elementIds) {
       const el = this.elementsList.find((e) => e.id === elId);
@@ -1110,12 +1122,12 @@ export class SharedBoardStore {
         toY: Math.max(12, el.y + rdy),
       });
     }
-    if (elementMoves.length === 0 && selection.ownStrokeIds.length === 0) return false;
+    if (elementMoves.length === 0 && strokeIds.length === 0) return false;
 
     this.pushUndo({
       kind: 'batch_lasso_move',
       elementMoves,
-      strokeIds: [...selection.ownStrokeIds],
+      strokeIds: [...strokeIds],
       dx: rdx,
       dy: rdy,
     });
@@ -1128,9 +1140,9 @@ export class SharedBoardStore {
         dy: mv.toY - mv.fromY,
       });
     }
-    if (selection.ownStrokeIds.length > 0) {
+    if (strokeIds.length > 0) {
       this.enqueueLocalOp('transform_strokes', {
-        strokeIds: selection.ownStrokeIds,
+        strokeIds: [...strokeIds],
         dx: rdx,
         dy: rdy,
       });
@@ -1276,6 +1288,27 @@ export class SharedBoardStore {
 
   // ---- Server Sync & SSE Merge ----
 
+  private _gapSyncInFlight = false;
+
+  /**
+   * 仅沿无空洞的连续已提交序号推进 lastSeq，避免因乱序/离线提交造成漏拉缺口事件。
+   */
+  private advanceContiguousLastSeq(): void {
+    if (this.committedEvents.length === 0) return;
+    const seqSet = new Set(this.committedEvents.map((e) => e.seq));
+    while (seqSet.has(this.lastSeq + 1)) {
+      this.lastSeq += 1;
+    }
+  }
+
+  private scheduleGapSync(): void {
+    if (!this.transport || !this.scopeKey || this._gapSyncInFlight) return;
+    this._gapSyncInFlight = true;
+    void this.syncFromServer().finally(() => {
+      this._gapSyncInFlight = false;
+    });
+  }
+
   applyIncomingServerEvent(evt: SharedBoardEvent): boolean {
     if (!this.scopeKey) return false;
     const alreadyExists = this.committedEvents.some(
@@ -1284,7 +1317,7 @@ export class SharedBoardStore {
     let changed = false;
     if (!alreadyExists) {
       this.committedEvents = [...this.committedEvents, evt].sort((a, b) => a.seq - b.seq);
-      this.lastSeq = Math.max(this.lastSeq, evt.seq);
+      this.advanceContiguousLastSeq();
       changed = true;
     }
     const nextPending = this.pendingOps.filter((op) => op.clientOpId !== evt.clientOpId);
@@ -1292,7 +1325,11 @@ export class SharedBoardStore {
       this.pendingOps = nextPending;
       changed = true;
     }
-    if (!changed) return false;
+    const hasGap = evt.seq > this.lastSeq;
+    if (!changed) {
+      if (hasGap) this.scheduleGapSync();
+      return false;
+    }
 
     if (!this._viewing && evt.authorRoleId !== this.currentRoleId) {
       this._hasUnread = true;
@@ -1300,6 +1337,9 @@ export class SharedBoardStore {
     this.rebuildProjection();
     this.persistSnapshot();
     this.notify();
+    if (hasGap) {
+      this.scheduleGapSync();
+    }
     return true;
   }
 
@@ -1315,7 +1355,8 @@ export class SharedBoardStore {
       const rawEvents = Array.isArray(res.body.events) ? res.body.events : [];
       const parsed = rawEvents
         .map((e) => parseWireSharedBoardEvent(e))
-        .filter((e): e is SharedBoardEvent => e !== null);
+        .filter((e): e is SharedBoardEvent => e !== null)
+        .sort((a, b) => a.seq - b.seq);
 
       let changed = false;
       if (parsed.length > 0) {
@@ -1330,9 +1371,12 @@ export class SharedBoardStore {
             }
             changed = true;
           }
-          this.lastSeq = Math.max(this.lastSeq, evt.seq);
         }
         this.committedEvents = Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq);
+        // Server getEvents(afterSeq) returns the complete contiguous range (afterSeq, maxReturnedSeq].
+        const maxReturnedSeq = parsed[parsed.length - 1]!.seq;
+        this.lastSeq = Math.max(this.lastSeq, maxReturnedSeq);
+        this.advanceContiguousLastSeq();
         const committedOpIds = new Set(this.committedEvents.map((e) => e.clientOpId));
         const filteredPending = this.pendingOps.filter((op) => !committedOpIds.has(op.clientOpId));
         if (filteredPending.length !== this.pendingOps.length) {
@@ -1371,6 +1415,7 @@ export class SharedBoardStore {
     const scope = this.scope;
     this._flushing = true;
     let sent = 0;
+    let detectedGap = false;
     try {
       while (this.pendingOps.length > 0 && this.scopeKey === capturedScopeKey) {
         const op = this.pendingOps[0];
@@ -1401,7 +1446,10 @@ export class SharedBoardStore {
             if (!exists) {
               this.committedEvents = [...this.committedEvents, committed].sort((a, b) => a.seq - b.seq);
             }
-            this.lastSeq = Math.max(this.lastSeq, committed.seq);
+            this.advanceContiguousLastSeq();
+            if (committed.seq > this.lastSeq) {
+              detectedGap = true;
+            }
           }
           this._lastError = null;
           sent += 1;
@@ -1423,6 +1471,16 @@ export class SharedBoardStore {
         }
 
         if (res.status === 409) {
+          const code = typeof res.body?.code === 'string' ? res.body.code : '';
+          if (code === 'ELEMENT_ALREADY_EXISTS' || code === 'STROKE_ALREADY_EXISTS') {
+            this.pendingOps = this.pendingOps.filter((item) => item.clientOpId !== op.clientOpId);
+            this._lastError =
+              typeof res.body?.message === 'string' ? res.body.message : '内容编号冲突，操作未生效';
+            this.rebuildProjection();
+            this.persistSnapshot();
+            this.notify();
+            continue;
+          }
           // Stale seat / session takeover: stop flushing and notify.
           this._lastError =
             typeof res.body?.message === 'string' ? res.body.message : '座位已被接管或对局已变化';
@@ -1435,6 +1493,9 @@ export class SharedBoardStore {
       }
     } finally {
       this._flushing = false;
+    }
+    if (detectedGap && this.scopeKey === capturedScopeKey) {
+      await this.syncFromServer();
     }
     return { sent, remaining: this.pendingOps.length };
   }

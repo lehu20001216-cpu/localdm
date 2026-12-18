@@ -64,6 +64,7 @@ export interface SharedBoardCanvasProps {
   onDeleteStroke: (strokeId: string) => void;
   onCopyElement: (element: SharedBoardElement) => void;
   onOpenCard?: (cardId: string) => void;
+  onJumpToSource?: (element: SharedBoardElement) => void;
   onSelectLasso: (rect: BoardRect) => void;
   onMoveLasso: (dx: number, dy: number) => void;
   onCopyLasso: () => void;
@@ -136,6 +137,7 @@ interface SharedElementCardProps {
   onUpdateText: (text: string) => void;
   onOpenAttribution: (el: SharedBoardElement) => void;
   onOpenCard?: (cardId: string) => void;
+  onJumpToSource?: (el: SharedBoardElement) => void;
 }
 
 function SharedElementCard({
@@ -148,6 +150,7 @@ function SharedElementCard({
   onUpdateText,
   onOpenAttribution,
   onOpenCard,
+  onJumpToSource,
 }: SharedElementCardProps) {
   const { c } = useV2();
   const [dragging, setDragging] = useState(false);
@@ -177,18 +180,14 @@ function SharedElementCard({
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => false,
-        onMoveShouldSetPanResponder: () => dragActiveRef.current && isMine,
+        onMoveShouldSetPanResponder: () => dragActiveRef.current,
         onPanResponderGrant: () => {
           dragActiveRef.current = false;
           movedDuringDragRef.current = false;
           clearHoldTimer();
           holdTimerRef.current = setTimeout(() => {
-            if (isMine) {
-              dragActiveRef.current = true;
-              setDragging(true);
-            } else {
-              onOpenAttribution(elemRef.current);
-            }
+            dragActiveRef.current = true;
+            setDragging(true);
           }, LONG_PRESS_MS);
         },
         onPanResponderMove: (_, g) => {
@@ -227,7 +226,7 @@ function SharedElementCard({
           setDragOffset({ dx: 0, dy: 0 });
         },
       }),
-    [isMine, onMove, onOpenAttribution],
+    [onMove, onOpenAttribution],
   );
 
   const commitEdit = () => {
@@ -275,12 +274,15 @@ function SharedElementCard({
     >
       <Pressable
         testID={`shared-board-element-trigger-${element.id}`}
-        onLongPress={() => onOpenAttribution(element)}
+        onLongPress={(evt) => {
+          evt?.stopPropagation?.();
+          onOpenAttribution(element);
+        }}
         delayLongPress={LONG_PRESS_MS}
         onPress={() => {
           if (isCard && card && element.cardId && onOpenCard) {
             onOpenCard(element.cardId);
-          } else if (element.kind === 'text' && isMine) {
+          } else if (element.kind === 'text') {
             setEditing(true);
           }
         }}
@@ -330,9 +332,23 @@ function SharedElementCard({
               <Text style={styles.stickerText}>{element.text}</Text>
             ) : null}
             {element.sourceLabel ? (
-              <Text numberOfLines={1} style={styles.stickerSource}>
-                {element.sourceLabel}
-              </Text>
+              onJumpToSource && (element.sourcePage ?? 0) > 0 ? (
+                <V2Pressable
+                  testID={`shared-board-source-${element.id}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={`跳回${element.sourceLabel}`}
+                  onPress={() => onJumpToSource(element)}
+                  style={styles.stickerSourceBtn}
+                >
+                  <Text numberOfLines={1} style={styles.stickerSourceLink}>
+                    {element.sourceLabel}
+                  </Text>
+                </V2Pressable>
+              ) : (
+                <Text numberOfLines={1} style={styles.stickerSource}>
+                  {element.sourceLabel}
+                </Text>
+              )
             ) : null}
           </View>
         ) : editing ? (
@@ -394,6 +410,7 @@ export function SharedBoardCanvas({
   onDeleteStroke,
   onCopyElement,
   onOpenCard,
+  onJumpToSource,
   onSelectLasso,
   onMoveLasso,
   onCopyLasso,
@@ -407,14 +424,17 @@ export function SharedBoardCanvas({
     () => `shared-board-${Math.random().toString(36).slice(2, 10)}`,
     [],
   );
-  const lastAppliedOwnSigRef = useRef<string>('');
+  const lastAppliedOwnSigRef = useRef<string | null>(null);
+  const [nativeReady, setNativeReady] = useState(false);
+  const [nativeEditElement, setNativeEditElement] = useState<SharedBoardElement | null>(null);
+  const [nativeEditDraft, setNativeEditDraft] = useState('');
   const [livePoints, setLivePoints] = useState<BoardStrokePoint[]>([]);
   const livePointsRef = useRef<BoardStrokePoint[]>([]);
   const [lassoDraft, setLassoDraft] = useState<BoardRect | null>(null);
   const lassoStartRef = useRef<{ x: number; y: number } | null>(null);
   const [lassoDragOffset, setLassoDragOffset] = useState({ dx: 0, dy: 0 });
   const [menu, setMenu] = useState<AttributionMenuState | null>(null);
-  const [pasteMenuPos, setPasteMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const [pasteMenuPos, setPasteMenuPos] = useState<{ x: number; y: number; viewX?: number; viewY?: number } | null>(null);
 
   const safeScale = Math.max(0.6, Math.min(2.2, zoomScale || 1));
 
@@ -436,24 +456,74 @@ export function SharedBoardCanvas({
     if (!NativeBoardView) return;
     if (ownStrokesSig === lastAppliedOwnSigRef.current) return;
     lastAppliedOwnSigRef.current = ownStrokesSig;
-    void BoardCanvasBridge.applyStrokes(nativeInstanceId, ownStrokesJson);
-  }, [NativeBoardView, nativeInstanceId, ownStrokesSig, ownStrokesJson]);
+    if (ownStrokes.length === 0) {
+      void BoardCanvasBridge.clearCanvas(nativeInstanceId);
+    } else {
+      void BoardCanvasBridge.applyStrokes(nativeInstanceId, ownStrokesJson);
+    }
+  }, [NativeBoardView, nativeInstanceId, nativeReady, ownStrokes.length, ownStrokesSig, ownStrokesJson]);
+
+  useEffect(() => {
+    if (!NativeBoardView) return;
+    void BoardCanvasBridge.syncUndoState(nativeInstanceId, Boolean(canUndo), Boolean(canRedo));
+  }, [NativeBoardView, nativeInstanceId, nativeReady, canUndo, canRedo]);
+
+  const authorCaption = (roleId: string, verb: '贴的' | '写的') => {
+    if (currentRoleId && roleId === currentRoleId) {
+      return `我${verb}`;
+    }
+    return `${resolveRoleName(roleId)} ${verb}`;
+  };
 
   const nativeElementsJson = useMemo(() => {
-    const dtos = elements.map((el) => ({
-      id: el.id,
-      kind: el.kind === 'sticker' ? 'capture' : el.kind,
-      x: el.x,
-      y: el.y,
-      width: el.width,
-      height: el.height,
-      text: el.text ?? '',
-      imageDataUri: el.imageDataUri ?? undefined,
-      sourceLabel: el.sourceLabel ?? undefined,
-      canDelete: Boolean(currentRoleId && el.authorRoleId === currentRoleId),
-    }));
+    const dtos = elements.map((el) => {
+      const verb = el.kind === 'text' ? '写的' : '贴的';
+      const authorLabel =
+        currentRoleId && el.authorRoleId === currentRoleId
+          ? `我${verb}`
+          : `${resolveRoleName(el.authorRoleId)} ${verb}`;
+      if (el.kind === 'card') {
+        const display = el.cardId ? resolveCardDisplay(el.cardId) : null;
+        const card = display?.card ?? null;
+        const recalled = !card;
+        const showBack = Boolean(display?.view?.showBack && card?.hasBack && display?.backUri);
+        const cardImageUri = showBack ? display?.backUri ?? null : display?.frontUri ?? null;
+        return {
+          id: el.id,
+          kind: 'card',
+          x: el.x,
+          y: el.y,
+          width: el.width,
+          height: el.height,
+          text: recalled ? '已收回' : (card?.displayName || el.sourceLabel || '线索卡'),
+          imageDataUri: recalled ? undefined : (cardImageUri ?? undefined),
+          sourceLabel: recalled
+            ? (el.sourceLabel || '已收回')
+            : showBack
+              ? `${card?.displayName || el.sourceLabel || '线索卡'} · 背面`
+              : (card?.displayName || el.sourceLabel || undefined),
+          recalled,
+          showBack,
+          authorLabel,
+          canDelete: Boolean(currentRoleId && el.authorRoleId === currentRoleId),
+        };
+      }
+      return {
+        id: el.id,
+        kind: el.kind === 'sticker' ? 'sticker' : 'text',
+        x: el.x,
+        y: el.y,
+        width: el.width,
+        height: el.height,
+        text: el.text ?? '',
+        imageDataUri: el.imageDataUri ?? undefined,
+        sourceLabel: el.sourceLabel ?? undefined,
+        authorLabel,
+        canDelete: Boolean(currentRoleId && el.authorRoleId === currentRoleId),
+      };
+    });
     return JSON.stringify(dtos);
-  }, [elements, currentRoleId]);
+  }, [elements, currentRoleId, resolveRoleName, resolveCardDisplay]);
 
   const lassoElementSet = useMemo(
     () => new Set(lassoSelection?.elementIds ?? []),
@@ -572,24 +642,32 @@ export function SharedBoardCanvas({
   };
 
   if (NativeBoardView) {
+    const lassoStrokeCount = lassoSelection
+      ? (lassoSelection.strokeIds ?? lassoSelection.ownStrokeIds).length
+      : 0;
     return (
       <View testID="shared-board-native-container" style={styles.nativeContainer}>
         <NativeBoardView
           instanceId={nativeInstanceId}
           style={StyleSheet.absoluteFill}
-          contentWidth={CANVAS_W}
-          contentHeight={CANVAS_H}
-          allowFingerDrawing={allowFingerDrawing && toolMode === 'pen'}
-          showToolPicker={showToolPicker}
-          penColor={penColor}
-          toolMode={toolMode === 'eraser' ? 'eraser' : 'pen'}
-          canUndo={canUndo}
-          canRedo={canRedo}
+          allowFingerDrawing={Boolean(allowFingerDrawing) && toolMode === 'pen'}
+          showToolPicker={Boolean(showToolPicker) && toolMode !== 'lasso'}
+          readOnly={toolMode === 'lasso'}
           elementsJson={nativeElementsJson}
           readOnlyStrokesJson={readOnlyStrokesJson}
-          onDrawingChanged={(event: { nativeEvent?: { strokesJson?: string } }) => {
-            const raw = event?.nativeEvent?.strokesJson;
-            if (!raw || !onSyncNativeOwnStrokes) return;
+          onReady={() => {
+            setNativeReady(true);
+            lastAppliedOwnSigRef.current = ownStrokesSig;
+            if (ownStrokes.length === 0) {
+              void BoardCanvasBridge.clearCanvas(nativeInstanceId);
+            } else {
+              void BoardCanvasBridge.applyStrokes(nativeInstanceId, ownStrokesJson);
+            }
+            void BoardCanvasBridge.syncUndoState(nativeInstanceId, Boolean(canUndo), Boolean(canRedo));
+          }}
+          onDrawingCommitted={(event: { nativeEvent?: { json?: string } }) => {
+            const raw = event?.nativeEvent?.json;
+            if (typeof raw !== 'string' || !onSyncNativeOwnStrokes) return;
             const parsed = parseNativeBoardStrokesJson(raw);
             lastAppliedOwnSigRef.current = computeBoardStrokesRenderSignature(parsed);
             onSyncNativeOwnStrokes(parsed);
@@ -602,13 +680,63 @@ export function SharedBoardCanvas({
               onMoveElement(id, x, y);
             }
           }}
-          onElementDeleted={(event: { nativeEvent?: { id?: string } }) => {
+          onElementDeleteRequested={(event: { nativeEvent?: { id?: string } }) => {
             const id = event?.nativeEvent?.id;
             if (typeof id === 'string') {
               const target = elements.find((el) => el.id === id);
               if (target && currentRoleId && target.authorRoleId === currentRoleId) {
                 onDeleteElement(id);
               }
+            }
+          }}
+          onElementLongPress={(event: { nativeEvent?: { id?: string; x?: number; y?: number } }) => {
+            const id = event?.nativeEvent?.id;
+            if (typeof id !== 'string') return;
+            const target = elements.find((el) => el.id === id);
+            if (!target) return;
+            setPasteMenuPos(null);
+            setNativeEditElement(null);
+            setMenu({
+              kind: 'element',
+              element: target,
+              x: typeof event?.nativeEvent?.x === 'number' ? event.nativeEvent.x : target.x,
+              y: typeof event?.nativeEvent?.y === 'number' ? event.nativeEvent.y : target.y,
+            });
+          }}
+          onBlankLongPress={(event: { nativeEvent?: { x?: number; y?: number; viewX?: number; viewY?: number } }) => {
+            if (!hasClipboardItem) return;
+            const payload = event?.nativeEvent;
+            const x = typeof payload?.x === 'number' ? Math.max(12, Math.round(payload.x)) : 48;
+            const y = typeof payload?.y === 'number' ? Math.max(12, Math.round(payload.y)) : 48;
+            const viewX = typeof payload?.viewX === 'number' ? Math.max(16, Math.round(payload.viewX)) : 48;
+            const viewY = typeof payload?.viewY === 'number' ? Math.max(16, Math.round(payload.viewY)) : 48;
+            setMenu(null);
+            setNativeEditElement(null);
+            setPasteMenuPos({ x, y, viewX, viewY });
+          }}
+          onElementSelected={(event: { nativeEvent?: { id?: string } }) => {
+            const id = event?.nativeEvent?.id;
+            if (typeof id !== 'string') return;
+            const target = elements.find((el) => el.id === id);
+            if (!target) return;
+            setMenu(null);
+            setPasteMenuPos(null);
+            if (target.kind === 'card' && target.cardId && onOpenCard) {
+              const display = resolveCardDisplay(target.cardId);
+              if (display.card) {
+                onOpenCard(target.cardId);
+              }
+            } else if (target.kind === 'text') {
+              setNativeEditElement(target);
+              setNativeEditDraft(target.text ?? '');
+            }
+          }}
+          onElementJumpSource={(event: { nativeEvent?: { id?: string } }) => {
+            const id = event?.nativeEvent?.id;
+            if (typeof id !== 'string' || !onJumpToSource) return;
+            const target = elements.find((el) => el.id === id);
+            if (target) {
+              onJumpToSource(target);
             }
           }}
           onSystemUndoRedo={(event: { nativeEvent?: { action?: string } }) => {
@@ -618,16 +746,196 @@ export function SharedBoardCanvas({
             }
           }}
         />
+
+        {/* Native lasso overlay: disables PencilKit drawing (readOnly=true) and lets user box-select & drag elements + all strokes */}
+        {toolMode === 'lasso' ? (
+          <View
+            testID="shared-board-native-lasso-overlay"
+            style={StyleSheet.absoluteFill}
+            {...drawResponder.panHandlers}
+          >
+            {lassoDraft ? (
+              <View
+                testID="shared-board-lasso-draft"
+                pointerEvents="none"
+                style={[
+                  styles.lassoDraft,
+                  {
+                    left: lassoDraft.x,
+                    top: lassoDraft.y,
+                    width: lassoDraft.width,
+                    height: lassoDraft.height,
+                  },
+                ]}
+              />
+            ) : null}
+            {lassoSelection ? (
+              <View
+                testID="shared-board-lasso-box"
+                style={[
+                  styles.lassoSelectionBox,
+                  {
+                    left: lassoSelection.rect.x + lassoDragOffset.dx,
+                    top: lassoSelection.rect.y + lassoDragOffset.dy,
+                    width: lassoSelection.rect.width,
+                    height: lassoSelection.rect.height,
+                  },
+                ]}
+                {...lassoDragResponder.panHandlers}
+              >
+                <View style={styles.lassoActions}>
+                  <Text style={styles.lassoSummary}>
+                    已选 {lassoSelection.elementIds.length} 张 · {lassoStrokeCount} 笔
+                  </Text>
+                  <V2Pressable
+                    testID="shared-board-lasso-copy"
+                    onPress={onCopyLasso}
+                    style={styles.lassoBtn}
+                  >
+                    <Text style={styles.lassoBtnText}>复制</Text>
+                  </V2Pressable>
+                  <V2Pressable
+                    testID="shared-board-lasso-clear"
+                    onPress={onClearLasso}
+                    style={styles.lassoBtn}
+                  >
+                    <Text style={styles.lassoBtnText}>取消</Text>
+                  </V2Pressable>
+                </View>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+
+        {/* Native long-press attribution & action menu */}
+        {menu ? (
+          <View
+            testID="shared-board-attribution-menu"
+            style={[
+              styles.attributionMenu,
+              {
+                left: Math.max(16, Math.min(360, menu.x)),
+                top: Math.max(16, Math.min(360, menu.y)),
+              },
+            ]}
+          >
+            <Text testID="shared-board-attribution-author" style={styles.attributionTitle}>
+              {menu.kind === 'element'
+                ? authorCaption(
+                    menu.element.authorRoleId,
+                    menu.element.kind === 'text' ? '写的' : '贴的',
+                  )
+                : authorCaption(menu.stroke.authorRoleId, '写的')}
+            </Text>
+            <View style={styles.attributionRow}>
+              {menu.kind === 'element' ? (
+                <V2Pressable
+                  testID="shared-board-menu-copy"
+                  onPress={() => {
+                    onCopyElement(menu.element);
+                    setMenu(null);
+                  }}
+                  style={styles.menuBtn}
+                >
+                  <Text style={styles.menuBtnText}>复制</Text>
+                </V2Pressable>
+              ) : null}
+              {currentRoleId &&
+              (menu.kind === 'element'
+                ? menu.element.authorRoleId === currentRoleId
+                : menu.stroke.authorRoleId === currentRoleId) ? (
+                <V2Pressable
+                  testID="shared-board-menu-delete"
+                  onPress={() => {
+                    if (menu.kind === 'element') {
+                      onDeleteElement(menu.element.id);
+                    } else {
+                      onDeleteStroke(menu.stroke.id);
+                    }
+                    setMenu(null);
+                  }}
+                  style={[styles.menuBtn, styles.menuBtnDanger]}
+                >
+                  <Text style={styles.menuBtnDangerText}>删除</Text>
+                </V2Pressable>
+              ) : null}
+              <V2Pressable
+                testID="shared-board-menu-close"
+                onPress={() => setMenu(null)}
+                style={styles.menuBtn}
+              >
+                <Text style={styles.menuBtnText}>关闭</Text>
+              </V2Pressable>
+            </View>
+          </View>
+        ) : null}
+
+        {/* Native blank long-press paste popover */}
+        {pasteMenuPos && hasClipboardItem ? (
+          <View
+            testID="shared-board-paste-menu"
+            style={[
+              styles.pasteMenu,
+              {
+                left: pasteMenuPos.viewX ?? pasteMenuPos.x,
+                top: pasteMenuPos.viewY ?? pasteMenuPos.y,
+              },
+            ]}
+          >
+            <V2Pressable
+              testID="shared-board-paste-here"
+              onPress={() => {
+                onPasteAt(pasteMenuPos.x, pasteMenuPos.y);
+                setPasteMenuPos(null);
+              }}
+              style={styles.menuBtn}
+            >
+              <Text style={[styles.menuBtnText, { color: c.acc }]}>贴到这里</Text>
+            </V2Pressable>
+          </View>
+        ) : null}
+
+        {/* Native inline text edit overlay */}
+        {nativeEditElement ? (
+          <View testID="shared-board-native-text-editor" style={styles.nativeEditorOverlay}>
+            <View style={styles.nativeEditorCard}>
+              <Text style={styles.attributionTitle}>编辑文字便签</Text>
+              <TextInput
+                testID="shared-board-native-text-input"
+                value={nativeEditDraft}
+                onChangeText={setNativeEditDraft}
+                multiline
+                autoFocus
+                style={[styles.textInput, { color: c.ink }]}
+              />
+              <View style={styles.attributionRow}>
+                <V2Pressable
+                  testID="shared-board-native-text-cancel"
+                  onPress={() => setNativeEditElement(null)}
+                  style={styles.menuBtn}
+                >
+                  <Text style={styles.menuBtnText}>取消</Text>
+                </V2Pressable>
+                <V2Pressable
+                  testID="shared-board-native-text-save"
+                  onPress={() => {
+                    const trimmed = nativeEditDraft.trim();
+                    if (trimmed && trimmed !== (nativeEditElement.text ?? '')) {
+                      onUpdateElementText(nativeEditElement.id, trimmed);
+                    }
+                    setNativeEditElement(null);
+                  }}
+                  style={styles.menuBtn}
+                >
+                  <Text style={[styles.menuBtnText, { color: c.acc }]}>保存</Text>
+                </V2Pressable>
+              </View>
+            </View>
+          </View>
+        ) : null}
       </View>
     );
   }
-
-  const authorCaption = (roleId: string, verb: '贴的' | '写的') => {
-    if (currentRoleId && roleId === currentRoleId) {
-      return `我${verb}`;
-    }
-    return `${resolveRoleName(roleId)} ${verb}`;
-  };
 
   return (
     <View testID="shared-board-canvas" style={styles.root}>
@@ -724,6 +1032,7 @@ export function SharedBoardCanvas({
                       });
                     }}
                     onOpenCard={onOpenCard}
+                    onJumpToSource={onJumpToSource}
                   />
                 );
               })}
@@ -793,7 +1102,7 @@ export function SharedBoardCanvas({
                 >
                   <View style={styles.lassoActions}>
                     <Text style={styles.lassoSummary}>
-                      已选 {lassoSelection.elementIds.length} 张 · {lassoSelection.ownStrokeIds.length} 笔
+                      已选 {lassoSelection.elementIds.length} 张 · {(lassoSelection.strokeIds ?? lassoSelection.ownStrokeIds).length} 笔
                     </Text>
                     <V2Pressable
                       testID="shared-board-lasso-copy"
@@ -987,6 +1296,18 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#6b6355',
   },
+  stickerSourceBtn: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: 'rgba(20, 26, 23, 0.08)',
+  },
+  stickerSourceLink: {
+    fontSize: 11,
+    color: '#8b6a2b',
+    fontWeight: '600',
+  },
   cardBody: {
     gap: 6,
   },
@@ -1174,5 +1495,26 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(18, 25, 22, 0.96)',
     borderWidth: 1,
     borderColor: 'rgba(237, 209, 154, 0.3)',
+  },
+  nativeEditorOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  nativeEditorCard: {
+    width: '100%',
+    maxWidth: 360,
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: 'rgba(18, 25, 22, 0.98)',
+    borderWidth: 1,
+    borderColor: 'rgba(237, 209, 154, 0.32)',
+    gap: 10,
   },
 });
