@@ -22,7 +22,7 @@ public sealed class LibraryViewModel : ObservableObject
     public LibraryViewModel(string packagesDir)
     {
         _packagesDir = packagesDir;
-        OpenCommand = new RelayCommand(OpenSelectedAsync, () => _selected?.CanStart == true);
+        OpenCommand = new RelayCommand(OpenSelectedAsync, () => CanOpen);
         ImportCommand = new RelayCommand(
             () => { ImportRequested?.Invoke(this, EventArgs.Empty); return Task.CompletedTask; },
             () => !IsImporting);
@@ -121,13 +121,40 @@ public sealed class LibraryViewModel : ObservableObject
 
     /// <summary>目录里全部版本，含被「已装订」列表折叠起来的旧版本：恢复存档按包标识找包，要用它。</summary>
     public IReadOnlyList<LibraryPackageRow> AllPackages { get; private set; } = [];
-
     /// <summary>本次扫描中因损坏、缺字段或无法读取而在内存中隔离的文件列表（绝不删除或改写原文件）。</summary>
     public IReadOnlyList<QuarantinedPackageEntry> QuarantinedPackages { get; private set; } = [];
 
     public int QuarantinedCount => QuarantinedPackages.Count;
 
-    public TabletJoinViewModel? Tablet { get; set; }
+    private TabletJoinViewModel? _tablet;
+    public TabletJoinViewModel? Tablet
+    {
+        get => _tablet;
+        set
+        {
+            if (ReferenceEquals(_tablet, value)) return;
+            if (_tablet is not null) _tablet.PropertyChanged -= OnTabletPropertyChanged;
+            _tablet = value;
+            if (_tablet is not null) _tablet.PropertyChanged += OnTabletPropertyChanged;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsTabletPrimaryControlLocked));
+            OnPropertyChanged(nameof(CanOpen));
+            OpenCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    private void OnTabletPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(TabletJoinViewModel.IsRunning))
+        {
+            OnPropertyChanged(nameof(IsTabletPrimaryControlLocked));
+            OnPropertyChanged(nameof(CanOpen));
+            OpenCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    /// <summary>平板服务运行时由平板端主控开本，PC 端仅被动跟随。</summary>
+    public bool IsTabletPrimaryControlLocked => _tablet is { IsRunning: true };
 
     internal PublicCover? PublicCoverFor(ScriptPackage? package)
     {
@@ -149,7 +176,7 @@ public sealed class LibraryViewModel : ObservableObject
         }
     }
 
-    public bool CanOpen => _selected?.CanStart == true;
+    public bool CanOpen => !IsTabletPrimaryControlLocked && _selected?.CanStart == true;
 
     public bool HasPackages
     {
@@ -168,6 +195,8 @@ public sealed class LibraryViewModel : ObservableObject
         get => _status;
         private set => SetProperty(ref _status, value);
     }
+
+    internal void SetStatus(string status) => Status = status;
 
     public RelayCommand OpenCommand { get; }
 
@@ -407,6 +436,12 @@ public sealed class LibraryViewModel : ObservableObject
 
     private Task OpenSelectedAsync()
     {
+        if (IsTabletPrimaryControlLocked)
+        {
+            Status = "当前处于平板主控模式，请在平板端选本开局。";
+            return Task.CompletedTask;
+        }
+
         if (_selected is { CanStart: true, Package: { } package })
         {
             PackageOpened?.Invoke(this, package);
