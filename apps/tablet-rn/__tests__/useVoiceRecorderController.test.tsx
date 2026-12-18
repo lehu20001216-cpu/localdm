@@ -1,10 +1,13 @@
 import React, { act } from 'react';
 import {
+  DEFAULT_VOICE_BACKGROUND_INTERRUPTED_MESSAGE,
+  DEFAULT_VOICE_INACTIVE_INTERRUPTED_MESSAGE,
   isValidWavBuffer,
   mapVoiceTranscriptionHttpStatus,
   mergeVoiceDraftText,
   stopRecorderWithTimeout,
   useVoiceRecorderController,
+  type VoiceInterruptionReason,
   type VoiceRecorderController,
   type VoiceRecorderControllerApp,
   type VoiceRecorderControllerConfig,
@@ -18,12 +21,20 @@ const mockAudioRecorder = {
 };
 
 const mockRequestPermissions = jest.fn(async () => ({ granted: true }));
-const mockSetAudioMode = jest.fn(async () => {});
+const mockSetAudioMode = jest.fn(
+  async (_mode?: { allowsRecording?: boolean; playsInSilentMode?: boolean }) => {},
+);
 const mockFileDelete = jest.fn();
 let mockFileBytes: Uint8Array = new Uint8Array(64);
 const mockWarmUp = jest.fn(async () => null);
 const mockTranscribeWithFallback = jest.fn();
 let mockAppStateListener: ((state: string) => void) | null = null;
+let mockAppStateCurrentState: string = 'active';
+
+function emitAppState(nextState: string): void {
+  mockAppStateCurrentState = nextState;
+  mockAppStateListener?.(nextState);
+}
 
 jest.mock('expo-audio', () => ({
   __esModule: true,
@@ -61,6 +72,9 @@ jest.mock('../src/data/nativeBridge', () => ({
 jest.mock('react-native', () => ({
   Platform: { OS: 'ios' },
   AppState: {
+    get currentState() {
+      return mockAppStateCurrentState;
+    },
     addEventListener: (_event: string, listener: (state: string) => void) => {
       mockAppStateListener = listener;
       return {
@@ -126,6 +140,7 @@ beforeEach(() => {
   mockSetAudioMode.mockResolvedValue(undefined);
   mockFileBytes = makeValidWav();
   mockAppStateListener = null;
+  mockAppStateCurrentState = 'active';
   mockTranscribeWithFallback.mockImplementation(async ({ fallbackToServer }: { fallbackToServer: () => Promise<unknown> }) => {
     const res = await fallbackToServer();
     return res ? { ...(res as object), source: 'server' } : null;
@@ -365,5 +380,524 @@ describe('useVoiceRecorderController hook lifecycle', () => {
     } finally {
       jest.useRealTimers();
     }
+  }));
+
+  test('isActive turning false stops active recording, releases mic/timer, reports interruption, and allows clean re-record', withDom(async (root) => {
+    jest.useFakeTimers();
+    try {
+      const appRef = { current: makeApp() };
+      const interruptions: Array<{ reason: VoiceInterruptionReason; message: string }> = [];
+      let controller!: VoiceRecorderController;
+      const errors: string[] = [];
+      const commits: Array<{ before: string; after: string; serverRecordingSaved: boolean }> = [];
+      const onSessionEnded = jest.fn();
+
+      function ActiveHarness({ isActive }: { isActive: boolean }) {
+        controller = useVoiceRecorderController({
+          app: appRef.current,
+          hostBusy: false,
+          hostSpeaking: false,
+          isActive,
+          getDraft: () => '',
+          messages: {
+            webUnsupported: 'web unsupported',
+            requireRole: 'need role',
+            emptyRecording: 'empty',
+            invalidWav: 'invalid wav',
+            forbidden: 'forbidden',
+            emptyRecognition: 'empty recognition',
+            emptyFallback: 'empty fallback',
+          },
+          onError: (msg) => errors.push(msg),
+          onInterrupted: (reason, message) => interruptions.push({ reason, message }),
+          onSessionEnded,
+          uploadAudio: async () => ({ status: 200, text: async () => JSON.stringify({ text: '恢复后识别' }) }),
+          onCommit: (payload) => commits.push(payload),
+        });
+        return null;
+      }
+
+      await act(async () => {
+        root.render(<ActiveHarness isActive={true} />);
+      });
+      await act(async () => {
+        await controller.startVoice();
+      });
+      expect(controller.voiceMode).toBe('recording');
+
+      await act(async () => {
+        jest.advanceTimersByTime(1200);
+      });
+      expect(controller.secs).toBeGreaterThanOrEqual(1);
+
+      // Leave page / hide tab while recording
+      await act(async () => {
+        root.render(<ActiveHarness isActive={false} />);
+        await Promise.resolve();
+      });
+
+      expect(controller.voiceMode).toBe('idle');
+      expect(controller.voiceActive).toBe(false);
+      expect(controller.secs).toBe(0);
+      expect(controller.interruptionReason).toBe('inactive');
+      expect(controller.interruptionMessage).toBe(DEFAULT_VOICE_INACTIVE_INTERRUPTED_MESSAGE);
+      expect(interruptions).toEqual([{ reason: 'inactive', message: DEFAULT_VOICE_INACTIVE_INTERRUPTED_MESSAGE }]);
+      expect(errors).toEqual([DEFAULT_VOICE_INACTIVE_INTERRUPTED_MESSAGE]);
+      expect(onSessionEnded).toHaveBeenCalledTimes(1);
+      expect(mockAudioRecorder.stop).toHaveBeenCalledTimes(1);
+      expect(mockFileDelete).toHaveBeenCalledTimes(1);
+      expect(mockSetAudioMode).toHaveBeenLastCalledWith({ allowsRecording: false, playsInSilentMode: false });
+
+      // While inactive, startVoice must refuse to acquire mic and timers must not tick.
+      await act(async () => {
+        await controller.startVoice();
+      });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3000);
+      });
+      expect(controller.voiceMode).toBe('idle');
+      expect(controller.secs).toBe(0);
+      expect(mockAudioRecorder.record).toHaveBeenCalledTimes(1);
+
+      // Return to active page: can immediately record and commit cleanly.
+      await act(async () => {
+        root.render(<ActiveHarness isActive={true} />);
+      });
+      await act(async () => {
+        await controller.startVoice();
+      });
+      expect(controller.voiceMode).toBe('recording');
+      expect(controller.interruptionReason).toBeNull();
+      expect(controller.interruptionMessage).toBeNull();
+
+      await act(async () => {
+        await controller.stopVoice();
+      });
+      expect(controller.voiceMode).toBe('idle');
+      expect(commits).toHaveLength(1);
+      expect(commits[0]!.after).toBe('恢复后识别');
+    } finally {
+      jest.clearAllTimers();
+      jest.useRealTimers();
+    }
+  }));
+
+  test('AppState inactive (screen-off) and background immediately stop mic without duplicate notices and recover on active', withDom(async (root) => {
+    const appRef = { current: makeApp() };
+    const interruptions: Array<{ reason: VoiceInterruptionReason; message: string }> = [];
+    const { Harness, getController, errors, commits, onSessionEnded } = createHarness(appRef, {
+      onInterrupted: (reason, message) => interruptions.push({ reason, message }),
+    });
+
+    await act(async () => {
+      root.render(<Harness />);
+    });
+    await act(async () => {
+      await getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('recording');
+    expect(mockAppStateListener).not.toBeNull();
+
+    // Simulate iOS screen-off / app switcher: inactive followed by background.
+    await act(async () => {
+      emitAppState('inactive');
+      await Promise.resolve();
+      emitAppState('background');
+      await Promise.resolve();
+    });
+
+    expect(getController().voiceMode).toBe('idle');
+    expect(getController().interruptionReason).toBe('background');
+    expect(getController().interruptionMessage).toBe(DEFAULT_VOICE_BACKGROUND_INTERRUPTED_MESSAGE);
+    // Must only emit once across inactive -> background transition.
+    expect(interruptions).toEqual([{ reason: 'background', message: DEFAULT_VOICE_BACKGROUND_INTERRUPTED_MESSAGE }]);
+    expect(errors).toEqual([DEFAULT_VOICE_BACKGROUND_INTERRUPTED_MESSAGE]);
+    expect(onSessionEnded).toHaveBeenCalledTimes(1);
+    expect(mockAudioRecorder.stop).toHaveBeenCalledTimes(1);
+    expect(mockSetAudioMode).toHaveBeenLastCalledWith({ allowsRecording: false, playsInSilentMode: false });
+
+    // Refuses to start while still in background.
+    await act(async () => {
+      await getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('idle');
+    expect(mockAudioRecorder.record).toHaveBeenCalledTimes(1);
+
+    // Return to foreground ('active'): can immediately start and complete a new recording.
+    await act(async () => {
+      emitAppState('active');
+    });
+    await act(async () => {
+      await getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('recording');
+    expect(getController().interruptionReason).toBeNull();
+
+    await act(async () => {
+      await getController().stopVoice();
+    });
+    expect(getController().voiceMode).toBe('idle');
+    expect(commits).toHaveLength(1);
+    expect(commits[0]!.after).toBe('测试识别');
+  }));
+
+  test('backgrounding during preparing does not wedge startVoice when returning to foreground', withDom(async (root) => {
+    let resolveFirstPrepare!: () => void;
+    mockAudioRecorder.prepareToRecordAsync
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { resolveFirstPrepare = resolve; }))
+      .mockResolvedValueOnce(undefined);
+
+    const appRef = { current: makeApp() };
+    const { Harness, getController, errors } = createHarness(appRef);
+
+    await act(async () => {
+      root.render(<Harness />);
+    });
+
+    let firstStart!: Promise<void>;
+    await act(async () => {
+      firstStart = getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('preparing');
+
+    // Background while prepareToRecordAsync is still pending.
+    await act(async () => {
+      emitAppState('background');
+      await Promise.resolve();
+    });
+    expect(getController().voiceMode).toBe('idle');
+    expect(errors).toEqual([DEFAULT_VOICE_BACKGROUND_INTERRUPTED_MESSAGE]);
+
+    // Return to foreground and start a fresh recording BEFORE the stale prepare resolves.
+    await act(async () => {
+      emitAppState('active');
+      await getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('recording');
+    expect(mockAudioRecorder.record).toHaveBeenCalledTimes(1);
+
+    // Resolving the stale preparation must NOT clobber or stop the active new recording.
+    await act(async () => {
+      resolveFirstPrepare();
+      await firstStart;
+    });
+    expect(getController().voiceMode).toBe('recording');
+    expect(mockAudioRecorder.stop).not.toHaveBeenCalled();
+  }));
+
+  test('recovers cleanly from record() throw, upload network disconnect, and onSessionEnded rejection', withDom(async (root) => {
+    const appRef = { current: makeApp() };
+    let failUploadOnce = true;
+    const onSessionEnded = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('network down on session end'))
+      .mockResolvedValue(undefined);
+
+    const { Harness, getController, errors, commits } = createHarness(appRef, {
+      onSessionEnded,
+      uploadAudio: async () => {
+        if (failUploadOnce) {
+          failUploadOnce = false;
+          throw new Error('Network request failed');
+        }
+        return { status: 200, text: async () => JSON.stringify({ text: '重连后成功' }) };
+      },
+    });
+
+    await act(async () => {
+      root.render(<Harness />);
+    });
+
+    // 1. Synchronous record() failure after prepareToRecordAsync must clean up recorder & audio mode.
+    mockAudioRecorder.record.mockImplementationOnce(() => {
+      throw new Error('audio session interrupted');
+    });
+    await act(async () => {
+      await getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('idle');
+    expect(getController().interruptionReason).toBe('error');
+    expect(mockAudioRecorder.stop).toHaveBeenCalledTimes(1);
+    expect(mockFileDelete).toHaveBeenCalledTimes(1);
+    expect(mockSetAudioMode).toHaveBeenLastCalledWith({ allowsRecording: false, playsInSilentMode: false });
+
+    // 2. Network disconnect during upload + rejecting onSessionEnded must NOT wedge controller in transcribing/stopping.
+    await act(async () => {
+      await getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('recording');
+    await act(async () => {
+      await getController().stopVoice();
+    });
+    expect(getController().voiceMode).toBe('idle');
+    expect(getController().voiceBusy).toBe(false);
+    expect(getController().interruptionReason).toBe('error');
+    expect(errors.some((e) => e.includes('Network request failed'))).toBe(true);
+
+    // 3. Subsequent recording succeeds cleanly.
+    await act(async () => {
+      await getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('recording');
+    await act(async () => {
+      await getController().stopVoice();
+    });
+    expect(getController().voiceMode).toBe('idle');
+    expect(commits).toHaveLength(1);
+    expect(commits[0]!.after).toBe('重连后成功');
+  }));
+
+  test('resets audio mode when stale setAudioModeAsync({ allowsRecording: true }) resolves after background cancellation', withDom(async (root) => {
+    const appRef = { current: makeApp() };
+    let resolveEnableAudio!: () => void;
+    const enableAudioPromise = new Promise<void>((resolve) => {
+      resolveEnableAudio = resolve;
+    });
+
+    mockSetAudioMode.mockImplementation((mode?: { allowsRecording?: boolean }) => {
+      if (mode?.allowsRecording) {
+        return enableAudioPromise;
+      }
+      return Promise.resolve();
+    });
+
+    const { Harness, getController, errors } = createHarness(appRef);
+
+    await act(async () => {
+      root.render(<Harness />);
+    });
+
+    let startPromise!: Promise<void>;
+    await act(async () => {
+      startPromise = getController().startVoice();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getController().voiceMode).toBe('preparing');
+
+    // Background while setAudioModeAsync({ allowsRecording: true }) is still in flight.
+    await act(async () => {
+      emitAppState('background');
+      await Promise.resolve();
+    });
+    expect(getController().voiceMode).toBe('idle');
+    expect(errors).toEqual([DEFAULT_VOICE_BACKGROUND_INTERRUPTED_MESSAGE]);
+
+    // Late resolution of setAudioModeAsync({ allowsRecording: true }) must restore audio mode to false.
+    await act(async () => {
+      resolveEnableAudio();
+      await startPromise;
+    });
+
+    expect(mockSetAudioMode).toHaveBeenLastCalledWith({
+      allowsRecording: false,
+      playsInSilentMode: false,
+    });
+    expect(mockAudioRecorder.prepareToRecordAsync).not.toHaveBeenCalled();
+    expect(mockAudioRecorder.record).not.toHaveBeenCalled();
+  }));
+
+  test('exposes voiceBusy=true while cancelVoice awaits underlying recorder stop', withDom(async (root) => {
+    const appRef = { current: makeApp() };
+    let resolveStop!: () => void;
+    mockAudioRecorder.stop.mockImplementationOnce(
+      () => new Promise<void>((resolve) => {
+        resolveStop = resolve;
+      }),
+    );
+
+    const { Harness, getController } = createHarness(appRef);
+
+    await act(async () => {
+      root.render(<Harness />);
+    });
+
+    await act(async () => {
+      await getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('recording');
+
+    // Trigger background cancellation while stop() stays pending.
+    await act(async () => {
+      emitAppState('background');
+      await Promise.resolve();
+    });
+    expect(getController().voiceMode).toBe('idle');
+    expect(getController().voiceActive).toBe(false);
+    expect(getController().voiceBusy).toBe(true);
+
+    // Once stop() resolves, voiceBusy returns to false and recording can resume in foreground.
+    await act(async () => {
+      resolveStop();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getController().voiceBusy).toBe(false);
+
+    await act(async () => {
+      emitAppState('active');
+      await getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('recording');
+  }));
+
+  test('blocks startVoice and keeps voiceBusy=true while recording cancel awaits resetAudioModeBestEffort', withDom(async (root) => {
+    const appRef = { current: makeApp() };
+    let resolveResetAudio!: () => void;
+    mockSetAudioMode.mockImplementation((mode?: { allowsRecording?: boolean }) => {
+      if (mode?.allowsRecording === false) {
+        return new Promise<void>((resolve) => {
+          resolveResetAudio = resolve;
+        });
+      }
+      return Promise.resolve();
+    });
+
+    const { Harness, getController } = createHarness(appRef);
+
+    await act(async () => {
+      root.render(<Harness />);
+    });
+
+    await act(async () => {
+      await getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('recording');
+    expect(mockAudioRecorder.record).toHaveBeenCalledTimes(1);
+
+    // Cancel recording; stop() resolves immediately, but resetAudioModeBestEffort stays pending.
+    await act(async () => {
+      emitAppState('background');
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mockAudioRecorder.stop).toHaveBeenCalledTimes(1);
+    expect(getController().voiceMode).toBe('idle');
+    expect(getController().voiceBusy).toBe(true);
+
+    // Returning to foreground and immediately pressing record must be blocked until audio mode reset finishes.
+    await act(async () => {
+      emitAppState('active');
+      await getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('idle');
+    expect(getController().voiceBusy).toBe(true);
+    expect(mockAudioRecorder.record).toHaveBeenCalledTimes(1);
+    expect(
+      mockSetAudioMode.mock.calls.filter((call) => call[0]?.allowsRecording === true),
+    ).toHaveLength(1);
+
+    // Once resetAudioModeBestEffort resolves, voiceBusy clears and a new recording starts cleanly.
+    await act(async () => {
+      resolveResetAudio();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getController().voiceBusy).toBe(false);
+
+    await act(async () => {
+      await getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('recording');
+    expect(mockAudioRecorder.record).toHaveBeenCalledTimes(2);
+  }));
+
+  test('blocks startVoice and keeps voiceBusy=true while preparing cancel awaits prepared.stop() and resetAudioModeBestEffort', withDom(async (root) => {
+    const appRef = { current: makeApp() };
+    let resolveBeforeRecord!: () => void;
+    let firstAttempt = true;
+    let resolvePreparedStop!: () => void;
+    let resolveResetAudio!: () => void;
+    let deferResetAudio = true;
+
+    mockAudioRecorder.stop.mockImplementationOnce(
+      () => new Promise<void>((resolve) => {
+        resolvePreparedStop = resolve;
+      }),
+    );
+    mockSetAudioMode.mockImplementation((mode?: { allowsRecording?: boolean }) => {
+      if (mode?.allowsRecording === false && deferResetAudio) {
+        deferResetAudio = false;
+        return new Promise<void>((resolve) => {
+          resolveResetAudio = resolve;
+        });
+      }
+      return Promise.resolve();
+    });
+
+    const { Harness, getController } = createHarness(appRef, {
+      onBeforeRecord: async () => {
+        if (firstAttempt) {
+          firstAttempt = false;
+          await new Promise<void>((resolve) => {
+            resolveBeforeRecord = resolve;
+          });
+        }
+      },
+    });
+
+    await act(async () => {
+      root.render(<Harness />);
+    });
+
+    // Start recording and pause in preparing after prepareToRecordAsync has populated preparedRecorderRef.
+    let firstStart!: Promise<void>;
+    await act(async () => {
+      firstStart = getController().startVoice();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getController().voiceMode).toBe('preparing');
+    expect(mockAudioRecorder.prepareToRecordAsync).toHaveBeenCalledTimes(1);
+    expect(mockAudioRecorder.record).not.toHaveBeenCalled();
+
+    // Cancel during preparing while prepared.stop() hangs.
+    await act(async () => {
+      emitAppState('background');
+      await Promise.resolve();
+    });
+    expect(getController().voiceMode).toBe('idle');
+    expect(getController().voiceBusy).toBe(true);
+    expect(mockAudioRecorder.stop).toHaveBeenCalledTimes(1);
+
+    // Returning to foreground and immediately calling startVoice() must be blocked while prepared.stop() is pending.
+    await act(async () => {
+      emitAppState('active');
+      await getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('idle');
+    expect(getController().voiceBusy).toBe(true);
+    expect(mockAudioRecorder.prepareToRecordAsync).toHaveBeenCalledTimes(1);
+    expect(mockAudioRecorder.record).not.toHaveBeenCalled();
+
+    // Resolve prepared.stop(); resetAudioModeBestEffort is still pending so startVoice() must remain blocked.
+    await act(async () => {
+      resolvePreparedStop();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getController().voiceBusy).toBe(true);
+    await act(async () => {
+      await getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('idle');
+    expect(mockAudioRecorder.prepareToRecordAsync).toHaveBeenCalledTimes(1);
+
+    // Resolve resetAudioModeBestEffort (and stale onBeforeRecord); lock releases and re-record succeeds.
+    await act(async () => {
+      resolveResetAudio();
+      resolveBeforeRecord();
+      await firstStart;
+      await Promise.resolve();
+    });
+    expect(getController().voiceBusy).toBe(false);
+
+    await act(async () => {
+      await getController().startVoice();
+    });
+    expect(getController().voiceMode).toBe('recording');
+    expect(mockAudioRecorder.prepareToRecordAsync).toHaveBeenCalledTimes(2);
+    expect(mockAudioRecorder.record).toHaveBeenCalledTimes(1);
   }));
 });
