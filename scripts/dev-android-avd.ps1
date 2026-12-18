@@ -24,6 +24,10 @@ param(
     [switch]$ReverseOnly,
     [switch]$ColdBoot,
     [switch]$ForceLandscape,
+    [string]$Snapshot = 'golden-dev-client',
+    [switch]$SaveGolden,
+    [switch]$ResetSnapshot,
+    [switch]$CheckHealth,
     [switch]$DryRun
 )
 
@@ -66,17 +70,47 @@ $emulator = Find-SdkTool $sdkRoot @('emulator\emulator.exe') 'emulator'
 $avdmanager = Find-SdkTool $sdkRoot @('cmdline-tools\latest\bin\avdmanager.bat', 'tools\bin\avdmanager.bat') 'avdmanager'
 
 if ($DryRun) {
+    $accelCode = $null
+    $accelOut = ''
+    if ($emulator) {
+        $accelOut = (& $emulator -accel-check 2>&1 | Out-String).Trim()
+        $accelCode = $LASTEXITCODE
+    }
     Write-Host '[AVD DryRun] 工具探测结果：' -ForegroundColor Green
     Write-Host "  SDK Root   : $(if ($sdkRoot) { $sdkRoot } else { '未探测到' })"
     Write-Host "  adb        : $(if ($adb) { $adb } else { '未安装' })"
     Write-Host "  emulator   : $(if ($emulator) { $emulator } else { '未安装' })"
     Write-Host "  avdmanager : $(if ($avdmanager) { $avdmanager } else { '未安装' })"
+    Write-Host "  硬件加速   : $(if ($accelCode -eq 0) { '就绪 (accel=0)' } elseif ($null -ne $accelCode) { "未就绪 (exit=$accelCode)" } else { '未探测' })"
+    Write-Host "  黄金快照   : $Snapshot (只读模式: -no-snapshot-save)"
     Write-Host "  目标映射   : tcp:$BackendPort, tcp:$ExpoPort, tcp:$ProxyPort"
     exit 0
 }
 
 if (-not $adb) {
     throw "未找到 adb.exe。请安装 Android SDK Platform-Tools，或设置 ANDROID_HOME 环境变量（常规路径：$env:LOCALAPPDATA\Android\Sdk）。"
+}
+
+function Assert-EmulatorAcceleration([string]$emulatorExe) {
+    $out = (& $emulatorExe -accel-check 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) {
+        throw "硬件加速预检失败 (exit=$LASTEXITCODE)：$out`n请先以管理员身份安装 AEHD 驱动（D:\Android\Sdk\extras\google\Android_Emulator_Hypervisor_Driver\silent_install.bat）或开启 Windows Hypervisor Platform。"
+    }
+}
+
+function Test-SnapshotExists([string]$emulatorExe, [string]$avd) {
+    $lines = & $emulatorExe -avd $avd -snapshot-list 2>$null
+    if ($LASTEXITCODE -ne 0) { return $false }
+    return [bool]($lines | Where-Object { $_ -match "(?i)\b$([regex]::Escape($Snapshot))\b" })
+}
+
+function Test-HttpHealth([string]$url) {
+    try {
+        $resp = Invoke-WebRequest -Uri $url -Method Get -TimeoutSec 3 -UseBasicParsing -ErrorAction Stop
+        return ($resp.StatusCode -ge 200 -and $resp.StatusCode -lt 400)
+    } catch {
+        return $false
+    }
 }
 
 function Get-OnlineAndroidDevices([string]$adbExe) {
@@ -111,6 +145,7 @@ if (-not $ReverseOnly) {
         if (-not $emulator) {
             throw "未找到 Android Emulator (emulator.exe)。请在 Android Studio SDK Manager 安装 Android Emulator 及平板系统镜像，并重跑本脚本。"
         }
+        Assert-EmulatorAcceleration $emulator
         $avds = @(& $emulator -list-avds 2>$null | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
         if ($avds -notcontains $AvdName) {
             if (-not $CreateIfMissing) {
@@ -148,12 +183,19 @@ if (-not $ReverseOnly) {
             }
         }
 
-        Write-Host "==> 正在启动横屏平板模拟器：$AvdName ..." -ForegroundColor Cyan
-        $emuArgs = @('-avd', $AvdName, '-netdelay', 'none', '-netspeed', 'full')
-        if ($ColdBoot) { $emuArgs += '-no-snapshot-load' }
+        $bootSw = [System.Diagnostics.Stopwatch]::StartNew()
+        $hasSnapshot = (-not $ColdBoot) -and (-not $ResetSnapshot) -and (-not [string]::IsNullOrWhiteSpace($Snapshot)) -and (Test-SnapshotExists $emulator $AvdName)
+        $emuArgs = @('-avd', $AvdName, '-netdelay', 'none', '-netspeed', 'full', '-no-snapshot-save')
+        if ($hasSnapshot) {
+            Write-Host "==> 正在从只读黄金快照唤醒横屏平板模拟器：$AvdName ($Snapshot)..." -ForegroundColor Cyan
+            $emuArgs += @('-snapshot', $Snapshot)
+        } else {
+            Write-Host "==> 正在冷启动横屏平板模拟器：$AvdName (快照未命中或已要求冷启)..." -ForegroundColor Cyan
+            $emuArgs += '-no-snapshot-load'
+        }
         Start-Process -FilePath $emulator -ArgumentList $emuArgs | Out-Null
 
-        $waitDeadline = (Get-Date).AddSeconds(60)
+        $waitDeadline = (Get-Date).AddSeconds(90)
         while ((Get-Date) -lt $waitDeadline) {
             $online = Get-OnlineAndroidDevices $adb
             $targetSerial = $online | Where-Object { $_ -like 'emulator-*' } | Select-Object -First 1
@@ -161,13 +203,16 @@ if (-not $ReverseOnly) {
             Start-Sleep -Seconds 2
         }
         if (-not $targetSerial) {
-            throw '等待模拟器上线超时，请检查硬件加速（WHPX/AEHD）配置。'
+            throw '等待模拟器上线超时，请检查硬件加速（WHPX/AEHD）配置或尝试追加 -ColdBoot。'
         }
-    }
-
-    Write-Host "==> 等待模拟器 $targetSerial 系统启动完成..." -ForegroundColor DarkGray
-    if (-not (Wait-AndroidBoot $adb $targetSerial 120)) {
-        throw "模拟器 $targetSerial 启动超时。"
+        Write-Host "==> 等待模拟器 $targetSerial 系统启动完成..." -ForegroundColor DarkGray
+        if (-not (Wait-AndroidBoot $adb $targetSerial 120)) {
+            throw "模拟器 $targetSerial 启动超时。"
+        }
+        $bootSw.Stop()
+        Write-Host ("==> 模拟器就绪耗时：{0:N1} 秒（模式：{1}）" -f $bootSw.Elapsed.TotalSeconds, $(if ($hasSnapshot) { "只读快照 $Snapshot" } else { '冷启动' })) -ForegroundColor Green
+    } else {
+        Write-Host "==> 复用已在线模拟器：$targetSerial" -ForegroundColor DarkGray
     }
 } else {
     $online = Get-OnlineAndroidDevices $adb
@@ -195,10 +240,35 @@ if ($ForceLandscape) {
     & $adb -s $targetSerial shell settings put system user_rotation 1
 }
 
+if ($SaveGolden -and -not [string]::IsNullOrWhiteSpace($Snapshot)) {
+    Write-Host "==> 正在保存只读黄金快照：$Snapshot（并清理多余历史快照）..." -ForegroundColor Cyan
+    & $adb -s $targetSerial emu avd snapshot save $Snapshot
+    if ($LASTEXITCODE -ne 0) {
+        throw "保存黄金快照 '$Snapshot' 失败。"
+    }
+    $snapLines = & $adb -s $targetSerial emu avd snapshot list 2>$null
+    foreach ($line in $snapLines) {
+        if ($line -match '^\s*\d+\s+(\S+)\s+') {
+            $tag = $Matches[1]
+            if ($tag -ne $Snapshot -and $tag -ne 'default_boot') {
+                & $adb -s $targetSerial emu avd snapshot delete $tag 2>$null | Out-Null
+            }
+        }
+    }
+}
+
+if ($CheckHealth) {
+    $backendOk = Test-HttpHealth "http://127.0.0.1:$BackendPort/api/health"
+    if (-not $backendOk) { $backendOk = Test-HttpHealth "http://127.0.0.1:$BackendPort/" }
+    $metroOk = Test-HttpHealth "http://127.0.0.1:$ExpoPort/status"
+    Write-Host "  健康探针       : 后端=$(if ($backendOk) { '200 OK' } else { '未就绪' }), Metro=$(if ($metroOk) { '200 OK' } else { '未就绪' })"
+}
+
 Write-Host ''
 Write-Host '================ Android 平板 SIL 就绪 ================' -ForegroundColor Green
 Write-Host "  目标设备       : $targetSerial"
+Write-Host "  黄金快照       : $Snapshot (只读模式: -no-snapshot-save)"
 Write-Host "  反向映射端口   : tcp:$BackendPort (后端), tcp:$ExpoPort (Expo), tcp:$ProxyPort (代理)"
 Write-Host "  App 内填地址   : 127.0.0.1:$BackendPort"
-Write-Host "  Expo 联调命令  : npm --prefix apps/tablet-rn run android"
+Write-Host "  按需构壳命令   : pwsh -File scripts/android-sil-build.ps1 -Serial $targetSerial"
 Write-Host '=========================================================' -ForegroundColor Green

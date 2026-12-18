@@ -25,13 +25,20 @@ param(
     [switch]$NoWatch,
     [switch]$NoOpen,
     [switch]$LanBind,
+    [switch]$Android,
+    [string]$Story,
     [switch]$DryRun
 )
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'workspace-env.ps1')
 if ([string]::IsNullOrWhiteSpace($DataRoot)) {
-    $DataRoot = Join-Path $repoRoot '.dev-data'
+    $DataRoot = if ($Android) {
+        Join-Path $env:LOCALDM_APPDATA_DIR 'android-sil'
+    } else {
+        Join-Path $repoRoot '.dev-data'
+    }
 }
 $DataRoot = [System.IO.Path]::GetFullPath($DataRoot)
 $logDir = Join-Path $DataRoot 'sil-logs'
@@ -114,11 +121,19 @@ $tabletRnDir = Join-Path $repoRoot 'apps\tablet-rn'
 $proxyScript = Join-Path $repoRoot 'scripts\sil-dev-proxy.mjs'
 $appProj = Join-Path $repoRoot 'src\LocalDm.App\LocalDm.App.csproj'
 
-if (-not (Test-Path (Join-Path $pcUiDir 'node_modules\.bin\vite.cmd') -PathType Leaf)) {
-    throw "缺少 apps/pc-ui 依赖，请先执行：npm --prefix apps/pc-ui ci"
+$viteBinCandidates = @(
+    (Join-Path $pcUiDir 'node_modules\.bin\vite.cmd'),
+    (Join-Path $repoRoot 'node_modules\.bin\vite.cmd')
+)
+$expoBinCandidates = @(
+    (Join-Path $tabletRnDir 'node_modules\.bin\expo.cmd'),
+    (Join-Path $repoRoot 'node_modules\.bin\expo.cmd')
+)
+if (-not ($viteBinCandidates | Where-Object { Test-Path $_ -PathType Leaf })) {
+    throw "缺少 PC 前端依赖（vite.cmd），请先在仓根执行：pnpm install"
 }
-if (-not (Test-Path (Join-Path $tabletRnDir 'node_modules\.bin\expo.cmd') -PathType Leaf)) {
-    throw "缺少 apps/tablet-rn 依赖，请先执行：npm --prefix apps/tablet-rn ci"
+if (-not ($expoBinCandidates | Where-Object { Test-Path $_ -PathType Leaf })) {
+    throw "缺少平板端依赖（expo.cmd），请先在仓根执行：pnpm install"
 }
 if (-not (Test-Path $proxyScript -PathType Leaf)) {
     throw "缺少反向代理脚本：$proxyScript"
@@ -149,7 +164,9 @@ $seatUrls = 1..$Seats | ForEach-Object { "http://127.0.0.1:$TabletProxyPort/?sea
 
 if ($DryRun) {
     Write-Host '[SIL DryRun] 参数与端口预检通过：' -ForegroundColor Green
+    Write-Host "  运行模式     : $(if ($Android) { 'Android 原生开发壳 SIL (Metro --dev-client + adb reverse)' } else { 'Web SIL' })"
     Write-Host "  开发数据目录 : $DataRoot"
+    if ($Story) { Write-Host "  隔离剧本副本 : $Story (只读复制到树外目录，不碰正式数据)" }
     Write-Host "  PC WebView2  : $pcViteUrl"
     Write-Host "  PC 浏览器    : $pcBrowserUrl"
     Write-Host "  PC WS Bridge : $pcWsUrl"
@@ -159,6 +176,35 @@ if ($DryRun) {
 }
 
 New-Item -ItemType Directory -Force -Path $DataRoot, $logDir | Out-Null
+
+if ($Story) {
+    $formalPkgDir = Join-Path $formalRoot 'packages'
+    $formalAssetsDir = Join-Path $formalRoot 'assets'
+    if (Test-Path $formalPkgDir -PathType Container) {
+        $matchedPkg = Get-ChildItem $formalPkgDir -Filter 'pkg-*.json' |
+            Where-Object { $_.Name -notlike '*.flow.json' } |
+            Where-Object { (Get-Content $_.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).Title -like "*$Story*" } |
+            Select-Object -First 1
+        if (-not $matchedPkg) {
+            throw "正式剧本库里未找到包含「$Story」的已导入剧本包。"
+        }
+        $pkgObj = Get-Content $matchedPkg.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+        $isoPkgDir = Join-Path $DataRoot 'packages'
+        $isoAssetsDir = Join-Path $DataRoot 'assets'
+        New-Item -ItemType Directory -Force -Path $isoPkgDir, $isoAssetsDir | Out-Null
+        Get-ChildItem $formalPkgDir -Filter "$($pkgObj.PackageId)*" | ForEach-Object {
+            Copy-Item $_.FullName -Destination (Join-Path $isoPkgDir $_.Name) -Force
+        }
+        $fp = $pkgObj.Tablet.AssetRootFingerprint
+        if ($fp -and (Test-Path (Join-Path $formalAssetsDir $fp) -PathType Container)) {
+            $dstAsset = Join-Path $isoAssetsDir $fp
+            if (-not (Test-Path $dstAsset)) {
+                Copy-Item (Join-Path $formalAssetsDir $fp) -Destination $dstAsset -Recurse -Force
+            }
+        }
+        Write-Host "==> 已将实本「$($pkgObj.Title)」只读复制到隔离目录：$DataRoot" -ForegroundColor DarkGray
+    }
+}
 
 # 仅在当前进程块生效的 SIL 开发环境变量，不写入系统级环境
 $prevEnv = @{}
@@ -199,14 +245,19 @@ try {
         throw "PC Vite 启动失败或超时，请查看日志：$(Join-Path $logDir 'pc-vite.err.log')"
     }
 
-    # 2) 平板端 Expo Metro Web
+    # 2) 平板端 Expo Metro（Android 模式用 --dev-client，Web 模式用 --web）
+    $expoCmd = if ($Android) {
+        "npx expo start --dev-client --localhost --port $ExpoPort"
+    } else {
+        "npx expo start --web --localhost --port $ExpoPort"
+    }
     $expoProc = Start-Process -FilePath 'cmd.exe' `
-        -ArgumentList '/c', "npx expo start --web --localhost --port $ExpoPort" `
+        -ArgumentList '/c', $expoCmd `
         -WorkingDirectory $tabletRnDir `
         -NoNewWindow -PassThru `
         -RedirectStandardOutput (Join-Path $logDir 'tablet-expo.out.log') `
         -RedirectStandardError (Join-Path $logDir 'tablet-expo.err.log')
-    $managed.Add(@{ Name = '平板 Expo Web'; Proc = $expoProc })
+    $managed.Add(@{ Name = $(if ($Android) { '平板 Expo Metro (Android Dev Client)' } else { '平板 Expo Web' }); Proc = $expoProc })
 
     Write-Host "  [2/4] 等待平板 Expo Metro 就绪 (127.0.0.1:$ExpoPort)..."
     if (-not (Wait-TcpPort $ExpoPort 45 $expoProc)) {
@@ -259,7 +310,14 @@ try {
     Write-Host '========================================================' -ForegroundColor Green
     Write-Host '按 Ctrl+C 结束全部子进程并退出。' -ForegroundColor Yellow
 
-    if (-not $NoOpen) {
+    if ($Android) {
+        Write-Host '==> 正在为在线 Android 模拟器补挂 adb reverse...' -ForegroundColor Cyan
+        try {
+            & pwsh -File (Join-Path $PSScriptRoot 'dev-android-avd.ps1') -ReverseOnly -BackendPort $BackendPort -ExpoPort $ExpoPort -ProxyPort $TabletProxyPort -CheckHealth
+        } catch {
+            Write-Host "    [提示] 尚未检测到在线 Android 模拟器（$($_.Exception.Message)），启动模拟器后可随时补跑 dev-android-avd.ps1 -ReverseOnly。" -ForegroundColor Yellow
+        }
+    } elseif (-not $NoOpen) {
         Start-Process $seatUrls[0] | Out-Null
     }
 
