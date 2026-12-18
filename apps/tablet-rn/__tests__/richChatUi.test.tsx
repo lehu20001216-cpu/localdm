@@ -18,6 +18,7 @@ const mockAudioPlayerSpies = {
   play: jest.fn(),
   pause: jest.fn(),
   seekTo: jest.fn(async () => {}),
+  replace: jest.fn(),
 };
 const mockAudioRecorder = {
   uri: null as string | null,
@@ -32,6 +33,7 @@ let mockAudioStatus: {
   didJustFinish: boolean;
   isLoaded?: boolean;
   error?: string | null;
+  errorKind?: 'expired' | 'network' | 'unsupported' | 'unknown' | null;
 } = { playing: false, currentTime: 0, duration: 12, didJustFinish: false };
 
 jest.mock('expo-audio', () => ({
@@ -1169,5 +1171,91 @@ describe('Rich Chat UI 组件与页面', () => {
       root.render(<AudioProgressPill title="阶段语音标题" source="/tablet/audio/sample" durationSeconds={13} accessibilityLabel="阶段语音" />);
     });
     expect(container.textContent).toContain('阶段语音标题');
+  }));
+
+  test('AudioProgressPill 瞬时网络错误保持可重试并先 reload 再 play；明确 expired 错误或 isExpired 才锁定过期', withDom(async (container, root) => {
+    const prevStatus = mockAudioStatus;
+    try {
+      mockAudioPlayerSpies.play.mockClear();
+      mockAudioPlayerSpies.replace.mockClear();
+      mockAudioStatus = {
+        playing: false,
+        currentTime: 0,
+        duration: 12,
+        didJustFinish: false,
+        isLoaded: false,
+        error: '音频加载失败',
+        errorKind: 'network',
+      };
+
+      const source = { uri: 'http://pc:5188/tablet/audio/cue-1', headers: { 'X-Device': 'dev-1' } };
+      await act(async () => {
+        root.render(
+          <AudioProgressPill
+            testId="pill-net"
+            title="线索语音"
+            source={source}
+            durationSeconds={12}
+            accessibilityLabel="线索语音"
+          />,
+        );
+      });
+
+      // 瞬时网络错误不得显示为已过期，播放按钮保持启用，并展示内联「重试」按钮
+      expect(container.textContent).not.toContain('语音已过期');
+      expect(container.textContent).toContain('音频加载失败，请检查连接后重试。');
+      const playBtn = container.querySelector<HTMLButtonElement>('[data-testid="pill-net-play"]')!;
+      const retryBtn = container.querySelector<HTMLButtonElement>('[data-testid="pill-net-retry"]')!;
+      expect(playBtn).not.toBeNull();
+      expect(playBtn.disabled).toBe(false);
+      expect(retryBtn).not.toBeNull();
+      expect(retryBtn.textContent).toContain('重试');
+
+      // 点「重试」先 reload（原生调 replace(source)）再 play
+      const callOrder: string[] = [];
+      mockAudioPlayerSpies.replace.mockImplementation(() => callOrder.push('replace'));
+      mockAudioPlayerSpies.play.mockImplementation(() => callOrder.push('play'));
+      await act(async () => {
+        retryBtn.click();
+      });
+      expect(mockAudioPlayerSpies.replace).toHaveBeenCalledWith(source);
+      expect(callOrder).toEqual(['replace', 'play']);
+
+      // 点播放键同样先 reload 再 play
+      callOrder.length = 0;
+      await act(async () => {
+        playBtn.click();
+      });
+      expect(callOrder).toEqual(['replace', 'play']);
+
+      // errorKind === 'expired' 锁定为已过期，禁用播放钮且不显示重试按钮
+      mockAudioStatus = {
+        playing: false,
+        currentTime: 0,
+        duration: 12,
+        didJustFinish: false,
+        isLoaded: false,
+        error: '音频已过期 (404)',
+        errorKind: 'expired',
+      };
+      await act(async () => {
+        root.render(
+          <AudioProgressPill
+            testId="pill-net"
+            title="线索语音"
+            source={source}
+            durationSeconds={12}
+            accessibilityLabel="线索语音"
+          />,
+        );
+      });
+      expect(container.textContent).toContain('语音已过期');
+      expect(container.querySelector<HTMLButtonElement>('[data-testid="pill-net-play"]')?.disabled).toBe(true);
+      expect(container.querySelector('[data-testid="pill-net-retry"]')).toBeNull();
+    } finally {
+      mockAudioPlayerSpies.replace.mockReset();
+      mockAudioPlayerSpies.play.mockReset();
+      mockAudioStatus = prevStatus;
+    }
   }));
 });

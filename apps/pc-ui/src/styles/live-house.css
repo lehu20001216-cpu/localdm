@@ -797,6 +797,12 @@
   font-size: var(--host-chat-fs);
 }
 
+#dm-v2 .sc[data-live-scene="host"] > .ctl .cap,
+#dm-v2 .tru .ctl .cap {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
 /* 键盘展开态统一按档位收紧三层字号令牌，保持 4 档严格递增且 meta < chat < say 层级不倒挂。 */
 #dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"],
 #dm-v2[data-keyboard-open="true"] .sc[data-live-scene="truth"] {

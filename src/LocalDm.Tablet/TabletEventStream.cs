@@ -322,14 +322,16 @@ public sealed class TabletEventStream(
                     sequence = projection.NextSequence;
                 }
                 string current;
+                var speedKey = speech.SpeechSpeed.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
                 if (projection is null)
                 {
-                    current = $"{state.ContentGeneration}:{state.StateVersion}:{speech.HostBusy}:{speech.HostSpeaking}:{speech.HostPaused}:{speech.MentionOnly}";
+                    current = $"{state.ContentGeneration}:{state.StateVersion}:{speech.HostBusy}:{speech.HostSpeaking}:{speech.HostPaused}:{speech.MentionOnly}:{speedKey}";
                 }
                 else
                 {
                     var cursor = projection.CuePlaybackCursor;
                     var countdownKey = projection.Countdown?.TransitionKey() ?? string.Empty;
+                    var hostActions = projection.HostActions;
                     current = string.Join('|',
                         state.ContentGeneration,
                         state.StateVersion,
@@ -338,6 +340,7 @@ public sealed class TabletEventStream(
                         speech.HostSpeaking,
                         speech.HostPaused,
                         speech.MentionOnly,
+                        speedKey,
                         projection.SessionId,
                         projection.Revision,
                         projection.State,
@@ -346,8 +349,13 @@ public sealed class TabletEventStream(
                         cursor?.CurrentIndex ?? -1,
                         cursor?.PlayheadStatus ?? CuePlayheadStatus.Standby,
                         countdownKey,
-                        projection.HostActions?.ConfirmCorrection ?? false,
-                        projection.HostActions?.CorrectionId ?? string.Empty);
+                        hostActions?.Opening ?? false,
+                        hostActions?.AskStatus ?? false,
+                        hostActions?.AskRules ?? false,
+                        hostActions?.Replay ?? false,
+                        hostActions?.ConfirmCorrection ?? false,
+                        hostActions?.DismissCorrection ?? false,
+                        hostActions?.CorrectionId ?? string.Empty);
                 }
                 if (current != last) { last = current; Publish("state"); }
             }

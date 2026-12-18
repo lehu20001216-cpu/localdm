@@ -225,10 +225,14 @@ function PagePaperImage({
     );
   }
 
+  const pageAlt = isCover ? '角色本封面' : `第 ${fallbackNum} 页`;
+
   return (
     <View style={styles.paperClip}>
       <Image
         source={source}
+        alt={pageAlt}
+        accessibilityLabel={pageAlt}
         contentFit={isManual ? 'contain' : 'cover'}
         transition={0}
         cachePolicy="memory-disk"
@@ -1566,7 +1570,7 @@ export function ReaderView(p: ReaderViewProps) {
                       testID={`jump-cell-${item.isCover ? 'cover' : item.pageNum}`}
                       feedback="scale"
                       {...toggleButtonA11y(active, { disabled })}
-                      accessibilityLabel={sealed ? `第 ${item.pageNum} 页，还没拆封` : `跳转到${label}`}
+                      accessibilityLabel={sealed ? `${label}，还没拆封` : `${label}，跳转`}
                       disabled={disabled}
                       onPress={() => {
                         p.onChangeIndex(item.index);

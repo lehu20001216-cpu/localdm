@@ -719,7 +719,7 @@ export function ChatCore(p: ChatCoreProps) {
                   testID="mention-item-host"
                   feedback="soft"
                   accessibilityRole="button"
-                  accessibilityLabel="提及主持人"
+                  accessibilityLabel="主持人，提及主持人"
                   onPress={() => insertMentionByName(HOST_MENTION)}
                   style={styles.mentionItem}
                 >
@@ -733,7 +733,7 @@ export function ChatCore(p: ChatCoreProps) {
                   testID={`mention-item-${peer.id}`}
                   feedback="soft"
                   accessibilityRole="button"
-                  accessibilityLabel={`提及${peer.name}`}
+                  accessibilityLabel={`${peer.name}，提及`}
                   onPress={() => insertMentionByName(peer.name)}
                   style={styles.mentionItem}
                 >
@@ -1129,13 +1129,13 @@ export function ChatCore(p: ChatCoreProps) {
                   >
                     <V2Pressable
                       testID="clue-picker-filter-bookmarked"
-                      accessibilityLabel="仅看已收藏线索"
+                      accessibilityLabel="已收藏，仅看已收藏线索"
                       {...toggleButtonA11y(sheetBookmarkedOnly)}
                       onPress={() => setSheetBookmarkedOnly(v => !v)}
                       style={[
                         styles.sheetChip,
                         {
-                          borderColor: sheetBookmarkedOnly ? c.acc : c.hair,
+                          borderColor: sheetBookmarkedOnly ? c.acc : c.controlBorder,
                           backgroundColor: sheetBookmarkedOnly ? mix(c.acc, 0.16) : 'transparent',
                         },
                       ]}
@@ -1149,12 +1149,12 @@ export function ChatCore(p: ChatCoreProps) {
                         <V2Pressable
                           key={`sr-${r}`}
                           testID={`clue-picker-facet-round-${r}`}
-                          accessibilityLabel={`筛选回合：${r}`}
+                          accessibilityLabel={`${r}，筛选回合`}
                           {...toggleButtonA11y(on)}
                           onPress={() => setSheetRound(on ? null : r)}
                           style={[
                             styles.sheetChip,
-                            { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' },
+                            { borderColor: on ? c.acc : c.controlBorder, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' },
                           ]}
                         >
                           <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{r}</Text>
@@ -1167,12 +1167,12 @@ export function ChatCore(p: ChatCoreProps) {
                         <V2Pressable
                           key={`sp-${person}`}
                           testID={`clue-picker-facet-person-${person}`}
-                          accessibilityLabel={`筛选人物：${person}`}
+                          accessibilityLabel={`${person}，筛选人物`}
                           {...toggleButtonA11y(on)}
                           onPress={() => setSheetPerson(on ? null : person)}
                           style={[
                             styles.sheetChip,
-                            { borderColor: on ? c.acc : c.hair, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' },
+                            { borderColor: on ? c.acc : c.controlBorder, backgroundColor: on ? mix(c.acc, 0.16) : 'transparent' },
                           ]}
                         >
                           <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: on ? '700' : '500', color: on ? c.acc : c.ink2 }}>{person}</Text>
@@ -1450,7 +1450,7 @@ const MessageItem = React.memo(function MessageItem({
                         <Text
                           key={idx}
                           accessibilityRole="link"
-                          accessibilityLabel={`查看线索 ${part.label}`}
+                          accessibilityLabel={`${part.label}，查看线索`}
                           onPress={() => onOpenSingleClueId(part.cardId)}
                           style={{ color: c.acc, textDecorationLine: 'underline' }}
                         >
@@ -1552,21 +1552,26 @@ const MessageItem = React.memo(function MessageItem({
 
           {msg.entityLinks && msg.entityLinks.length > 0 && (
             <View style={styles.entityRow}>
-              {msg.entityLinks.map((lnk, k) => (
-                <V2Pressable
-                  key={`${lnk.targetId}-${k}`}
-                  feedback="soft"
-                  accessibilityRole="button"
-                  accessibilityLabel={`跳转引用 ${lnk.label}`}
-                  disabled={lnk.disabled}
-                  onPress={lnk.onPress}
-                  style={[styles.entityChip, { borderColor: c.controlBorder }]}
-                >
-                  <Text style={{ fontFamily: SONG, fontSize: 15, color: lnk.disabled ? c.ink3 : c.ink2 }}>
-                    {lnk.page && !lnk.label.includes(String(lnk.page)) ? `${lnk.label} · 第 ${lnk.page} 页` : lnk.label}
-                  </Text>
-                </V2Pressable>
-              ))}
+              {msg.entityLinks.map((lnk, k) => {
+                const chipText = lnk.page && !lnk.label.includes(String(lnk.page))
+                  ? `${lnk.label} · 第 ${lnk.page} 页`
+                  : lnk.label;
+                return (
+                  <V2Pressable
+                    key={`${lnk.targetId}-${k}`}
+                    feedback="soft"
+                    accessibilityRole="button"
+                    accessibilityLabel={`${chipText}，跳转引用`}
+                    disabled={lnk.disabled}
+                    onPress={lnk.onPress}
+                    style={[styles.entityChip, { borderColor: c.controlBorder }]}
+                  >
+                    <Text style={{ fontFamily: SONG, fontSize: 15, color: lnk.disabled ? c.ink3 : c.ink2 }}>
+                      {chipText}
+                    </Text>
+                  </V2Pressable>
+                );
+              })}
             </View>
           )}
 
@@ -1694,7 +1699,7 @@ const MessageItem = React.memo(function MessageItem({
           <V2Pressable
             testID={`resend-${msg.id}`}
             accessibilityRole="button"
-            accessibilityLabel="发送失败，点击重发"
+            accessibilityLabel="没发出去，点击重发"
             onPress={msg.onResend}
             style={styles.resendBtn}
           >

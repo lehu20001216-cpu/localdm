@@ -772,3 +772,237 @@ test('runXhrStream silently rotates when responseText exceeds byte cap and resum
     jest.useRealTimers();
   }
 });
+
+describe('ReaderNotes 恢复期并发编辑合并与作用域隔离', () => {
+  beforeEach(() => {
+    resetMemoryKeyValueStore();
+  });
+
+  test('恢复期间并发编辑书签、文字笔记、引用、删除和草稿时合并持久数据而非清空覆写', async () => {
+    const seed = new ReaderNotes();
+    await seed.bind('sess-race', 'role-a');
+    seed.toggleBookmark(2);
+    seed.toggleBookmark(4);
+    seed.addText('旧笔记一', 1);
+    seed.addText('待删除旧笔记', 2);
+    seed.setDraftText('旧草稿');
+    await seed.flush();
+    const toRemoveId = seed.entries.find((e) => e.text === '待删除旧笔记')!.id;
+
+    // 挂起 notebook/draft/bookmarks 读取以制造恢复期并发窗口
+    const originalGetPref = storage.getPref;
+    const gates: Array<() => void> = [];
+    const getPrefSpy = jest.spyOn(storage, 'getPref').mockImplementation(async (key: string) => {
+      const value = await originalGetPref(key);
+      if (
+        key.includes('.notebook.') ||
+        key.includes('.notebook-draft.') ||
+        key.includes('.bookmarks.')
+      ) {
+        await new Promise<void>((resolve) => {
+          gates.push(resolve);
+        });
+      }
+      return value;
+    });
+
+    try {
+      const notes = new ReaderNotes();
+      const bindPromise = notes.bind('sess-race', 'role-a');
+      const dupBindPromise = notes.bind('sess-race', 'role-a');
+
+      // 等读取进入挂起状态
+      for (let i = 0; i < 10 && gates.length < 3; i++) {
+        await Promise.resolve();
+      }
+      expect(gates.length).toBeGreaterThanOrEqual(3);
+
+      // 恢复未完成时并发执行书签、文字笔记、引用、删除、草稿编辑
+      notes.toggleBookmark(6);
+      notes.addText('新并发笔记', 3);
+      notes.quoteBlock('blk-1', '关键引文', 3);
+      notes.removeEntry(toRemoveId);
+      notes.setDraftText('新并发草稿');
+
+      // 重复 bind 在统一恢复完成前不得提前结束
+      let dupResolved = false;
+      void dupBindPromise.then(() => {
+        dupResolved = true;
+      });
+      await Promise.resolve();
+      expect(dupResolved).toBe(false);
+
+      // 放行全部挂起读取
+      while (gates.length > 0) {
+        gates.shift()!();
+      }
+      await Promise.all([bindPromise, dupBindPromise]);
+      expect(dupResolved).toBe(true);
+
+      // 内存态已合并旧数据与并发编辑
+      expect(notes.isBookmarked(2)).toBe(true);
+      expect(notes.isBookmarked(4)).toBe(true);
+      expect(notes.isBookmarked(6)).toBe(true);
+      expect(notes.draftText).toBe('新并发草稿');
+      expect(notes.entries.map((e) => e.text || e.quote)).toEqual([
+        '关键引文',
+        '新并发笔记',
+        '旧笔记一',
+      ]);
+      expect(notes.entries.some((e) => e.id === toRemoveId)).toBe(false);
+
+      // 落盘后重开实例，全部合并数据完整保留
+      await notes.flush();
+      getPrefSpy.mockRestore();
+
+      const reopened = new ReaderNotes();
+      await reopened.bind('sess-race', 'role-a');
+      expect(reopened.isBookmarked(2)).toBe(true);
+      expect(reopened.isBookmarked(4)).toBe(true);
+      expect(reopened.isBookmarked(6)).toBe(true);
+      expect(reopened.draftText).toBe('新并发草稿');
+      expect(reopened.entries.map((e) => e.text || e.quote)).toEqual([
+        '关键引文',
+        '新并发笔记',
+        '旧笔记一',
+      ]);
+    } finally {
+      getPrefSpy.mockRestore();
+    }
+  });
+
+  test('恢复中途切换角色或局次：原作用域合并写入落盘到原键，新作用域严格隔离', async () => {
+    const seedA = new ReaderNotes();
+    await seedA.bind('sess-switch', 'role-a');
+    seedA.toggleBookmark(1);
+    seedA.addText('A 原有笔记', 1);
+    seedA.setDraftText('A 原有草稿');
+    await seedA.flush();
+
+    const seedB = new ReaderNotes();
+    await seedB.bind('sess-switch', 'role-b');
+    seedB.toggleBookmark(9);
+    seedB.addText('B 原有笔记', 9);
+    seedB.setDraftText('B 原有草稿');
+    await seedB.flush();
+
+    const originalGetPref = storage.getPref;
+    const roleAGates: Array<() => void> = [];
+    const getPrefSpy = jest.spyOn(storage, 'getPref').mockImplementation(async (key: string) => {
+      const value = await originalGetPref(key);
+      if (key.includes('sess-switch::role-a')) {
+        await new Promise<void>((resolve) => {
+          roleAGates.push(resolve);
+        });
+      }
+      return value;
+    });
+
+    try {
+      const notes = new ReaderNotes();
+      const bindA = notes.bind('sess-switch', 'role-a');
+      for (let i = 0; i < 10 && roleAGates.length < 3; i++) {
+        await Promise.resolve();
+      }
+
+      // 在 role-a 恢复期间编辑，随后立即切换到 role-b
+      notes.toggleBookmark(5);
+      notes.addText('A 并发新笔记', 2);
+      notes.setDraftText('A 并发新草稿');
+
+      const bindB = notes.bind('sess-switch', 'role-b');
+
+      // 放行 role-a 的挂起读取
+      while (roleAGates.length > 0) {
+        roleAGates.shift()!();
+      }
+      await Promise.all([bindA, bindB]);
+      await notes.flush();
+
+      // 当前内存必须是干净的 role-b，不得混入 role-a 的数据
+      expect(notes.isBookmarked(9)).toBe(true);
+      expect(notes.isBookmarked(1)).toBe(false);
+      expect(notes.isBookmarked(5)).toBe(false);
+      expect(notes.draftText).toBe('B 原有草稿');
+      expect(notes.entries.map((e) => e.text)).toEqual(['B 原有笔记']);
+
+      // 切回 role-a（或新开实例）：并发编辑与原数据均完整保留在 role-a 键下
+      getPrefSpy.mockRestore();
+      const checkA = new ReaderNotes();
+      await checkA.bind('sess-switch', 'role-a');
+      expect(checkA.isBookmarked(1)).toBe(true);
+      expect(checkA.isBookmarked(5)).toBe(true);
+      expect(checkA.isBookmarked(9)).toBe(false);
+      expect(checkA.draftText).toBe('A 并发新草稿');
+      expect(checkA.entries.map((e) => e.text)).toEqual(['A 并发新笔记', 'A 原有笔记']);
+    } finally {
+      getPrefSpy.mockRestore();
+    }
+  });
+
+  test('恢复期间对同一书签连续切换两次及编辑草稿后清空为 "" 时保留最终并发状态', async () => {
+    const seed = new ReaderNotes();
+    await seed.bind('sess-edge', 'role-a');
+    seed.toggleBookmark(2);
+    seed.toggleBookmark(4);
+    seed.setDraftText('持久旧草稿');
+    await seed.flush();
+
+    const originalGetPref = storage.getPref;
+    const gates: Array<() => void> = [];
+    const getPrefSpy = jest.spyOn(storage, 'getPref').mockImplementation(async (key: string) => {
+      const value = await originalGetPref(key);
+      if (
+        key.includes('.notebook.') ||
+        key.includes('.notebook-draft.') ||
+        key.includes('.bookmarks.')
+      ) {
+        await new Promise<void>((resolve) => {
+          gates.push(resolve);
+        });
+      }
+      return value;
+    });
+
+    try {
+      const notes = new ReaderNotes();
+      const bindPromise = notes.bind('sess-edge', 'role-a');
+      for (let i = 0; i < 10 && gates.length < 3; i++) {
+        await Promise.resolve();
+      }
+      expect(gates.length).toBeGreaterThanOrEqual(3);
+
+      // 同一书签切换两次：第 4 页原已收藏，切换两次后最终态为 false；第 7 页原未收藏，切换两次后最终态仍为 false
+      expect(notes.toggleBookmark(4)).toBe(true);
+      expect(notes.toggleBookmark(4)).toBe(false);
+      expect(notes.toggleBookmark(7)).toBe(true);
+      expect(notes.toggleBookmark(7)).toBe(false);
+
+      // 草稿先编辑再清空为 ""：恢复完成后不得被旧草稿回填
+      notes.setDraftText('临时输入');
+      notes.setDraftText('');
+
+      while (gates.length > 0) {
+        gates.shift()!();
+      }
+      await bindPromise;
+
+      expect(notes.isBookmarked(2)).toBe(true);
+      expect(notes.isBookmarked(4)).toBe(false);
+      expect(notes.isBookmarked(7)).toBe(false);
+      expect(notes.draftText).toBe('');
+
+      await notes.flush();
+      getPrefSpy.mockRestore();
+
+      const reopened = new ReaderNotes();
+      await reopened.bind('sess-edge', 'role-a');
+      expect(reopened.isBookmarked(2)).toBe(true);
+      expect(reopened.isBookmarked(4)).toBe(false);
+      expect(reopened.isBookmarked(7)).toBe(false);
+      expect(reopened.draftText).toBe('');
+    } finally {
+      getPrefSpy.mockRestore();
+    }
+  });
+});

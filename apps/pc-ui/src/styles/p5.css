@@ -94,6 +94,22 @@
 .fy-qr-dialog.is-address .p5-nic .nic-right .ip { margin-top: 0; }
 .fy-qr-dialog.is-address .fy-pair-error { margin: var(--space-2) 0 0; font-size: var(--fs-12); color: var(--warn); }
 .fy-qr-dialog .fy-pair-admin-note { margin: var(--space-2) 0 0; font-size: var(--fs-12); color: var(--warn); text-align: center; }
+.fy-qr-dialog .fy-pair-pin,
+.fy-qr-dialog .fy-pair-fw,
+.fy-qr-dialog .fy-pair-fw-warn { margin-top: var(--space-2); padding: 10px 12px; border: 1px solid var(--hair); border-radius: 10px; background: color-mix(in srgb, var(--ink) 4%, transparent); display: flex; flex-direction: column; gap: 6px; }
+.fy-qr-dialog .fy-pair-fw-warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--hair)); }
+.fy-qr-dialog .fy-pair-pin-head,
+.fy-qr-dialog .fy-pair-fw-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--fs-12); color: var(--ink2); }
+.fy-qr-dialog .fy-pair-pin-timer { font-family: var(--mono, monospace); color: var(--brass); }
+.fy-qr-dialog .fy-pair-pin-digits { font-family: var(--mono, monospace); font-size: 22px; letter-spacing: 0.2em; color: var(--ink); text-align: center; padding: 4px 0; }
+.fy-qr-dialog .fy-pair-pin-note,
+.fy-qr-dialog .fy-pair-fw-hint { margin: 0; font-size: var(--fs-12); color: var(--ink3); line-height: 1.4; }
+.fy-qr-dialog .fy-pair-pin-actions,
+.fy-qr-dialog .fy-pair-fw-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.fy-qr-dialog .fy-pair-mini-btn { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--hair); background: transparent; color: var(--ink2); font-size: var(--fs-12); cursor: pointer; }
+.fy-qr-dialog .fy-pair-mini-btn:hover:not(:disabled) { border-color: var(--brass); color: var(--ink); }
+.fy-qr-dialog .fy-pair-mini-btn.is-accent { border-color: var(--brass); color: var(--brass); }
+.fy-qr-dialog .fy-pair-mini-btn:disabled { opacity: 0.45; cursor: default; }
 .fy-qr-dialog .fy-pair-close-btn { margin-top: auto; width: 100%; }
 
 @media (max-width: 1000px) {

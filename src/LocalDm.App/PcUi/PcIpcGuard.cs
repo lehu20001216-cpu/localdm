@@ -396,7 +396,9 @@ public sealed class PcIpcGuard
                     command = PcCommand.TabletEdit;
                     if (!ExactKeys(payload, "operation", "row", "column", "desired") ||
                         !ReadText(payload.GetProperty("operation"), 32, out var tabletOp) ||
-                        tabletOp is not ("address" or "release-role" or "admin" or "grant" or "clear-admins" or "device-admin") ||
+                        tabletOp is not ("address" or "release-role" or "admin" or "grant" or "clear-admins" or "device-admin"
+                            or "generate-takeover-pin" or "revoke-takeover-pin"
+                            or "check-firewall" or "configure-firewall" or "copy-firewall-command" or "open-firewall-settings") ||
                         !payload.GetProperty("row").TryGetInt32(out var tabletRow) || tabletRow is < 0 or > 100000 ||
                         !payload.GetProperty("column").TryGetInt32(out var tabletColumn) || tabletColumn is < 0 or > 100000 ||
                         !ReadBool(payload.GetProperty("desired"), out var desired)) return false;

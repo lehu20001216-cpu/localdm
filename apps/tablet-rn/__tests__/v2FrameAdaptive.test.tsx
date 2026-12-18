@@ -497,7 +497,7 @@ describe('V2 Frame 竖屏管理员设备按钮、开局前环节入口与按能�
 
     expect(container.querySelector('[data-testid="tool-devices-btn"]')).toBeNull();
     const adminTextBtn = Array.from(container.querySelectorAll('button')).find(
-      b => b.getAttribute('aria-label') === '查看平板设备',
+      b => b.getAttribute('aria-label') === '管理员，查看平板设备',
     );
     expect(adminTextBtn).toBeDefined();
     expect(adminTextBtn?.textContent).toContain('管理员');

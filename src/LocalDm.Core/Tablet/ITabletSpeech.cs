@@ -120,6 +120,9 @@ public interface ITabletSpeech
     /// <summary>当前朗读是否处于暂停状态。</summary>
     bool IsPaused => false;
 
+    /// <summary>当前主持朗读语速（默认 1.0）。</summary>
+    float SpeechSpeed => 1f;
+
     /// <summary>暂停当前朗读。若正在朗读则暂停并返回 true；否则返回 false。</summary>
     bool PauseSpeaking() => false;
 
