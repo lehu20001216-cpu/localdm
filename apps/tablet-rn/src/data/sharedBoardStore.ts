@@ -475,10 +475,8 @@ export class SharedBoardStore {
           .filter((e): e is SharedBoardEvent => e !== null)
           .sort((a, b) => a.seq - b.seq);
       }
-      this.lastSeq =
-        typeof parsed.lastSeq === 'number' && Number.isFinite(parsed.lastSeq)
-          ? Math.max(parsed.lastSeq, this.committedEvents.at(-1)?.seq ?? 0)
-          : this.committedEvents.at(-1)?.seq ?? 0;
+      this.lastSeq = 0;
+      this.advanceContiguousLastSeq();
       if (Array.isArray(parsed.pendingOps)) {
         const committedOpIds = new Set(this.committedEvents.map((e) => e.clientOpId));
         this.pendingOps = parsed.pendingOps.filter(

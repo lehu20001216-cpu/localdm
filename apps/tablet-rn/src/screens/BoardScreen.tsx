@@ -16,6 +16,7 @@ import type { NotebookEntry } from '../data/readerNotes';
 import type { SharedBoardElement, SharedBoardLassoSelection } from '../data/sharedBoardStore';
 import { PersonalBoardPanel } from '../components/PersonalBoardPanel';
 import {
+  isSharedBoardNativeActive,
   SharedBoardCanvas,
   type SharedBoardCardDisplay,
   type SharedBoardToolMode,
@@ -49,6 +50,7 @@ function BoardScreenContent({
   const { c, dt, db } = useV2();
 
   const [subTab, setSubTab] = useState<BoardSubTab>(initialSubTab);
+  const nativeBoardActive = useMemo(() => isSharedBoardNativeActive(), []);
   const [toolMode, setToolMode] = useState<SharedBoardToolMode>('scroll');
   const [penColor, setPenColor] = useState<string>(PEN_COLORS[0]);
   const [zoomScale, setZoomScale] = useState(1);
@@ -131,14 +133,42 @@ function BoardScreenContent({
   );
 
   const cardsById = useMemo(() => {
-    const m = new Map(app.catalog.cards.map((card) => [card.cardId, card]));
+    const m = new Map(
+      app.catalog.cards
+        .filter((card) => card.isAvailable !== false)
+        .map((card) => [card.cardId, card]),
+    );
     return m;
   }, [app.catalog.cards]);
+
+  // app.cardViews is mutated in place; build a reactive signature so flipping any card
+  // invalidates resolveCardDisplay and refreshes native iOS elementsJson immediately.
+  const cardViewsSignature = app.catalog.cards
+    .map((card) => {
+      const view = app.cardViews.get(card.cardId);
+      return `${card.cardId}:${view?.showBack ? 1 : 0}:${view?.seen ? 1 : 0}:${view?.version ?? 0}`;
+    })
+    .join('|');
+
+  const cardViewsSnapshot = useMemo(() => {
+    const snap = new Map<string, { seen: boolean; showBack: boolean; version: number }>();
+    for (const part of cardViewsSignature.split('|')) {
+      if (!part) continue;
+      const tokens = part.split(':');
+      if (tokens.length < 4) continue;
+      const version = Number(tokens.pop() ?? 0);
+      const seen = tokens.pop() === '1';
+      const showBack = tokens.pop() === '1';
+      const cardId = tokens.join(':');
+      snap.set(cardId, { seen, showBack, version });
+    }
+    return snap;
+  }, [cardViewsSignature]);
 
   const resolveCardDisplay = useCallback(
     (cardId: string): SharedBoardCardDisplay => {
       const card = cardsById.get(cardId) ?? null;
-      const view = app.cardViews.get(cardId) ?? null;
+      const view = cardViewsSnapshot.get(cardId) ?? app.cardViews.get(cardId) ?? null;
       if (!card) {
         return { card: null, view, frontUri: null, backUri: null };
       }
@@ -148,10 +178,12 @@ function BoardScreenContent({
         card,
         view,
         frontUri: frontDesc.kind === 'uri' ? (frontDesc.uri ?? null) : null,
+        frontHeaders: frontDesc.kind === 'uri' ? frontDesc.headers : undefined,
         backUri: backDesc && backDesc.kind === 'uri' ? (backDesc.uri ?? null) : null,
+        backHeaders: backDesc && backDesc.kind === 'uri' ? backDesc.headers : undefined,
       };
     },
-    [app, cardsById],
+    [app, cardsById, cardViewsSnapshot],
   );
 
   const handleCommitStroke = useCallback(
@@ -585,20 +617,24 @@ function BoardScreenContent({
               >
                 <Text style={styles.toolText}>重做</Text>
               </V2Pressable>
-              <V2Pressable
-                testID="shared-tool-zoom-out"
-                onPress={() => setZoomScale((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))}
-                style={styles.toolBtn}
-              >
-                <Text style={styles.toolText}>缩小</Text>
-              </V2Pressable>
-              <V2Pressable
-                testID="shared-tool-zoom-in"
-                onPress={() => setZoomScale((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
-                style={styles.toolBtn}
-              >
-                <Text style={styles.toolText}>放大</Text>
-              </V2Pressable>
+              {!nativeBoardActive ? (
+                <>
+                  <V2Pressable
+                    testID="shared-tool-zoom-out"
+                    onPress={() => setZoomScale((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))}
+                    style={styles.toolBtn}
+                  >
+                    <Text style={styles.toolText}>缩小</Text>
+                  </V2Pressable>
+                  <V2Pressable
+                    testID="shared-tool-zoom-in"
+                    onPress={() => setZoomScale((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
+                    style={styles.toolBtn}
+                  >
+                    <Text style={styles.toolText}>放大</Text>
+                  </V2Pressable>
+                </>
+              ) : null}
               <V2Pressable
                 testID="shared-tool-more"
                 onPress={() => setMoreOpen((v) => !v)}

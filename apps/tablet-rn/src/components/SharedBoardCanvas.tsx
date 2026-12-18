@@ -14,6 +14,7 @@ import Svg, { Polyline } from 'react-native-svg';
 import { requireNativeViewManager } from 'expo-modules-core';
 import { BoardCanvasBridge, isNativeBoardCanvasAvailable } from '../data/nativeBridge';
 import type { CardViewState, ClueCard } from '../data/models';
+import { isCardFaceVisible } from '../data/pageImages';
 import {
   computeBoardStrokesRenderSignature,
   parseNativeBoardStrokesJson,
@@ -36,7 +37,40 @@ export interface SharedBoardCardDisplay {
   card: ClueCard | null;
   view: CardViewState | null;
   frontUri: string | null;
+  frontHeaders?: Record<string, string>;
   backUri: string | null;
+  backHeaders?: Record<string, string>;
+}
+
+export interface NativeBoardViewport {
+  offsetX: number;
+  offsetY: number;
+  zoomScale: number;
+}
+
+export function nativeViewportToWorld(
+  vx: number,
+  vy: number,
+  viewport: NativeBoardViewport,
+): { x: number; y: number } {
+  const zoom = Number.isFinite(viewport.zoomScale) && viewport.zoomScale > 0 ? viewport.zoomScale : 1;
+  return {
+    x: Math.round((vx + viewport.offsetX) / zoom),
+    y: Math.round((vy + viewport.offsetY) / zoom),
+  };
+}
+
+export function nativeWorldRectToViewport(
+  rect: BoardRect,
+  viewport: NativeBoardViewport,
+): { left: number; top: number; width: number; height: number } {
+  const zoom = Number.isFinite(viewport.zoomScale) && viewport.zoomScale > 0 ? viewport.zoomScale : 1;
+  return {
+    left: rect.x * zoom - viewport.offsetX,
+    top: rect.y * zoom - viewport.offsetY,
+    width: rect.width * zoom,
+    height: rect.height * zoom,
+  };
 }
 
 export interface SharedBoardCanvasProps {
@@ -243,8 +277,19 @@ function SharedElementCard({
   const isSticker = element.kind === 'sticker';
   const card = cardDisplay?.card ?? null;
   const cardRecalled = isCard && !card;
-  const showBack = Boolean(cardDisplay?.view?.showBack && card?.hasBack && cardDisplay?.backUri);
-  const cardImageUri = showBack ? cardDisplay?.backUri ?? null : cardDisplay?.frontUri ?? null;
+  const rawShowBack = Boolean(cardDisplay?.view?.showBack);
+  const faceVisible = Boolean(card && isCardFaceVisible(card, rawShowBack));
+  const showBackFace = Boolean(faceVisible && card?.hasBack && rawShowBack);
+  const cardImageUri = !faceVisible
+    ? null
+    : showBackFace
+      ? (cardDisplay?.backUri ?? null)
+      : (cardDisplay?.frontUri ?? null);
+  const cardImageHeaders = !faceVisible
+    ? undefined
+    : showBackFace
+      ? cardDisplay?.backHeaders
+      : cardDisplay?.frontHeaders;
 
   return (
     <View
@@ -300,14 +345,17 @@ function SharedElementCard({
             <View testID={`shared-card-live-${element.id}`} style={styles.cardBody}>
               {cardImageUri ? (
                 <Image
-                  source={{ uri: cardImageUri }}
+                  source={cardImageHeaders ? { uri: cardImageUri, headers: cardImageHeaders } : { uri: cardImageUri }}
                   style={styles.cardImage}
                   resizeMode="cover"
                 />
               ) : (
-                <View style={styles.cardPlaceholder}>
+                <View
+                  testID={!faceVisible ? `shared-card-unflipped-${element.id}` : undefined}
+                  style={styles.cardPlaceholder}
+                >
                   <Text style={styles.cardPlaceholderText}>
-                    {showBack ? '背面线索' : '正面线索'}
+                    {!faceVisible ? '未翻开' : showBackFace ? '背面线索' : '正面线索'}
                   </Text>
                 </View>
               )}
@@ -315,7 +363,7 @@ function SharedElementCard({
                 <Text numberOfLines={1} style={styles.cardTitle}>
                   {card?.displayName || element.sourceLabel || '线索卡'}
                 </Text>
-                {showBack ? <Text style={styles.cardFaceTag}>背面</Text> : null}
+                {showBackFace ? <Text style={styles.cardFaceTag}>背面</Text> : null}
               </View>
             </View>
           )
@@ -426,17 +474,46 @@ export function SharedBoardCanvas({
   );
   const lastAppliedOwnSigRef = useRef<string | null>(null);
   const [nativeReady, setNativeReady] = useState(false);
+  const [nativeViewport, setNativeViewport] = useState<NativeBoardViewport>({
+    offsetX: 0,
+    offsetY: 0,
+    zoomScale: 1,
+  });
+  const nativeViewportRef = useRef<NativeBoardViewport>(nativeViewport);
+  nativeViewportRef.current = nativeViewport;
+  const [nativeContainerSize, setNativeContainerSize] = useState({ width: 0, height: 0 });
   const [nativeEditElement, setNativeEditElement] = useState<SharedBoardElement | null>(null);
   const [nativeEditDraft, setNativeEditDraft] = useState('');
   const [livePoints, setLivePoints] = useState<BoardStrokePoint[]>([]);
   const livePointsRef = useRef<BoardStrokePoint[]>([]);
   const [lassoDraft, setLassoDraft] = useState<BoardRect | null>(null);
+  const lassoDraftRef = useRef<BoardRect | null>(null);
   const lassoStartRef = useRef<{ x: number; y: number } | null>(null);
   const [lassoDragOffset, setLassoDragOffset] = useState({ dx: 0, dy: 0 });
   const [menu, setMenu] = useState<AttributionMenuState | null>(null);
   const [pasteMenuPos, setPasteMenuPos] = useState<{ x: number; y: number; viewX?: number; viewY?: number } | null>(null);
 
   const safeScale = Math.max(0.6, Math.min(2.2, zoomScale || 1));
+
+  const updateNativeViewport = (payload?: { offsetX?: number; offsetY?: number; zoomScale?: number }) => {
+    if (!payload) return;
+    const offsetX = typeof payload.offsetX === 'number' && Number.isFinite(payload.offsetX) ? payload.offsetX : undefined;
+    const offsetY = typeof payload.offsetY === 'number' && Number.isFinite(payload.offsetY) ? payload.offsetY : undefined;
+    const zoom =
+      typeof payload.zoomScale === 'number' && Number.isFinite(payload.zoomScale) && payload.zoomScale > 0
+        ? payload.zoomScale
+        : undefined;
+    if (offsetX === undefined && offsetY === undefined && zoom === undefined) return;
+    setNativeViewport((prev) => {
+      const next: NativeBoardViewport = {
+        offsetX: offsetX ?? prev.offsetX,
+        offsetY: offsetY ?? prev.offsetY,
+        zoomScale: zoom ?? prev.zoomScale,
+      };
+      nativeViewportRef.current = next;
+      return next;
+    });
+  };
 
   // Native iOS: apply own strokes only when signature changes (prevents write-back loops)
   const ownStrokesSig = useMemo(
@@ -486,8 +563,20 @@ export function SharedBoardCanvas({
         const display = el.cardId ? resolveCardDisplay(el.cardId) : null;
         const card = display?.card ?? null;
         const recalled = !card;
-        const showBack = Boolean(display?.view?.showBack && card?.hasBack && display?.backUri);
-        const cardImageUri = showBack ? display?.backUri ?? null : display?.frontUri ?? null;
+        const rawShowBack = Boolean(display?.view?.showBack);
+        const faceVisible = Boolean(card && isCardFaceVisible(card, rawShowBack));
+        const showBackFace = Boolean(faceVisible && card?.hasBack && rawShowBack);
+        const cardImageUri = !faceVisible
+          ? null
+          : showBackFace
+            ? (display?.backUri ?? null)
+            : (display?.frontUri ?? null);
+        const cardImageHeaders = !faceVisible
+          ? undefined
+          : showBackFace
+            ? display?.backHeaders
+            : display?.frontHeaders;
+        const title = card?.displayName || el.sourceLabel || '线索卡';
         return {
           id: el.id,
           kind: 'card',
@@ -495,15 +584,18 @@ export function SharedBoardCanvas({
           y: el.y,
           width: el.width,
           height: el.height,
-          text: recalled ? '已收回' : (card?.displayName || el.sourceLabel || '线索卡'),
-          imageDataUri: recalled ? undefined : (cardImageUri ?? undefined),
+          text: recalled ? '已收回' : !faceVisible ? `${title}（未翻开）` : title,
+          imageDataUri: recalled || !faceVisible ? undefined : (cardImageUri ?? undefined),
+          imageHeaders: recalled || !faceVisible ? undefined : cardImageHeaders,
           sourceLabel: recalled
             ? (el.sourceLabel || '已收回')
-            : showBack
-              ? `${card?.displayName || el.sourceLabel || '线索卡'} · 背面`
-              : (card?.displayName || el.sourceLabel || undefined),
+            : !faceVisible
+              ? `${title} · 未翻开`
+              : showBackFace
+                ? `${title} · 背面`
+                : (card?.displayName || el.sourceLabel || undefined),
           recalled,
-          showBack,
+          showBack: showBackFace,
           authorLabel,
           canDelete: Boolean(currentRoleId && el.authorRoleId === currentRoleId),
         };
@@ -530,6 +622,8 @@ export function SharedBoardCanvas({
     [lassoSelection],
   );
 
+  const isNativeMode = Boolean(NativeBoardView);
+
   const drawResponder = useMemo(
     () =>
       PanResponder.create({
@@ -538,8 +632,12 @@ export function SharedBoardCanvas({
         onPanResponderGrant: (evt) => {
           setMenu(null);
           setPasteMenuPos(null);
-          const x = Math.round(evt.nativeEvent.locationX / safeScale);
-          const y = Math.round(evt.nativeEvent.locationY / safeScale);
+          const { x, y } = isNativeMode
+            ? nativeViewportToWorld(evt.nativeEvent.locationX, evt.nativeEvent.locationY, nativeViewportRef.current)
+            : {
+                x: Math.round(evt.nativeEvent.locationX / safeScale),
+                y: Math.round(evt.nativeEvent.locationY / safeScale),
+              };
           if (toolMode === 'pen') {
             const pt: BoardStrokePoint = { x, y };
             livePointsRef.current = [pt];
@@ -548,12 +646,18 @@ export function SharedBoardCanvas({
             onEraseAt(x, y);
           } else if (toolMode === 'lasso') {
             lassoStartRef.current = { x, y };
-            setLassoDraft({ x, y, width: 1, height: 1 });
+            const initialDraft: BoardRect = { x, y, width: 1, height: 1 };
+            lassoDraftRef.current = initialDraft;
+            setLassoDraft(initialDraft);
           }
         },
         onPanResponderMove: (evt) => {
-          const x = Math.round(evt.nativeEvent.locationX / safeScale);
-          const y = Math.round(evt.nativeEvent.locationY / safeScale);
+          const { x, y } = isNativeMode
+            ? nativeViewportToWorld(evt.nativeEvent.locationX, evt.nativeEvent.locationY, nativeViewportRef.current)
+            : {
+                x: Math.round(evt.nativeEvent.locationX / safeScale),
+                y: Math.round(evt.nativeEvent.locationY / safeScale),
+              };
           if (toolMode === 'pen') {
             const next = [...livePointsRef.current, { x, y }];
             livePointsRef.current = next;
@@ -562,12 +666,14 @@ export function SharedBoardCanvas({
             onEraseAt(x, y);
           } else if (toolMode === 'lasso' && lassoStartRef.current) {
             const start = lassoStartRef.current;
-            setLassoDraft({
+            const nextDraft: BoardRect = {
               x: Math.min(start.x, x),
               y: Math.min(start.y, y),
               width: Math.max(2, Math.abs(x - start.x)),
               height: Math.max(2, Math.abs(y - start.y)),
-            });
+            };
+            lassoDraftRef.current = nextDraft;
+            setLassoDraft(nextDraft);
           }
         },
         onPanResponderRelease: () => {
@@ -576,11 +682,13 @@ export function SharedBoardCanvas({
             livePointsRef.current = [];
             setLivePoints([]);
             onCommitStroke(committed);
-          } else if (toolMode === 'lasso' && lassoDraft) {
-            if (lassoDraft.width >= 16 && lassoDraft.height >= 16) {
-              onSelectLasso(lassoDraft);
+          } else if (toolMode === 'lasso' && lassoDraftRef.current) {
+            const committedDraft = lassoDraftRef.current;
+            if (committedDraft.width >= 16 && committedDraft.height >= 16) {
+              onSelectLasso(committedDraft);
             }
             lassoStartRef.current = null;
+            lassoDraftRef.current = null;
             setLassoDraft(null);
           }
         },
@@ -588,10 +696,11 @@ export function SharedBoardCanvas({
           livePointsRef.current = [];
           setLivePoints([]);
           lassoStartRef.current = null;
+          lassoDraftRef.current = null;
           setLassoDraft(null);
         },
       }),
-    [toolMode, safeScale, onCommitStroke, onEraseAt, onSelectLasso, lassoDraft],
+    [isNativeMode, toolMode, safeScale, onCommitStroke, onEraseAt, onSelectLasso],
   );
 
   const lassoDragResponder = useMemo(
@@ -600,14 +709,20 @@ export function SharedBoardCanvas({
         onStartShouldSetPanResponder: () => true,
         onMoveShouldSetPanResponder: () => true,
         onPanResponderMove: (_, g) => {
+          const activeScale = isNativeMode
+            ? Math.max(0.1, nativeViewportRef.current.zoomScale || 1)
+            : safeScale;
           setLassoDragOffset({
-            dx: Math.round(g.dx / safeScale),
-            dy: Math.round(g.dy / safeScale),
+            dx: Math.round(g.dx / activeScale),
+            dy: Math.round(g.dy / activeScale),
           });
         },
         onPanResponderRelease: (_, g) => {
-          const dx = Math.round(g.dx / safeScale);
-          const dy = Math.round(g.dy / safeScale);
+          const activeScale = isNativeMode
+            ? Math.max(0.1, nativeViewportRef.current.zoomScale || 1)
+            : safeScale;
+          const dx = Math.round(g.dx / activeScale);
+          const dy = Math.round(g.dy / activeScale);
           setLassoDragOffset({ dx: 0, dy: 0 });
           if (Math.abs(dx) >= 4 || Math.abs(dy) >= 4) {
             onMoveLasso(dx, dy);
@@ -617,7 +732,7 @@ export function SharedBoardCanvas({
           setLassoDragOffset({ dx: 0, dy: 0 });
         },
       }),
-    [safeScale, onMoveLasso],
+    [isNativeMode, safeScale, onMoveLasso],
   );
 
   const handleCanvasLongPress = (evt: { nativeEvent: { locationX: number; locationY: number } }) => {
@@ -645,8 +760,31 @@ export function SharedBoardCanvas({
     const lassoStrokeCount = lassoSelection
       ? (lassoSelection.strokeIds ?? lassoSelection.ownStrokeIds).length
       : 0;
+    const nativeDraftBox = lassoDraft ? nativeWorldRectToViewport(lassoDraft, nativeViewport) : null;
+    const nativeSelectionBox = lassoSelection
+      ? nativeWorldRectToViewport(
+          {
+            x: lassoSelection.rect.x + lassoDragOffset.dx,
+            y: lassoSelection.rect.y + lassoDragOffset.dy,
+            width: lassoSelection.rect.width,
+            height: lassoSelection.rect.height,
+          },
+          nativeViewport,
+        )
+      : null;
+    const nativeMenuMaxLeft =
+      nativeContainerSize.width > 0 ? Math.max(16, nativeContainerSize.width - 220) : Number.POSITIVE_INFINITY;
+    const nativeMenuMaxTop =
+      nativeContainerSize.height > 0 ? Math.max(16, nativeContainerSize.height - 120) : Number.POSITIVE_INFINITY;
     return (
-      <View testID="shared-board-native-container" style={styles.nativeContainer}>
+      <View
+        testID="shared-board-native-container"
+        style={styles.nativeContainer}
+        onLayout={(evt) => {
+          const { width, height } = evt.nativeEvent.layout;
+          setNativeContainerSize({ width, height });
+        }}
+      >
         <NativeBoardView
           instanceId={nativeInstanceId}
           style={StyleSheet.absoluteFill}
@@ -655,8 +793,9 @@ export function SharedBoardCanvas({
           readOnly={toolMode === 'lasso'}
           elementsJson={nativeElementsJson}
           readOnlyStrokesJson={readOnlyStrokesJson}
-          onReady={() => {
+          onReady={(event?: { nativeEvent?: { offsetX?: number; offsetY?: number; zoomScale?: number } }) => {
             setNativeReady(true);
+            updateNativeViewport(event?.nativeEvent);
             lastAppliedOwnSigRef.current = ownStrokesSig;
             if (ownStrokes.length === 0) {
               void BoardCanvasBridge.clearCanvas(nativeInstanceId);
@@ -664,6 +803,9 @@ export function SharedBoardCanvas({
               void BoardCanvasBridge.applyStrokes(nativeInstanceId, ownStrokesJson);
             }
             void BoardCanvasBridge.syncUndoState(nativeInstanceId, Boolean(canUndo), Boolean(canRedo));
+          }}
+          onViewportChanged={(event: { nativeEvent?: { offsetX?: number; offsetY?: number; zoomScale?: number } }) => {
+            updateNativeViewport(event?.nativeEvent);
           }}
           onDrawingCommitted={(event: { nativeEvent?: { json?: string } }) => {
             const raw = event?.nativeEvent?.json;
@@ -689,8 +831,9 @@ export function SharedBoardCanvas({
               }
             }
           }}
-          onElementLongPress={(event: { nativeEvent?: { id?: string; x?: number; y?: number } }) => {
-            const id = event?.nativeEvent?.id;
+          onElementLongPress={(event: { nativeEvent?: { id?: string; x?: number; y?: number; viewX?: number; viewY?: number } }) => {
+            const payload = event?.nativeEvent;
+            const id = payload?.id;
             if (typeof id !== 'string') return;
             const target = elements.find((el) => el.id === id);
             if (!target) return;
@@ -699,8 +842,18 @@ export function SharedBoardCanvas({
             setMenu({
               kind: 'element',
               element: target,
-              x: typeof event?.nativeEvent?.x === 'number' ? event.nativeEvent.x : target.x,
-              y: typeof event?.nativeEvent?.y === 'number' ? event.nativeEvent.y : target.y,
+              x:
+                typeof payload?.viewX === 'number'
+                  ? payload.viewX
+                  : typeof payload?.x === 'number'
+                    ? payload.x
+                    : target.x,
+              y:
+                typeof payload?.viewY === 'number'
+                  ? payload.viewY
+                  : typeof payload?.y === 'number'
+                    ? payload.y
+                    : target.y,
             });
           }}
           onBlankLongPress={(event: { nativeEvent?: { x?: number; y?: number; viewX?: number; viewY?: number } }) => {
@@ -754,31 +907,31 @@ export function SharedBoardCanvas({
             style={StyleSheet.absoluteFill}
             {...drawResponder.panHandlers}
           >
-            {lassoDraft ? (
+            {nativeDraftBox ? (
               <View
                 testID="shared-board-lasso-draft"
                 pointerEvents="none"
                 style={[
                   styles.lassoDraft,
                   {
-                    left: lassoDraft.x,
-                    top: lassoDraft.y,
-                    width: lassoDraft.width,
-                    height: lassoDraft.height,
+                    left: nativeDraftBox.left,
+                    top: nativeDraftBox.top,
+                    width: nativeDraftBox.width,
+                    height: nativeDraftBox.height,
                   },
                 ]}
               />
             ) : null}
-            {lassoSelection ? (
+            {lassoSelection && nativeSelectionBox ? (
               <View
                 testID="shared-board-lasso-box"
                 style={[
                   styles.lassoSelectionBox,
                   {
-                    left: lassoSelection.rect.x + lassoDragOffset.dx,
-                    top: lassoSelection.rect.y + lassoDragOffset.dy,
-                    width: lassoSelection.rect.width,
-                    height: lassoSelection.rect.height,
+                    left: nativeSelectionBox.left,
+                    top: nativeSelectionBox.top,
+                    width: nativeSelectionBox.width,
+                    height: nativeSelectionBox.height,
                   },
                 ]}
                 {...lassoDragResponder.panHandlers}
@@ -814,8 +967,8 @@ export function SharedBoardCanvas({
             style={[
               styles.attributionMenu,
               {
-                left: Math.max(16, Math.min(360, menu.x)),
-                top: Math.max(16, Math.min(360, menu.y)),
+                left: Math.max(16, Math.min(nativeMenuMaxLeft, menu.x)),
+                top: Math.max(16, Math.min(nativeMenuMaxTop, menu.y)),
               },
             ]}
           >
@@ -1068,6 +1221,15 @@ export function SharedBoardCanvas({
                 ) : null}
               </Svg>
 
+              {/* Interactive gesture capture overlay for pen / eraser / lasso (below committed lasso selection box so drag & buttons remain interactive) */}
+              {toolMode !== 'scroll' ? (
+                <View
+                  testID="shared-board-draw-overlay"
+                  style={StyleSheet.absoluteFill}
+                  {...drawResponder.panHandlers}
+                />
+              ) : null}
+
               {/* Active lasso draft box */}
               {lassoDraft ? (
                 <View
@@ -1085,7 +1247,7 @@ export function SharedBoardCanvas({
                 />
               ) : null}
 
-              {/* Committed lasso selection box */}
+              {/* Committed lasso selection box (above draw-overlay so users can drag selection or tap Copy/Cancel) */}
               {lassoSelection ? (
                 <View
                   testID="shared-board-lasso-box"
@@ -1120,15 +1282,6 @@ export function SharedBoardCanvas({
                     </V2Pressable>
                   </View>
                 </View>
-              ) : null}
-
-              {/* Interactive gesture capture overlay for pen / eraser / lasso */}
-              {toolMode !== 'scroll' ? (
-                <View
-                  testID="shared-board-draw-overlay"
-                  style={StyleSheet.absoluteFill}
-                  {...drawResponder.panHandlers}
-                />
               ) : null}
 
               {/* Long-press author attribution & owner-only action menu */}

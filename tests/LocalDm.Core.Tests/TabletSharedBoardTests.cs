@@ -618,6 +618,119 @@ public sealed class TabletSharedBoardTests
         return Encoding.UTF8.GetString(body.ToArray());
     }
 
+    [Fact]
+    public async Task Malformed_non_string_payload_fields_return_400_and_trimmed_ids_are_persisted()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dbPath = Path.Combine(Path.GetTempPath(), $"localdm-shared-board-malformed-{Guid.NewGuid():N}.db");
+        try
+        {
+            var store = new SessionStore(dbPath);
+            var content = NewContent();
+            var state = new TabletSpikeState(content);
+            state.SyncSession("session-board-malformed");
+            Assert.True(state.TryClaim("dev-a", "role-a"));
+
+            var feed = new EmptyFeed("session-board-malformed");
+            var speech = new TabletSpeechService(state, new NoopSpeech(), TimeProvider.System, feed);
+            using var stream = new TabletEventStream(
+                new StaticUiSource("session-board-malformed"),
+                feed,
+                speech,
+                state,
+                fallbackPollInterval: TimeSpan.FromMinutes(5));
+            var service = new TabletSharedBoardService(state, store, stream);
+            var idA = state.CaptureCurrentTaskIdentity("dev-a");
+
+            // P1-3: Non-string fields across all event kinds must return 400 (never throw 500).
+            var malformedCases = new (string OpId, string Kind, object Payload)[]
+            {
+                ("op-m-1", SharedBoardEventKinds.AddStroke, new { stroke = new { id = 123, points = new[] { new { x = 1, y = 1 } } } }),
+                ("op-m-2", SharedBoardEventKinds.AddElement, new { element = new { id = 456, kind = "text", text = "hi" } }),
+                ("op-m-3", SharedBoardEventKinds.AddElement, new { element = new { id = "el-bad-kind", kind = 789 } }),
+                ("op-m-4", SharedBoardEventKinds.AddElement, new { element = new { id = "el-bad-card", kind = "card", cardId = 999 } }),
+                ("op-m-5", SharedBoardEventKinds.MoveElement, new { elementId = 123, toX = 10, toY = 20 }),
+                ("op-m-6", SharedBoardEventKinds.UpdateElement, new { elementId = new { nested = true }, text = "x" }),
+                ("op-m-7", SharedBoardEventKinds.DeleteElement, new { elementId = true }),
+                ("op-m-8", SharedBoardEventKinds.RestoreElement, new { elementId = new[] { "el-1" } }),
+                ("op-m-9", SharedBoardEventKinds.DeleteStroke, new { strokeIds = new object[] { 123 } }),
+                ("op-m-10", SharedBoardEventKinds.DeleteStroke, new { strokeId = 456 }),
+                ("op-m-11", SharedBoardEventKinds.TransformStrokes, new { strokeIds = new object[] { true }, dx = 10, dy = 10 }),
+                ("op-m-12", SharedBoardEventKinds.RestoreMine, new { restoredElementIds = new object[] { 123 }, restoredStrokeIds = Array.Empty<string>() }),
+            };
+
+            foreach (var (opId, kind, payload) in malformedCases)
+            {
+                var res = await service.AppendEventAsync("dev-a", idA, opId, kind, JsonElementFrom(payload), ct);
+                Assert.False(res.Ok, $"Expected {opId} ({kind}) to fail");
+                Assert.Equal(400, res.HttpStatus);
+            }
+
+            // Nit-1: AddStroke and AddElement write back trimmed id into stored payload JSON.
+            var trimmedStroke = await service.AppendEventAsync(
+                "dev-a",
+                idA,
+                "op-trim-stroke",
+                SharedBoardEventKinds.AddStroke,
+                JsonElementFrom(new
+                {
+                    stroke = new
+                    {
+                        id = "  stroke-trimmed  ",
+                        color = "#f4f1e6",
+                        width = 3,
+                        points = new[] { new { x = 10, y = 10 }, new { x = 20, y = 20 } },
+                    },
+                }),
+                ct);
+            Assert.True(trimmedStroke.Ok);
+            using (var doc = JsonDocument.Parse(trimmedStroke.Event!.PayloadJson))
+            {
+                Assert.Equal("stroke-trimmed", doc.RootElement.GetProperty("stroke").GetProperty("id").GetString());
+            }
+
+            var trimmedElement = await service.AppendEventAsync(
+                "dev-a",
+                idA,
+                "op-trim-el",
+                SharedBoardEventKinds.AddElement,
+                JsonElementFrom(new
+                {
+                    element = new
+                    {
+                        id = "  el-trimmed  ",
+                        kind = "text",
+                        text = "修剪测试",
+                        x = 10,
+                        y = 10,
+                        width = 160,
+                        height = 80,
+                    },
+                }),
+                ct);
+            Assert.True(trimmedElement.Ok);
+            using (var doc = JsonDocument.Parse(trimmedElement.Event!.PayloadJson))
+            {
+                Assert.Equal("el-trimmed", doc.RootElement.GetProperty("element").GetProperty("id").GetString());
+            }
+
+            // DeleteElement with malformed non-string deletedStrokeIds returns 400.
+            var badDeleteStrokes = await service.AppendEventAsync(
+                "dev-a",
+                idA,
+                "op-m-13",
+                SharedBoardEventKinds.DeleteElement,
+                JsonElementFrom(new { elementId = "el-trimmed", deletedStrokeIds = new object[] { 999 } }),
+                ct);
+            Assert.False(badDeleteStrokes.Ok);
+            Assert.Equal(400, badDeleteStrokes.HttpStatus);
+        }
+        finally
+        {
+            CleanupSqlite(dbPath);
+        }
+    }
+
     private static SpikeTabletContent NewContent() => new(new TabletSpikeData
     {
         Roles =

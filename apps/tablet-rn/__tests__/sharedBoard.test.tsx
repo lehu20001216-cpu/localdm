@@ -1,5 +1,5 @@
 import React, { act } from 'react';
-import { AppClipboard } from '../src/data/appClipboard';
+import { AppClipboard, buildIsolationScopeKey } from '../src/data/appClipboard';
 import { PersonalBoardStore, computeBoardStrokesRenderSignature } from '../src/data/personalBoardStore';
 import { ReaderNotes } from '../src/data/readerNotes';
 import { SharedBoardPendingQueue } from '../src/data/sharedBoardQueue';
@@ -9,7 +9,11 @@ import {
   type SharedBoardSyncTransport,
 } from '../src/data/sharedBoardStore';
 import { BoardScreen } from '../src/screens/BoardScreen';
-import { SharedBoardCanvas } from '../src/components/SharedBoardCanvas';
+import {
+  SharedBoardCanvas,
+  nativeViewportToWorld,
+  nativeWorldRectToViewport,
+} from '../src/components/SharedBoardCanvas';
 import { V2Provider } from '../src/v2/theme';
 
 const { JSDOM } = require('jsdom');
@@ -20,6 +24,7 @@ let mockNativeBoardAvailable = false;
 let mockApp: any = null;
 const mockStorage = new Map<string, string>();
 let mockLastNativeBoardProps: Record<string, any> | null = null;
+const mockViewPropsByTestId = new Map<string, Record<string, any>>();
 
 const mockBoardCanvasBridge = {
   applyStrokes: jest.fn(async () => true),
@@ -163,8 +168,12 @@ jest.mock('react-native-reanimated', () => {
 });
 jest.mock('react-native', () => {
   const R = require('react');
-  const View = ({ children, testID }: Record<string, unknown>) =>
-    R.createElement('div', { 'data-testid': testID }, children);
+  const View = ({ children, testID, style, onLayout, ...rest }: Record<string, any>) => {
+    if (typeof testID === 'string') {
+      mockViewPropsByTestId.set(testID, { style, onLayout, ...rest });
+    }
+    return R.createElement('div', { 'data-testid': testID }, children);
+  };
   const Text = ({ children, testID }: Record<string, unknown>) =>
     R.createElement('span', { 'data-testid': testID }, children);
   const Pressable = ({ children, testID, onPress, onLongPress }: Record<string, any>) =>
@@ -188,7 +197,11 @@ jest.mock('react-native', () => {
       onChange: (e: any) => onChangeText?.(e.target.value),
     });
   const Image = ({ testID, source }: Record<string, any>) =>
-    R.createElement('img', { 'data-testid': testID, src: source?.uri ?? '' });
+    R.createElement('img', {
+      'data-testid': testID,
+      src: source?.uri ?? '',
+      'data-headers': source?.headers ? JSON.stringify(source.headers) : '',
+    });
   const Modal = ({ visible, children }: Record<string, any>) =>
     visible ? R.createElement('div', { 'data-testid': 'mock-modal' }, children) : null;
   return {
@@ -200,7 +213,11 @@ jest.mock('react-native', () => {
     TextInput,
     Image,
     Modal,
-    PanResponder: { create: () => ({ panHandlers: {} }) },
+    PanResponder: {
+      create: (config: Record<string, any>) => ({
+        panHandlers: { __panConfig: config },
+      }),
+    },
     StyleSheet: {
       create: (s: unknown) => s,
       flatten: (s: unknown) => s,
@@ -358,6 +375,7 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
     mockPlatformOS = 'web';
     mockNativeBoardAvailable = false;
     mockLastNativeBoardProps = null;
+    mockViewPropsByTestId.clear();
     jest.clearAllMocks();
   });
 
@@ -1271,5 +1289,392 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
     await act(async () => {
       root.unmount();
     });
+  });
+
+  test('Round-2 P0-1 & P0-2: single-sided card respects isCardFaceVisible, passes auth headers, and refreshes native elementsJson on flip', async () => {
+    const store = new SharedBoardStore();
+    await store.bind('sess-1', 'role-a', 1);
+    const singleEl = store.addCardReference({ cardId: 'card-single', sourceLabel: '密信', x: 80, y: 80 });
+    const doubleEl = store.addCardReference({ cardId: 'card-double', sourceLabel: '怀表', x: 320, y: 80 });
+    expect(singleEl).not.toBeNull();
+    expect(doubleEl).not.toBeNull();
+
+    mockApp = createMockApp(store);
+    mockApp.api = {
+      imageSource: (path: string) => ({
+        uri: `http://192.168.1.5:5123${path}`,
+        headers: { 'X-Device': 'dev-1', 'X-Secret': 'sec-1' },
+      }),
+    };
+    mockApp.readerCache = { fileUrl: () => null, dataUri: () => null };
+    mockApp.catalog.cards = [
+      {
+        cardId: 'card-single',
+        displayName: '密信',
+        groupName: '一层',
+        sourceOrder: 1,
+        isAvailable: true,
+        hasBack: false,
+      },
+      {
+        cardId: 'card-double',
+        displayName: '怀表',
+        groupName: '一层',
+        sourceOrder: 2,
+        isAvailable: true,
+        hasBack: true,
+      },
+    ];
+    mockApp.cardViews = new Map([
+      ['card-single', { seen: false, showBack: false, version: 1 }],
+      ['card-double', { seen: true, showBack: false, version: 1 }],
+    ]);
+
+    // 1) Web/JS mode: single-sided unflipped card hides image and shows「未翻开」; double-sided shows front with headers
+    const { container, root } = setupDom();
+    await act(async () => {
+      root.render(React.createElement(BoardScreen));
+    });
+    expect(container.querySelector(`[data-testid="shared-card-unflipped-${singleEl!.id}"]`)).not.toBeNull();
+    expect(container.querySelector(`[data-testid="shared-board-element-${singleEl!.id}"] img`)).toBeNull();
+    const doubleImg = container.querySelector(`[data-testid="shared-board-element-${doubleEl!.id}"] img`) as HTMLImageElement;
+    expect(doubleImg).not.toBeNull();
+    expect(doubleImg.getAttribute('src')).toContain('/tablet/cards/card-double/front');
+    expect(JSON.parse(doubleImg.getAttribute('data-headers') || '{}')).toEqual({
+      'X-Device': 'dev-1',
+      'X-Secret': 'sec-1',
+    });
+
+    // Flip single-sided card in-place -> now shows real front image with auth headers
+    mockApp.cardViews.set('card-single', { seen: true, showBack: true, version: 2 });
+    await act(async () => {
+      root.render(React.createElement(BoardScreen));
+    });
+    expect(container.querySelector(`[data-testid="shared-card-unflipped-${singleEl!.id}"]`)).toBeNull();
+    const singleImg = container.querySelector(`[data-testid="shared-board-element-${singleEl!.id}"] img`) as HTMLImageElement;
+    expect(singleImg).not.toBeNull();
+    expect(singleImg.getAttribute('src')).toContain('/tablet/cards/card-single/front');
+    expect(JSON.parse(singleImg.getAttribute('data-headers') || '{}')).toEqual({
+      'X-Device': 'dev-1',
+      'X-Secret': 'sec-1',
+    });
+
+    await act(async () => {
+      root.unmount();
+    });
+
+    // 2) iOS native mode: flipping double-sided card in-place immediately updates native elementsJson + hides JS zoom buttons (Nit-2)
+    mockPlatformOS = 'ios';
+    mockNativeBoardAvailable = true;
+    mockLastNativeBoardProps = null;
+    mockApp.cardViews.set('card-single', { seen: false, showBack: false, version: 1 });
+    mockApp.cardViews.set('card-double', { seen: true, showBack: false, version: 1 });
+
+    const dom2 = setupDom();
+    await act(async () => {
+      dom2.root.render(React.createElement(BoardScreen));
+    });
+    expect(dom2.container.querySelector('[data-testid="shared-tool-zoom-out"]')).toBeNull();
+    expect(dom2.container.querySelector('[data-testid="shared-tool-zoom-in"]')).toBeNull();
+
+    const beforeDtos = JSON.parse(mockLastNativeBoardProps!.elementsJson);
+    const singleBefore = beforeDtos.find((d: any) => d.id === singleEl!.id);
+    const doubleBefore = beforeDtos.find((d: any) => d.id === doubleEl!.id);
+    expect(singleBefore.imageDataUri).toBeUndefined();
+    expect(singleBefore.imageHeaders).toBeUndefined();
+    expect(singleBefore.text).toContain('未翻开');
+    expect(doubleBefore.imageDataUri).toContain('/tablet/cards/card-double/front');
+    expect(doubleBefore.imageHeaders).toEqual({ 'X-Device': 'dev-1', 'X-Secret': 'sec-1' });
+    expect(doubleBefore.showBack).toBe(false);
+
+    // Mutate app.cardViews in place (same app & catalog references) and re-render
+    mockApp.cardViews.set('card-single', { seen: true, showBack: true, version: 2 });
+    mockApp.cardViews.set('card-double', { seen: true, showBack: true, version: 2 });
+    await act(async () => {
+      dom2.root.render(React.createElement(BoardScreen));
+    });
+
+    const afterDtos = JSON.parse(mockLastNativeBoardProps!.elementsJson);
+    const singleAfter = afterDtos.find((d: any) => d.id === singleEl!.id);
+    const doubleAfter = afterDtos.find((d: any) => d.id === doubleEl!.id);
+    expect(singleAfter.imageDataUri).toContain('/tablet/cards/card-single/front');
+    expect(singleAfter.imageHeaders).toEqual({ 'X-Device': 'dev-1', 'X-Secret': 'sec-1' });
+    expect(doubleAfter.imageDataUri).toContain('/tablet/cards/card-double/back');
+    expect(doubleAfter.imageHeaders).toEqual({ 'X-Device': 'dev-1', 'X-Secret': 'sec-1' });
+    expect(doubleAfter.showBack).toBe(true);
+
+    await act(async () => {
+      dom2.root.unmount();
+    });
+  });
+
+  test('Round-2 P0-3: Web/JS lasso selection box renders above draw overlay and Copy/Clear buttons remain clickable', async () => {
+    const onCopyLasso = jest.fn();
+    const onClearLasso = jest.fn();
+    const { container, root } = setupDom();
+    await act(async () => {
+      root.render(
+        React.createElement(
+          V2Provider,
+          null,
+          React.createElement(SharedBoardCanvas, {
+            currentRoleId: 'role-a',
+            elements: [],
+            ownStrokes: [],
+            otherStrokes: [],
+            toolMode: 'lasso',
+            penColor: '#f4f1e6',
+            zoomScale: 1,
+            hasClipboardItem: false,
+            lassoSelection: {
+              rect: { x: 100, y: 120, width: 220, height: 180 },
+              elementIds: ['el-1'],
+              ownStrokeIds: ['s-1'],
+              strokeIds: ['s-1'],
+            },
+            resolveRoleName: (r) => r,
+            resolveCardDisplay: () => ({ card: null, view: null, frontUri: null, backUri: null }),
+            onCommitStroke: jest.fn(),
+            onEraseAt: jest.fn(),
+            onMoveElement: jest.fn(),
+            onUpdateElementText: jest.fn(),
+            onDeleteElement: jest.fn(),
+            onDeleteStroke: jest.fn(),
+            onCopyElement: jest.fn(),
+            onSelectLasso: jest.fn(),
+            onMoveLasso: jest.fn(),
+            onCopyLasso,
+            onClearLasso,
+            onPasteAt: jest.fn(),
+          }),
+        ),
+      );
+    });
+
+    const drawOverlay = container.querySelector('[data-testid="shared-board-draw-overlay"]');
+    const lassoBox = container.querySelector('[data-testid="shared-board-lasso-box"]');
+    expect(drawOverlay).not.toBeNull();
+    expect(lassoBox).not.toBeNull();
+    // lassoBox MUST come after drawOverlay in DOM so it sits on top
+    const pos = drawOverlay!.compareDocumentPosition(lassoBox!);
+    expect(pos & window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const copyBtn = container.querySelector('[data-testid="shared-board-lasso-copy"]') as HTMLElement;
+    const clearBtn = container.querySelector('[data-testid="shared-board-lasso-clear"]') as HTMLElement;
+    await act(async () => {
+      copyBtn.click();
+      clearBtn.click();
+    });
+    expect(onCopyLasso).toHaveBeenCalledTimes(1);
+    expect(onClearLasso).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  test('Round-2 P0-4 & P1-2: iOS native lasso converts viewport<->world coords and long-press menu uses viewX/viewY clamped to container', async () => {
+    mockPlatformOS = 'ios';
+    mockNativeBoardAvailable = true;
+
+    // Pure helper verification
+    const vp = { offsetX: 300, offsetY: 150, zoomScale: 1.5 };
+    expect(nativeViewportToWorld(150, 75, vp)).toEqual({ x: 300, y: 150 });
+    expect(nativeWorldRectToViewport({ x: 300, y: 150, width: 200, height: 100 }, vp)).toEqual({
+      left: 150,
+      top: 75,
+      width: 300,
+      height: 150,
+    });
+
+    const onSelectLasso = jest.fn();
+    const onMoveLasso = jest.fn();
+    const elements = [
+      {
+        id: 'el-far',
+        kind: 'text' as const,
+        authorRoleId: 'role-a',
+        x: 1200,
+        y: 900,
+        width: 200,
+        height: 80,
+        text: '远端便签',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const { root } = setupDom();
+    const renderNative = (lassoSelection: any = null) =>
+      React.createElement(
+        V2Provider,
+        null,
+        React.createElement(SharedBoardCanvas, {
+          currentRoleId: 'role-a',
+          elements,
+          ownStrokes: [],
+          otherStrokes: [],
+          toolMode: 'lasso',
+          penColor: '#f4f1e6',
+          zoomScale: 1,
+          hasClipboardItem: false,
+          lassoSelection,
+          resolveRoleName: (r) => r,
+          resolveCardDisplay: () => ({ card: null, view: null, frontUri: null, backUri: null }),
+          onCommitStroke: jest.fn(),
+          onEraseAt: jest.fn(),
+          onMoveElement: jest.fn(),
+          onUpdateElementText: jest.fn(),
+          onDeleteElement: jest.fn(),
+          onDeleteStroke: jest.fn(),
+          onCopyElement: jest.fn(),
+          onSelectLasso,
+          onMoveLasso,
+          onCopyLasso: jest.fn(),
+          onClearLasso: jest.fn(),
+          onPasteAt: jest.fn(),
+        }),
+      );
+
+    await act(async () => {
+      root.render(renderNative(null));
+    });
+
+    // Simulate container layout (1024x768) and native viewport scroll+zoom
+    const containerProps = mockViewPropsByTestId.get('shared-board-native-container');
+    await act(async () => {
+      containerProps?.onLayout?.({ nativeEvent: { layout: { width: 1024, height: 768 } } });
+      mockLastNativeBoardProps!.onViewportChanged({
+        nativeEvent: { offsetX: 300, offsetY: 150, zoomScale: 1.5 },
+      });
+    });
+
+    // Draw lasso in viewport coords (150, 75) -> (450, 225)
+    // Expected world coords: ((150+300)/1.5, (75+150)/1.5) = (300, 150) to ((450+300)/1.5, (225+150)/1.5) = (500, 250)
+    const overlayProps = mockViewPropsByTestId.get('shared-board-native-lasso-overlay');
+    const drawCfg = overlayProps?.__panConfig;
+    expect(drawCfg).toBeDefined();
+    await act(async () => {
+      drawCfg.onPanResponderGrant({ nativeEvent: { locationX: 150, locationY: 75 } });
+    });
+    await act(async () => {
+      drawCfg.onPanResponderMove({ nativeEvent: { locationX: 450, locationY: 225 } });
+    });
+    await act(async () => {
+      drawCfg.onPanResponderRelease();
+    });
+    expect(onSelectLasso).toHaveBeenCalledWith({ x: 300, y: 150, width: 200, height: 100 });
+
+    // Render with committed world lassoSelection and verify viewport positioning & scaled drag delta
+    await act(async () => {
+      root.render(
+        renderNative({
+          rect: { x: 300, y: 150, width: 200, height: 100 },
+          elementIds: ['el-far'],
+          ownStrokeIds: [],
+          strokeIds: [],
+        }),
+      );
+    });
+    const boxProps = mockViewPropsByTestId.get('shared-board-lasso-box');
+    const flatBoxStyle = Array.isArray(boxProps?.style)
+      ? Object.assign({}, ...boxProps.style)
+      : boxProps?.style;
+    expect(flatBoxStyle).toMatchObject({ left: 150, top: 75, width: 300, height: 150 });
+
+    // Drag by viewport delta (75, 45) at zoom 1.5 -> world delta (50, 30)
+    await act(async () => {
+      boxProps?.__panConfig?.onPanResponderRelease?.({}, { dx: 75, dy: 45 });
+    });
+    expect(onMoveLasso).toHaveBeenCalledWith(50, 30);
+
+    // P1-2: Element long-press uses viewX/viewY (620, 440) and is NOT capped at 360
+    await act(async () => {
+      mockLastNativeBoardProps!.onElementLongPress({
+        nativeEvent: { id: 'el-far', x: 1200, y: 900, viewX: 620, viewY: 440 },
+      });
+    });
+    const menuProps = mockViewPropsByTestId.get('shared-board-attribution-menu');
+    const flatMenuStyle = Array.isArray(menuProps?.style)
+      ? Object.assign({}, ...menuProps.style)
+      : menuProps?.style;
+    expect(flatMenuStyle).toMatchObject({ left: 620, top: 440 });
+
+    // Near right/bottom edge (viewX: 980, viewY: 740) -> clamped to (1024-220=804, 768-120=648)
+    await act(async () => {
+      mockLastNativeBoardProps!.onElementLongPress({
+        nativeEvent: { id: 'el-far', x: 1200, y: 900, viewX: 980, viewY: 740 },
+      });
+    });
+    const clampedProps = mockViewPropsByTestId.get('shared-board-attribution-menu');
+    const flatClampedStyle = Array.isArray(clampedProps?.style)
+      ? Object.assign({}, ...clampedProps.style)
+      : clampedProps?.style;
+    expect(flatClampedStyle).toMatchObject({ left: 804, top: 648 });
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  test('Round-2 P1-1: SharedBoardStore.restoreSnapshot computes contiguous lastSeq watermark so missing seqs 3,4 are backfilled', async () => {
+    const server = createFakeServer();
+    // Seed seq 1..5 on server
+    for (let i = 1; i <= 5; i++) {
+      await server.transport.postEvent({
+        clientOpId: `snap-op-${i}`,
+        kind: 'add_element',
+        roleId: 'role-b',
+        payload: {
+          element: {
+            id: `el-snap-${i}`,
+            kind: 'text',
+            authorRoleId: 'role-b',
+            x: 50 + i * 20,
+            y: 50,
+            width: 140,
+            height: 60,
+            text: `事件-${i}`,
+          },
+        },
+      });
+    }
+
+    // Persist a gapped snapshot containing only [1, 2, 5] with stale lastSeq=5
+    const scopeKey = buildIsolationScopeKey({ sessionId: 'sess-1', generation: 1, roleId: 'role-a' })!;
+    mockStorage.set(
+      `localdm.sharedBoard.v1.${scopeKey}`,
+      JSON.stringify({
+        version: 1,
+        scopeKey,
+        lastSeq: 5,
+        committedEvents: [server.events[0], server.events[1], server.events[4]],
+        pendingOps: [],
+      }),
+    );
+
+    const requestedAfterSeqs: number[] = [];
+    const spyTransport: SharedBoardSyncTransport = {
+      ...server.transport,
+      getEvents: async (afterSeq) => {
+        requestedAfterSeqs.push(afterSeq);
+        return server.transport.getEvents(afterSeq);
+      },
+    };
+
+    const store = new SharedBoardStore(spyTransport);
+    await store.bind('sess-1', 'role-a', 1);
+    expect(store.elements.map((e) => e.id)).toEqual(['el-snap-1', 'el-snap-2', 'el-snap-5']);
+
+    // syncFromServer MUST request afterSeq=2 (contiguous watermark), healing seq 3 and 4!
+    await store.syncFromServer();
+    expect(requestedAfterSeqs).toEqual([2]);
+    expect(store.elements.map((e) => e.id)).toEqual([
+      'el-snap-1',
+      'el-snap-2',
+      'el-snap-3',
+      'el-snap-4',
+      'el-snap-5',
+    ]);
   });
 });

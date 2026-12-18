@@ -404,10 +404,9 @@ public sealed class TabletSharedBoardService(
                 {
                     return new PayloadValidation(false, 400, "INVALID_STROKE", "缺少笔画数据。");
                 }
-                var strokeId = strokeObj["id"]?.GetValue<string>()?.Trim();
-                if (string.IsNullOrEmpty(strokeId))
+                if (!TryReadTrimmedString(strokeObj["id"], out var strokeId))
                 {
-                    return new PayloadValidation(false, 400, "INVALID_STROKE", "笔画缺少编号。");
+                    return new PayloadValidation(false, 400, "INVALID_STROKE", "笔画缺少有效编号。");
                 }
                 if (index.Strokes.ContainsKey(strokeId))
                 {
@@ -417,6 +416,7 @@ public sealed class TabletSharedBoardService(
                 {
                     return new PayloadValidation(false, 400, "INVALID_STROKE", "笔画点阵不能为空。");
                 }
+                strokeObj["id"] = strokeId;
                 // Stamp authoritative authorRoleId on stroke.
                 strokeObj["authorRoleId"] = authorRoleId;
                 return new PayloadValidation(true, 200, "OK", "OK", node.ToJsonString(CompactJson));
@@ -425,10 +425,9 @@ public sealed class TabletSharedBoardService(
             case SharedBoardEventKinds.DeleteStroke:
             case SharedBoardEventKinds.RestoreStroke:
             {
-                var ids = ReadStringList(node, "strokeIds", "strokeId");
-                if (ids.Count == 0)
+                if (!TryReadStringList(node, "strokeIds", "strokeId", out var ids) || ids.Count == 0)
                 {
-                    return new PayloadValidation(false, 400, "INVALID_STROKE_IDS", "缺少要操作的笔画编号。");
+                    return new PayloadValidation(false, 400, "INVALID_STROKE_IDS", "缺少有效的笔画编号。");
                 }
                 foreach (var sid in ids)
                 {
@@ -452,20 +451,26 @@ public sealed class TabletSharedBoardService(
                 {
                     return new PayloadValidation(false, 400, "INVALID_ELEMENT", "缺少元素数据。");
                 }
-                var elId = elObj["id"]?.GetValue<string>()?.Trim();
-                if (string.IsNullOrEmpty(elId))
+                if (!TryReadTrimmedString(elObj["id"], out var elId))
                 {
-                    return new PayloadValidation(false, 400, "INVALID_ELEMENT", "元素缺少编号。");
+                    return new PayloadValidation(false, 400, "INVALID_ELEMENT", "元素缺少有效编号。");
                 }
                 if (index.Elements.ContainsKey(elId))
                 {
                     return new PayloadValidation(false, 409, "ELEMENT_ALREADY_EXISTS", "元素编号已存在，不能覆盖已有内容。");
                 }
-                var elKind = elObj["kind"]?.GetValue<string>()?.Trim();
+                string? elKind = null;
+                if (elObj["kind"] is not null)
+                {
+                    if (!TryReadTrimmedString(elObj["kind"], out var parsedKind))
+                    {
+                        return new PayloadValidation(false, 400, "INVALID_ELEMENT", "元素类型格式无效。");
+                    }
+                    elKind = parsedKind;
+                }
                 if (string.Equals(elKind, "card", StringComparison.OrdinalIgnoreCase))
                 {
-                    var cardId = elObj["cardId"]?.GetValue<string>()?.Trim();
-                    if (string.IsNullOrEmpty(cardId))
+                    if (!TryReadTrimmedString(elObj["cardId"], out var cardId))
                     {
                         return new PayloadValidation(false, 400, "INVALID_CARD_ID", "线索卡缺少有效编号。");
                     }
@@ -475,34 +480,51 @@ public sealed class TabletSharedBoardService(
                     }
                     elObj["cardId"] = cardId;
                 }
+                elObj["id"] = elId;
                 elObj["authorRoleId"] = authorRoleId;
                 return new PayloadValidation(true, 200, "OK", "OK", node.ToJsonString(CompactJson));
             }
 
             case SharedBoardEventKinds.MoveElement:
             {
-                var elId = node["elementId"]?.GetValue<string>()?.Trim();
-                if (string.IsNullOrEmpty(elId) || !index.Elements.TryGetValue(elId, out var meta) || meta.Deleted)
+                if (node["elementId"] is not null && !IsStringJsonNode(node["elementId"]))
+                {
+                    return new PayloadValidation(false, 400, "INVALID_ELEMENT", "元素编号格式无效。");
+                }
+                if (!TryReadTrimmedString(node["elementId"], out var elId)
+                    || !index.Elements.TryGetValue(elId, out var meta)
+                    || meta.Deleted)
                 {
                     return new PayloadValidation(false, 404, "ELEMENT_NOT_FOUND", "找不到要移动的元素。");
                 }
+                node["elementId"] = elId;
                 return new PayloadValidation(true, 200, "OK", "OK", node.ToJsonString(CompactJson));
             }
 
             case SharedBoardEventKinds.UpdateElement:
             {
-                var elId = node["elementId"]?.GetValue<string>()?.Trim();
-                if (string.IsNullOrEmpty(elId) || !index.Elements.TryGetValue(elId, out var meta) || meta.Deleted)
+                if (node["elementId"] is not null && !IsStringJsonNode(node["elementId"]))
+                {
+                    return new PayloadValidation(false, 400, "INVALID_ELEMENT", "元素编号格式无效。");
+                }
+                if (!TryReadTrimmedString(node["elementId"], out var elId)
+                    || !index.Elements.TryGetValue(elId, out var meta)
+                    || meta.Deleted)
                 {
                     return new PayloadValidation(false, 404, "ELEMENT_NOT_FOUND", "找不到要修改的元素。");
                 }
+                node["elementId"] = elId;
                 return new PayloadValidation(true, 200, "OK", "OK", node.ToJsonString(CompactJson));
             }
 
             case SharedBoardEventKinds.DeleteElement:
             {
-                var elId = node["elementId"]?.GetValue<string>()?.Trim();
-                if (string.IsNullOrEmpty(elId) || !index.Elements.TryGetValue(elId, out var meta))
+                if (node["elementId"] is not null && !IsStringJsonNode(node["elementId"]))
+                {
+                    return new PayloadValidation(false, 400, "INVALID_ELEMENT", "元素编号格式无效。");
+                }
+                if (!TryReadTrimmedString(node["elementId"], out var elId)
+                    || !index.Elements.TryGetValue(elId, out var meta))
                 {
                     return new PayloadValidation(false, 404, "ELEMENT_NOT_FOUND", "找不到要删除的元素。");
                 }
@@ -511,8 +533,11 @@ public sealed class TabletSharedBoardService(
                     return new PayloadValidation(false, 403, "FORBIDDEN_NOT_AUTHOR", "只能删除自己贴上去的内容。");
                 }
 
-                // If client explicitly listed boundStrokeIds, reject any foreign stroke attempt.
-                var requestedStrokeIds = ReadStringList(node, "deletedStrokeIds", null);
+                // If client explicitly listed boundStrokeIds, reject any malformed or foreign stroke attempt.
+                if (!TryReadStringList(node, "deletedStrokeIds", null, out var requestedStrokeIds))
+                {
+                    return new PayloadValidation(false, 400, "INVALID_STROKE_IDS", "关联笔画编号格式无效。");
+                }
                 foreach (var sid in requestedStrokeIds)
                 {
                     if (index.Strokes.TryGetValue(sid, out var sMeta)
@@ -530,14 +555,19 @@ public sealed class TabletSharedBoardService(
                     .Select(s => s.Id)
                     .OrderBy(id => id, StringComparer.Ordinal)
                     .ToArray();
+                node["elementId"] = elId;
                 node["deletedStrokeIds"] = new JsonArray(ownBoundStrokeIds.Select(id => JsonValue.Create(id)).ToArray());
                 return new PayloadValidation(true, 200, "OK", "OK", node.ToJsonString(CompactJson));
             }
 
             case SharedBoardEventKinds.RestoreElement:
             {
-                var elId = node["elementId"]?.GetValue<string>()?.Trim();
-                if (string.IsNullOrEmpty(elId) || !index.Elements.TryGetValue(elId, out var meta))
+                if (node["elementId"] is not null && !IsStringJsonNode(node["elementId"]))
+                {
+                    return new PayloadValidation(false, 400, "INVALID_ELEMENT", "元素编号格式无效。");
+                }
+                if (!TryReadTrimmedString(node["elementId"], out var elId)
+                    || !index.Elements.TryGetValue(elId, out var meta))
                 {
                     return new PayloadValidation(false, 404, "ELEMENT_NOT_FOUND", "找不到要恢复的元素。");
                 }
@@ -545,7 +575,10 @@ public sealed class TabletSharedBoardService(
                 {
                     return new PayloadValidation(false, 403, "FORBIDDEN_NOT_AUTHOR", "只能恢复自己删除的内容。");
                 }
-                var restoreStrokeIds = ReadStringList(node, "restoredStrokeIds", null);
+                if (!TryReadStringList(node, "restoredStrokeIds", null, out var restoreStrokeIds))
+                {
+                    return new PayloadValidation(false, 400, "INVALID_STROKE_IDS", "恢复笔画编号格式无效。");
+                }
                 foreach (var sid in restoreStrokeIds)
                 {
                     if (!index.Strokes.TryGetValue(sid, out var sMeta)
@@ -554,15 +587,15 @@ public sealed class TabletSharedBoardService(
                         return new PayloadValidation(false, 403, "FORBIDDEN_NOT_AUTHOR", "只能恢复自己的笔迹。");
                     }
                 }
+                node["elementId"] = elId;
                 return new PayloadValidation(true, 200, "OK", "OK", node.ToJsonString(CompactJson));
             }
 
             case SharedBoardEventKinds.TransformStrokes:
             {
-                var ids = ReadStringList(node, "strokeIds", null);
-                if (ids.Count == 0)
+                if (!TryReadStringList(node, "strokeIds", null, out var ids) || ids.Count == 0)
                 {
-                    return new PayloadValidation(false, 400, "INVALID_STROKE_IDS", "缺少要移动的笔画。");
+                    return new PayloadValidation(false, 400, "INVALID_STROKE_IDS", "缺少有效的笔画编号。");
                 }
                 foreach (var sid in ids)
                 {
@@ -593,8 +626,11 @@ public sealed class TabletSharedBoardService(
 
             case SharedBoardEventKinds.RestoreMine:
             {
-                var elementIds = ReadStringList(node, "restoredElementIds", null);
-                var strokeIds = ReadStringList(node, "restoredStrokeIds", null);
+                if (!TryReadStringList(node, "restoredElementIds", null, out var elementIds)
+                    || !TryReadStringList(node, "restoredStrokeIds", null, out var strokeIds))
+                {
+                    return new PayloadValidation(false, 400, "INVALID_PAYLOAD", "恢复编号列表格式无效。");
+                }
                 foreach (var elId in elementIds)
                 {
                     if (!index.Elements.TryGetValue(elId, out var eMeta)
@@ -619,21 +655,80 @@ public sealed class TabletSharedBoardService(
         }
     }
 
-    private static List<string> ReadStringList(JsonObject obj, string arrayKey, string? singleKey)
+    private static bool IsStringJsonNode(JsonNode? node)
+        => node is JsonValue v && v.TryGetValue<string>(out _);
+
+    private static bool TryReadTrimmedString(JsonNode? node, out string value)
+    {
+        if (node is JsonValue v && v.TryGetValue<string>(out var s))
+        {
+            var trimmed = s.Trim();
+            if (trimmed.Length > 0)
+            {
+                value = trimmed;
+                return true;
+            }
+        }
+        value = string.Empty;
+        return false;
+    }
+
+    private static string? ReadOptionalTrimmedString(JsonNode? node)
+        => TryReadTrimmedString(node, out var value) ? value : null;
+
+    private static bool TryReadStringList(JsonObject obj, string arrayKey, string? singleKey, out List<string> result)
+    {
+        result = new List<string>();
+        var arrayNode = obj[arrayKey];
+        if (arrayNode is not null)
+        {
+            if (arrayNode is not JsonArray arr)
+            {
+                return false;
+            }
+            foreach (var item in arr)
+            {
+                if (!IsStringJsonNode(item))
+                {
+                    return false;
+                }
+                if (TryReadTrimmedString(item, out var v))
+                {
+                    result.Add(v);
+                }
+            }
+        }
+        if (result.Count == 0 && singleKey is not null)
+        {
+            var singleNode = obj[singleKey];
+            if (singleNode is not null)
+            {
+                if (!IsStringJsonNode(singleNode))
+                {
+                    return false;
+                }
+                if (TryReadTrimmedString(singleNode, out var single))
+                {
+                    result.Add(single);
+                }
+            }
+        }
+        return true;
+    }
+
+    private static List<string> ReadStringListSafe(JsonObject obj, string arrayKey, string? singleKey)
     {
         var result = new List<string>();
         if (obj[arrayKey] is JsonArray arr)
         {
             foreach (var item in arr)
             {
-                var v = item?.GetValue<string>()?.Trim();
-                if (!string.IsNullOrEmpty(v)) result.Add(v);
+                if (TryReadTrimmedString(item, out var v)) result.Add(v);
             }
         }
         if (result.Count == 0 && singleKey is not null)
         {
-            var single = obj[singleKey]?.GetValue<string>()?.Trim();
-            if (!string.IsNullOrEmpty(single)) result.Add(single);
+            if (TryReadTrimmedString(obj[singleKey], out var single)) result.Add(single);
         }
         return result;
     }
@@ -661,14 +756,14 @@ public sealed class TabletSharedBoardService(
                 case SharedBoardEventKinds.AddStroke:
                     if (payload["stroke"] is JsonObject sObj)
                     {
-                        var id = sObj["id"]?.GetValue<string>()?.Trim();
+                        var id = ReadOptionalTrimmedString(sObj["id"]);
                         if (!string.IsNullOrEmpty(id) && !index.Strokes.ContainsKey(id))
                         {
                             index.Strokes[id] = new StrokeMeta
                             {
                                 Id = id,
                                 AuthorRoleId = evt.AuthorRoleId,
-                                BoundElementId = sObj["boundElementId"]?.GetValue<string>()?.Trim(),
+                                BoundElementId = ReadOptionalTrimmedString(sObj["boundElementId"]),
                                 Deleted = false,
                             };
                         }
@@ -676,14 +771,14 @@ public sealed class TabletSharedBoardService(
                     break;
 
                 case SharedBoardEventKinds.DeleteStroke:
-                    foreach (var sid in ReadStringList(payload, "strokeIds", "strokeId"))
+                    foreach (var sid in ReadStringListSafe(payload, "strokeIds", "strokeId"))
                     {
                         if (index.Strokes.TryGetValue(sid, out var s)) s.Deleted = true;
                     }
                     break;
 
                 case SharedBoardEventKinds.RestoreStroke:
-                    foreach (var sid in ReadStringList(payload, "strokeIds", "strokeId"))
+                    foreach (var sid in ReadStringListSafe(payload, "strokeIds", "strokeId"))
                     {
                         if (index.Strokes.TryGetValue(sid, out var s)) s.Deleted = false;
                     }
@@ -692,7 +787,7 @@ public sealed class TabletSharedBoardService(
                 case SharedBoardEventKinds.AddElement:
                     if (payload["element"] is JsonObject eObj)
                     {
-                        var id = eObj["id"]?.GetValue<string>()?.Trim();
+                        var id = ReadOptionalTrimmedString(eObj["id"]);
                         if (!string.IsNullOrEmpty(id) && !index.Elements.ContainsKey(id))
                         {
                             index.Elements[id] = new ElementMeta
@@ -707,12 +802,12 @@ public sealed class TabletSharedBoardService(
 
                 case SharedBoardEventKinds.DeleteElement:
                 {
-                    var elId = payload["elementId"]?.GetValue<string>()?.Trim();
+                    var elId = ReadOptionalTrimmedString(payload["elementId"]);
                     if (!string.IsNullOrEmpty(elId) && index.Elements.TryGetValue(elId, out var e))
                     {
                         e.Deleted = true;
                     }
-                    foreach (var sid in ReadStringList(payload, "deletedStrokeIds", null))
+                    foreach (var sid in ReadStringListSafe(payload, "deletedStrokeIds", null))
                     {
                         if (index.Strokes.TryGetValue(sid, out var s)) s.Deleted = true;
                     }
@@ -732,12 +827,12 @@ public sealed class TabletSharedBoardService(
 
                 case SharedBoardEventKinds.RestoreElement:
                 {
-                    var elId = payload["elementId"]?.GetValue<string>()?.Trim();
+                    var elId = ReadOptionalTrimmedString(payload["elementId"]);
                     if (!string.IsNullOrEmpty(elId) && index.Elements.TryGetValue(elId, out var e))
                     {
                         e.Deleted = false;
                     }
-                    foreach (var sid in ReadStringList(payload, "restoredStrokeIds", null))
+                    foreach (var sid in ReadStringListSafe(payload, "restoredStrokeIds", null))
                     {
                         if (index.Strokes.TryGetValue(sid, out var s))
                         {
@@ -750,13 +845,13 @@ public sealed class TabletSharedBoardService(
 
                 case SharedBoardEventKinds.ClearMine:
                 {
-                    var removedElIds = ReadStringList(payload, "removedElementIds", null);
+                    var removedElIds = ReadStringListSafe(payload, "removedElementIds", null);
                     var removedElSet = new HashSet<string>(removedElIds, StringComparer.Ordinal);
                     foreach (var elId in removedElIds)
                     {
                         if (index.Elements.TryGetValue(elId, out var e)) e.Deleted = true;
                     }
-                    foreach (var sid in ReadStringList(payload, "removedStrokeIds", null))
+                    foreach (var sid in ReadStringListSafe(payload, "removedStrokeIds", null))
                     {
                         if (index.Strokes.TryGetValue(sid, out var s)) s.Deleted = true;
                     }
@@ -774,11 +869,11 @@ public sealed class TabletSharedBoardService(
                 }
 
                 case SharedBoardEventKinds.RestoreMine:
-                    foreach (var elId in ReadStringList(payload, "restoredElementIds", null))
+                    foreach (var elId in ReadStringListSafe(payload, "restoredElementIds", null))
                     {
                         if (index.Elements.TryGetValue(elId, out var e)) e.Deleted = false;
                     }
-                    foreach (var sid in ReadStringList(payload, "restoredStrokeIds", null))
+                    foreach (var sid in ReadStringListSafe(payload, "restoredStrokeIds", null))
                     {
                         if (index.Strokes.TryGetValue(sid, out var s)) s.Deleted = false;
                     }
