@@ -642,12 +642,14 @@ export function MinesweeperGame({
         <View style={styles.boardArea}>
           <ScrollView
             testID="minesweeper-scroll-vertical"
+            nestedScrollEnabled
             contentContainerStyle={styles.scrollCenter}
             showsVerticalScrollIndicator={layout.needsVerticalScroll}
           >
             <ScrollView
               testID="minesweeper-scroll-horizontal"
               horizontal
+              nestedScrollEnabled
               contentContainerStyle={styles.scrollCenter}
               showsHorizontalScrollIndicator={layout.needsHorizontalScroll}
             >
