@@ -3491,6 +3491,7 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
   onStopReading,
   onFloatPillsChange,
   openingAction,
+  narrationSize = 'standard',
   reducedMotion,
   run,
 }: {
@@ -3517,6 +3518,7 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
   onStopReading: () => void
   onFloatPillsChange: (state: HostFloatPillsState | null) => void
   openingAction: PcAction | undefined
+  narrationSize?: NarrationSizeKey
   reducedMotion: boolean
   run: Run
 }) {
@@ -3881,7 +3883,7 @@ const HostSubtitleStage = memo(function HostSubtitleStage({
 
   return (
     <div className="fy-stage-scroll" ref={scrollRef} onScroll={syncScrollPills} data-testid="chat-scroll">
-      <div className="dg-state script-stack" data-testid="host-reading-column">
+      <div className="dg-state script-stack" data-testid="host-reading-column" data-size={narrationSize}>
         <div className="script transcript fy-live-transcript">
           {hasEarlierMessages && (
             <button
@@ -4537,8 +4539,8 @@ const HostComposerDock = memo(function HostComposerDock({
               <i />
             </span>
           </DropdownMenuCheckboxItem>
-          <div className={stage ? 'ln' : 'p3-narration-size-row'} role="group" aria-label="字幕字号">
-            <span className="p3-size-label">字幕字号</span>
+          <div className={stage ? 'ln' : 'p3-narration-size-row'} role="group" aria-label="聊天字号">
+            <span className="p3-size-label">聊天字号</span>
             <DropdownMenuRadioGroup
               className="p3-size-pills"
               value={narrationSize}
@@ -4551,7 +4553,7 @@ const HostComposerDock = memo(function HostComposerDock({
                   value={opt.value}
                   data-testid={`narration-size-${opt.value}`}
                   aria-label={stage ? `字号 ${opt.label}` : opt.label}
-                  className={(stage ? 'gz' : 'p3-size-pill press') + (narrationSize === opt.value ? ' on' : '')}
+                  className={(stage ? `gz gz-${opt.px}` : 'p3-size-pill press') + (narrationSize === opt.value ? ' on' : '')}
                   onSelect={event => event.preventDefault()}
                 >
                   {stage ? '字' : opt.label}
@@ -5838,6 +5840,7 @@ function ProductionHost({
     onStopReading: handleStopReading,
     onFloatPillsChange: setFloatPills,
     openingAction,
+    narrationSize,
     reducedMotion,
     run,
   }
@@ -6479,6 +6482,7 @@ function ProductionHost({
     <div
       className={'fy-host dg dg-local dg-host' + (isDictating ? ' is-dictating' : '') + (logOpen ? ' has-log is-logged' : '') + (showInlineDrawer ? ' has-drawer' : '') + hostPanelLayout + narrowDrawerClasses + chatWidthClass + (showLaunch ? ' is-prepared' : '') + (session.hasSession && session.state !== 'Prepared' ? ' is-session-running' : '') + (hasCountdown ? ' has-countdown' : '') + (countdownWarn ? ' is-countdown-warn' : '') + (countdownEnded ? ' is-countdown-done' : '') + (host.bgmMuted ? ' is-bgm-muted' : '') + (revealMode ? ' is-reveal' : '') + (revealLit ? ' is-lit lit' : '') + (revealTitleFormed ? ' t1' : '') + (revealBeamOpen ? ' t2' : '') + (revealRecapVisible ? ' t3' : '') + (isPaused || pauseRestoring ? ' is-paused' : '') + (pauseRestoring ? ' resumed is-resuming' : '')}
       data-live-scene={showLaunch ? undefined : 'host'}
+      data-size={narrationSize}
       style={{ '--narration-fs': activeNarrationOption.cssVar } as CSSProperties}
     >
       <div className="main-wrap">

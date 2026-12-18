@@ -1,3 +1,4 @@
+using LocalDm.Core.Domain;
 using LocalDm.Core.Tablet;
 
 namespace LocalDm.Tablet;
@@ -133,6 +134,8 @@ public sealed class SwitchableTabletContent : ITabletContent
     public int HandbookPageCount => _snapshot.Inner?.HandbookPageCount ?? 0;
 
     public int PublicHandbookPageCount => _snapshot.Inner?.PublicHandbookPageCount ?? 0;
+
+    public IReadOnlyList<ErrataDocument> HandbookErrata => _snapshot.Inner?.HandbookErrata ?? [];
 
     public int TruthPageCount => _snapshot.Inner?.TruthPageCount ?? 0;
 

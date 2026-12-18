@@ -1071,6 +1071,11 @@ public static partial class TabletWebHost
                 coverPageOffset = book.CoverPageOffset,
                 handbookPageCount = activeContent.PublicHandbookPageCount,
                 publicHandbookPageCount = activeContent.PublicHandbookPageCount,
+                handbookErrata = activeContent.HandbookErrata.Select(e => new
+                {
+                    title = e.Title,
+                    text = e.PlainText,
+                }),
                 truthUnlocked = true,
                 truthPageCount = activeContent.TruthPageCount,
                 openedPages,

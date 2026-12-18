@@ -228,7 +228,8 @@
   padding-inline: var(--space-2);
 }
 .dg-host[data-live-scene] .fy-stage-scroll .dm-row { max-width: 100%; }
-.dg-host[data-live-scene] .fy-stage-scroll .dm-row .dm-text.now {
+.dg-host[data-live-scene] .fy-stage-scroll .dm-row .dm-text.now,
+.dg-host[data-live-scene] .fy-stage-scroll .dm-text.now {
   font-size: calc(var(--narration-fs, var(--fs-20)) * 1.45);
   line-height: 1.62;
   font-weight: var(--weight-600);
@@ -236,13 +237,17 @@
   letter-spacing: .035em;
 }
 .dg-host[data-live-scene] .fy-stage-scroll .dm-row.past .dm-text.old {
-  font-size: var(--fs-16);
+  font-size: calc(var(--narration-fs, var(--fs-20)) * 0.85);
   color: var(--ink2);
   opacity: 1;
   letter-spacing: .02em;
 }
 .dg-host[data-live-scene] .fy-stage-scroll .dm-row.past.replaying .dm-text.old { color: var(--ink); }
 .dg-host[data-live-scene] .fy-stage-scroll .dm-text > span.fy-sent.hl-unread { color: var(--ink2); }
+.dg-host[data-live-scene] .fy-stage-scroll .chapter-sep {
+  font-size: calc(var(--narration-fs, var(--fs-20)) * 0.72);
+  overflow-wrap: anywhere;
+}
 .dg-host[data-live-scene] .fy-stage-scroll .script.fy-live-transcript .plr-row {
   align-self: flex-start;
   align-items: baseline;
@@ -253,7 +258,7 @@
 .dg-host[data-live-scene] .fy-stage-scroll .plr-role.who {
   max-width: 100%;
   color: var(--ink2);
-  font-size: var(--type-body);
+  font-size: calc(var(--narration-fs, var(--fs-20)) * 0.72);
   letter-spacing: .04em;
   overflow-wrap: anywhere;
   border-inline-start: 2px solid var(--brass);
@@ -265,10 +270,20 @@
   background: none;
   border: 0;
   padding: 0;
-  font-size: var(--fs-16);
+  font-size: calc(var(--narration-fs, var(--fs-20)) * 0.85);
   line-height: 1.7;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.dg-host[data-live-scene] .fy-log .log-item,
+.dg-host[data-live-scene] .fy-log-empty {
+  font-size: calc(var(--narration-fs, var(--fs-20)) * 0.85);
+  line-height: 1.7;
+}
+.dg-host[data-live-scene] .fy-log .log-who,
+.dg-host[data-live-scene] .fy-log .log-sep,
+.dg-host[data-live-scene] .fy-log .fy-history-more {
+  font-size: calc(var(--narration-fs, var(--fs-20)) * 0.72);
 }
 .dg-host.fy-host[data-live-scene]:not(.is-prepared) .fy-composer-dock {
   width: min(var(--house-reading-measure), calc(100% - var(--frame-rail)));
@@ -708,6 +723,54 @@
   }
 }
 
+/* 聊天字号 4 档统一令牌（覆盖历史消息、玩家气泡、系统事件、最新主持台词与本局记录，保持严格单调递增且最新台词视觉主导）。 */
+#dm-v2 .sc[data-live-scene="host"],
+#dm-v2 .sc[data-live-scene="truth"] {
+  --host-chat-fs: clamp(1.0625rem, 1.25vw, 1.2857rem);
+  --host-chat-meta-fs: clamp(0.9375rem, 1.1vw, 1.125rem);
+  --host-say-fs: clamp(1.5rem, min(2.4vw, 3.2vh), 2.85rem);
+}
+
+#dm-v2 .sc[data-live-scene="host"][data-size="compact"],
+#dm-v2 .sc[data-live-scene="truth"][data-size="compact"] {
+  --host-chat-fs: clamp(0.875rem, 1vw, 1rem);
+  --host-chat-meta-fs: clamp(0.8125rem, 0.92vw, 0.9375rem);
+  --host-say-fs: clamp(1.25rem, min(1.8vw, 2.5vh), 1.875rem);
+}
+
+#dm-v2 .sc[data-live-scene="host"][data-size="comfort"],
+#dm-v2 .sc[data-live-scene="truth"][data-size="comfort"] {
+  --host-chat-fs: clamp(1.2857rem, 1.55vw, 1.6429rem);
+  --host-chat-meta-fs: clamp(1.125rem, 1.35vw, 1.4286rem);
+  --host-say-fs: clamp(1.857rem, min(3vw, 4vh), 3.571rem);
+}
+
+#dm-v2 .sc[data-live-scene="host"][data-size="theater"],
+#dm-v2 .sc[data-live-scene="truth"][data-size="theater"] {
+  --host-chat-fs: clamp(1.5714rem, 1.9vw, 2rem);
+  --host-chat-meta-fs: clamp(1.357rem, 1.65vw, 1.714rem);
+  --host-say-fs: clamp(2.2857rem, min(3.6vw, 4.8vh), 4.2857rem);
+}
+
+/* 舞台「更多菜单」4 档字号按钮严格递增字号，保持 40x40 居中对齐 */
+#dm-v2 .more0 .ln [role="menuitemradio"].gz,
+#dm-v2 .more0 .ln .gz {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  gap: 0;
+  line-height: 40px;
+  font-family: var(--song);
+  font-weight: 600;
+  text-align: center;
+}
+#dm-v2 .more0 .ln .gz.gz-16 { font-size: 13px; }
+#dm-v2 .more0 .ln .gz.gz-20 { font-size: 17px; }
+#dm-v2 .more0 .ln .gz.gz-24 { font-size: 21px; }
+#dm-v2 .more0 .ln .gz.gz-30 { font-size: 26px; }
 /* 统一垂直滚动消息流（历史消息 + 最新主持人播报共存于同一滚动容器，禁止横向/纵向截断）。 */
 #dm-v2 .sc[data-live-scene="host"] > .hist {
   display: flex;
@@ -724,13 +787,14 @@
   -webkit-mask: none;
   mask: none;
   padding: var(--v2-space-2) var(--v2-space-2) var(--v2-space-3) 0;
-  font-size: var(--v2-fs-md);
+  font-size: var(--host-chat-fs);
+  line-height: 1.6;
 }
 
-/* <= 1100px 窄屏/竖屏未启用 100dvh 固定网格，需限制对话流最大高度以免长记录将输入栏挤出视口。 */
+/* <= 1100px 窄屏/竖屏下为消息流分配视口比例高度并内部滚动，避免长历史把输入栏顶出视口且不压缩至旧版 11rem。 */
 @media (max-width: 1100px) {
-  #dm-v2 .sc[data-live-scene="host"] > .hist {
-    max-height: clamp(7rem, 44dvh, 32rem);
+  #dm-v2 .sc.on[data-live-scene="host"] > .hist {
+    height: clamp(10rem, 46dvh, 34rem);
   }
 }
 
@@ -756,13 +820,26 @@
   white-space: pre-wrap;
 }
 
+#dm-v2 .sc[data-live-scene="host"] > .hist .fy-history-more {
+  font-size: var(--host-chat-meta-fs);
+}
+
 #dm-v2 .sc[data-live-scene="host"] > .hist .q {
   align-items: flex-start;
 }
 
-#dm-v2 .sc[data-live-scene="host"] > .hist .q img,
+#dm-v2 .sc[data-live-scene="host"] > .hist .q img {
+  flex: none;
+  width: clamp(28px, 1.5em, 40px);
+  height: clamp(28px, 1.5em, 40px);
+}
+
 #dm-v2 .sc[data-live-scene="host"] > .hist .q b {
   flex: none;
+  font-size: var(--host-chat-meta-fs);
+  line-height: 1.6;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 #dm-v2 .sc[data-live-scene="host"] > .hist .say {
@@ -779,7 +856,7 @@
   padding: 0;
   -webkit-mask-image: none;
   mask-image: none;
-  font-size: clamp(1.375rem, min(2.4vw, 3.2vh), 2.5rem);
+  font-size: var(--host-say-fs);
   line-height: 1.5;
   color: var(--ink);
   overflow-wrap: anywhere;
@@ -787,19 +864,28 @@
   white-space: pre-wrap;
 }
 
-#dm-v2 .sc[data-live-scene="host"][data-size="compact"] > .hist .say {
-  font-size: clamp(1.375rem, 2.2vw, 2.25rem);
-  max-height: none;
+#dm-v2 .sc[data-live-scene="host"] > .hist .say small {
+  font-size: var(--host-chat-meta-fs);
 }
 
-#dm-v2 .sc[data-live-scene="host"][data-size="comfort"] > .hist .say {
-  font-size: clamp(1.75rem, 3.2vw, 3.375rem);
-  max-height: none;
+#dm-v2 .sc[data-live-scene="host"] .fy-log .log-item,
+#dm-v2 .sc[data-live-scene="truth"] .fy-log .log-item {
+  font-size: var(--host-chat-fs);
+  line-height: 1.7;
 }
 
-#dm-v2 .sc[data-live-scene="host"][data-size="theater"] > .hist .say {
-  font-size: clamp(2rem, 3.6vw, 3.75rem);
-  max-height: none;
+#dm-v2 .sc[data-live-scene="host"] .fy-log .log-who,
+#dm-v2 .sc[data-live-scene="host"] .fy-log .log-sep,
+#dm-v2 .sc[data-live-scene="host"] .fy-log .fy-history-more,
+#dm-v2 .sc[data-live-scene="truth"] .fy-log .log-who,
+#dm-v2 .sc[data-live-scene="truth"] .fy-log .log-sep,
+#dm-v2 .sc[data-live-scene="truth"] .fy-log .fy-history-more {
+  font-size: var(--host-chat-meta-fs);
+}
+
+#dm-v2 .sc[data-live-scene="host"] .fy-log-empty,
+#dm-v2 .sc[data-live-scene="truth"] .fy-log-empty {
+  font-size: var(--host-chat-fs);
 }
 
 #dm-v2 .sc[data-live-scene="host"] > .ctl .cap,
@@ -807,13 +893,39 @@
   flex-wrap: wrap;
   max-width: 100%;
 }
+
+/* 键盘展开态统一按档位收紧三层字号令牌，保持 4 档严格递增且 meta < chat < say 层级不倒挂。 */
+#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"],
+#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="truth"] {
+  --host-chat-meta-fs: clamp(0.78rem, 0.88vw, 0.92rem);
+  --host-chat-fs: clamp(0.875rem, 1vw, 1.05rem);
+  --host-say-fs: clamp(1.2rem, min(1.92vw, 2.56vh), 2.1rem);
+}
+#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"][data-size="compact"],
+#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="truth"][data-size="compact"] {
+  --host-chat-meta-fs: clamp(0.6875rem, 0.74vw, 0.75rem);
+  --host-chat-fs: clamp(0.75rem, 0.8vw, 0.85rem);
+  --host-say-fs: clamp(1rem, min(1.44vw, 2vh), 1.5rem);
+}
+#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"][data-size="comfort"],
+#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="truth"][data-size="comfort"] {
+  --host-chat-meta-fs: clamp(0.92rem, 1.08vw, 1.15rem);
+  --host-chat-fs: clamp(1.05rem, 1.24vw, 1.32rem);
+  --host-say-fs: clamp(1.48rem, min(2.4vw, 3.2vh), 2.65rem);
+}
+#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"][data-size="theater"],
+#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="truth"][data-size="theater"] {
+  --host-chat-meta-fs: clamp(1.1rem, 1.32vw, 1.38rem);
+  --host-chat-fs: clamp(1.25rem, 1.52vw, 1.6rem);
+  --host-say-fs: clamp(1.82rem, min(2.88vw, 3.84vh), 3.2rem);
+}
 #dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"] {
   padding-top: var(--v2-space-2);
   padding-bottom: calc(var(--kb-inset, 0px) + var(--v2-space-3));
   gap: var(--v2-space-2) clamp(1.25rem, 3vw, 3.5rem);
 }
-#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"] > .hist .say {
-  font-size: var(--v2-fs-xl);
+#dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"] > .hist {
+  padding-bottom: calc(var(--v2-space-8) + 3.5rem);
 }
 #dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"] > .ctl {
   margin-top: 0;

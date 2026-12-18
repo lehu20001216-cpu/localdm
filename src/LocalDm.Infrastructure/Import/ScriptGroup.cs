@@ -20,6 +20,9 @@ public enum ScriptGroupKind
 
     /// <summary>名字和路径里都没认出类别：要导入的人选一个，选之前不能继续。</summary>
     Unconfirmed = 5,
+
+    /// <summary>开本资料：海报、角色海报、歌单、勘误等辅助资料，不走 OCR，按用途入库登记。</summary>
+    OpeningMaterial = 6,
 }
 
 /// <summary>

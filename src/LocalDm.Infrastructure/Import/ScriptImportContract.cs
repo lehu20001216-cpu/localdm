@@ -89,6 +89,12 @@ public sealed record ScriptExtraction
     /// <summary>预检给出的错误码，界面只显示类别。</summary>
     public string? BlockedCode { get; init; }
 
+    /// <summary>剧本文件夹的入库登记清单（包含文件夹全部文件与 zip 去重展开成员）。</summary>
+    public ImportInventory? Inventory { get; init; }
+
+    /// <summary>源剧本根目录，用于在建包阶段落盘需要保留的清单文件。</summary>
+    public string? StoryRoot { get; init; }
+
     public bool IsBlocked => !string.IsNullOrEmpty(BlockedReason);
 
     public static ScriptExtraction Blocked(string code, string reason) => new()

@@ -54,9 +54,10 @@ internal static class PublicCoverStore
             if (CoverSelectionStore.Load(packagesDir, package) is { } manualCover)
                 return manualCover;
 
-            // 2a. 从剧本包清单中自动选取第一张可用图片
+            // 2a. 从剧本包清单中自动选取第一张可用图片（开本资料海报只作封面候选，须经 LibraryCoverPicker 预览票据确认后才可公开）
             foreach (var asset in ReviewedArtwork.Eligible(package))
             {
+                if (asset.Kind == TabletAssetKind.CoverCandidate) continue;
                 var assetPath = ReviewedArtwork.Resolve(root, package, asset);
                 if (TryLoadFromImageFile(package, assetPath, root, isExternal: false) is { } assetCover)
                     return assetCover;
@@ -150,8 +151,10 @@ internal static class PublicCoverStore
                 }
             }
 
+            var coverCandidatesPrefix = Path.Combine(assetsRoot, "cover-candidates") + Path.DirectorySeparatorChar;
             foreach (var file in EnumerateImages(assetsRoot))
             {
+                if (file.StartsWith(coverCandidatesPrefix, StringComparison.OrdinalIgnoreCase)) continue;
                 if (TryLoadFromImageFile(package, file, root, isExternal: false) is { } cover)
                     return cover;
             }

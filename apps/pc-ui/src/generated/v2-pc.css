@@ -669,6 +669,135 @@
   line-height: 1.5;
   color: var(--ink2);
 }
+.v2-pc-viewport .v2-inventory-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--ink3);
+  font-size: 14px;
+}
+.v2-pc-viewport .v2-inventory-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.v2-pc-viewport .v2-inventory-group {
+  border-radius: 10px;
+  border: 1px solid var(--hair);
+  background: var(--soft);
+  padding: 12px 14px;
+}
+.v2-pc-viewport .v2-inventory-group.is-pending {
+  border-color: var(--acc);
+}
+.v2-pc-viewport .v2-inventory-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--hair);
+}
+.v2-pc-viewport .v2-inventory-group-head h3 {
+  margin: 0;
+  font: 500 14px var(--song);
+  color: var(--ink);
+}
+.v2-pc-viewport .v2-inventory-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--ink3);
+  flex: none;
+}
+.v2-pc-viewport .v2-inventory-group.is-pending .v2-inventory-dot {
+  background: var(--acc);
+}
+.v2-pc-viewport .v2-inventory-group.is-unused .v2-inventory-dot {
+  background: var(--acc);
+}
+.v2-pc-viewport .v2-inventory-group.is-excluded .v2-inventory-dot {
+  background: var(--v2-danger);
+}
+.v2-pc-viewport .v2-errata-box {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--hair);
+}
+.v2-pc-viewport .v2-errata-note {
+  margin: 4px 0 8px;
+  color: var(--ink3);
+  font-size: 12px;
+}
+.v2-pc-viewport .v2-errata-text {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.v2-pc-viewport .v2-wizard-extras {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.v2-pc-viewport .v2-wizard-extras-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.v2-pc-viewport .v2-inventory-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.v2-pc-viewport .v2-inventory-row {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--hair);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.v2-pc-viewport .v2-inventory-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.v2-pc-viewport .v2-inventory-row-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.v2-pc-viewport .v2-inventory-name {
+  font-size: 14px;
+  color: var(--ink);
+  word-break: break-all;
+}
+.v2-pc-viewport .v2-inventory-tag {
+  font-size: 12px;
+  color: var(--ink2);
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--hair);
+  white-space: nowrap;
+  flex: none;
+}
+.v2-pc-viewport .v2-inventory-path {
+  font-size: 12px;
+  color: var(--ink3);
+  word-break: break-all;
+}
+.v2-pc-viewport .v2-inventory-reason,
+.v2-pc-viewport .v2-inventory-dup {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink2);
+}
 .v2-pc-viewport .cover-picker-row .ov-sec {
   display: flex;
   flex-wrap: wrap;

@@ -2,6 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -100,6 +101,7 @@ export function AdminTakeoverModal({ visible, onClose, onSubmit }: AdminTakeover
 
   const dialogW = Math.min(560, Math.max(310, w - 48));
   const compact = dialogW < 420;
+  const shortViewport = h < 520;
   const slotGap = compact ? 8 : 12;
   const horizontalPad = compact ? 22 : 34;
   const availableGridW = dialogW - horizontalPad * 2;
@@ -190,7 +192,13 @@ export function AdminTakeoverModal({ visible, onClose, onSubmit }: AdminTakeover
         ]}
       >
         {/* 顶栏 */}
-        <View style={[styles.header, { paddingHorizontal: horizontalPad, borderBottomColor: c.hair }]}>
+        <View
+          style={[
+            styles.header,
+            shortViewport && styles.headerCompact,
+            { paddingHorizontal: horizontalPad, borderBottomColor: c.hair },
+          ]}
+        >
           <View style={styles.headerTextWrap}>
             <Text
               id={titleId}
@@ -200,7 +208,7 @@ export function AdminTakeoverModal({ visible, onClose, onSubmit }: AdminTakeover
             >
               接管管理员
             </Text>
-            <Text style={[styles.subtitle, { color: c.ink2 }]}>
+            <Text style={[styles.subtitle, shortViewport && styles.subtitleCompact, { color: c.ink2 }]}>
               请输入电脑端显示的 6 位管理员接管码，校验通过后本机将接管控场权限。
             </Text>
           </View>
@@ -214,7 +222,18 @@ export function AdminTakeoverModal({ visible, onClose, onSubmit }: AdminTakeover
         </View>
 
         {/* 6 位分格输入区 */}
-        <View style={[styles.body, { paddingHorizontal: horizontalPad }]}>
+        <ScrollView
+          testID="admin-takeover-body-scroll"
+          keyboardShouldPersistTaps="handled"
+          bounces={false}
+          showsVerticalScrollIndicator={false}
+          style={styles.bodyScroll}
+          contentContainerStyle={[
+            styles.body,
+            shortViewport && styles.bodyCompact,
+            { paddingHorizontal: horizontalPad },
+          ]}
+        >
           <View
             testID="admin-takeover-pin-boxes"
             style={[styles.pinRow, { gap: slotGap }]}
@@ -282,7 +301,7 @@ export function AdminTakeoverModal({ visible, onClose, onSubmit }: AdminTakeover
             />
           </View>
 
-          <Text style={[styles.hint, { color: c.ink3 }]}>
+          <Text style={[styles.hint, shortViewport && styles.hintCompact, { color: c.ink3 }]}>
             接管码 3 分钟内有效，连续输错 5 次将锁定
           </Text>
 
@@ -292,6 +311,7 @@ export function AdminTakeoverModal({ visible, onClose, onSubmit }: AdminTakeover
               testID="admin-takeover-error"
               style={[
                 styles.errorBanner,
+                shortViewport && styles.errorBannerCompact,
                 {
                   backgroundColor: errorBg,
                   borderColor: errorBorder,
@@ -303,12 +323,13 @@ export function AdminTakeoverModal({ visible, onClose, onSubmit }: AdminTakeover
               </Text>
             </LiveStatusRegion>
           ) : null}
-        </View>
+        </ScrollView>
 
         {/* 底部操作栏 */}
         <View
           style={[
             styles.footer,
+            shortViewport && styles.footerCompact,
             {
               paddingHorizontal: horizontalPad,
               borderTopColor: c.hair,
@@ -379,6 +400,10 @@ const styles = StyleSheet.create({
     paddingBottom: 18,
     borderBottomWidth: 1,
   },
+  headerCompact: {
+    paddingTop: 14,
+    paddingBottom: 12,
+  },
   headerTextWrap: {
     flex: 1,
     minWidth: 0,
@@ -395,9 +420,18 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 22,
   },
+  subtitleCompact: {
+    marginTop: 4,
+  },
+  bodyScroll: {
+    flexShrink: 1,
+  },
   body: {
     paddingVertical: 28,
     alignItems: 'center',
+  },
+  bodyCompact: {
+    paddingVertical: 14,
   },
   pinRow: {
     position: 'relative',
@@ -435,6 +469,9 @@ const styles = StyleSheet.create({
     lineHeight: 19,
     textAlign: 'center',
   },
+  hintCompact: {
+    marginTop: 10,
+  },
   errorBanner: {
     marginTop: 16,
     width: '100%',
@@ -442,6 +479,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 10,
+  },
+  errorBannerCompact: {
+    marginTop: 10,
+    paddingVertical: 8,
   },
   errorText: {
     fontFamily: SONG,
@@ -455,6 +496,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: 18,
     borderTopWidth: 1,
+  },
+  footerCompact: {
+    paddingVertical: 12,
   },
   cancelBtn: {
     paddingHorizontal: 18,

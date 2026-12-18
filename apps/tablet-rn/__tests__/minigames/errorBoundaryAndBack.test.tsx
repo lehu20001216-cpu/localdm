@@ -19,6 +19,21 @@ jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
 
+jest.mock('react-native-svg', () => {
+  const ReactMod = require('react');
+  const makeSvg = (name: string) => (props: any) =>
+    ReactMod.createElement('span', { 'data-svg': name }, props.children);
+  return {
+    __esModule: true,
+    default: makeSvg('Svg'),
+    Svg: makeSvg('Svg'),
+    Circle: makeSvg('Circle'),
+    Polygon: makeSvg('Polygon'),
+    Rect: makeSvg('Rect'),
+    Path: makeSvg('Path'),
+  };
+});
+
 jest.mock('../../src/theme/ThemeContext', () => ({
   useTheme: () => ({ isDark: true, bg: '#141716' }),
 }));

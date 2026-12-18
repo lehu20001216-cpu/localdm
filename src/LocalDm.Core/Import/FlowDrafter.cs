@@ -32,6 +32,9 @@ public sealed record FlowDraftInput
     public IReadOnlyList<string> MaterialGroupNames { get; init; } = [];
 
     public IReadOnlyList<string> RoleGroupNames { get; init; } = [];
+
+    /// <summary>官方 BGM 歌单与用法（可选）：存在时作为流程排曲权威依据。</summary>
+    public BgmManifest? Bgm { get; init; }
 }
 
 /// <summary>起草结果。失败时 <see cref="Flow"/> 为 null，绝不返回一份看起来合理的默认流程。</summary>
@@ -141,7 +144,8 @@ public sealed class FlowDrafter
             var parsed = TryParse(reply, input, out failure);
             if (parsed is not null)
             {
-                return new FlowDraftResult { Flow = parsed, Attempts = attempt };
+                var withBgm = input.Bgm is not null ? BgmUsageParser.ApplyToFlow(parsed, input.Bgm) : parsed;
+                return new FlowDraftResult { Flow = withBgm, Attempts = attempt };
             }
         }
 
@@ -174,6 +178,26 @@ public sealed class FlowDrafter
         {
             user.AppendLine($"第 {page.PageNumber} 页");
             user.AppendLine(page.Text);
+        }
+
+        if (input.Bgm is { } bgm && (bgm.Tracks.Count > 0 || !string.IsNullOrWhiteSpace(bgm.UsageOcr?.EffectiveText)))
+        {
+            user.AppendLine();
+            user.AppendLine("【官方 BGM 歌单与用法（排曲权威依据）】");
+            foreach (var track in bgm.Tracks.OrderBy(t => t.Index))
+            {
+                var fileNote = string.IsNullOrWhiteSpace(track.MatchedAudioRelativePath)
+                    ? "（未匹配音频文件）"
+                    : $" -> {track.MatchedAudioRelativePath}";
+                var artistNote = string.IsNullOrWhiteSpace(track.Artist) ? string.Empty : $" / {track.Artist}";
+                user.AppendLine($"{track.Index}. {track.Title}{artistNote}{fileNote}");
+            }
+
+            if (!string.IsNullOrWhiteSpace(bgm.UsageOcr?.EffectiveText))
+            {
+                user.AppendLine("【BGM 用法原文】");
+                user.AppendLine(bgm.UsageOcr.EffectiveText.Trim());
+            }
         }
 
         return

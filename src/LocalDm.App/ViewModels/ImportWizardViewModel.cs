@@ -75,6 +75,7 @@ public sealed class ImportGroupRow : ObservableObject
         new("真相手册", ScriptGroupKind.Truth),
         new("角色本", ScriptGroupKind.Role),
         new("线索卡", ScriptGroupKind.Material),
+        new("开本资料", ScriptGroupKind.OpeningMaterial),
         new("不进包", ScriptGroupKind.Ignore),
         new("待确认", ScriptGroupKind.Unconfirmed),
     ];
@@ -113,6 +114,8 @@ public sealed class ImportFlowStepRow : ObservableObject
 
     public event EventHandler? Changed;
 
+    private ScriptFlowStep? _source;
+
     /// <summary>
     /// 这一行的来源环节：AI 起草出来的，或从流程文件读出来的。
     ///
@@ -121,7 +124,19 @@ public sealed class ImportFlowStepRow : ObservableObject
     /// 界面上没有这些字段的编辑入口，确认一次就清空它们，等于把已有流程改坏了。
     /// 确认页新增的行没有来源，为 null。
     /// </summary>
-    public ScriptFlowStep? Source { get; init; }
+    public ScriptFlowStep? Source
+    {
+        get => _source;
+        init => _source = value;
+    }
+
+    internal void UpdateAudioCues(IReadOnlyList<PhaseAudioCue>? audioCues)
+    {
+        _source = (_source ?? new ScriptFlowStep { StepId = string.Empty, Title = Title }) with
+        {
+            AudioCues = audioCues,
+        };
+    }
 
     /// <summary>这一环发哪些线索组：起草漏填（例如搜证挂了 0 份材料）时人在这里勾。</summary>
     public ObservableCollection<ImportMaterialChoice> MaterialChoices { get; } = [];
@@ -684,7 +699,7 @@ public sealed class ImportWizardViewModel : ObservableObject
     {
         ImportWizardStep.Folder => Directory.Exists(FolderPath) && PlayerCount is >= 4 and <= 6,
         // 有组还没选类别、或角色本比人数多，都不让往下走：多一份角色本会变成多一个角色。
-        ImportWizardStep.Groups => Groups.Count(group => group.Kind != ScriptGroupKind.Ignore) > 0
+        ImportWizardStep.Groups => Groups.Count(group => group.Kind is not ScriptGroupKind.Ignore and not ScriptGroupKind.OpeningMaterial) > 0
             && Groups.All(group => group.Kind != ScriptGroupKind.Unconfirmed)
             && Groups.Count(group => group.Kind == ScriptGroupKind.Role) <= PlayerCount,
         ImportWizardStep.Flow => CanBuild,
@@ -1081,6 +1096,7 @@ public sealed class ImportWizardViewModel : ObservableObject
                 .Select(page => page.Group)
                 .Distinct(StringComparer.Ordinal)
                 .ToArray(),
+            Bgm = _extraction.Inventory?.Bgm,
         };
 
         var modelId = _modelId();
@@ -1146,6 +1162,161 @@ public sealed class ImportWizardViewModel : ObservableObject
         }
 
         return result;
+    }
+
+    public IReadOnlyList<string> AvailableRoleNames =>
+        _extraction?.Pages
+            .Where(page => page.GroupKind == RealScriptPackageBuilder.ExtractedGroupKind.Role)
+            .Select(page => page.Group)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray() ?? [];
+
+    public IReadOnlyList<ImportInventoryEntry> RolePosterEntries =>
+        _extraction?.Inventory?.Entries
+            .Where(e => e.Disposition is ImportFileDisposition.RolePoster or ImportFileDisposition.CoverCandidate)
+            .ToArray() ?? [];
+
+    public BgmManifest? CurrentBgmManifest => _extraction?.Inventory?.Bgm;
+
+    public IReadOnlyList<string> AvailableAudioPaths =>
+        _extraction?.Inventory?.Entries
+            .Where(e => e.Disposition == ImportFileDisposition.Audio)
+            .Select(e => e.RelativePath)
+            .ToArray() ?? [];
+
+    public void AssignRolePoster(string relativePath, string? roleId)
+    {
+        if (_extraction?.Inventory is not { } inventory)
+        {
+            return;
+        }
+
+        var validRoles = AvailableRoleNames.ToHashSet(StringComparer.Ordinal);
+        var assignments = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+        {
+            [relativePath] = string.IsNullOrWhiteSpace(roleId) ? null : roleId.Trim(),
+        };
+
+        _extraction = _extraction with
+        {
+            Inventory = ImportInventoryBuilder.ApplyRolePosterAssignments(inventory, validRoles, assignments),
+        };
+        OnPropertyChanged(nameof(RolePosterEntries));
+    }
+
+    public void UpdateBgmOcrText(bool isTracklist, string editedText)
+    {
+        if (_extraction?.Inventory is not { } inventory)
+        {
+            return;
+        }
+
+        _extraction = _extraction with
+        {
+            Inventory = ImportInventoryBuilder.UpdateBgmManifest(
+                inventory,
+                editedTracklistText: isTracklist ? editedText : null,
+                editedUsageText: isTracklist ? null : editedText),
+        };
+        SyncFlowAndInventoryWithBgm();
+    }
+
+    public void AssignBgmTrackAudio(int trackOrder, string? audioRelativePath)
+    {
+        if (_extraction?.Inventory is not { Bgm: { } } inventory)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(audioRelativePath))
+        {
+            var cleared = inventory.Bgm.Tracks
+                .Select(t => t.Index == trackOrder
+                    ? t with { MatchedAudioRelativePath = null, MatchedAudioSha256 = null, IsManualMatch = false }
+                    : t)
+                .ToArray();
+            _extraction = _extraction with
+            {
+                Inventory = inventory with { Bgm = inventory.Bgm with { Tracks = cleared } },
+            };
+            SyncFlowAndInventoryWithBgm();
+            return;
+        }
+
+        var manualMatches = new Dictionary<int, string> { [trackOrder] = audioRelativePath.Trim() };
+        _extraction = _extraction with
+        {
+            Inventory = ImportInventoryBuilder.UpdateBgmManifest(inventory, manualTrackMatches: manualMatches),
+        };
+        SyncFlowAndInventoryWithBgm();
+    }
+
+    private void SyncFlowAndInventoryWithBgm()
+    {
+        if (_extraction?.Inventory is not { Bgm: { } } inventory)
+        {
+            return;
+        }
+
+        if (FlowSteps.Count > 0)
+        {
+            var updatedFlow = BuildFlow();
+            for (var i = 0; i < FlowSteps.Count && i < updatedFlow.Steps.Count; i++)
+            {
+                FlowSteps[i].UpdateAudioCues(updatedFlow.Steps[i].AudioCues);
+            }
+
+            var syntheticPhases = updatedFlow.Steps
+                .Select(step => new ScriptPhase
+                {
+                    PhaseId = step.StepId,
+                    Title = step.Title,
+                    PublicSegmentIds = [],
+                    AllowedActions = [],
+                    Conditions = step.Conditions,
+                    MaterialIds = step.MaterialIds,
+                    IsVotePhase = step.Kind == ScriptStepKind.Vote,
+                    IsRevealPhase = step.Kind == ScriptStepKind.Reveal,
+                    SourceSpanIds = [],
+                    AudioCues = step.AudioCues,
+                })
+                .ToArray();
+
+            _extraction = _extraction with
+            {
+                Inventory = BgmUsageParser.AnnotateBgmUsage(inventory, syntheticPhases),
+            };
+        }
+
+        OnPropertyChanged(nameof(CurrentBgmManifest));
+        OnPropertyChanged(nameof(FlowSteps));
+    }
+
+    private static ScriptFlow ApplyBgmManifestToFlow(ScriptFlow flow, BgmManifest? bgm)
+    {
+        if (bgm is null || (bgm.Tracks.Count == 0 && string.IsNullOrWhiteSpace(bgm.UsageOcr?.EffectiveText)))
+        {
+            return flow;
+        }
+
+        var strippedSteps = flow.Steps
+            .Select(step =>
+            {
+                if (step.AudioCues is not { Count: > 0 })
+                {
+                    return step;
+                }
+
+                var preserved = step.AudioCues
+                    .Where(c => !string.Equals(c.Kind, "bgm", StringComparison.OrdinalIgnoreCase)
+                        || c.IsSpoilerCue
+                        || c.IsPrivateCue)
+                    .ToArray();
+                return step with { AudioCues = preserved.Length > 0 ? preserved : null };
+            })
+            .ToArray();
+
+        return BgmUsageParser.ApplyToFlow(flow with { Steps = strippedSteps }, bgm);
     }
 
     /// <summary>逐条过剧透检查：命中的只标隐藏，不显示原文。</summary>
@@ -1558,11 +1729,13 @@ public sealed class ImportWizardViewModel : ObservableObject
             ? ScriptLayering.ComputeReviewFingerprint(_extraction.Sources, layering)
             : null;
 
-        return new ScriptFlow
+        var flow = new ScriptFlow
         {
             Steps = steps,
             Layering = layering with { PublicLayerReviewFingerprint = reviewFingerprint },
         };
+
+        return ApplyBgmManifestToFlow(flow, _extraction?.Inventory?.Bgm);
     }
 
     /// <summary>

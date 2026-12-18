@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useContext } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { DesignSweepLayer } from '../components/DesignOverlayLayers';
 import { useAppState } from '../data/AppStateContext';
 import { MINIGAMES_WAITING_ENTRY_ENABLED } from '../features/minigames/featureFlags';
@@ -21,11 +22,14 @@ import { usePublicStoryCovers } from './usePublicStoryCovers';
 import { useTabletControls } from './useTabletControls';
 import { V2Screen } from './V2Screen';
 
+const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
+
 export function WaitingScreen() {
   const app = useAppState();
   const controls = useTabletControls();
   const palette = useTheme();
   const miniGames = useOptionalMiniGames();
+  const insets = useContext(SafeAreaInsetsContext) ?? ZERO_INSETS;
   const reducedMotion = useAppReducedMotion();
   const { storyTitle, storyState, generation, sessionId, roles, cards, publicCoverUrl } = app.catalog;
   const opened = app.online && storyState === 'Ready' && !!storyTitle.trim() && roles.length > 0;
@@ -106,7 +110,13 @@ export function WaitingScreen() {
             <View
               pointerEvents="box-none"
               testID="waiting-minigame-entry-wrap"
-              style={waitingStyles.entryWrap}
+              style={[
+                waitingStyles.entryWrap,
+                {
+                  left: Math.max(24, insets.left + 16),
+                  bottom: Math.max(24, insets.bottom + 16),
+                },
+              ]}
             >
               <MinigameEntryButton
                 variant="capsule"
@@ -125,8 +135,6 @@ export function WaitingScreen() {
 const waitingStyles = StyleSheet.create({
   entryWrap: {
     position: 'absolute',
-    left: 24,
-    bottom: 24,
     zIndex: V2_LAYERS.floatingControl,
   },
 });
