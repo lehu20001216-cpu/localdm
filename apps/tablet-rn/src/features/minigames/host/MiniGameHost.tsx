@@ -119,16 +119,13 @@ export function MiniGameHost() {
     return true;
   });
 
-  // 切后台 / 页面隐藏时立即暂停计时并落盘
+  // 切后台 / 页面隐藏时立即暂停计时并落盘；回前台仅更新 appPaused，统一交由 effectivePaused 效果控制启停
   useEffect(() => {
     if (!isOpen) return;
 
     const sub = RNAppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
         setAppPaused(false);
-        if (activeGameIdRef.current) {
-          timerRef.current.resume();
-        }
       } else {
         setAppPaused(true);
         flushAndPause();
@@ -143,9 +140,6 @@ export function MiniGameHost() {
           flushAndPause();
         } else {
           setAppPaused(false);
-          if (activeGameIdRef.current) {
-            timerRef.current.resume();
-          }
         }
       };
       const onPageHide = () => {

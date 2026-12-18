@@ -9,6 +9,11 @@ import {
 } from '../../src/features/minigames/host/MiniGameErrorBoundary';
 import { MiniGameHost } from '../../src/features/minigames/host/MiniGameHost';
 import { safeDispatch, safeTimeout } from '../../src/features/minigames/host/safeDispatch';
+import { minigameStorage } from '../../src/features/minigames/host/storage';
+import {
+  createInitialMinesweeperState,
+  minesweeperReducer,
+} from '../../src/features/minigames/games/minesweeper/core/minesweeperCore';
 
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
@@ -87,6 +92,8 @@ jest.mock('react-native', () => {
           children,
           testID,
           onPress,
+          onPressIn: _opi,
+          onPressOut: _opo,
           accessibilityRole: _ar,
           accessibilityLabel: _al,
           accessibilityState: _as,
@@ -94,6 +101,10 @@ jest.mock('react-native', () => {
           importantForAccessibility: _ifa,
           pointerEvents: _pe,
           contentContainerStyle: _ccs,
+          showsHorizontalScrollIndicator: _sh,
+          showsVerticalScrollIndicator: _sv,
+          horizontal: _hz,
+          selectable: _sel,
           numberOfLines: _nol,
           hitSlop: _hs,
           style: _st,
@@ -123,6 +134,7 @@ jest.mock('react-native', () => {
     Text: makeHost('span'),
     ScrollView: makeHost('div'),
     Pressable: makeHost('button'),
+    useWindowDimensions: () => ({ width: 1194, height: 834 }),
     PanResponder: {
       create: () => ({ panHandlers: {} }),
     },
@@ -544,5 +556,224 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
     });
     expect(api.isOpen).toBe(false);
     expect(rootDisconnectTriggered).not.toHaveBeenCalled();
+  });
+
+  it('keeps timer paused across AppState background/foreground in pre-first-click, manual pause, and terminal states', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-12-18T12:00:00Z'));
+
+    const roomId = mockAppState.sessionId;
+    await minigameStorage.deleteGameSave(roomId, 'minesweeper');
+
+    let api!: ReturnType<typeof useMiniGames>;
+    function Harness() {
+      api = useMiniGames();
+      return <MiniGameHost />;
+    }
+
+    await act(async () => {
+      root.render(
+        <MiniGameProvider>
+          <Harness />
+        </MiniGameProvider>,
+      );
+    });
+
+    const rnAppState = require('react-native').AppState as any;
+    const readElapsed = () =>
+      container.querySelector('[data-testid="minesweeper-elapsed-time"]')?.textContent ?? '';
+
+    // 1) 首击前（ready 态）：切后台再回前台，计时器必须保持暂停，用时不增长
+    await act(async () => {
+      api.openMinigames('minesweeper');
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="minesweeper-game"]')).not.toBeNull();
+    expect(readElapsed()).toBe('00:00');
+
+    await act(async () => {
+      jest.advanceTimersByTime(3000);
+    });
+    expect(readElapsed()).toBe('00:00');
+
+    await act(async () => {
+      rnAppState.__emitChange('background');
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+    await act(async () => {
+      rnAppState.__emitChange('active');
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+    expect(readElapsed()).toBe('00:00');
+
+    // 2) 进行中（playing 态）：正常计时，切后台暂停，回前台恢复
+    const firstCell = container.querySelector('[data-testid="minesweeper-cell-4-4"]') as HTMLButtonElement | null;
+    expect(firstCell).not.toBeNull();
+    await act(async () => {
+      firstCell!.click();
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(3000);
+    });
+    expect(readElapsed()).toBe('00:03');
+
+    await act(async () => {
+      rnAppState.__emitChange('background');
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+    await act(async () => {
+      rnAppState.__emitChange('active');
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(2000);
+    });
+    expect(readElapsed()).toBe('00:05');
+
+    // 3) 手动暂停态：切后台再回前台，计时器必须继续保持暂停，用时不增长
+    const pauseBtn = container.querySelector('[data-testid="minigame-header-pause-btn"]') as HTMLButtonElement | null;
+    expect(pauseBtn).not.toBeNull();
+    await act(async () => {
+      pauseBtn!.click();
+    });
+    expect(container.querySelector('[data-testid="minesweeper-pause-overlay"]')).not.toBeNull();
+
+    await act(async () => {
+      rnAppState.__emitChange('background');
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+    await act(async () => {
+      rnAppState.__emitChange('active');
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+    expect(readElapsed()).toBe('00:05');
+
+    // 4) 胜负终局态（won）：加载终局存档后切后台再回前台，计时器必须保持暂停，用时不增长
+    await act(async () => {
+      api.closeMinigames();
+    });
+    let wonState = minesweeperReducer(
+      createInitialMinesweeperState('easy'),
+      { type: 'reveal', row: 4, col: 4 },
+      () => 0.123456,
+    );
+    for (let idx = 0; idx < wonState.mines.length; idx++) {
+      if (!wonState.mines[idx] && !wonState.revealed[idx]) {
+        const r = Math.floor(idx / wonState.cols);
+        const c = idx % wonState.cols;
+        wonState = minesweeperReducer(wonState, { type: 'reveal', row: r, col: c }, () => 0.123456);
+      }
+    }
+    expect(wonState.status).toBe('won');
+    minigameStorage.scheduleSave(roomId, 'minesweeper', wonState, 12_000);
+    await minigameStorage.flush('minesweeper');
+
+    await act(async () => {
+      api.openMinigames('minesweeper');
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="minesweeper-banner-won"]')).not.toBeNull();
+    expect(readElapsed()).toBe('00:12');
+
+    await act(async () => {
+      rnAppState.__emitChange('background');
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+    await act(async () => {
+      rnAppState.__emitChange('active');
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+    expect(readElapsed()).toBe('00:12');
+
+    await minigameStorage.deleteGameSave(roomId, 'minesweeper');
+  });
+
+  it('keeps timer paused across web visibilitychange hidden/visible when gamePaused is true', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-12-18T12:10:00Z'));
+
+    const origOs = Platform.OS;
+    (Platform as any).OS = 'web';
+    const roomId = mockAppState.sessionId;
+    await minigameStorage.deleteGameSave(roomId, 'minesweeper');
+
+    let visibility: 'visible' | 'hidden' = 'visible';
+    const origVisDesc = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => visibility,
+    });
+
+    try {
+      let api!: ReturnType<typeof useMiniGames>;
+      function Harness() {
+        api = useMiniGames();
+        return <MiniGameHost />;
+      }
+
+      await act(async () => {
+        root.render(
+          <MiniGameProvider>
+            <Harness />
+          </MiniGameProvider>,
+        );
+      });
+
+      await act(async () => {
+        api.openMinigames('minesweeper');
+      });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const readElapsed = () =>
+        container.querySelector('[data-testid="minesweeper-elapsed-time"]')?.textContent ?? '';
+      expect(readElapsed()).toBe('00:00');
+
+      // 首击前（gamePaused=true）触发 web visibilitychange hidden -> visible，不得偷跑计时
+      visibility = 'hidden';
+      await act(async () => {
+        document.dispatchEvent(new dom.window.Event('visibilitychange'));
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(4000);
+      });
+      visibility = 'visible';
+      await act(async () => {
+        document.dispatchEvent(new dom.window.Event('visibilitychange'));
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(4000);
+      });
+      expect(readElapsed()).toBe('00:00');
+    } finally {
+      (Platform as any).OS = origOs;
+      if (origVisDesc) {
+        Object.defineProperty(document, 'visibilityState', origVisDesc);
+      } else {
+        delete (document as any).visibilityState;
+      }
+      await minigameStorage.deleteGameSave(roomId, 'minesweeper');
+    }
   });
 });

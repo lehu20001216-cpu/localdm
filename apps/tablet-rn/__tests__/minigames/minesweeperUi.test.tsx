@@ -12,9 +12,10 @@ import {
 import { getRegisteredGames } from '../../src/features/minigames/registry';
 
 const mockWindowDimensions = { width: 1194, height: 834 };
+const mockUseAndroidBack = jest.fn();
 
 jest.mock('../../src/components/androidSystemUi', () => ({
-  useAndroidBack: () => {},
+  useAndroidBack: (...args: any[]) => mockUseAndroidBack(...args),
 }));
 
 jest.mock('expo-haptics', () => ({
@@ -131,6 +132,10 @@ function mouseUp(el: Element | null) {
 }
 
 describe('Minesweeper registry, layout & UI interactions', () => {
+  beforeEach(() => {
+    mockUseAndroidBack.mockClear();
+  });
+
   afterEach(() => {
     jest.useRealTimers();
     mockWindowDimensions.width = 1194;
@@ -261,17 +266,34 @@ describe('Minesweeper registry, layout & UI interactions', () => {
     expect(container.querySelector('[data-testid="minesweeper-pause-overlay"]')).toBeNull();
     expect(onSetTimerPaused).toHaveBeenLastCalledWith(false);
 
-    // Help modal open & close
+    // Help modal open -> registers useAndroidBack at priority 59 (V2_LAYERS.minigameBanner) and closes on Android back
+    mockUseAndroidBack.mockClear();
+    click(container.querySelector('[data-testid="minigame-header-help-btn"]'));
+    expect(container.querySelector('[data-testid="minesweeper-help-modal"]')).not.toBeNull();
+    expect(mockUseAndroidBack).toHaveBeenLastCalledWith(59, true, expect.any(Function));
+
+    const lastBackCall = mockUseAndroidBack.mock.calls[mockUseAndroidBack.mock.calls.length - 1];
+    const backHandler = lastBackCall?.[2] as (() => boolean) | undefined;
+    expect(typeof backHandler).toBe('function');
+    let handled = false;
+    act(() => {
+      handled = Boolean(backHandler?.());
+    });
+    expect(handled).toBe(true);
+    expect(container.querySelector('[data-testid="minesweeper-help-modal"]')).toBeNull();
+    expect(mockUseAndroidBack).toHaveBeenLastCalledWith(59, false, expect.any(Function));
+
+    // Reopen help modal & close via button
     click(container.querySelector('[data-testid="minigame-header-help-btn"]'));
     expect(container.querySelector('[data-testid="minesweeper-help-modal"]')).not.toBeNull();
     click(container.querySelector('[data-testid="minesweeper-help-close-btn"]'));
     expect(container.querySelector('[data-testid="minesweeper-help-modal"]')).toBeNull();
 
-    // Confirm reset -> resets timer & save
+    // Confirm reset -> delegates save deletion & single timer reset to onResetSavedState (no duplicate onResetTimer)
     click(container.querySelector('[data-testid="minigame-header-reset-btn"]'));
     click(container.querySelector('[data-testid="minigame-header-reset-confirm-btn"]'));
-    expect(onResetTimer).toHaveBeenCalledTimes(1);
     expect(onResetSavedState).toHaveBeenCalledTimes(1);
+    expect(onResetTimer).not.toHaveBeenCalled();
 
     act(() => {
       root.unmount();
@@ -340,6 +362,9 @@ describe('Minesweeper registry, layout & UI interactions', () => {
     });
 
     expect(container.querySelector('[data-testid="minesweeper-controls-side"]')).not.toBeNull();
+    const boardLandscape = container.querySelector('[data-testid="minesweeper-board"]');
+    expect(Number(boardLandscape?.getAttribute('data-width'))).toBe(landscapeLayout.boardWidth + 18);
+    expect(Number(boardLandscape?.getAttribute('data-height'))).toBe(landscapeLayout.boardHeight + 18);
     const cellLandscape = container.querySelector('[data-testid="minesweeper-cell-0-0"]');
     expect(Number(cellLandscape?.getAttribute('data-width'))).toBeGreaterThanOrEqual(40);
     expect(Number(cellLandscape?.getAttribute('data-height'))).toBeGreaterThanOrEqual(40);
@@ -372,6 +397,122 @@ describe('Minesweeper registry, layout & UI interactions', () => {
 
     act(() => {
       root.unmount();
+    });
+    dom.window.close();
+  });
+
+  it('renders loss markers (exploded mine ✹ and wrong flag ✕) and win banner with formatted elapsed time', () => {
+    const { container, root, dom } = setupDom();
+    const onSetTimerPaused = jest.fn();
+
+    // 1) Construct deterministic lost state with one exploded mine and one wrong flag
+    const playingState = minesweeperReducer(
+      createInitialMinesweeperState('easy'),
+      { type: 'reveal', row: 4, col: 4 },
+      () => 0.123456,
+    );
+    const mineIdx = playingState.mines.findIndex(Boolean);
+    const wrongFlagIdx = playingState.mines.findIndex(
+      (isMine, idx) => !isMine && !playingState.revealed[idx],
+    );
+    expect(mineIdx).toBeGreaterThanOrEqual(0);
+    expect(wrongFlagIdx).toBeGreaterThanOrEqual(0);
+
+    const mineRow = Math.floor(mineIdx / playingState.cols);
+    const mineCol = mineIdx % playingState.cols;
+    const wrongRow = Math.floor(wrongFlagIdx / playingState.cols);
+    const wrongCol = wrongFlagIdx % playingState.cols;
+
+    const flaggedWrong = minesweeperReducer(
+      playingState,
+      { type: 'toggleFlag', row: wrongRow, col: wrongCol },
+      () => 0.123456,
+    );
+    const lostState = minesweeperReducer(
+      flaggedWrong,
+      { type: 'reveal', row: mineRow, col: mineCol },
+      () => 0.123456,
+    );
+    expect(lostState.status).toBe('lost');
+
+    act(() => {
+      root.render(
+        <MinesweeperGame
+          theme="light"
+          roomId="room-ms-loss"
+          paused={false}
+          elapsedMs={19_000}
+          initialState={lostState}
+          onSaveState={jest.fn()}
+          onResetSavedState={jest.fn().mockResolvedValue(undefined)}
+          onResetTimer={jest.fn()}
+          onSetTimerPaused={onSetTimerPaused}
+          onExitToLobby={jest.fn()}
+          onReturnToMain={jest.fn()}
+          onReportFatalError={jest.fn()}
+        />,
+      );
+    });
+
+    const lossBanner = container.querySelector('[data-testid="minesweeper-banner-lost"]');
+    expect(lossBanner).not.toBeNull();
+    expect(lossBanner?.textContent).toContain('✹');
+    expect(lossBanner?.textContent).toContain('✕');
+
+    const explodedCell = container.querySelector(`[data-testid="minesweeper-cell-${mineRow}-${mineCol}"]`);
+    expect(explodedCell?.textContent).toBe('✹');
+    expect(explodedCell?.getAttribute('aria-label')).toContain('踩中地雷');
+
+    const wrongFlagCell = container.querySelector(`[data-testid="minesweeper-cell-${wrongRow}-${wrongCol}"]`);
+    expect(wrongFlagCell?.textContent).toBe('✕');
+    expect(wrongFlagCell?.getAttribute('aria-label')).toContain('误标旗');
+    expect(onSetTimerPaused).toHaveBeenLastCalledWith(true);
+
+    // 2) Construct deterministic won state and verify win banner rendering
+    let wonState = playingState;
+    for (let idx = 0; idx < wonState.mines.length; idx++) {
+      if (!wonState.mines[idx] && !wonState.revealed[idx]) {
+        const r = Math.floor(idx / wonState.cols);
+        const c = idx % wonState.cols;
+        wonState = minesweeperReducer(wonState, { type: 'reveal', row: r, col: c }, () => 0.123456);
+      }
+    }
+    expect(wonState.status).toBe('won');
+
+    onSetTimerPaused.mockClear();
+    act(() => {
+      root.unmount();
+    });
+    const { createRoot } = require('react-dom/client');
+    const winRoot = createRoot(container);
+    act(() => {
+      winRoot.render(
+        <MinesweeperGame
+          theme="dark"
+          roomId="room-ms-win"
+          paused={false}
+          elapsedMs={45_000}
+          initialState={wonState}
+          onSaveState={jest.fn()}
+          onResetSavedState={jest.fn().mockResolvedValue(undefined)}
+          onResetTimer={jest.fn()}
+          onSetTimerPaused={onSetTimerPaused}
+          onExitToLobby={jest.fn()}
+          onReturnToMain={jest.fn()}
+          onReportFatalError={jest.fn()}
+        />,
+      );
+    });
+
+    const winBanner = container.querySelector('[data-testid="minesweeper-banner-won"]');
+    expect(winBanner).not.toBeNull();
+    expect(winBanner?.textContent).toContain('排雷成功');
+    expect(winBanner?.textContent).toContain('00:45');
+    expect(container.querySelector('[data-testid="minesweeper-play-again-btn"]')).not.toBeNull();
+    expect(onSetTimerPaused).toHaveBeenLastCalledWith(true);
+
+    act(() => {
+      winRoot.unmount();
     });
     dom.window.close();
   });

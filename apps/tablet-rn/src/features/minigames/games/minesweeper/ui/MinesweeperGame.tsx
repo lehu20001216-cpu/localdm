@@ -211,7 +211,6 @@ export function MinesweeperGame({
   initialState,
   onSaveState,
   onResetSavedState,
-  onResetTimer,
   onSetTimerPaused,
   onExitToLobby,
   onReturnToMain,
@@ -347,16 +346,21 @@ export function MinesweeperGame({
         onReportFatalError,
       );
       if (!res.ok) return;
-      stateRef.current = res.value;
-      setState(res.value);
+      const freshState = res.value;
+      stateRef.current = freshState;
+      setState(freshState);
       setManualPaused(false);
       setPendingDifficulty(null);
-      onResetTimer();
-      void onResetSavedState();
-      onSaveState(res.value);
+      void onResetSavedState()
+        .then(() => {
+          if (stateRef.current === freshState) {
+            onSaveState(freshState);
+          }
+        })
+        .catch(() => {});
       safeHaptics('selection');
     },
-    [onReportFatalError, onResetTimer, onResetSavedState, onSaveState],
+    [onReportFatalError, onResetSavedState, onSaveState],
   );
 
   const handleResetGame = useCallback(() => {
@@ -654,8 +658,8 @@ export function MinesweeperGame({
                     margin: MINESWEEPER_BOARD_MARGIN,
                     backgroundColor: palette.surface,
                     borderColor: palette.cardBorder,
-                    width: layout.boardWidth + 16,
-                    height: layout.boardHeight + 16,
+                    width: layout.boardWidth + 18,
+                    height: layout.boardHeight + 18,
                   },
                 ]}
               >
