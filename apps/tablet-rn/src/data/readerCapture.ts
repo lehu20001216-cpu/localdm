@@ -1,6 +1,197 @@
 import { Platform } from 'react-native';
+import type { AppState } from './appState';
+import { resolveImageSource } from './fakeAssets';
 import { PencilKitBridge, isNativePencilKitAvailable, type RolePageCropRect } from './nativeBridge';
+import { pageImageSource } from './pageImages';
 import type { InkStroke, NotebookCropRect } from './readerNotes';
+import { readerInkPage } from '../utils/readerLayout';
+import type { ReaderCaptureAction } from '../components/ReaderCaptureOverlay';
+
+function arrayBufferToBase64(buffer: ArrayBufferLike): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return typeof btoa === 'function' ? btoa(binary) : Buffer.from(bytes).toString('base64');
+}
+
+function stripDataUriBase64Prefix(uri: string): string | null {
+  const idx = uri.indexOf(';base64,');
+  if (idx >= 0) {
+    const raw = uri.slice(idx + ';base64,'.length).trim();
+    return raw.length > 0 ? raw : null;
+  }
+  return null;
+}
+
+/**
+ * 获取角色本单页原图 base64（优先本地离线缓存，按需向电脑拉取），
+ * 供 iOS 真机原生 `PencilKitBridge.renderRolePdfPageCropped` 合成「原文页 + 本页笔迹」。
+ */
+export async function loadRolePageSourceBase64(
+  app: Pick<AppState, 'api' | 'online' | 'readerCache' | 'networkImageVersion'>,
+  sourcePage: number,
+): Promise<string | null> {
+  const apiPath = `/tablet/role/source/${sourcePage}`;
+  const cachedDataUri = app.readerCache?.dataUri?.(apiPath);
+  if (cachedDataUri) {
+    const stripped = stripDataUriBase64Prefix(cachedDataUri);
+    if (stripped) return stripped;
+  }
+
+  const cachedFileUrl = app.readerCache?.fileUrl?.(apiPath);
+  if (cachedFileUrl && Platform.OS !== 'web') {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { File } = require('expo-file-system') as typeof import('expo-file-system');
+      if (typeof File === 'function') {
+        const file = new File(cachedFileUrl);
+        if (typeof file.base64 === 'function') {
+          const b64 = await file.base64();
+          if (b64) return b64;
+        } else if (typeof file.bytes === 'function') {
+          const bytes = await file.bytes();
+          if (bytes.byteLength > 0) return arrayBufferToBase64(bytes.buffer);
+        }
+      }
+    } catch {
+      // 本地文件读取失败时继续尝试网络按需拉取
+    }
+  }
+
+  if (app.api && app.online) {
+    try {
+      const response = await app.api.get(`${apiPath}?v=${encodeURIComponent(app.networkImageVersion ?? '')}`, 15000);
+      if (response.status === 200) {
+        const buffer = await response.arrayBuffer();
+        if (buffer.byteLength > 0) {
+          return arrayBufferToBase64(buffer);
+        }
+      }
+    } catch {
+      // 网络失败时由上层安全降级
+    }
+  }
+
+  return null;
+}
+
+export async function executeReaderCaptureAction(
+  app: AppState,
+  params: {
+    action: ReaderCaptureAction;
+    cropRect: NotebookCropRect;
+    displayPage: number;
+    sourcePage: number;
+    onTip?: (msg: string) => void;
+  },
+): Promise<void> {
+  const { action, cropRect, displayPage, sourcePage, onTip } = params;
+  const rawSrc = resolveImageSource(pageImageSource(app, 'role', sourcePage));
+  const imageUri =
+    typeof rawSrc === 'object' && rawSrc !== null && 'uri' in rawSrc && typeof rawSrc.uri === 'string'
+      ? rawSrc.uri
+      : null;
+  const targetInkPage = readerInkPage('role', sourcePage);
+  const sourceBase64 =
+    Platform.OS === 'ios' && isNativePencilKitAvailable()
+      ? await loadRolePageSourceBase64(app, sourcePage)
+      : null;
+
+  const captured = await captureReaderPageRegion({
+    sessionKey: app.pencilSessionKey,
+    roleKey: app.pencilRoleKey,
+    sourcePage,
+    displayPage,
+    imageUri,
+    sourceBase64,
+    strokes: app.readerNotes.committedStrokesFor(targetInkPage),
+    cropRect,
+    maxDimension: 480,
+  });
+
+  const scope = app.boardIsolationScope;
+  const roleId = app.myRoleId ?? app.catalog.mine ?? null;
+  const stickerW = Math.min(320, Math.max(160, captured.width));
+  const stickerH = Math.min(200, Math.max(96, captured.height));
+
+  if (action === 'copy') {
+    app.appClipboard.write(scope, {
+      kind: 'reader-capture',
+      imageDataUri: captured.imageDataUri,
+      sourcePage: displayPage,
+      sourceRoleId: roleId,
+      sourceLabel: captured.sourceLabel,
+      cropRect: captured.cropRect,
+      width: captured.width,
+      height: captured.height,
+    });
+    onTip?.('已复制到应用内剪贴板');
+  } else if (action === 'paste-mine') {
+    app.personalBoard.pasteSticker({
+      page: displayPage,
+      imageDataUri: captured.imageDataUri,
+      cropRect: captured.cropRect,
+      sourceRoleId: roleId,
+      sourceLabel: captured.sourceLabel,
+      phaseTitle: app.ui?.phaseTitle ?? null,
+      width: stickerW,
+      height: stickerH,
+    });
+    if (!app.personalBoardOpen) {
+      app.setPersonalBoardOpen(true);
+    } else {
+      onTip?.('已贴到个人黑板');
+    }
+  } else if (action === 'paste-shared') {
+    app.sharedBoardQueue.enqueue(scope, {
+      kind: 'reader-capture',
+      imageDataUri: captured.imageDataUri,
+      sourcePage: displayPage,
+      sourceRoleId: roleId,
+      sourceLabel: captured.sourceLabel,
+      cropRect: captured.cropRect,
+      width: captured.width,
+      height: captured.height,
+    });
+    onTip?.('已贴到共享黑板');
+  } else if (action === 'ask-host') {
+    app.prefillComposer({
+      target: 'talk',
+      mentionHost: true,
+      quote: {
+        speakerName: '',
+        text: `${captured.sourceLabel} 截取片段`,
+      },
+    });
+    app.select('talk');
+  } else if (action === 'note') {
+    // 走 personalBoard.pasteSticker：既写入同一份 NotebookEntry，又能被个人黑板统一撤销栈撤回。
+    if (app.personalBoard?.pasteSticker) {
+      app.personalBoard.pasteSticker({
+        page: displayPage,
+        imageDataUri: captured.imageDataUri,
+        cropRect: captured.cropRect,
+        sourceRoleId: roleId,
+        sourceLabel: captured.sourceLabel,
+        phaseTitle: app.ui?.phaseTitle ?? null,
+        width: stickerW,
+        height: stickerH,
+      });
+    } else {
+      app.readerNotes.addCaptureNote({
+        page: displayPage,
+        imageDataUri: captured.imageDataUri,
+        cropRect: captured.cropRect,
+        sourceRoleId: roleId,
+        sourceLabel: captured.sourceLabel,
+        phaseTitle: app.ui?.phaseTitle ?? null,
+      });
+    }
+    onTip?.('已记入笔记');
+  }
+}
 
 export interface CaptureReaderPageParams {
   sessionKey: string;

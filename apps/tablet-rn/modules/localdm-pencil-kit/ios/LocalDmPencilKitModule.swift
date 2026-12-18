@@ -1558,8 +1558,8 @@ public class LocalDmPencilKitModule: Module {
       promise: Promise
     ) in
       DispatchQueue.global(qos: .userInitiated).async {
-        let clampedX = min(max(cropX, 0), 1)
-        let clampedY = min(max(cropY, 0), 1)
+        let clampedX = min(max(cropX, 0), 0.98)
+        let clampedY = min(max(cropY, 0), 0.98)
         let clampedW = min(max(cropW, 0.02), 1 - clampedX)
         let clampedH = min(max(cropH, 0.02), 1 - clampedY)
         let normalizedRect = CGRect(x: clampedX, y: clampedY, width: clampedW, height: clampedH)

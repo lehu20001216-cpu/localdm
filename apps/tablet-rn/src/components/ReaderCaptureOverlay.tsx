@@ -1,7 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { PanResponder, Platform, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { PanResponder, Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import type { NotebookCropRect } from '../data/readerNotes';
-import { V2Pressable } from '../v2/kit';
 import { SONG, mix, useV2 } from '../v2/theme';
 
 export type ReaderCaptureAction = 'copy' | 'paste-mine' | 'paste-shared' | 'ask-host' | 'note';
@@ -126,7 +125,7 @@ export function ReaderCaptureOverlay({
         <Text style={{ fontFamily: SONG, fontSize: 14, color: c.ink }}>
           {`拖动框选角色本第 ${pageNum} 页内容`}
         </Text>
-        <V2Pressable
+        <Pressable
           testID="reader-capture-cancel-btn"
           accessibilityRole="button"
           accessibilityLabel="退出截取"
@@ -134,7 +133,7 @@ export function ReaderCaptureOverlay({
           style={[styles.cancelChip, { borderColor: c.hair, backgroundColor: mix(c.bg, 0.72) }]}
         >
           <Text style={{ fontFamily: SONG, fontSize: 13, color: c.ink2 }}>取消</Text>
-        </V2Pressable>
+        </Pressable>
       </View>
 
       {hasSelection && (
@@ -176,7 +175,7 @@ export function ReaderCaptureOverlay({
             ]}
           >
             {ACTIONS.map((action, idx) => (
-              <V2Pressable
+              <Pressable
                 key={action.id}
                 testID={`reader-capture-action-${action.id}`}
                 accessibilityRole="menuitem"
@@ -199,7 +198,7 @@ export function ReaderCaptureOverlay({
                 >
                   {action.label}
                 </Text>
-              </V2Pressable>
+              </Pressable>
             ))}
           </View>
         </>

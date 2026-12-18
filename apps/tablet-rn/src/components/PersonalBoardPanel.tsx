@@ -20,6 +20,7 @@ export interface PersonalBoardPanelProps {
   showToolPicker?: boolean;
   onAddTextBox: (text: string, pageNum: number) => void;
   onCommitStroke: (points: BoardStrokePoint[], color: string) => void;
+  onSyncNativeStrokes?: (strokes: BoardStroke[]) => void;
   onEraseAt: (x: number, y: number) => void;
   onMoveEntry: (entryId: string, toX: number, toY: number) => void;
   onUpdateEntryText: (entryId: string, text: string) => void;
@@ -282,9 +283,12 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
             penColor={penColor}
             allowFingerDrawing={props.allowFingerDrawing}
             showToolPicker={props.showToolPicker}
+            canUndo={props.canUndo}
+            canRedo={props.canRedo}
             hasClipboardItem={props.hasClipboardItem}
             focusedEntryId={focusedEntryId}
             onCommitStroke={(pts) => props.onCommitStroke(pts, penColor)}
+            onSyncNativeStrokes={props.onSyncNativeStrokes}
             onEraseAt={props.onEraseAt}
             onMoveEntry={props.onMoveEntry}
             onUpdateEntryText={props.onUpdateEntryText}

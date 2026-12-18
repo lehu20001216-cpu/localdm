@@ -295,6 +295,11 @@ export class ReaderNotes {
   flashRimTick = 0;
   clearRevision = 0;
   lastClearedPage: number | null = null;
+  private _revision = 0;
+
+  get revision(): number {
+    return this._revision;
+  }
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -304,6 +309,7 @@ export class ReaderNotes {
   }
 
   private notify(): void {
+    this._revision += 1;
     for (const l of this.listeners) {
       l();
     }

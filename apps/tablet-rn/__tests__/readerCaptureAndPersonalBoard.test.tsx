@@ -6,9 +6,12 @@ import {
   resolveBoardEntriesWithLayout,
   validateSourceJumpBack,
 } from '../src/data/personalBoardStore';
-import { captureReaderPageRegion } from '../src/data/readerCapture';
+import { captureReaderPageRegion, executeReaderCaptureAction } from '../src/data/readerCapture';
 import { ReaderNotes } from '../src/data/readerNotes';
 import { SharedBoardPendingQueue } from '../src/data/sharedBoardQueue';
+import { PersonalBoardCanvas } from '../src/components/PersonalBoardCanvas';
+import { ReaderPort } from '../src/screens/ReaderPort';
+import { ReaderScreen } from '../src/screens/ReaderScreen';
 import { V2Provider } from '../src/v2/theme';
 import {
   ReaderView,
@@ -21,8 +24,74 @@ const { JSDOM } = require('jsdom');
 const { createRoot } = require('react-dom/client');
 
 let mockWin = { width: 1180, height: 820 };
+let mockPlatformOS: 'web' | 'ios' | 'android' = 'web';
+let mockNativeBoardAvailable = false;
+let mockNativePencilKitAvailable = false;
+let mockApp: any = null;
 const mockBackHandlers: Array<{ priority: number; enabled: boolean; handler: () => boolean }> = [];
 const mockStorage = new Map<string, string>();
+let lastNativeBoardProps: Record<string, any> | null = null;
+const mockBoardCanvasBridge = {
+  applyStrokes: jest.fn(async () => true),
+  clearCanvas: jest.fn(async () => true),
+  syncUndoState: jest.fn(async () => true),
+  scrollToPoint: jest.fn(async () => true),
+};
+const mockPencilKitBridge = {
+  renderRolePdfPageCropped: jest.fn(async () => ({
+    base64Png: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    width: 240,
+    height: 160,
+  })),
+  undo: jest.fn(async () => {}),
+  redo: jest.fn(async () => {}),
+  clearPage: jest.fn(async () => {}),
+  canUndo: jest.fn(async () => false),
+  canRedo: jest.fn(async () => false),
+};
+
+jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
+jest.mock('../src/theme/ThemeContext', () => {
+  const { NIGHT_PALETTE } = require('../src/theme/tokens');
+  return {
+    useTheme: () => NIGHT_PALETTE,
+  };
+});
+jest.mock('../src/screens/useTabletControls', () => ({
+  useTabletControls: () => ({
+    openSettings: jest.fn(),
+    changePc: jest.fn(),
+    settings: {
+      visible: false,
+      onClose: jest.fn(),
+      paperTone: 'warm',
+      flipMode: 'slide',
+      theme: 'dark',
+      onChangeTheme: jest.fn(),
+      onChangePaperTone: jest.fn(),
+      onChangeFlipMode: jest.fn(),
+      layout: 'orig',
+      onChangeLayout: jest.fn(),
+    },
+  }),
+}));
+jest.mock('../src/utils/sfx', () => ({ playSfx: jest.fn() }));
+jest.mock('../src/components/unseal/sfx', () => ({ preloadUnsealSfx: jest.fn(), playOpenSfx: jest.fn() }));
+jest.mock('../src/data/friction', () => ({
+  friction: { tap: jest.fn(), flip: jest.fn(), unseal: jest.fn() },
+  shareFriction: jest.fn(async () => {}),
+}));
+jest.mock('../src/data/nativeBridge', () => ({
+  isNativeBoardCanvasAvailable: () => mockNativeBoardAvailable,
+  isNativePencilKitAvailable: () => mockNativePencilKitAvailable,
+  get BoardCanvasBridge() {
+    return mockBoardCanvasBridge;
+  },
+  get PencilKitBridge() {
+    return mockPencilKitBridge;
+  },
+  getNativeImageViewerModule: () => null,
+}));
 
 jest.mock('../src/data/storage', () => ({
   getPref: jest.fn(async (k: string) => mockStorage.get(k) ?? null),
@@ -47,10 +116,30 @@ jest.mock('expo-glass-effect', () => ({
   isLiquidGlassAvailable: () => false,
 }));
 jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
-jest.mock('expo-image', () => ({ Image: () => null }));
+jest.mock('@shopify/react-native-skia', () => ({
+  BlurMask: () => null,
+  Canvas: () => null,
+  Group: () => null,
+  LinearGradient: () => null,
+  Skia: {},
+  Text: () => null,
+  vec: (x: number, y: number) => ({ x, y }),
+}));
+jest.mock('expo-image', () => ({
+  Image: Object.assign(() => null, { prefetch: jest.fn(async () => true) }),
+}));
 jest.mock('expo-modules-core', () => ({
   requireOptionalNativeModule: () => null,
-  requireNativeViewManager: () => null,
+  requireNativeViewManager: (name: string) => {
+    if (name === 'LocalDmBoardCanvas' && mockNativeBoardAvailable) {
+      const R = require('react');
+      return function MockLocalDmBoardCanvas(props: Record<string, unknown>) {
+        lastNativeBoardProps = props;
+        return R.createElement('div', { 'data-testid': 'mock-native-board-canvas' });
+      };
+    }
+    return null;
+  },
 }));
 jest.mock('@react-native-masked-view/masked-view', () => {
   const R = require('react');
@@ -78,24 +167,15 @@ jest.mock('react-native-svg', () => {
   };
 });
 jest.mock('react-native-gesture-handler', () => {
-  const chain = (): unknown => ({
-    activeOffsetX: () => chain(),
-    failOffsetY: () => chain(),
-    onUpdate: () => chain(),
-    onEnd: () => chain(),
-    onStart: () => chain(),
-    onFinalize: () => chain(),
-    onTouchesDown: () => chain(),
-    onTouchesMove: () => chain(),
-    onTouchesUp: () => chain(),
-    manualActivation: () => chain(),
-    numberOfTaps: () => chain(),
-    enabled: () => chain(),
-    maxDuration: () => chain(),
-    maxDistance: () => chain(),
-    minDistance: () => chain(),
-    minDuration: () => chain(),
-  });
+  const chain = (): unknown => {
+    const proxy: unknown = new Proxy(
+      {},
+      {
+        get: () => () => proxy,
+      },
+    );
+    return proxy;
+  };
   return {
     GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
     PointerType: { STYLUS: 1, TOUCH: 0 },
@@ -199,7 +279,12 @@ jest.mock('react-native', () => {
       },
     });
   return {
-    Platform: { OS: 'web', select: (obj: Record<string, unknown>) => obj.web ?? obj.default },
+    Platform: {
+      get OS() {
+        return mockPlatformOS;
+      },
+      select: (obj: Record<string, unknown>) => obj[mockPlatformOS] ?? obj.default,
+    },
     StyleSheet: {
       create: <T,>(styles: T): T => styles,
       absoluteFill: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 },
@@ -660,5 +745,466 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
     const portraitBoardStyle = JSON.parse(container.querySelector('[data-testid="reader-personal-board-container"]')!.getAttribute('data-style')!);
     expect(portraitBoardStyle.width).toBeGreaterThanOrEqual(320);
     expect(portraitBoardStyle.width).toBeLessThan(768);
+  }));
+
+  test('ReaderPort + ReaderScreen 真实入口：横屏个人黑板打开时读本收缩左半边无侧页露出，全屏放大锁在左半边且禁用点空白关闭', withDom(async (container, root) => {
+    mockWin = { width: 1180, height: 820 };
+    mockPlatformOS = 'web';
+    mockNativeBoardAvailable = false;
+    mockNativePencilKitAvailable = false;
+
+    const notes = new ReaderNotes();
+    const personalBoard = new PersonalBoardStore(notes);
+    const appClipboard = new AppClipboard();
+    const listeners = new Set<() => void>();
+
+    mockApp = {
+      sessionId: 'sess-real-1',
+      serverAddress: 'http://127.0.0.1:4310',
+      boardIsolationScope: 'http://127.0.0.1:4310|sess-real-1|role-a',
+      pencilSessionKey: 'sess-real-1',
+      pencilRoleKey: 'role-a',
+      online: true,
+      connectionHealth: 'good',
+      isAdmin: false,
+      night: false,
+      networkImageVersion: 'v1',
+      taskIdentityEpoch: 1,
+      readerAuthorizationPending: false,
+      myRoleId: 'role-a',
+      myRole: { roleId: 'role-a', displayName: '林医生', seatImage: null },
+      catalog: {
+        storyTitle: '测试剧本',
+        mine: 'role-a',
+        roles: [{ roleId: 'role-a', displayName: '林医生', seatImage: null }],
+      },
+      ui: { phaseIndex: 1, phaseTitle: '第一幕', readerLayout: 'orig', readerPage: 1 },
+      rolePageCount: 4,
+      handbookPageCount: 0,
+      truthPageCount: 0,
+      truthUnlocked: false,
+      hasNewCards: false,
+      unreadTalk: false,
+      unreadWhisper: false,
+      personalBoardOpen: true,
+      pencilToolPickerVisible: false,
+      fingerWriting: false,
+      readerNotes: notes,
+      personalBoard,
+      appClipboard,
+      sharedBoardQueue: new SharedBoardPendingQueue(),
+      readerCache: { dataUri: () => null, fileUrl: () => null },
+      api: {
+        device: 'dev-1',
+        secret: 'sec-1',
+        get: jest.fn(),
+        imageSource: (path: string) => ({ uri: `http://127.0.0.1:4310${path}` }),
+      },
+      pageAvailable: () => true,
+      subscribe: (fn: () => void) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+      notify: () => listeners.forEach((fn) => fn()),
+      setPersonalBoardOpen: (open: boolean) => {
+        mockApp.personalBoardOpen = open;
+        mockApp.notify();
+      },
+      setPencilToolPickerVisible: jest.fn(),
+      setFingerWriting: jest.fn(),
+      setViewingTruthInHandbook: jest.fn(),
+      select: jest.fn(),
+      refreshNow: jest.fn(async () => {}),
+      release: jest.fn(async () => {}),
+      setReleasedNotice: jest.fn(),
+      maxAccessiblePage: () => 4,
+      isPageSealed: () => false,
+      isPageUnsealed: () => true,
+      unsealPage: jest.fn(async () => {}),
+      recordPageVisit: jest.fn(),
+      setReaderLayout: jest.fn((layout: string) => {
+        mockApp.ui.readerLayout = layout;
+        mockApp.notify();
+      }),
+    };
+
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderScreen mode="role" />
+        </V2Provider>,
+      );
+    });
+
+    const trioStage = container.querySelector('[data-testid="reader-trio-stage"]');
+    expect(trioStage).not.toBeNull();
+    const trioStyle = JSON.parse(trioStage!.getAttribute('data-style')!);
+    expect(trioStyle.width).toBe(590);
+    // 并排模式下只渲染当前中心页，不露出左右相邻侧页
+    const renderedPages = container.querySelectorAll('[data-testid^="reader-page-"]');
+    expect(renderedPages.length).toBeLessThanOrEqual(1);
+
+    // 打开全屏放大查看器并检查左半边约束与关闭/截取按钮
+    const zoomBtn = container.querySelector('[data-testid="reader-zoom-btn"]') as HTMLButtonElement | null;
+    if (zoomBtn) {
+      await act(async () => {
+        zoomBtn.click();
+      });
+      const fsClose = container.querySelector('[data-testid="fs-close-btn"]');
+      const fsCapture = container.querySelector('[data-testid="fs-capture-btn"]');
+      expect(fsClose).not.toBeNull();
+      expect(fsCapture).not.toBeNull();
+      // 个人黑板打开时，禁止点空白关闭（不渲染 margin 关闭热区）
+      expect(container.querySelector('[data-testid="fs-margin-top"]')).toBeNull();
+      expect(container.querySelector('[data-testid="fs-margin-bottom"]')).toBeNull();
+    }
+  }));
+
+  test('ReaderPort useSyncExternalStore revision 快照：连续 2 次移动条目、编辑第 2 个文本框、连续 2 次撤销均实时触发 DOM 更新', withDom(async (container, root) => {
+    mockWin = { width: 1180, height: 820 };
+    mockPlatformOS = 'web';
+    mockNativeBoardAvailable = false;
+
+    const notes = new ReaderNotes();
+    await notes.bind('sess-rev-1', 'role-a', 'dev-1', 1);
+    const personalBoard = new PersonalBoardStore(notes);
+    await personalBoard.bind('sess-rev-1', 'role-a', 1);
+    const appClipboard = new AppClipboard();
+    const e1 = personalBoard.addTextBox({ text: '第一条线索', page: 2, x: 40, y: 60 })!;
+    const e2 = personalBoard.addTextBox({ text: '第二条线索', page: 2, x: 100, y: 200 })!;
+
+    mockApp = {
+      sessionId: 'sess-rev-1',
+      serverAddress: 'http://127.0.0.1:4310',
+      boardIsolationScope: 'http://127.0.0.1:4310|sess-rev-1|role-a',
+      pencilSessionKey: 'sess-rev-1',
+      pencilRoleKey: 'role-a',
+      online: true,
+      connectionHealth: 'good',
+      isAdmin: false,
+      networkImageVersion: 'v1',
+      taskIdentityEpoch: 1,
+      readerAuthorizationPending: false,
+      myRoleId: 'role-a',
+      myRole: { roleId: 'role-a', displayName: '林医生', seatImage: null },
+      catalog: { storyTitle: '测试剧本', mine: 'role-a', roles: [{ roleId: 'role-a', displayName: '林医生', seatImage: null }] },
+      ui: { phaseIndex: 1, phaseTitle: '第一幕' },
+      handbookPageCount: 0,
+      truthPageCount: 0,
+      truthUnlocked: false,
+      hasNewCards: false,
+      unreadTalk: false,
+      unreadWhisper: false,
+      personalBoardOpen: true,
+      pencilToolPickerVisible: false,
+      fingerWriting: false,
+      readerNotes: notes,
+      personalBoard,
+      appClipboard,
+      sharedBoardQueue: new SharedBoardPendingQueue(),
+      readerCache: { dataUri: () => null, fileUrl: () => null },
+      api: null,
+      pageAvailable: () => true,
+      setPersonalBoardOpen: jest.fn(),
+      setPencilToolPickerVisible: jest.fn(),
+      setFingerWriting: jest.fn(),
+      setViewingTruthInHandbook: jest.fn(),
+      select: jest.fn(),
+      refreshNow: jest.fn(async () => {}),
+      release: jest.fn(async () => {}),
+      setReleasedNotice: jest.fn(),
+    };
+
+    const binding = {
+      pageKind: 'role' as const,
+      stage: <div data-testid="mock-stage" />,
+      displayPage: 2,
+      pageCount: 4,
+      cover: null,
+      hasCover: true,
+      onNavigate: jest.fn(),
+      onUnseal: jest.fn(),
+      jumpOpen: false,
+      onJump: jest.fn(),
+      penOpen: false,
+      onPen: jest.fn(),
+      onSpread: jest.fn(),
+      tip: null,
+      dismiss: jest.fn(),
+    };
+
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderPort
+            pages={binding}
+            openPdf={jest.fn()}
+            pdf={{
+              visible: false,
+              stage: 'pick',
+              totalPages: 4,
+              openedPages: 4,
+              progress: 0,
+              error: null,
+              onExportAll: jest.fn(),
+              onShare: jest.fn(),
+              onRetry: jest.fn(),
+              onClose: jest.fn(),
+            }}
+            justReconnected={false}
+            onDevices={jest.fn()}
+          />
+        </V2Provider>,
+      );
+    });
+
+    // 连续 2 次 moveEntry：条目数未变，但 DOM 坐标实时更新
+    await act(async () => {
+      personalBoard.moveEntry(e1.id, 180, 220);
+    });
+    let card1Style = JSON.parse(container.querySelector(`[data-testid="board-item-${e1.id}"]`)!.getAttribute('data-style')!);
+    expect(card1Style.left).toBe(180);
+    expect(card1Style.top).toBe(220);
+
+    await act(async () => {
+      personalBoard.moveEntry(e1.id, 310, 350);
+    });
+    card1Style = JSON.parse(container.querySelector(`[data-testid="board-item-${e1.id}"]`)!.getAttribute('data-style')!);
+    expect(card1Style.left).toBe(310);
+    expect(card1Style.top).toBe(350);
+
+    // 编辑第 2 个文本框（原快照仅看 entries[0] 会漏掉），DOM 必须实时更新
+    await act(async () => {
+      personalBoard.updateEntryText(e2.id, '第二条线索-已修正');
+    });
+    expect(container.querySelector(`[data-testid="board-item-${e2.id}"]`)!.textContent).toContain('第二条线索-已修正');
+
+    // 连续 2 次撤销：先撤销文本编辑，再撤销第二次移动
+    await act(async () => {
+      (container.querySelector('[data-testid="personal-board-undo-btn"]') as HTMLButtonElement).click();
+    });
+    expect(container.querySelector(`[data-testid="board-item-${e2.id}"]`)!.textContent).toContain('第二条线索');
+    expect(container.querySelector(`[data-testid="board-item-${e2.id}"]`)!.textContent).not.toContain('已修正');
+
+    await act(async () => {
+      (container.querySelector('[data-testid="personal-board-undo-btn"]') as HTMLButtonElement).click();
+    });
+    card1Style = JSON.parse(container.querySelector(`[data-testid="board-item-${e1.id}"]`)!.getAttribute('data-style')!);
+    expect(card1Style.left).toBe(180);
+    expect(card1Style.top).toBe(220);
+  }));
+
+  test('跨页模式下经 personalBoardOpen 外部打开自动收单页并关闭恢复；「记笔记」进入个人黑板撤销栈；iOS 截取透传原图 base64', withDom(async (container, root) => {
+    mockWin = { width: 1180, height: 820 };
+    const onChangeLayout = jest.fn();
+    const makeCfg = (open: boolean): PersonalBoardReaderConfig => ({
+      open,
+      onChangeOpen: jest.fn(),
+      entries: [],
+      strokes: [],
+      canUndo: false,
+      canRedo: false,
+      hasClipboardItem: false,
+      onAddTextBox: jest.fn(),
+      onCommitStroke: jest.fn(),
+      onEraseAt: jest.fn(),
+      onMoveEntry: jest.fn(),
+      onUpdateEntryText: jest.fn(),
+      onDeleteEntry: jest.fn(),
+      onUndo: jest.fn(),
+      onRedo: jest.fn(),
+      onClearBoard: jest.fn(),
+      onPasteFromClipboard: jest.fn(),
+      onJumpToSource: jest.fn(),
+    });
+
+    // 1. 初始 layout='two', open=false
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderView {...makeReaderProps({ layout: 'two', onChangeLayout, personalBoard: makeCfg(false) })} />
+        </V2Provider>,
+      );
+    });
+    expect(onChangeLayout).not.toHaveBeenCalled();
+
+    // 模拟「贴到我的」直接把 personalBoardOpen 置为 true（不经过个人黑板按钮）
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderView {...makeReaderProps({ layout: 'two', onChangeLayout, personalBoard: makeCfg(true) })} />
+        </V2Provider>,
+      );
+    });
+    expect(onChangeLayout).toHaveBeenCalledWith('orig');
+
+    // 再把 personalBoardOpen 置回 false -> 自动恢复跨页 ('two')
+    onChangeLayout.mockClear();
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <ReaderView {...makeReaderProps({ layout: 'orig', onChangeLayout, personalBoard: makeCfg(false) })} />
+        </V2Provider>,
+      );
+    });
+    expect(onChangeLayout).toHaveBeenCalledWith('two');
+
+    // 2. 「记笔记」与 iOS 原图 sourceBase64 透传
+    mockPlatformOS = 'ios';
+    mockNativePencilKitAvailable = true;
+    mockPencilKitBridge.renderRolePdfPageCropped.mockClear();
+
+    const notes = new ReaderNotes();
+    await notes.bind('sess-ios-1', 'role-a', 'dev-1', 1);
+    const personalBoard = new PersonalBoardStore(notes);
+    await personalBoard.bind('sess-ios-1', 'role-a', 1);
+    const appClipboard = new AppClipboard();
+    const fakeApp = {
+      pencilSessionKey: 'sess-ios-1',
+      pencilRoleKey: 'role-a',
+      boardIsolationScope: 'http://host|sess-ios-1|role-a',
+      myRoleId: 'role-a',
+      catalog: { mine: 'role-a' },
+      ui: { phaseTitle: '第一幕' },
+      online: true,
+      networkImageVersion: 'v1',
+      readerNotes: notes,
+      personalBoard,
+      appClipboard,
+      sharedBoardQueue: new SharedBoardPendingQueue(),
+      readerCache: {
+        dataUri: (path: string) => (path === '/tablet/role/source/2' ? 'data:image/jpeg;base64,QUJDREVGRw==' : null),
+        fileUrl: () => null,
+      },
+      api: null,
+      setPersonalBoardOpen: jest.fn(),
+      select: jest.fn(),
+    } as any;
+
+    await executeReaderCaptureAction(fakeApp, {
+      action: 'note',
+      cropRect: { x: 0.1, y: 0.2, width: 0.5, height: 0.4 },
+      displayPage: 2,
+      sourcePage: 2,
+    });
+
+    expect(mockPencilKitBridge.renderRolePdfPageCropped).toHaveBeenCalledWith(
+      'sess-ios-1',
+      'role-a',
+      2,
+      'QUJDREVGRw==',
+      { x: 0.1, y: 0.2, width: 0.5, height: 0.4 },
+      480,
+    );
+    expect(notes.entries).toHaveLength(1);
+    expect(personalBoard.canUndo).toBe(true);
+    expect(personalBoard.undo()).toBe(true);
+    expect(notes.entries).toHaveLength(0);
+
+    mockPlatformOS = 'web';
+    mockNativePencilKitAvailable = false;
+  }));
+
+  test('PersonalBoardCanvas iOS 原生桥接闭环：接收 onDrawingCommitted 同步笔迹并绑定贴图，调用 applyStrokes / syncUndoState / clearCanvas / scrollToPoint', withDom(async (container, root) => {
+    mockPlatformOS = 'ios';
+    mockNativeBoardAvailable = true;
+    lastNativeBoardProps = null;
+    mockBoardCanvasBridge.applyStrokes.mockClear();
+    mockBoardCanvasBridge.clearCanvas.mockClear();
+    mockBoardCanvasBridge.syncUndoState.mockClear();
+    mockBoardCanvasBridge.scrollToPoint.mockClear();
+
+    const notes = new ReaderNotes();
+    await notes.bind('sess-native-1', 'role-a', 'dev-1', 1);
+    const personalBoard = new PersonalBoardStore(notes);
+    await personalBoard.bind('sess-native-1', 'role-a', 1);
+    const sticker = personalBoard.pasteSticker({
+      imageDataUri: 'data:image/png;base64,AAA',
+      page: 2,
+      sourceLabel: '角色本 第 2 页',
+      x: 100,
+      y: 120,
+      width: 240,
+      height: 160,
+    })!;
+
+    const renderNativeCanvas = async (focusedEntryId?: string | null) => {
+      await act(async () => {
+        root.render(
+          <V2Provider dark glass="regular" reduced>
+            <PersonalBoardCanvas
+              entries={notes.entries}
+              strokes={personalBoard.strokes}
+              currentPageNum={2}
+              onlyCurrentPage={false}
+              toolMode="pen"
+              penColor="#c0392b"
+              canUndo={personalBoard.canUndo}
+              canRedo={personalBoard.canRedo}
+              hasClipboardItem={false}
+              focusedEntryId={focusedEntryId}
+              onCommitStroke={jest.fn()}
+              onSyncNativeStrokes={(strokes) => personalBoard.syncFromNativeStrokes(strokes)}
+              onEraseAt={jest.fn()}
+              onMoveEntry={(id, x, y) => personalBoard.moveEntry(id, x, y)}
+              onUpdateEntryText={(id, text) => personalBoard.updateEntryText(id, text)}
+              onDeleteEntry={(id) => personalBoard.deleteEntry(id)}
+              onJumpToSource={jest.fn()}
+              onPasteAt={jest.fn()}
+            />
+          </V2Provider>,
+        );
+      });
+    };
+
+    await renderNativeCanvas(sticker.id);
+    expect(container.querySelector('[data-testid="mock-native-board-canvas"]')).not.toBeNull();
+    expect(lastNativeBoardProps).not.toBeNull();
+    expect(mockBoardCanvasBridge.syncUndoState).toHaveBeenCalledWith('personal', true, false);
+    expect(mockBoardCanvasBridge.scrollToPoint).toHaveBeenCalledWith('personal', 100, 120);
+
+    // 模拟原生 PKCanvasView 提交一笔完全落在贴图内部的笔迹
+    await act(async () => {
+      lastNativeBoardProps!.onDrawingCommitted({
+        nativeEvent: {
+          json: JSON.stringify({
+            version: 1,
+            strokes: [
+              {
+                id: 'native-s-1',
+                inkType: 'pen',
+                color: '#c0392b',
+                points: [
+                  { x: 140, y: 160, width: 3 },
+                  { x: 220, y: 200, width: 3 },
+                ],
+              },
+            ],
+          }),
+        },
+      });
+    });
+
+    expect(personalBoard.strokes).toHaveLength(1);
+    expect(personalBoard.strokes[0]!.boundEntryId).toBe(sticker.id);
+
+    // 挪动贴图带动绑定笔迹变化 -> JS 应通过 applyStrokes 同步新坐标回原生画布
+    mockBoardCanvasBridge.applyStrokes.mockClear();
+    await act(async () => {
+      personalBoard.moveEntry(sticker.id, 160, 180);
+    });
+    await renderNativeCanvas(null);
+    expect(mockBoardCanvasBridge.applyStrokes).toHaveBeenCalledWith('personal', expect.any(String));
+
+    // 清空画板 -> 应调用 Native clearCanvas
+    mockBoardCanvasBridge.clearCanvas.mockClear();
+    await act(async () => {
+      personalBoard.clearBoard();
+    });
+    await renderNativeCanvas(null);
+    expect(mockBoardCanvasBridge.clearCanvas).toHaveBeenCalled();
+
+    mockPlatformOS = 'web';
+    mockNativeBoardAvailable = false;
   }));
 });

@@ -37,7 +37,12 @@ export class AppClipboard {
   private scopeKey: string | null = null;
   private item: AppClipboardItem | null = null;
   private seq = 0;
+  private _revision = 0;
   private readonly listeners = new Set<() => void>();
+
+  get revision(): number {
+    return this._revision;
+  }
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -47,6 +52,7 @@ export class AppClipboard {
   }
 
   private notify(): void {
+    this._revision += 1;
     for (const listener of this.listeners) {
       listener();
     }

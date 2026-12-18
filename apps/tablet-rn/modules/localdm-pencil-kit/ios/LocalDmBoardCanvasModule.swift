@@ -212,18 +212,83 @@ final class LocalDmBoardPKCanvasView: PKCanvasView {
 private class LocalDmBoardElementView: UIView, UIGestureRecognizerDelegate {
   let elementId: String
   var onLongPressDrag: ((String, UIGestureRecognizer.State, CGPoint) -> Void)?
+  var onLongPressMenu: ((String, CGPoint) -> Void)?
   var onTapElement: ((String) -> Void)?
+  var onJumpSource: ((String) -> Void)?
+  var onDeleteRequested: ((String) -> Void)?
 
   private var longPressStartOrigin: CGPoint = .zero
   private var longPressStartPoint: CGPoint = .zero
+  private var didDragDuringLongPress = false
+
+  private let stickerImageView = UIImageView()
+  private let textLabel = UILabel()
+  private let footerBar = UIView()
+  private let sourceBadgeView = UIView()
+  private let sourceBadgeLabel = UILabel()
+  private let deleteBadgeView = UIView()
+  private let deleteBadgeLabel = UILabel()
+
+  private var currentImageDataUri: String?
+  private var currentKind: String = "text"
 
   init(elementId: String, frame: CGRect) {
     self.elementId = elementId
     super.init(frame: frame)
-    layer.cornerRadius = 8
+    layer.cornerRadius = 10
     clipsToBounds = true
+    layer.borderWidth = 1
+    layer.borderColor = UIColor(white: 1, alpha: 0.16).cgColor
 
-    // Finger-only long-press (~0.5s) to drag; Apple Pencil always writes on PKCanvasView.
+    stickerImageView.contentMode = .scaleAspectFill
+    stickerImageView.clipsToBounds = true
+    stickerImageView.layer.cornerRadius = 6
+    stickerImageView.backgroundColor = UIColor(red: 0.92, green: 0.91, blue: 0.86, alpha: 1.0)
+    stickerImageView.isUserInteractionEnabled = false
+    addSubview(stickerImageView)
+
+    textLabel.numberOfLines = 0
+    textLabel.lineBreakMode = .byTruncatingTail
+    textLabel.font = UIFont.systemFont(ofSize: 15, weight: .regular)
+    textLabel.textColor = UIColor(red: 0.95, green: 0.93, blue: 0.88, alpha: 1.0)
+    textLabel.isUserInteractionEnabled = false
+    addSubview(textLabel)
+
+    footerBar.backgroundColor = .clear
+    addSubview(footerBar)
+
+    sourceBadgeView.layer.cornerRadius = 11
+    sourceBadgeView.layer.borderWidth = 0.5
+    sourceBadgeView.layer.borderColor = UIColor(white: 1, alpha: 0.22).cgColor
+    sourceBadgeView.backgroundColor = UIColor(red: 0.08, green: 0.10, blue: 0.09, alpha: 0.84)
+    sourceBadgeLabel.font = UIFont.systemFont(ofSize: 11, weight: .semibold)
+    sourceBadgeLabel.textColor = UIColor(red: 0.93, green: 0.82, blue: 0.60, alpha: 1.0)
+    sourceBadgeLabel.lineBreakMode = .byTruncatingTail
+    sourceBadgeLabel.isUserInteractionEnabled = false
+    sourceBadgeView.addSubview(sourceBadgeLabel)
+    footerBar.addSubview(sourceBadgeView)
+
+    let sourceTap = UITapGestureRecognizer(target: self, action: #selector(handleSourceTap(_:)))
+    sourceTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+    sourceTap.delegate = self
+    sourceBadgeView.addGestureRecognizer(sourceTap)
+
+    deleteBadgeView.layer.cornerRadius = 11
+    deleteBadgeView.backgroundColor = UIColor(red: 0.08, green: 0.10, blue: 0.09, alpha: 0.78)
+    deleteBadgeLabel.text = "删除"
+    deleteBadgeLabel.font = UIFont.systemFont(ofSize: 11, weight: .medium)
+    deleteBadgeLabel.textColor = UIColor(white: 0.82, alpha: 1.0)
+    deleteBadgeLabel.textAlignment = .center
+    deleteBadgeLabel.isUserInteractionEnabled = false
+    deleteBadgeView.addSubview(deleteBadgeLabel)
+    footerBar.addSubview(deleteBadgeView)
+
+    let deleteTap = UITapGestureRecognizer(target: self, action: #selector(handleDeleteTap(_:)))
+    deleteTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+    deleteTap.delegate = self
+    deleteBadgeView.addGestureRecognizer(deleteTap)
+
+    // Finger-only long-press (~0.5s) to drag or open menu; Apple Pencil always writes on PKCanvasView.
     let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
     longPress.minimumPressDuration = 0.5
     longPress.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
@@ -233,11 +298,88 @@ private class LocalDmBoardElementView: UIView, UIGestureRecognizerDelegate {
     let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
     tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
     tap.delegate = self
+    tap.require(toFail: sourceTap)
+    tap.require(toFail: deleteTap)
     addGestureRecognizer(tap)
   }
 
   required init?(coder: NSCoder) {
     fatalError("init(coder:) has not been implemented")
+  }
+
+  func configure(item: LocalDmBoardElementDTO) {
+    currentKind = item.kind
+    let isSticker = item.kind == "sticker"
+    backgroundColor = isSticker
+      ? UIColor(red: 0.95, green: 0.94, blue: 0.92, alpha: 0.96)
+      : UIColor(red: 0.14, green: 0.18, blue: 0.16, alpha: 0.92)
+
+    stickerImageView.isHidden = !isSticker
+    textLabel.isHidden = isSticker
+
+    if isSticker {
+      if item.imageDataUri != currentImageDataUri {
+        currentImageDataUri = item.imageDataUri
+        stickerImageView.image = Self.decodeImage(from: item.imageDataUri)
+      }
+    } else {
+      currentImageDataUri = nil
+      stickerImageView.image = nil
+      let rawText = item.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      textLabel.text = rawText.isEmpty ? "点击输入笔记内容" : rawText
+    }
+
+    if let label = item.sourceLabel, !label.isEmpty {
+      sourceBadgeView.isHidden = false
+      sourceBadgeLabel.text = label
+    } else {
+      sourceBadgeView.isHidden = true
+      sourceBadgeLabel.text = nil
+    }
+
+    alpha = (item.dimmed ?? false) ? 0.22 : 1.0
+    setNeedsLayout()
+  }
+
+  private static func decodeImage(from uriOrBase64: String?) -> UIImage? {
+    guard let raw = uriOrBase64, !raw.isEmpty else { return nil }
+    let base64Part: String
+    if let range = raw.range(of: ";base64,") {
+      base64Part = String(raw[range.upperBound...])
+    } else if raw.hasPrefix("data:") {
+      return nil
+    } else {
+      base64Part = raw
+    }
+    guard let data = Data(base64Encoded: base64Part, options: .ignoreUnknownCharacters) else {
+      return nil
+    }
+    return UIImage(data: data)
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let pad: CGFloat = 10
+    let footerH: CGFloat = 24
+    let contentW = max(16, bounds.width - pad * 2)
+    let contentH = max(24, bounds.height - pad * 2 - footerH - 6)
+
+    stickerImageView.frame = CGRect(x: pad, y: pad, width: contentW, height: contentH)
+    textLabel.frame = CGRect(x: pad, y: pad, width: contentW, height: contentH)
+
+    footerBar.frame = CGRect(x: pad, y: bounds.height - pad - footerH, width: contentW, height: footerH)
+
+    let deleteW: CGFloat = 42
+    deleteBadgeView.frame = CGRect(x: contentW - deleteW, y: 1, width: deleteW, height: 22)
+    deleteBadgeLabel.frame = deleteBadgeView.bounds
+
+    if !sourceBadgeView.isHidden {
+      let maxSourceW = max(48, contentW - deleteW - 8)
+      let fitted = sourceBadgeLabel.sizeThatFits(CGSize(width: maxSourceW - 14, height: 22))
+      let badgeW = min(maxSourceW, max(48, fitted.width + 14))
+      sourceBadgeView.frame = CGRect(x: 0, y: 1, width: badgeW, height: 22)
+      sourceBadgeLabel.frame = CGRect(x: 7, y: 0, width: badgeW - 14, height: 22)
+    }
   }
 
   @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
@@ -247,16 +389,29 @@ private class LocalDmBoardElementView: UIView, UIGestureRecognizerDelegate {
     case .began:
       longPressStartOrigin = frame.origin
       longPressStartPoint = pt
+      didDragDuringLongPress = false
       alpha = 0.92
       onLongPressDrag?(elementId, .began, frame.origin)
     case .changed:
+      let dx = pt.x - longPressStartPoint.x
+      let dy = pt.y - longPressStartPoint.y
+      if hypot(dx, dy) >= 4 {
+        didDragDuringLongPress = true
+      }
       let nextOrigin = CGPoint(
-        x: longPressStartOrigin.x + (pt.x - longPressStartPoint.x),
-        y: longPressStartOrigin.y + (pt.y - longPressStartPoint.y)
+        x: max(12, longPressStartOrigin.x + dx),
+        y: max(12, longPressStartOrigin.y + dy)
       )
       frame.origin = nextOrigin
       onLongPressDrag?(elementId, .changed, nextOrigin)
-    case .ended, .cancelled, .failed:
+    case .ended:
+      alpha = 1.0
+      if didDragDuringLongPress {
+        onLongPressDrag?(elementId, .ended, frame.origin)
+      } else {
+        onLongPressMenu?(elementId, frame.origin)
+      }
+    case .cancelled, .failed:
       alpha = 1.0
       onLongPressDrag?(elementId, recognizer.state, frame.origin)
     default:
@@ -270,6 +425,18 @@ private class LocalDmBoardElementView: UIView, UIGestureRecognizerDelegate {
     }
   }
 
+  @objc private func handleSourceTap(_ recognizer: UITapGestureRecognizer) {
+    if recognizer.state == .ended {
+      onJumpSource?(elementId)
+    }
+  }
+
+  @objc private func handleDeleteTap(_ recognizer: UITapGestureRecognizer) {
+    if recognizer.state == .ended {
+      onDeleteRequested?(elementId)
+    }
+  }
+
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
     return touch.type == .direct
   }
@@ -280,7 +447,10 @@ private class LocalDmBoardElementView: UIView, UIGestureRecognizerDelegate {
 final class LocalDmBoardCanvasManager {
   static let shared = LocalDmBoardCanvasManager()
 
-  private let toolPicker = PKToolPicker()
+  // Reuse the single shared PKToolPicker from PencilCanvasManager (never allocate a second toolPicker).
+  private var sharedToolPicker: PKToolPicker {
+    PencilCanvasManager.shared.toolPicker
+  }
   private var views: [String: WeakBoardRef] = [:]
 
   private struct WeakBoardRef {
@@ -301,11 +471,12 @@ final class LocalDmBoardCanvasManager {
   }
 
   func setToolPickerVisible(_ visible: Bool, for view: LocalDmBoardCanvasView) {
-    toolPicker.addObserver(view.canvasView)
-    toolPicker.setVisible(visible, forFirstResponder: view.canvasView)
+    let picker = sharedToolPicker
+    picker.addObserver(view.canvasView)
+    picker.setVisible(visible, forFirstResponder: view.canvasView)
     if visible {
       view.canvasView.becomeFirstResponder()
-    } else {
+    } else if view.canvasView.isFirstResponder {
       view.canvasView.resignFirstResponder()
     }
   }
@@ -313,11 +484,15 @@ final class LocalDmBoardCanvasManager {
 
 // MARK: - Reusable Native Board Canvas View (Personal Board + Shared Board)
 
-public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate {
+public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGestureRecognizerDelegate {
   let onReady = EventDispatcher()
   let onDrawingCommitted = EventDispatcher()
   let onElementMoved = EventDispatcher()
   let onElementSelected = EventDispatcher()
+  let onElementJumpSource = EventDispatcher()
+  let onElementDeleteRequested = EventDispatcher()
+  let onElementLongPress = EventDispatcher()
+  let onBlankLongPress = EventDispatcher()
   let onSystemUndoRedo = EventDispatcher()
 
   var nextInstanceId = "personal"
@@ -334,6 +509,7 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate {
   let canvasView = LocalDmBoardPKCanvasView()
   private var elementViews: [String: LocalDmBoardElementView] = [:]
   private var isApplyingProgrammaticDrawing = false
+  private var blankLongPressRecognizer: UILongPressGestureRecognizer?
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -360,6 +536,13 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate {
     canvasView.insertSubview(elementLayer, at: 0)
     addSubview(canvasView)
 
+    let blankLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleBlankLongPress(_:)))
+    blankLongPress.minimumPressDuration = 0.5
+    blankLongPress.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+    blankLongPress.delegate = self
+    canvasView.addGestureRecognizer(blankLongPress)
+    blankLongPressRecognizer = blankLongPress
+
     canvasView.bridgedUndoManager.onUndoRequested = { [weak self] in
       self?.onSystemUndoRedo(["action": "undo"])
     }
@@ -378,6 +561,31 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate {
   public override func layoutSubviews() {
     super.layoutSubviews()
     canvasView.frame = bounds
+  }
+
+  @objc private func handleBlankLongPress(_ recognizer: UILongPressGestureRecognizer) {
+    guard recognizer.state == .began, !nextReadOnly else { return }
+    let ptInCanvas = recognizer.location(in: canvasView)
+    let ptInSelf = recognizer.location(in: self)
+    onBlankLongPress([
+      "x": Double(max(12, ptInCanvas.x)),
+      "y": Double(max(12, ptInCanvas.y)),
+      "viewX": Double(max(12, ptInSelf.x)),
+      "viewY": Double(max(12, ptInSelf.y)),
+    ])
+  }
+
+  public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    guard touch.type == .direct else { return false }
+    if gestureRecognizer === blankLongPressRecognizer {
+      let pt = touch.location(in: elementLayer)
+      for elementView in elementViews.values where !elementView.isHidden {
+        if elementView.frame.contains(pt) {
+          return false
+        }
+      }
+    }
+    return true
   }
 
   func commitProps() {
@@ -414,23 +622,27 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate {
         view.frame = frame
       } else {
         view = LocalDmBoardElementView(elementId: item.id, frame: frame)
-        view.backgroundColor = item.kind == "sticker"
-          ? UIColor(red: 0.95, green: 0.94, blue: 0.92, alpha: 0.96)
-          : UIColor(red: 0.14, green: 0.18, blue: 0.16, alpha: 0.88)
-        view.layer.borderWidth = 1
-        view.layer.borderColor = UIColor(white: 1, alpha: 0.16).cgColor
         view.onLongPressDrag = { [weak self] id, state, origin in
           if state == .ended {
             self?.onElementMoved(["id": id, "x": Double(origin.x), "y": Double(origin.y)])
           }
         }
+        view.onLongPressMenu = { [weak self] id, origin in
+          self?.onElementLongPress(["id": id, "x": Double(origin.x), "y": Double(origin.y)])
+        }
         view.onTapElement = { [weak self] id in
           self?.onElementSelected(["id": id])
+        }
+        view.onJumpSource = { [weak self] id in
+          self?.onElementJumpSource(["id": id])
+        }
+        view.onDeleteRequested = { [weak self] id in
+          self?.onElementDeleteRequested(["id": id])
         }
         elementLayer.addSubview(view)
         elementViews[item.id] = view
       }
-      view.alpha = (item.dimmed ?? false) ? 0.22 : 1.0
+      view.configure(item: item)
     }
   }
 
@@ -536,7 +748,17 @@ public class LocalDmBoardCanvasModule: Module {
     }
 
     View(LocalDmBoardCanvasView.self) {
-      Events("onReady", "onDrawingCommitted", "onElementMoved", "onElementSelected", "onSystemUndoRedo")
+      Events(
+        "onReady",
+        "onDrawingCommitted",
+        "onElementMoved",
+        "onElementSelected",
+        "onElementJumpSource",
+        "onElementDeleteRequested",
+        "onElementLongPress",
+        "onBlankLongPress",
+        "onSystemUndoRedo"
+      )
 
       Prop("instanceId") { (view: LocalDmBoardCanvasView, v: String?) in view.nextInstanceId = v ?? "personal" }
       Prop("allowFingerDrawing") { (view: LocalDmBoardCanvasView, v: Bool?) in view.nextAllowFingerDrawing = v ?? false }

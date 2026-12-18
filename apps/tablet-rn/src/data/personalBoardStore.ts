@@ -155,6 +155,138 @@ function cloneStroke(stroke: BoardStroke): BoardStroke {
   };
 }
 
+interface NativeBoardColorDTO {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+}
+
+interface NativeBoardStrokePointDTO {
+  x: number;
+  y: number;
+  timeOffset: number;
+  width: number;
+  height: number;
+  opacity: number;
+  force: number;
+  azimuth: number;
+  altitude: number;
+}
+
+interface NativeBoardStrokeDTO {
+  id: string;
+  inkType: string;
+  color: NativeBoardColorDTO;
+  points: NativeBoardStrokePointDTO[];
+  boundEntryId?: string | null;
+  authorRoleId?: string | null;
+}
+
+interface NativeBoardStrokeDocumentDTO {
+  version: number;
+  strokes: NativeBoardStrokeDTO[];
+}
+
+function hexToRgbaDTO(hex: string): NativeBoardColorDTO {
+  const cleaned = hex.trim().replace(/^#/, '');
+  if (cleaned.length === 6 || cleaned.length === 8) {
+    const r = parseInt(cleaned.slice(0, 2), 16) / 255;
+    const g = parseInt(cleaned.slice(2, 4), 16) / 255;
+    const b = parseInt(cleaned.slice(4, 6), 16) / 255;
+    const a = cleaned.length === 8 ? parseInt(cleaned.slice(6, 8), 16) / 255 : 1;
+    if ([r, g, b, a].every(Number.isFinite)) {
+      return { r, g, b, a };
+    }
+  }
+  return { r: 0.957, g: 0.945, b: 0.902, a: 1 };
+}
+
+function rgbaDTOToHex(color: Partial<NativeBoardColorDTO> | undefined): string {
+  const toByte = (v: unknown, fallback: number) => {
+    const n = typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+    return Math.round(Math.min(1, Math.max(0, n)) * 255)
+      .toString(16)
+      .padStart(2, '0');
+  };
+  return `#${toByte(color?.r, 0.957)}${toByte(color?.g, 0.945)}${toByte(color?.b, 0.902)}`;
+}
+
+export function serializeBoardStrokesToNativeJson(strokes: readonly BoardStroke[]): string {
+  const doc: NativeBoardStrokeDocumentDTO = {
+    version: 1,
+    strokes: strokes.map((stroke) => {
+      const color = hexToRgbaDTO(stroke.color);
+      const width = Number.isFinite(stroke.width) && stroke.width > 0 ? stroke.width : 2.6;
+      return {
+        id: stroke.id,
+        inkType: stroke.highlighter ? 'marker' : 'pen',
+        color,
+        points: stroke.points.map((pt, idx) => ({
+          x: pt.x,
+          y: pt.y,
+          timeOffset: pt.timeOffset ?? idx * 0.016,
+          width: pt.width ?? width,
+          height: pt.width ?? width,
+          opacity: pt.opacity ?? (stroke.highlighter ? 0.35 : 1),
+          force: 1,
+          azimuth: 0,
+          altitude: 1.57,
+        })),
+        boundEntryId: stroke.boundEntryId ?? null,
+        authorRoleId: stroke.authorRoleId ?? null,
+      };
+    }),
+  };
+  return JSON.stringify(doc);
+}
+
+export function parseNativeBoardStrokesJson(json: string): BoardStroke[] {
+  if (!json) return [];
+  try {
+    const parsed = JSON.parse(json) as Partial<NativeBoardStrokeDocumentDTO>;
+    if (!Array.isArray(parsed.strokes)) return [];
+    const result: BoardStroke[] = [];
+    for (const item of parsed.strokes) {
+      if (!item || !Array.isArray(item.points) || item.points.length === 0) continue;
+      const points: BoardStrokePoint[] = [];
+      for (const pt of item.points) {
+        if (!pt || typeof pt.x !== 'number' || typeof pt.y !== 'number') continue;
+        if (!Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+        points.push({
+          x: pt.x,
+          y: pt.y,
+          width: typeof pt.width === 'number' && Number.isFinite(pt.width) ? pt.width : undefined,
+          opacity: typeof pt.opacity === 'number' && Number.isFinite(pt.opacity) ? pt.opacity : undefined,
+          timeOffset: typeof pt.timeOffset === 'number' && Number.isFinite(pt.timeOffset) ? pt.timeOffset : undefined,
+        });
+      }
+      if (!points.length) continue;
+      const firstWidth = points[0]?.width;
+      result.push({
+        id: typeof item.id === 'string' && item.id ? item.id : `bs-native-${++nextBoardStrokeSeq}`,
+        color: rgbaDTOToHex(item.color),
+        width: typeof firstWidth === 'number' && firstWidth > 0 ? firstWidth : 2.6,
+        highlighter: item.inkType === 'marker',
+        points,
+        boundEntryId: typeof item.boundEntryId === 'string' ? item.boundEntryId : null,
+        authorRoleId: typeof item.authorRoleId === 'string' ? item.authorRoleId : null,
+      });
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
+function strokeGeometrySignature(stroke: Pick<BoardStroke, 'points'>): string {
+  const pts = stroke.points;
+  if (!pts.length) return '0';
+  const first = pts[0]!;
+  const last = pts[pts.length - 1]!;
+  return `${pts.length}:${Math.round(first.x)},${Math.round(first.y)}:${Math.round(last.x)},${Math.round(last.y)}`;
+}
+
 function sanitizeStoredBoardStrokes(raw: unknown): BoardStroke[] {
   if (!Array.isArray(raw)) return [];
   const result: BoardStroke[] = [];
@@ -206,10 +338,15 @@ export class PersonalBoardStore {
   private undoStack: PersonalBoardCommand[] = [];
   private redoStack: PersonalBoardCommand[] = [];
   private readonly listeners = new Set<() => void>();
+  private _revision = 0;
   private pendingWrites: Promise<void> = Promise.resolve();
 
   constructor(readerNotes: ReaderNotes) {
     this.readerNotes = readerNotes;
+  }
+
+  get revision(): number {
+    return this._revision;
   }
 
   subscribe(listener: () => void): () => void {
@@ -220,6 +357,7 @@ export class PersonalBoardStore {
   }
 
   private notify(): void {
+    this._revision += 1;
     for (const listener of this.listeners) {
       listener();
     }
@@ -346,6 +484,58 @@ export class PersonalBoardStore {
     this.persistStrokes();
     this.pushCommand({ kind: 'add-stroke', stroke: cloneStroke(stroke) });
     return stroke;
+  }
+
+  /**
+   * 从 iOS 原生 PencilKit `onDrawingCommitted` 同步笔画：
+   * - 新增笔画自动触发「整笔落入贴图绑定」并进入统一撤销栈；
+   * - 原生橡皮擦除笔画也进入同一撤销栈，支持三指或顶栏撤销恢复。
+   */
+  syncFromNativeStrokes(nativeStrokes: readonly BoardStroke[]): boolean {
+    const prev = this._strokes;
+    if (nativeStrokes.length > prev.length) {
+      let changed = false;
+      for (let i = prev.length; i < nativeStrokes.length; i++) {
+        const added = nativeStrokes[i];
+        if (!added || !added.points.length) continue;
+        this.commitStroke({
+          color: added.color,
+          width: added.width,
+          highlighter: added.highlighter,
+          points: added.points,
+          authorRoleId: added.authorRoleId ?? this.scope.roleId,
+        });
+        changed = true;
+      }
+      return changed;
+    }
+
+    if (nativeStrokes.length < prev.length) {
+      const remainingCounts = new Map<string, number>();
+      for (const s of nativeStrokes) {
+        const sig = strokeGeometrySignature(s);
+        remainingCounts.set(sig, (remainingCounts.get(sig) ?? 0) + 1);
+      }
+      const removed: Array<{ index: number; stroke: BoardStroke }> = [];
+      const kept: BoardStroke[] = [];
+      prev.forEach((stroke, index) => {
+        const sig = strokeGeometrySignature(stroke);
+        const count = remainingCounts.get(sig) ?? 0;
+        if (count > 0) {
+          remainingCounts.set(sig, count - 1);
+          kept.push(stroke);
+        } else {
+          removed.push({ index, stroke: cloneStroke(stroke) });
+        }
+      });
+      if (!removed.length) return false;
+      this._strokes = kept;
+      this.persistStrokes();
+      this.pushCommand({ kind: 'erase-strokes', removed });
+      return true;
+    }
+
+    return false;
   }
 
   eraseStrokesAt(x: number, y: number, radius = 18): boolean {

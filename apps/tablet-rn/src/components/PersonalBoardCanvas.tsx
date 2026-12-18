@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Image,
   PanResponder,
@@ -12,10 +12,12 @@ import {
 } from 'react-native';
 import Svg, { Polyline } from 'react-native-svg';
 import { requireNativeViewManager } from 'expo-modules-core';
-import { isNativeBoardCanvasAvailable } from '../data/nativeBridge';
+import { BoardCanvasBridge, isNativeBoardCanvasAvailable } from '../data/nativeBridge';
 import type { NotebookEntry } from '../data/readerNotes';
 import {
+  parseNativeBoardStrokesJson,
   resolveBoardEntriesWithLayout,
+  serializeBoardStrokesToNativeJson,
   type BoardRect,
   type BoardStroke,
   type BoardStrokePoint,
@@ -34,9 +36,12 @@ export interface PersonalBoardCanvasProps {
   penColor: string;
   allowFingerDrawing?: boolean;
   showToolPicker?: boolean;
+  canUndo?: boolean;
+  canRedo?: boolean;
   hasClipboardItem: boolean;
   focusedEntryId?: string | null;
   onCommitStroke: (points: BoardStrokePoint[]) => void;
+  onSyncNativeStrokes?: (strokes: BoardStroke[]) => void;
   onEraseAt: (x: number, y: number) => void;
   onMoveEntry: (entryId: string, toX: number, toY: number) => void;
   onUpdateEntryText: (entryId: string, text: string) => void;
@@ -50,16 +55,13 @@ const CANVAS_W = 1400;
 const CANVAS_H = 1800;
 const LONG_PRESS_DRAG_MS = 500;
 
-let CachedNativeBoardView: React.ComponentType<Record<string, unknown>> | null | undefined;
 function getNativeBoardView(): React.ComponentType<Record<string, unknown>> | null {
   if (Platform.OS !== 'ios' || !isNativeBoardCanvasAvailable()) return null;
-  if (CachedNativeBoardView !== undefined) return CachedNativeBoardView;
   try {
-    CachedNativeBoardView = requireNativeViewManager('LocalDmBoardCanvas');
+    return requireNativeViewManager('LocalDmBoardCanvas') as React.ComponentType<Record<string, unknown>> | null;
   } catch {
-    CachedNativeBoardView = null;
+    return null;
   }
-  return CachedNativeBoardView;
 }
 
 function isEntryDimmed(entry: NotebookEntry, onlyCurrentPage: boolean, currentPageNum: number | null): boolean {
@@ -259,14 +261,18 @@ function BoardItemCard({
 export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
   const { c } = useV2();
   const [draftPoints, setDraftPoints] = useState<BoardStrokePoint[] | null>(null);
-  const [pasteMenuPos, setPasteMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const [pasteMenuPos, setPasteMenuPos] = useState<{ x: number; y: number; viewX?: number; viewY?: number } | null>(null);
+  const [nativeEditEntryId, setNativeEditEntryId] = useState<string | null>(null);
+  const [nativeEditDraft, setNativeEditDraft] = useState('');
   const draftPointsRef = useRef<BoardStrokePoint[]>([]);
+  const lastNativeStrokeJsonRef = useRef<string | null>(null);
 
   const laidOut = useMemo(() => resolveBoardEntriesWithLayout(props.entries), [props.entries]);
 
   const NativeView = getNativeBoardView();
+  const nativeActive = Boolean(NativeView);
   const elementsJson = useMemo(() => {
-    if (!NativeView) return '[]';
+    if (!nativeActive) return '[]';
     return JSON.stringify(
       laidOut.map(({ entry, frame }) => ({
         id: entry.id,
@@ -281,7 +287,38 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
         dimmed: isEntryDimmed(entry, props.onlyCurrentPage, props.currentPageNum),
       })),
     );
-  }, [NativeView, laidOut, props.onlyCurrentPage, props.currentPageNum]);
+  }, [nativeActive, laidOut, props.onlyCurrentPage, props.currentPageNum]);
+
+  const serializedStrokesJson = useMemo(
+    () => (nativeActive ? serializeBoardStrokesToNativeJson(props.strokes) : ''),
+    [nativeActive, props.strokes],
+  );
+
+  // Sync JS stroke state (undo/redo/move-bound/clear/initial load) -> native PKCanvasView
+  useEffect(() => {
+    if (!nativeActive) return;
+    if (lastNativeStrokeJsonRef.current === serializedStrokesJson) return;
+    lastNativeStrokeJsonRef.current = serializedStrokesJson;
+    if (props.strokes.length === 0) {
+      void BoardCanvasBridge.clearCanvas('personal');
+    } else {
+      void BoardCanvasBridge.applyStrokes('personal', serializedStrokesJson);
+    }
+  }, [nativeActive, props.strokes.length, serializedStrokesJson]);
+
+  // Sync unified undo/redo availability -> native LocalDmBoardBridgedUndoManager
+  useEffect(() => {
+    if (!nativeActive) return;
+    void BoardCanvasBridge.syncUndoState('personal', Boolean(props.canUndo), Boolean(props.canRedo));
+  }, [nativeActive, props.canUndo, props.canRedo]);
+
+  // Scroll native PKCanvasView to focused entry when jumping from Page List
+  useEffect(() => {
+    if (!nativeActive || !props.focusedEntryId) return;
+    const target = laidOut.find((item) => item.entry.id === props.focusedEntryId);
+    if (!target) return;
+    void BoardCanvasBridge.scrollToPoint('personal', target.frame.x, target.frame.y);
+  }, [nativeActive, props.focusedEntryId, laidOut]);
 
   const drawPanResponder = useMemo(
     () =>
@@ -325,6 +362,11 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
   );
 
   if (NativeView) {
+    const editingEntry = nativeEditEntryId
+      ? props.entries.find((e) => e.id === nativeEditEntryId) ?? null
+      : null;
+    const isEditingSticker = Boolean(editingEntry && (editingEntry.kind === 'capture' || editingEntry.imageDataUri));
+
     return (
       <View testID="personal-board-canvas-native" style={styles.slateRoot}>
         <NativeView
@@ -333,11 +375,63 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
           allowFingerDrawing={Boolean(props.allowFingerDrawing)}
           showToolPicker={Boolean(props.showToolPicker)}
           elementsJson={elementsJson}
+          onDrawingCommitted={(ev: { nativeEvent?: { json?: string } }) => {
+            const rawJson = ev?.nativeEvent?.json;
+            if (typeof rawJson !== 'string') return;
+            const parsed = parseNativeBoardStrokesJson(rawJson);
+            lastNativeStrokeJsonRef.current = serializeBoardStrokesToNativeJson(parsed);
+            if (props.onSyncNativeStrokes) {
+              props.onSyncNativeStrokes(parsed);
+            } else if (parsed.length > props.strokes.length) {
+              const latest = parsed[parsed.length - 1];
+              if (latest?.points.length) {
+                props.onCommitStroke(latest.points);
+              }
+            }
+          }}
           onElementMoved={(ev: { nativeEvent?: { id?: string; x?: number; y?: number } }) => {
             const payload = ev?.nativeEvent;
             if (payload?.id && typeof payload.x === 'number' && typeof payload.y === 'number') {
               props.onMoveEntry(payload.id, payload.x, payload.y);
             }
+          }}
+          onElementJumpSource={(ev: { nativeEvent?: { id?: string } }) => {
+            const id = ev?.nativeEvent?.id;
+            if (!id) return;
+            const found = props.entries.find((e) => e.id === id);
+            if (found) props.onJumpToSource(found);
+          }}
+          onElementDeleteRequested={(ev: { nativeEvent?: { id?: string } }) => {
+            const id = ev?.nativeEvent?.id;
+            if (id) props.onDeleteEntry(id);
+          }}
+          onElementSelected={(ev: { nativeEvent?: { id?: string } }) => {
+            const id = ev?.nativeEvent?.id;
+            if (!id) return;
+            const found = props.entries.find((e) => e.id === id);
+            if (!found) return;
+            setPasteMenuPos(null);
+            setNativeEditEntryId(found.id);
+            setNativeEditDraft(found.text);
+          }}
+          onElementLongPress={(ev: { nativeEvent?: { id?: string } }) => {
+            const id = ev?.nativeEvent?.id;
+            if (!id) return;
+            const found = props.entries.find((e) => e.id === id);
+            if (!found) return;
+            setPasteMenuPos(null);
+            setNativeEditEntryId(found.id);
+            setNativeEditDraft(found.text);
+          }}
+          onBlankLongPress={(ev: { nativeEvent?: { x?: number; y?: number; viewX?: number; viewY?: number } }) => {
+            if (!props.hasClipboardItem) return;
+            const payload = ev?.nativeEvent;
+            const x = typeof payload?.x === 'number' ? Math.max(12, Math.round(payload.x)) : 48;
+            const y = typeof payload?.y === 'number' ? Math.max(12, Math.round(payload.y)) : 48;
+            const viewX = typeof payload?.viewX === 'number' ? Math.max(16, Math.round(payload.viewX)) : 48;
+            const viewY = typeof payload?.viewY === 'number' ? Math.max(16, Math.round(payload.viewY)) : 48;
+            setNativeEditEntryId(null);
+            setPasteMenuPos({ x, y, viewX, viewY });
           }}
           onSystemUndoRedo={(ev: { nativeEvent?: { action?: string } }) => {
             const action = ev?.nativeEvent?.action;
@@ -346,6 +440,109 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
             }
           }}
         />
+
+        {pasteMenuPos && props.hasClipboardItem && (
+          <View
+            testID="personal-board-paste-menu"
+            style={[
+              styles.pasteMenu,
+              {
+                left: pasteMenuPos.viewX ?? pasteMenuPos.x,
+                top: pasteMenuPos.viewY ?? pasteMenuPos.y,
+                backgroundColor: mix(c.pop, 0.95),
+                borderColor: c.hair,
+              },
+            ]}
+          >
+            <V2Pressable
+              testID="personal-board-paste-menu-btn"
+              accessibilityRole="menuitem"
+              accessibilityLabel="粘贴到此处"
+              onPress={() => {
+                props.onPasteAt(pasteMenuPos.x, pasteMenuPos.y);
+                setPasteMenuPos(null);
+              }}
+              style={styles.pasteMenuBtn}
+            >
+              <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: '600', color: c.acc }}>粘贴</Text>
+            </V2Pressable>
+          </View>
+        )}
+
+        {editingEntry && (
+          <View
+            testID="native-board-element-editor"
+            style={[
+              styles.nativeEditorSheet,
+              { backgroundColor: mix(c.pop, 0.96), borderColor: c.hair },
+            ]}
+          >
+            {!isEditingSticker && (
+              <TextInput
+                testID="native-board-element-editor-input"
+                accessibilityLabel="编辑黑板文字框"
+                multiline
+                autoFocus
+                value={nativeEditDraft}
+                onChangeText={setNativeEditDraft}
+                style={[styles.textInput, { color: c.ink, borderColor: c.hair, borderWidth: StyleSheet.hairlineWidth, borderRadius: 8 }]}
+              />
+            )}
+            <View style={styles.nativeEditorActions}>
+              {!isEditingSticker && (
+                <V2Pressable
+                  testID="native-board-element-editor-save"
+                  accessibilityRole="button"
+                  accessibilityLabel="保存文字修改"
+                  onPress={() => {
+                    if (nativeEditDraft.trim() && nativeEditDraft.trim() !== editingEntry.text) {
+                      props.onUpdateEntryText(editingEntry.id, nativeEditDraft.trim());
+                    }
+                    setNativeEditEntryId(null);
+                  }}
+                  style={[styles.pasteMenuBtn, { backgroundColor: c.acc, borderRadius: 8 }]}
+                >
+                  <Text style={{ fontFamily: SONG, fontSize: 14, fontWeight: '700', color: c.on }}>保存</Text>
+                </V2Pressable>
+              )}
+              {editingEntry.page > 0 && (
+                <V2Pressable
+                  testID="native-board-element-editor-jump"
+                  accessibilityRole="button"
+                  accessibilityLabel="跳回出处"
+                  onPress={() => {
+                    props.onJumpToSource(editingEntry);
+                    setNativeEditEntryId(null);
+                  }}
+                  style={[styles.pasteMenuBtn, { borderRadius: 8, backgroundColor: mix(c.bg, 0.72) }]}
+                >
+                  <Text style={{ fontFamily: SONG, fontSize: 14, color: c.acc }}>跳回出处</Text>
+                </V2Pressable>
+              )}
+              <V2Pressable
+                testID="native-board-element-editor-delete"
+                accessibilityRole="button"
+                accessibilityLabel="删除该条目"
+                onPress={() => {
+                  props.onDeleteEntry(editingEntry.id);
+                  setNativeEditEntryId(null);
+                }}
+                style={[styles.pasteMenuBtn, { borderRadius: 8, backgroundColor: mix(c.bg, 0.72) }]}
+              >
+                <Text style={{ fontFamily: SONG, fontSize: 14, color: c.ink2 }}>删除</Text>
+              </V2Pressable>
+              <V2Pressable
+                testID="native-board-element-editor-cancel"
+                accessibilityRole="button"
+                accessibilityLabel="取消"
+                onPress={() => setNativeEditEntryId(null)}
+                style={styles.pasteMenuBtn}
+              >
+                <Text style={{ fontFamily: SONG, fontSize: 14, color: c.ink3 }}>关闭</Text>
+              </V2Pressable>
+            </View>
+          </View>
+        )}
       </View>
     );
   }
@@ -543,5 +740,22 @@ const styles = StyleSheet.create({
   pasteMenuBtn: {
     paddingHorizontal: 18,
     paddingVertical: 10,
+  },
+  nativeEditorSheet: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    top: 16,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 12,
+    gap: 10,
+    elevation: 8,
+  },
+  nativeEditorActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 8,
   },
 });

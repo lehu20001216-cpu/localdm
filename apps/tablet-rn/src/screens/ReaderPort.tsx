@@ -5,8 +5,8 @@ import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import { pageImageSource, seatImageSource } from '../data/pageImages';
 import { isNativePencilKitAvailable, PencilKitBridge } from '../data/nativeBridge';
-import { validateSourceJumpBack, type BoardStrokePoint } from '../data/personalBoardStore';
-import { captureReaderPageRegion } from '../data/readerCapture';
+import { validateSourceJumpBack, type BoardStroke, type BoardStrokePoint } from '../data/personalBoardStore';
+import { executeReaderCaptureAction } from '../data/readerCapture';
 import type { NotebookCropRect, NotebookEntry } from '../data/readerNotes';
 import { readerPaging } from '../data/readerPaging';
 import type { ReaderCaptureAction } from '../components/ReaderCaptureOverlay';
@@ -137,15 +137,11 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
   const readBoard = useCallback(() => {
     if (!personalBoard || !appClipboard) return 'none';
     return [
-      notes.entries.length,
-      notes.entries[0]?.id ?? '',
-      notes.entries[0]?.text ?? '',
-      personalBoard.strokes.length,
-      personalBoard.canUndo ? 1 : 0,
-      personalBoard.canRedo ? 1 : 0,
-      appClipboard.hasItem(app.boardIsolationScope) ? 1 : 0,
+      notes.revision ?? 0,
+      personalBoard.revision ?? 0,
+      appClipboard.revision ?? 0,
     ].join(':');
-  }, [notes, personalBoard, appClipboard, app.boardIsolationScope]);
+  }, [notes, personalBoard, appClipboard]);
   useSyncExternalStore(watchBoard, readBoard, readBoard);
   useEffect(() => {
     if (!personalBoard || !app.sessionId || !app.myRoleId) return;
@@ -295,91 +291,17 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
     if (captureBusy || !isRole || pageNum <= 0 || pageNum > opened) return;
     setCaptureBusy(true);
     try {
-      const sourceNum = paging.sourcePage(pageNum);
-      const rawSrc = resolveImageSource(pageImageSource(app, 'role', sourceNum));
-      const imageUri =
-        typeof rawSrc === 'object' && rawSrc !== null && 'uri' in rawSrc && typeof rawSrc.uri === 'string'
-          ? rawSrc.uri
-          : null;
-      const targetInkPage = readerInkPage('role', sourceNum);
-      const captured = await captureReaderPageRegion({
-        sessionKey: app.pencilSessionKey,
-        roleKey: app.pencilRoleKey,
-        sourcePage: sourceNum,
-        displayPage: pageNum,
-        imageUri,
-        strokes: notes.committedStrokesFor(targetInkPage),
+      await executeReaderCaptureAction(app, {
+        action,
         cropRect,
-        maxDimension: 480,
+        displayPage: pageNum,
+        sourcePage: paging.sourcePage(pageNum),
+        onTip: setBoardTip,
       });
-      const scope = app.boardIsolationScope;
-      const roleId = app.myRoleId ?? app.catalog.mine ?? null;
-
-      if (action === 'copy') {
-        app.appClipboard.write(scope, {
-          kind: 'reader-capture',
-          imageDataUri: captured.imageDataUri,
-          sourcePage: pageNum,
-          sourceRoleId: roleId,
-          sourceLabel: captured.sourceLabel,
-          cropRect: captured.cropRect,
-          width: captured.width,
-          height: captured.height,
-        });
-        setBoardTip('已复制到应用内剪贴板');
-      } else if (action === 'paste-mine') {
-        app.personalBoard.pasteSticker({
-          page: pageNum,
-          imageDataUri: captured.imageDataUri,
-          cropRect: captured.cropRect,
-          sourceRoleId: roleId,
-          sourceLabel: captured.sourceLabel,
-          phaseTitle: app.ui?.phaseTitle ?? null,
-          width: Math.min(320, Math.max(160, captured.width)),
-          height: Math.min(200, Math.max(96, captured.height)),
-        });
-        if (!app.personalBoardOpen) {
-          app.setPersonalBoardOpen(true);
-        } else {
-          setBoardTip('已贴到个人黑板');
-        }
-      } else if (action === 'paste-shared') {
-        app.sharedBoardQueue.enqueue(scope, {
-          kind: 'reader-capture',
-          imageDataUri: captured.imageDataUri,
-          sourcePage: pageNum,
-          sourceRoleId: roleId,
-          sourceLabel: captured.sourceLabel,
-          cropRect: captured.cropRect,
-          width: captured.width,
-          height: captured.height,
-        });
-        setBoardTip('已贴到共享黑板');
-      } else if (action === 'ask-host') {
-        app.prefillComposer({
-          target: 'talk',
-          mentionHost: true,
-          quote: {
-            speakerName: '',
-            text: `${captured.sourceLabel} 截取片段`,
-          },
-        });
-        app.select('talk');
-      } else if (action === 'note') {
-        notes.addCaptureNote({
-          page: pageNum,
-          imageDataUri: captured.imageDataUri,
-          cropRect: captured.cropRect,
-          sourceRoleId: roleId,
-          sourceLabel: captured.sourceLabel,
-          phaseTitle: app.ui?.phaseTitle ?? null,
-        });
-        setBoardTip('已记入笔记');
-      }
     } finally {
       setCaptureBusy(false);
     }
-  }, [app, captureBusy, isRole, notes, opened, paging]);
+  }, [app, captureBusy, isRole, opened, paging]);
 
   const handlePasteFromClipboard = useCallback((x?: number, y?: number) => {
     const item = app.appClipboard.read(app.boardIsolationScope);
@@ -435,8 +357,9 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
   const canRedo = writable && (native ? nativeHistory.canRedo || notes.canRedo(inkPage) : notes.canRedo(inkPage));
   const hideChrome = Boolean(b.hideChrome);
   const stageInfo = isRole ? app.currentStageUnsealInfo : null;
+  const splitLandscapeBoard = Boolean(isRole && app.personalBoardOpen && w >= h);
   const stageLayout = computeReaderStageLayout({
-    width: w,
+    width: splitLandscapeBoard ? Math.round(w / 2) : w,
     height: h,
     dt,
     db,
@@ -554,6 +477,9 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
         },
         onCommitStroke: (points: BoardStrokePoint[], color: string) => {
           personalBoard.commitStroke({ color, width: 2.6, points });
+        },
+        onSyncNativeStrokes: (strokes: BoardStroke[]) => {
+          personalBoard.syncFromNativeStrokes(strokes);
         },
         onEraseAt: (x, y) => {
           personalBoard.eraseStrokesAt(x, y);

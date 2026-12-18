@@ -93,6 +93,7 @@ export interface PersonalBoardReaderConfig {
   showToolPicker?: boolean;
   onAddTextBox: (text: string, pageNum: number) => void;
   onCommitStroke: (points: BoardStrokePoint[], color: string) => void;
+  onSyncNativeStrokes?: (strokes: BoardStroke[]) => void;
   onEraseAt: (x: number, y: number) => void;
   onMoveEntry: (entryId: string, toX: number, toY: number) => void;
   onUpdateEntryText: (entryId: string, text: string) => void;
@@ -779,13 +780,73 @@ export function ReaderView(p: ReaderViewProps) {
   const personalBoardWidth = splitLandscape
     ? w - readerPaneWidth
     : Math.min(w - 32, Math.max(320, Math.round(w * 0.82)));
+  const [personalBoardMounted, setPersonalBoardMounted] = useState(personalBoardOpen);
+  const boardUnmountTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevPersonalBoardOpenRef = useRef(personalBoardOpen);
   const boardSlideX = useSharedValue(personalBoardOpen ? 0 : personalBoardWidth);
 
+  const finishPersonalBoardExit = useCallback(() => {
+    if (boardUnmountTimerRef.current !== null) {
+      clearTimeout(boardUnmountTimerRef.current);
+      boardUnmountTimerRef.current = null;
+    }
+    setPersonalBoardMounted(false);
+  }, []);
+
+  // 统一由 personalBoardOpen 状态变化驱动双页跨页自动收起与关闭恢复（覆盖顶栏按钮与「贴到我的」直开）
+  const { layout: readerLayout, onChangeLayout } = p;
   useEffect(() => {
-    boardSlideX.value = reduced
-      ? (personalBoardOpen ? 0 : personalBoardWidth)
-      : withTiming(personalBoardOpen ? 0 : personalBoardWidth, { duration: 350 });
-  }, [personalBoardOpen, personalBoardWidth, reduced, boardSlideX]);
+    const prev = prevPersonalBoardOpenRef.current;
+    prevPersonalBoardOpenRef.current = personalBoardOpen;
+    if (!hasPersonalBoard || prev === personalBoardOpen) return;
+    if (personalBoardOpen && readerLayout === 'two') {
+      restoreSpreadOnBoardCloseRef.current = true;
+      onChangeLayout('orig');
+    } else if (!personalBoardOpen && restoreSpreadOnBoardCloseRef.current) {
+      restoreSpreadOnBoardCloseRef.current = false;
+      onChangeLayout('two');
+    }
+  }, [hasPersonalBoard, personalBoardOpen, readerLayout, onChangeLayout]);
+
+  // 0.35s 弹簧曲线拉出/收起，关闭时保留挂载直到退出动画完成
+  useEffect(() => {
+    if (boardUnmountTimerRef.current !== null) {
+      clearTimeout(boardUnmountTimerRef.current);
+      boardUnmountTimerRef.current = null;
+    }
+    if (personalBoardOpen) {
+      setPersonalBoardMounted(true);
+      boardSlideX.value = reduced
+        ? 0
+        : withSpring(0, { duration: 350, dampingRatio: 0.88 });
+      return;
+    }
+    if (reduced) {
+      boardSlideX.value = personalBoardWidth;
+      setPersonalBoardMounted(false);
+      return;
+    }
+    boardSlideX.value = withSpring(
+      personalBoardWidth,
+      { duration: 350, dampingRatio: 0.88 },
+      (finished) => {
+        'worklet';
+        if (finished) {
+          runOnJS(finishPersonalBoardExit)();
+        }
+      },
+    );
+    boardUnmountTimerRef.current = setTimeout(() => {
+      boardUnmountTimerRef.current = null;
+      setPersonalBoardMounted(false);
+    }, 380);
+    return () => {
+      if (boardUnmountTimerRef.current !== null) {
+        clearTimeout(boardUnmountTimerRef.current);
+        boardUnmountTimerRef.current = null;
+      }
+    };
+  }, [personalBoardOpen, personalBoardWidth, reduced, boardSlideX, finishPersonalBoardExit]);
 
   const personalBoardAnimStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: boardSlideX.value }],
@@ -794,7 +855,7 @@ export function ReaderView(p: ReaderViewProps) {
   const setPersonalBoardVisible = useCallback(
     (nextOpen: boolean) => {
       if (!p.personalBoard) return;
-      if (nextOpen && !p.personalBoard.open && p.layout === 'two') {
+      if (nextOpen && !p.personalBoard.open && p.layout === 'two' && !restoreSpreadOnBoardCloseRef.current) {
         restoreSpreadOnBoardCloseRef.current = true;
         p.onChangeLayout('orig');
       } else if (!nextOpen && p.personalBoard.open && restoreSpreadOnBoardCloseRef.current) {
@@ -2658,9 +2719,10 @@ export function ReaderView(p: ReaderViewProps) {
       {!hideChrome && renderJumpGrid()}
       {!hideChrome && !hasPersonalBoard && renderNotesDrawer()}
       {!hideChrome && renderZoomOverlay()}
-      {!hideChrome && hasPersonalBoard && personalBoardOpen && p.personalBoard && (
+      {!hideChrome && hasPersonalBoard && personalBoardMounted && p.personalBoard && (
         <Animated.View
           testID="reader-personal-board-container"
+          pointerEvents={personalBoardOpen ? 'auto' : 'none'}
           style={[
             {
               position: 'absolute',
@@ -2684,6 +2746,7 @@ export function ReaderView(p: ReaderViewProps) {
             showToolPicker={p.personalBoard.showToolPicker}
             onAddTextBox={p.personalBoard.onAddTextBox}
             onCommitStroke={p.personalBoard.onCommitStroke}
+            onSyncNativeStrokes={p.personalBoard.onSyncNativeStrokes}
             onEraseAt={p.personalBoard.onEraseAt}
             onMoveEntry={p.personalBoard.onMoveEntry}
             onUpdateEntryText={p.personalBoard.onUpdateEntryText}
