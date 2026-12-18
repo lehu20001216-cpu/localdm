@@ -387,18 +387,3 @@ test('CI workflow, scripts/check.ps1, and scripts/review-branch.ps1 wire shared 
     /Copy-Item\s+\(Join-Path\s+\$repoRoot\s+'scripts\/resolve-ci-scope\.mjs'\)\s+\(Join-Path\s+\$worktree\s+'scripts\/resolve-ci-scope\.mjs'\)\s+-Force/,
   )
 })
-
-test('resolveScope: iOS native edits trigger the macOS compile job, JS-only edits do not', () => {
-  for (const f of [
-    'apps/tablet-rn/modules/localdm-pencil-kit/ios/LocalDmBoardCanvasModule.swift',
-    'apps/tablet-rn/modules/localdm-pencil-kit/expo-module.config.json',
-    'apps/tablet-rn/app.json',
-    'pnpm-lock.yaml',
-  ]) {
-    assert.equal(resolveScope([f]).jobs.ios_native, true, `${f} must trigger ios_native`)
-  }
-  for (const f of ['apps/tablet-rn/src/screens/Shell.tsx', 'apps/tablet-rn/modules/localdm-pencil-kit/src/index.ts']) {
-    assert.equal(resolveScope([f]).jobs.ios_native, false, `${f} must not trigger ios_native`)
-  }
-  assert.equal(resolveScope([], { eventName: 'schedule' }).jobs.ios_native, true)
-})

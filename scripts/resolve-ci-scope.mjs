@@ -22,9 +22,6 @@ const CI_PATTERNS = {
   rn: /^(apps\/tablet-rn\/|apps\/[^/]+\.[jt]sx?$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|\.github\/workflows\/full-check\.yml$|scripts\/(check-e2e-antigaming\.(mjs|test\.mjs)$|validate-device-acceptance\.(mjs|test\.mjs)$))/,
   tla: /^(verification\/|src\/LocalDm\.(Core|Tablet)\/|apps\/tablet-rn\/|\.github\/workflows\/full-check\.yml$)/,
   tla_broken: /^verification\//,
-  // iOS 原生改动（Swift/podspec/原生模块注册/原生依赖）：Windows 上编不了，只能靠 macOS 任务编译把关。
-  ios_native:
-    /^(apps\/tablet-rn\/(modules\/[^/]+\/(ios\/|expo-module\.config\.json$|[^/]+\.podspec$)|app\.json$|package\.json$)|pnpm-lock\.yaml$|\.github\/workflows\/full-check\.yml$)/,
 }
 
 export function normalizeChangedPath(raw) {
@@ -51,7 +48,6 @@ export function resolveScope(changedFiles = [], options = {}) {
         windows_packaging: true,
         tla: true,
         tla_broken: true,
-        ios_native: true,
       }
     : {
         dotnet: anyMatch(CI_PATTERNS.dotnet),
@@ -62,7 +58,6 @@ export function resolveScope(changedFiles = [], options = {}) {
         windows_packaging: anyMatch(CI_PATTERNS.windows_packaging),
         tla: anyMatch(CI_PATTERNS.tla) || isMainPush,
         tla_broken: anyMatch(CI_PATTERNS.tla_broken) || isMainPush,
-        ios_native: anyMatch(CI_PATTERNS.ios_native),
       }
 
   const sharedFrontendFiles = files.filter(f => SHARED_FRONTEND_RE.test(f))

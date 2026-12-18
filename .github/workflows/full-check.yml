@@ -38,7 +38,6 @@ jobs:
       windows_packaging: ${{ steps.diff.outputs.windows_packaging }}
       tla: ${{ steps.diff.outputs.tla }}
       tla_broken: ${{ steps.diff.outputs.tla_broken }}
-      ios_native: ${{ steps.diff.outputs.ios_native }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -446,9 +445,11 @@ jobs:
 
   # iOS 原生编译把关：Swift 在 Windows 上编不了，12-18 一摞黑板 PR 带着 2000+ 行从没编译过的 Swift 走到了验收。
   # 只编模拟器版、不签名、不出 ipa；能挡住编译错误，挡不住真机手感。
+  # 只手动触发：macOS 机时按 10 倍扣额度（同 tablet-ipa.yml）。改了 Swift 的一摞 PR 只在最上层跑一次：
+  #   gh workflow run full-check.yml --ref <分支>
   ios-native-build:
     needs: scope
-    if: needs.scope.outputs.ios_native == 'true'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26-intel
     timeout-minutes: 60
     defaults:
