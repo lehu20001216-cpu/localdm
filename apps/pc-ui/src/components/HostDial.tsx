@@ -18,13 +18,16 @@ export function HostDial({ phases, advanceAction: primaryAction, blocked, checkp
   const enabled = isGateOverride || (!blocked && !!primaryAction?.enabled && primaryAction.command === 'session.advance')
   const totalPhases = Math.max(1, phases.length)
   const gapRad = .053
+  const accessibleLabel = primaryAction?.label
+    ? (primaryAction.label.includes('推进') ? primaryAction.label : `推进，${primaryAction.label}`)
+    : '推进，进入下一环'
   return (
         <button
           type="button"
           className={'dial' + (isGateOverride ? ' is-gate-blocked' : '')}
           data-testid="flow-cta"
           data-checkpoint-blocked={isGateOverride ? 'true' : undefined}
-          aria-label={isGateOverride ? '必要推理节点未达标，点击确认强行推进' : (primaryAction?.label || '进入下一环')}
+          aria-label={isGateOverride ? '强行推进，必要推理节点未达标，点击确认' : accessibleLabel}
           disabled={!enabled}
           onClick={onAdvance}
         >

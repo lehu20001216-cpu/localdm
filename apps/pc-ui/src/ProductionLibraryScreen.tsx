@@ -1017,7 +1017,7 @@ export function ProductionLibrary({
                   className="cta"
                   id="gocta"
                   data-testid="shelf-detail-cta"
-                  aria-label={selected.canStart ? (passiveLocked ? '由平板端选本开局' : '开局') : '继续准备'}
+                  aria-label={selected.canStart ? (passiveLocked ? '平板主控，由平板端选本开局' : '开局') : '继续准备'}
                   title={selected.canStart && passiveLocked ? '由平板端选本开局，PC 端自动跟随同步' : undefined}
                   disabled={startPending || (passiveLocked && selected.canStart)}
                   aria-busy={startPending || undefined}
@@ -1142,7 +1142,7 @@ export function ProductionLibrary({
                       id="preview-seg-source"
                       aria-controls="preview-panel-source"
                       aria-pressed={view === 'source'}
-                      aria-label={view === 'source' ? '返回剧本详情' : '查看原件源页'}
+                      aria-label={view === 'source' ? '原件，返回剧本详情' : '查看原件源页'}
                       className={view === 'source' ? 'on' : ''}
                       onClick={() => changeView(view === 'source' ? 'ov' : 'source')}
                     >
@@ -1245,7 +1245,6 @@ export function ProductionLibrary({
                             key={role.id}
                             ref={el => { roleCardRefs.current[role.id] = el }}
                             type="button"
-                            aria-label={role.name}
                             onClick={() => openRole(role)}
                           >
                             {role.review?.imageUrl ? <img src={role.review.imageUrl} alt="" /> : null}
