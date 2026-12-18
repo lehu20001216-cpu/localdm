@@ -575,7 +575,12 @@ export function FullscreenCardViewer({
                   const size = fit(resolvedCard, back);
                   const cardRecalled = current
                     ? isRecalled
-                    : !resolvedCard.isAvailable;
+                    : !resolvedCard.isAvailable ||
+                      Boolean(
+                        catalogCards &&
+                          catalogCards.length > 0 &&
+                          !catalogCards.some((item) => item.cardId === c.cardId && item.isAvailable),
+                      );
                   return (
                     <View
                       key={c.cardId}

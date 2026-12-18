@@ -21,6 +21,7 @@ export interface CardActionBarProps {
   onShareOpenChange?: (open: boolean) => void;
   onBarHeightChange?: (height: number) => void;
   onToggleSeen: () => void;
+  seenTestID?: string;
   onAskHost: () => void;
   onShareToRole: (role: Role) => Promise<{ ok: boolean; message: string }>;
   onToggleRelated: () => void;
@@ -44,6 +45,7 @@ export function CardActionBar({
   onShareOpenChange,
   onBarHeightChange,
   onToggleSeen,
+  seenTestID = 'viewer-seen-btn',
   onAskHost,
   onShareToRole,
   onToggleRelated,
@@ -63,13 +65,18 @@ export function CardActionBar({
   const [feedback, setFeedback] = useState<{ text: string; isError?: boolean } | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
+  const activeCardIdRef = useRef(card.cardId);
+  activeCardIdRef.current = card.cardId;
 
   useEffect(() => {
-    if (!onShareOpenChange) {
-      setUncontrolledShareOpen(false);
-    }
+    setUncontrolledShareOpen(false);
     setSharingRoleId(null);
-  }, [card.cardId, onShareOpenChange]);
+    setFeedback(null);
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, [card.cardId]);
 
   useEffect(
     () => () => {
@@ -99,13 +106,24 @@ export function CardActionBar({
 
   const handleSelectRole = async (role: Role) => {
     if (sharingRoleId) return;
+    const requestCardId = card.cardId;
     playSfx('tap');
     setSharingRoleId(role.roleId);
-    const res = await onShareToRole(role);
-    if (!mountedRef.current) return;
-    setSharingRoleId(null);
+    let res: { ok: boolean; message: string } | null = null;
+    try {
+      res = await onShareToRole(role);
+    } catch {
+      res = { ok: false, message: '发送失败，请稍后重试' };
+    } finally {
+      if (mountedRef.current && activeCardIdRef.current === requestCardId) {
+        setSharingRoleId(null);
+      }
+    }
+    if (!mountedRef.current || activeCardIdRef.current !== requestCardId) return;
     setShareOpen(false);
-    showFeedback(res.message, !res.ok);
+    if (res) {
+      showFeedback(res.message, !res.ok);
+    }
   };
 
   return (
@@ -202,7 +220,7 @@ export function CardActionBar({
         }}
       >
         <ActionPressable
-          testID="viewer-seen-btn"
+          testID={seenTestID}
           {...toggleButtonA11y(seen)}
           accessibilityLabel={seen ? '取消已看过' : '标为已看过'}
           hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}

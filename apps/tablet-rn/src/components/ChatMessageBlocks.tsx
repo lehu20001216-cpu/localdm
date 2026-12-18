@@ -117,7 +117,12 @@ export function HostClueText({ text, color, names, open }: {
             style={{ color: palette.brass, textDecorationLine: 'underline' }}
             onPress={() => open
               ? open({ cards: [card], initialSides: new Map([[card.cardId, 'front']]) })
-              : app.jumpToCard(card.cardId)}>
+              : app.jumpToCard(card.cardId)}
+            onLongPress={(e) => {
+              e?.stopPropagation?.();
+              if (open) open({ cards: [card], initialSides: new Map([[card.cardId, 'front']]) });
+              else app.jumpToCard(card.cardId);
+            }}>
             {prose.slice(from, to)}
           </Text>
         </React.Fragment>;

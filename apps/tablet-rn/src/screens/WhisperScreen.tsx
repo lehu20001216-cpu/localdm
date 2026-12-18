@@ -54,7 +54,7 @@ import {
   resolveMyAvatar,
   shouldUseSeatPhotos,
 } from '../data/chatAvatar';
-import type { ClueCard, PrivateMessage, Role } from '../data/models';
+import type { ChatMessageBlock, ClueCard, PrivateMessage, Role } from '../data/models';
 import { captureTaskIdentity, isTaskIdentityCurrent } from '../data/taskIdentity';
 import { useTheme } from '../theme/ThemeContext';
 import { hitArea } from '../theme/touch';
@@ -1225,7 +1225,12 @@ const WhisperMessageRow = React.memo(function WhisperMessageRow({
   }, [message.blocks]);
   const handleLongPressTextBody = useMemo(() => {
     if (!onLongPressMessageText || message.pending) return undefined;
-    const text = message.text.trim();
+    const blockText = (message.blocks ?? [])
+      .filter((b): b is Extract<ChatMessageBlock, { kind: 'text' }> => b.kind === 'text')
+      .map((b) => b.text)
+      .join('\n')
+      .trim();
+    const text = blockText || message.text.trim();
     if (!text) return undefined;
     const speakerName = message.role === 'assistant' ? '主持人' : (myRoleName ?? '我');
     return () =>
@@ -1237,7 +1242,7 @@ const WhisperMessageRow = React.memo(function WhisperMessageRow({
         roleId: null,
         cardId: firstCardId,
       });
-  }, [firstCardId, message.pending, message.role, message.sequence, message.text, myRoleName, onLongPressMessageText]);
+  }, [firstCardId, message.blocks, message.pending, message.role, message.sequence, message.text, myRoleName, onLongPressMessageText]);
 
   if (message.role === 'assistant') {
     return (

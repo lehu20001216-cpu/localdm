@@ -2277,6 +2277,7 @@ export class AppState {
     this.page = 1;
     this.handbookPage = 1;
     this.resetCardViews();
+    this.pendingComposerPrefill = null;
     this.bookReloadPending = false;
     this._connectionHealth = 'online';
     this.linkFailure = null;
@@ -2555,6 +2556,7 @@ export class AppState {
         this.whisperMessages = [];
         this.pendingWhisper = null;
         this.streamingWhisper = null;
+        this.pendingComposerPrefill = null;
         this.ui = waitingTableUi();
         this.hostBusy = false;
         this.hostSpeaking = false;
@@ -2827,6 +2829,7 @@ export class AppState {
         this.whisperMessages = [];
         this.pendingWhisper = null;
         this.streamingWhisper = null;
+        this.pendingComposerPrefill = null;
         this.unreadTalk = 0;
         this.unreadWhisper = 0;
         this.nextSequence = 0;
@@ -2838,6 +2841,7 @@ export class AppState {
     void this.readerNotes.bind(null, null);
     const switchedFromKnown = this._sessionId !== null;
     if (switchedFromKnown) {
+      this.pendingComposerPrefill = null;
       this.resetReaderAuthorization(true);
       this.resetCardViews();
     }
@@ -2853,6 +2857,7 @@ export class AppState {
       this.whisperMessages = [];
       this.pendingWhisper = null;
       this.streamingWhisper = null;
+      this.pendingComposerPrefill = null;
       this.unreadTalk = 0;
       this.unreadWhisper = 0;
       this.nextSequence = 0;
@@ -2870,6 +2875,7 @@ export class AppState {
     this.whisperMessages = [];
     this.pendingWhisper = null;
     this.streamingWhisper = null;
+    this.pendingComposerPrefill = null;
     this.nextSequence = 0;
     this.unreadTalk = 0;
     this.unreadWhisper = 0;
@@ -2982,6 +2988,7 @@ export class AppState {
     this.page = 1;
     this.handbookPage = 1;
     this.bookReloadPending = false;
+    this.pendingComposerPrefill = null;
     this.resetCardViews();
     this.ui = waitingTableUi();
     this.stage = next;
@@ -3875,6 +3882,7 @@ export class AppState {
     this.whisperMessages = [];
     this.pendingWhisper = null;
     this.streamingWhisper = null;
+    this.pendingComposerPrefill = null;
     this.resetCardViews();
     this.nextSequence = 0;
     this.resetScratchpad();
@@ -4061,11 +4069,12 @@ export class AppState {
       Boolean(blocks?.some((b) => b.kind === 'clue_card' && b.cards.some((c) => c.cardId === trimmed)));
 
     for (const msg of this.messages) {
-      const isMine =
-        msg.author === 'Player' &&
-        !msg.isPeer &&
-        (!msg.speakerRoleId || !mine || msg.speakerRoleId === mine);
-      if (!isMine || !hasCardBlock(msg.blocks)) continue;
+      const speaker = resolvePublicSpeaker(msg, {
+        roles: this.catalog.roles,
+        mine,
+        online: this.online,
+      });
+      if (speaker.side !== 'me' || !hasCardBlock(msg.blocks)) continue;
       out.push({
         id: `talk:${msg.messageId ?? msg.sequence}`,
         channel: 'talk',
