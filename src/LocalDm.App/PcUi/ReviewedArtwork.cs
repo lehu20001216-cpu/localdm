@@ -44,7 +44,7 @@ internal static class ReviewedArtwork
         // 1. 优先手册首页（通常为剧本封面/扉页）
         foreach (var id in tablet.PublicHandbookPageAssetIds)
         {
-            if (tablet.Assets.TryGetValue(id, out var asset)) TryAdd(asset);
+            if (tablet.Assets.TryGetValue(id, out var asset) && asset.Kind != TabletAssetKind.CoverCandidate) TryAdd(asset);
         }
 
         // 2. 来自「开本资料」海报的封面候选：必须与入库清单中的 CoverCandidate 哈希和固定路径完全吻合；

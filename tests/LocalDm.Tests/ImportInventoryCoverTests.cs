@@ -106,7 +106,7 @@ public sealed class ImportInventoryCoverTests : IDisposable
     }
 
     [Fact]
-    public async Task Poster_is_eligible_for_cover_picker_but_never_auto_published_and_truth_is_excluded()
+    public async Task Poster_is_eligible_before_truth_for_cover_picker_but_never_auto_published()
     {
         var ct = TestContext.Current.CancellationToken;
         var p = PackageWithPosterAndTruth(out var posterAsset, out var truthAsset);
@@ -116,7 +116,7 @@ public sealed class ImportInventoryCoverTests : IDisposable
         Assert.Contains(eligible, a => a.AssetId == posterAsset.AssetId);
         Assert.Equal(posterAsset.AssetId, eligible[0].AssetId);
         var truthIndex = eligible.ToList().FindIndex(a => a.AssetId == truthAsset.AssetId);
-        Assert.True(truthIndex < 0 || truthIndex > 0);
+        Assert.True(truthIndex > 0);
 
         Directory.CreateDirectory(Packages);
         File.WriteAllText(Frozen, JsonSerializer.Serialize(p));
