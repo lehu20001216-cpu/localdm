@@ -9,6 +9,7 @@ import type { AdminActionContext, PackageSummary } from '../data/models';
 import { playSfx } from '../utils/sfx';
 import { AdminTakeoverModal } from '../v2-pages/AdminTakeoverModal';
 import { LobbyView, circularOffset, type LobbyStoryItem } from '../v2-pages/LobbyView';
+import { V2_LAYERS } from '../v2/layers';
 import { publicCoverRoute } from '../data/publicStoryCover';
 import { usePublicStoryCovers } from './usePublicStoryCovers';
 import { useTabletControls } from './useTabletControls';
@@ -110,50 +111,57 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
     }
   };
 
+  const showMinigameEntry =
+    MINIGAMES_WAITING_ENTRY_ENABLED &&
+    Boolean(miniGames) &&
+    !controls.settings.visible &&
+    !controls.takeoverModal.visible;
+
   return (
-    <View style={lobbyStyles.root}>
-      <V2Screen>
-        <LobbyView adminNotice={adminNotice} stories={stories} activeIndex={index}
-          onChangeIndex={i => { if (!busy && i !== index) { action.current = null; playSfx('tap'); setIndex(i); } }}
-          selected={selected} peers={controls.peers} isAdmin={app.isAdmin === true} hasAdmin={app.catalog.hasAdmin === true}
-          loading={loading} unavailable={unavailable} busy={busy} holdMs={900}
-          hostAddress={controls.address} deviceCount={controls.peers.length} modalDevices={controls.devices}
-          onChangePc={controls.changePc} onRefresh={() => void refresh()}
-          onHoldStart={story => {
-            if (!app.isAdmin || busy || opening.current || selected) return;
-            action.current = { id: story.id, ctx: app.adminActionContext() };
-            playSfx('down');
-          }}
-          onHoldCancel={() => { action.current = null; }}
-          onSelectStory={story => void open(story)}
-          onOpenSettings={controls.openSettings}
-          onRequestTakeover={!app.isAdmin ? controls.openTakeover : undefined}
-          settingsModal={controls.settings}
-          tip={tip} onDismissTip={() => setTip('')} />
-        <AdminTakeoverModal {...controls.takeoverModal} />
-      </V2Screen>
-      {MINIGAMES_WAITING_ENTRY_ENABLED && miniGames ? (
-        <View pointerEvents="box-none" style={lobbyStyles.entryWrap}>
-          <MinigameEntryButton
-            variant="capsule"
-            theme={palette.isDark ? 'dark' : 'light'}
-            testID="lobby-minigame-entry-btn"
-            onPress={() => miniGames.openMinigames()}
-          />
-        </View>
-      ) : null}
-    </View>
+    <V2Screen>
+      <LobbyView adminNotice={adminNotice} stories={stories} activeIndex={index}
+        onChangeIndex={i => { if (!busy && i !== index) { action.current = null; playSfx('tap'); setIndex(i); } }}
+        selected={selected} peers={controls.peers} isAdmin={app.isAdmin === true} hasAdmin={app.catalog.hasAdmin === true}
+        loading={loading} unavailable={unavailable} busy={busy} holdMs={900}
+        hostAddress={controls.address} deviceCount={controls.peers.length} modalDevices={controls.devices}
+        onChangePc={controls.changePc} onRefresh={() => void refresh()}
+        onHoldStart={story => {
+          if (!app.isAdmin || busy || opening.current || selected) return;
+          action.current = { id: story.id, ctx: app.adminActionContext() };
+          playSfx('down');
+        }}
+        onHoldCancel={() => { action.current = null; }}
+        onSelectStory={story => void open(story)}
+        onOpenSettings={controls.openSettings}
+        onRequestTakeover={!app.isAdmin ? controls.openTakeover : undefined}
+        settingsModal={controls.settings}
+        tip={tip} onDismissTip={() => setTip('')}
+        floatingOverlay={
+          showMinigameEntry && miniGames ? (
+            <View
+              pointerEvents="box-none"
+              testID="lobby-minigame-entry-wrap"
+              style={lobbyStyles.entryWrap}
+            >
+              <MinigameEntryButton
+                variant="capsule"
+                theme={palette.isDark ? 'dark' : 'light'}
+                testID="lobby-minigame-entry-btn"
+                onPress={() => miniGames.openMinigames()}
+              />
+            </View>
+          ) : null
+        } />
+      <AdminTakeoverModal {...controls.takeoverModal} />
+    </V2Screen>
   );
 }
 
 const lobbyStyles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
   entryWrap: {
     position: 'absolute',
     left: 24,
     bottom: 24,
-    zIndex: 25,
+    zIndex: V2_LAYERS.floatingControl,
   },
 });

@@ -261,7 +261,7 @@ export function MiniGameHost() {
   const handleResetGameSave = async () => {
     if (!activeGameId) return;
     await minigameStorage.deleteGameSave(bridge.roomId, activeGameId);
-    timerRef.current.reset(0, !effectivePausedRef.current);
+    timerRef.current.reset(0, false);
     setDisplayElapsedMs(0);
   };
 
