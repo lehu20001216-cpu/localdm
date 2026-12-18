@@ -1677,4 +1677,120 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
       'el-snap-5',
     ]);
   });
+
+  test('bind A 未完成时切换 bind B，A 的迟到快照被丢弃且不覆盖 B 的数据', async () => {
+    const scopeKeyA = buildIsolationScopeKey({ sessionId: 'sess-a', generation: 1, roleId: 'role-a' })!;
+    const scopeKeyB = buildIsolationScopeKey({ sessionId: 'sess-b', generation: 2, roleId: 'role-b' })!;
+    const snapA = JSON.stringify({
+      version: 1,
+      scopeKey: scopeKeyA,
+      lastSeq: 1,
+      committedEvents: [
+        {
+          seq: 1,
+          clientOpId: 'op-a-1',
+          kind: 'add_element',
+          authorRoleId: 'role-a',
+          createdAt: '2026-01-01T00:00:00Z',
+          payload: {
+            element: {
+              id: 'el-from-a',
+              kind: 'text',
+              authorRoleId: 'role-a',
+              x: 10,
+              y: 10,
+              width: 120,
+              height: 60,
+              text: '旧局元素',
+            },
+          },
+        },
+      ],
+      pendingOps: [
+        {
+          clientOpId: 'pending-a-1',
+          kind: 'add_element',
+          authorRoleId: 'role-a',
+          payload: {
+            element: {
+              id: 'el-pending-a',
+              kind: 'text',
+              authorRoleId: 'role-a',
+              x: 20,
+              y: 20,
+              width: 120,
+              height: 60,
+              text: '旧局待发',
+            },
+          },
+          createdAt: '2026-01-01T00:00:01Z',
+        },
+      ],
+    });
+    const snapB = JSON.stringify({
+      version: 1,
+      scopeKey: scopeKeyB,
+      lastSeq: 1,
+      committedEvents: [
+        {
+          seq: 1,
+          clientOpId: 'op-b-1',
+          kind: 'add_element',
+          authorRoleId: 'role-b',
+          createdAt: '2026-01-02T00:00:00Z',
+          payload: {
+            element: {
+              id: 'el-from-b',
+              kind: 'text',
+              authorRoleId: 'role-b',
+              x: 30,
+              y: 30,
+              width: 120,
+              height: 60,
+              text: '新局元素',
+            },
+          },
+        },
+      ],
+      pendingOps: [],
+    });
+
+    const storageMod = require('../src/data/storage') as { getPref: jest.Mock };
+    let resolveA!: (value: string | null) => void;
+    storageMod.getPref.mockImplementation((key: string) => {
+      if (key === `localdm.sharedBoard.v1.${scopeKeyA}`) {
+        return new Promise<string | null>((resolve) => {
+          resolveA = resolve;
+        });
+      }
+      if (key === `localdm.sharedBoard.v1.${scopeKeyB}`) {
+        return Promise.resolve(snapB);
+      }
+      return Promise.resolve(mockStorage.get(key) ?? null);
+    });
+
+    const store = new SharedBoardStore();
+    const bindAPromise = store.bind('sess-a', 'role-a', 1);
+    await store.bind('sess-b', 'role-b', 2);
+
+    const revAfterB = store.revision;
+    const listener = jest.fn();
+    store.subscribe(listener);
+
+    expect(store.currentScopeKey).toBe(scopeKeyB);
+    expect(store.elements.map((e) => e.id)).toEqual(['el-from-b']);
+
+    // A 的快照迟到返回
+    resolveA(snapA);
+    await bindAPromise;
+
+    expect(store.currentScopeKey).toBe(scopeKeyB);
+    expect(store.elements.map((e) => e.id)).toEqual(['el-from-b']);
+    expect(store.pendingCount).toBe(0);
+    expect(store.revision).toBe(revAfterB);
+    expect(listener).not.toHaveBeenCalled();
+
+    // 还原 mock 实现，避免影响其他用例
+    storageMod.getPref.mockImplementation(async (key: string) => mockStorage.get(key) ?? null);
+  });
 });

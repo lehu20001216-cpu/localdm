@@ -280,6 +280,7 @@ function strokeIntersectsRect(stroke: Pick<BoardStroke, 'points'>, rect: BoardRe
 export class SharedBoardStore {
   private scope: BoardIsolationScope | null = null;
   private scopeKey: string | null = null;
+  private bindEpoch = 0;
   private transport: SharedBoardSyncTransport | null = null;
   private committedEvents: SharedBoardEvent[] = [];
   private pendingOps: SharedBoardPendingOp[] = [];
@@ -423,6 +424,7 @@ export class SharedBoardStore {
     const nextKey = buildIsolationScopeKey(nextScope);
     if (nextKey === this.scopeKey) return;
 
+    const myEpoch = ++this.bindEpoch;
     this.scope = nextScope;
     this.scopeKey = nextKey;
     this.committedEvents = [];
@@ -437,13 +439,15 @@ export class SharedBoardStore {
     this._lastError = null;
 
     if (nextKey) {
-      await this.restoreSnapshot(nextKey);
+      await this.restoreSnapshot(nextKey, myEpoch);
+      if (myEpoch !== this.bindEpoch || this.scopeKey !== nextKey) return;
       this.rebuildProjection();
     }
     this.notify();
   }
 
   clear(): void {
+    this.bindEpoch += 1;
     this.scope = null;
     this.scopeKey = null;
     this.committedEvents = [];
@@ -463,9 +467,10 @@ export class SharedBoardStore {
     return `${SNAPSHOT_PREFIX}${scopeKey}`;
   }
 
-  private async restoreSnapshot(scopeKey: string): Promise<void> {
+  private async restoreSnapshot(scopeKey: string, epoch: number): Promise<void> {
     try {
       const raw = await getPref(this.snapshotStorageKey(scopeKey));
+      if (epoch !== this.bindEpoch || this.scopeKey !== scopeKey) return;
       if (!raw) return;
       const parsed = JSON.parse(raw) as Partial<PersistedSharedBoardSnapshot>;
       if (parsed.scopeKey !== scopeKey) return;

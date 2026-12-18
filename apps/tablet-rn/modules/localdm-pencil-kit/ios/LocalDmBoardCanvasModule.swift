@@ -683,16 +683,6 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
     elementLayer.layer.position = .zero
   }
 
-  public func scrollViewDidScroll(_ scrollView: UIScrollView) {
-    guard scrollView === canvasView else { return }
-    syncContentLayers()
-  }
-
-  public func scrollViewDidZoom(_ scrollView: UIScrollView) {
-    guard scrollView === canvasView else { return }
-    syncContentLayers()
-  }
-
   @objc private func handleBlankLongPress(_ recognizer: UILongPressGestureRecognizer) {
     guard recognizer.state == .began, !nextReadOnly else { return }
     let ptInContent = recognizer.location(in: elementLayer)
@@ -811,11 +801,13 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
 
   public func scrollViewDidScroll(_ scrollView: UIScrollView) {
     guard scrollView === canvasView else { return }
+    syncContentLayers()
     emitViewportChanged()
   }
 
   public func scrollViewDidZoom(_ scrollView: UIScrollView) {
     guard scrollView === canvasView else { return }
+    syncContentLayers()
     emitViewportChanged()
   }
 
