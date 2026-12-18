@@ -118,3 +118,116 @@
 - [ ] **未验证**：iPad / Android 平板 / 平板浏览器（Safari / Chrome）长按 350ms 插旗不弹出系统菜单或选中文字，且松手不误触翻格。
 - [ ] **未验证**：真机切出主局或锁屏 1 分钟后返回扫雷，实测计时不增加且残局完整恢复。
 - [ ] **未验证**：真机浅色与深色主题下扫雷数字 1～8、旗帜、踩中雷与误标旗的视觉清晰度与横竖屏旋转转置体验。
+
+---
+
+## Stage 2：数独（Sudoku）
+
+**状态**：自动验收全绿，等待真机验收。
+
+### 1. Stage 2 交付摘要
+
+- **纯逻辑核与离线题库**（`apps/tablet-rn/src/features/minigames/games/sudoku/core/`、`data/sudokuBank.ts`）：
+  - 通过已合入的纯逻辑核接入 1200 题唯一解离线题库（简单 / 中等 / 困难 / 专家各 300 题）、运行时等价变换、草稿联动、120 步撤销、同房间 `playedIds` 去重选核与严格存档校验（`deserializeSudokuState`）。
+  - 细化 `eslint.config.mjs` 与 `boundaryGate.test.ts` 的 `core/` 隔离规则，放行同游戏目录 `../data/sudokuBank`，同时继续严禁导入主应用 `data/` / `screens/` / `host/*` / React / RN / Expo。
+- **界面与交互**（`apps/tablet-rn/src/features/minigames/games/sudoku/ui/`）：
+  - `layout.ts`：`computeSudokuLayout` 计算平板横屏（左右排布）与竖屏（上下排布）的 9×9 棋盘尺寸。
+  - `SudokuGame.tsx`：
+    - 9×9 棋盘配 3×3 宫格加粗分隔线；四档难度切换与进行中切换/重开二次确认；同房间记录 `usedPuzzleIds` 优先出未做过的题。
+    - 流畅切换两种填法：「先选格再填数（`cellFirst`）」与「锁定数字连填（`digitLock`）」。
+    - 完整工具栏：草稿开关、撤销（显示步数与清晰撤销视觉反馈条）、擦除、提示（填入正确数字并统计累计提示次数）、暂停（隐藏盘面防偷看并联动 `onSetTimerPaused`）、重开（同步先重置计时器再清空旧档）、玩法说明弹窗（注册 `useAndroidBack(59, ...)`）。
+    - 视觉区分：高亮同行、同列、同宫及相同数字；预置数字（粗体 `800`）、玩家填入数字（`600` + 底部小点标记）、冲突数字（红色 + 下划线 + 右上角 `!` 角标）三重区分，且冲突仅标记同行/列/宫重复，不提示“与答案不符”。
+    - 通关胜利横幅、自动暂停计时与自动存档/读档（校验不通过回退开新局）。
+- **色板扩展**：`shared/palette.ts` 补齐数独亮暗双主题色板令牌。
+- **测试套件**：新增 `apps/tablet-rn/__tests__/minigames/sudokuUi.test.tsx`，覆盖横竖屏布局、双填法、草稿、撤销反馈、擦除、提示计次、三类数字视觉标记、难度切换二次确认、计时器同步重置、暂停/玩法说明/胜利横幅。
+
+### 2. Stage 2 待真机验收项（当前：**未验证**）
+
+- [ ] **未验证**：真机实测「先选格再填数」与「锁定数字连填」两种填法在平板触控下的流畅度。
+- [ ] **未验证**：真机浅色与深色主题下预置数字、填入数字、冲突标记与候选草稿的视觉清晰度。
+
+---
+
+## Stage 3：消消乐（Match-3）
+
+**状态**：自动验收全绿，等待真机验收。
+
+### 1. Stage 3 交付摘要
+
+- **纯逻辑核**（`apps/tablet-rn/src/features/minigames/games/match3/core/`）：
+  - 通过已合入的同步纯函数逻辑核实现 8×8 棋盘、6 种棋子、交叉连消去重计分、50 次连锁上限防死循环、自动洗牌至无现成连消且至少一步可走的稳态，以及 `toPersistedMatch3State` / `deserializeMatch3State` 稳态序列化。
+  - 核实逻辑与 UI 均为纯自写实现，未复制 `pixijs/open-games` 源码，`ThirdPartyNoticesModal.tsx` 许可声明保持干净准确并更新 `react-native-svg` 用途描述。
+- **界面与交互**（`apps/tablet-rn/src/features/minigames/games/match3/ui/`）：
+  - `Match3PieceSvg.tsx`：使用 `react-native-svg` 自绘 6 种复古徽章风格棋子（星徽、菱盾、圆环、三角冠、六角晶、方十字），确保**外形与颜色均各不相同**（色觉障碍友好）。
+  - `layout.ts`：`computeMatch3Layout` 适配平板横竖屏 8×8 盘面尺寸。
+  - `Match3Game.tsx`：
+    - 支持滑动交换（`PanResponder` 方向判定）与两次点选交换；无效交换显示弹回提示高亮且不计步。
+    - **关键防乱序持久化**：同步 `resolveSwap` 后**立即调用 `onSaveState(toPersistedMatch3State(next))` 落盘 `finalBoard`**，再分步播放连消高亮与补齐动画；动画期间严格锁定输入，所有动画定时器经 `safeTimeout` 管理并在卸载/重开时清理；切出返回直接显示 `finalBoard` 稳态。
+    - 无限模式 HUD 显示本局得分、本房间最高分（`bestScore` 随存档与重开保留）、步数与洗牌提示；具备暂停遮罩（联动 `onSetTimerPaused`）、重开二次确认与玩法说明弹窗（注册 `useAndroidBack(59, ...)`）。
+- **测试套件**：新增 `apps/tablet-rn/__tests__/minigames/match3Ui.test.tsx`，覆盖先落盘 `finalBoard` 再播动画、动画期狂点锁定、切出重进稳态恢复、滑动交换、无效交换弹回不计步、`bestScore` 重开保留、暂停与玩法说明。
+
+### 2. Stage 3 待真机验收项（当前：**未验证**）
+
+- [ ] **未验证**：真机连消播放期间快速连续点击盘面，确认无状态乱序。
+- [ ] **未验证**：真机与平板浏览器快速滑动交换棋子，确认不触发系统边缘返回或页面回弹。
+
+---
+
+## Stage 4：蜘蛛纸牌（Spider Solitaire）
+
+**状态**：自动验收全绿，等待真机验收。
+
+### 1. Stage 4 交付摘要
+
+- **纯逻辑核**（`apps/tablet-rn/src/features/minigames/games/spider/core/`）：
+  - 通过已合入的纯逻辑核实现两副 104 张牌、1/2/4 花色、独立 `faceUp` 明暗表、同花色递减整体移动、空列禁发牌校验、K 到 A 自动收组与翻牌、80 步撤销、智能点选（`resolveSmartTap`）与提示轮换（`getHints`）。
+- **界面与交互**（`apps/tablet-rn/src/features/minigames/games/spider/ui/`）：
+  - `SuitSvg.tsx`：使用 `react-native-svg` 自绘黑桃、红心、梅花、方片四花色矢量图标。
+  - `layout.ts`：`computeColumnMetrics` 与 `computeSpiderLayout` 实现 `PLAN-v2.md §5.4` 长列压缩规则——先压缩暗牌间距（最低 `6pt`），再压缩明牌间距（最低 `22pt`）；仍超出可用高度时自动启用盘面纵向滚动并将拖拽起手门限切换为长按 `200ms` 防止手势冲突。
+  - `SpiderGame.tsx`：
+    - 亮色暖白牌面（`#FDFBF7`）、**暗色暖灰牌面（`#E5DDD0`，禁止纯白 `#FFFFFF`）**。
+    - 三档花色切换（1 花色默认 / 2 花色 / 4 花色），进行中切换/重玩本局/新开一局均需二次确认。
+    - 10 列牌桌 + 顶部发牌区（显示剩余发牌次数，有空列时明确提示「存在空列时不能发牌，请先填满所有空列」）+ 已收组进度（0/8）。
+    - 支持**智能点选**（唯一合法落点直移；多落点高亮全部候选目标列让玩家选择，点空白处取消）、**提示轮换**（可行移动与发牌提示）、**拖拽为辅**（松手吸附最近合法列，否则弹回）、80 步撤销、重玩本局（同副牌序）、暂停遮罩（联动 `onSetTimerPaused`）、玩法说明弹窗（注册 `useAndroidBack(59, ...)`）与收满 8 组胜利横幅。
+- **测试套件**：新增 `apps/tablet-rn/__tests__/minigames/spiderUi.test.tsx`，覆盖暗色暖灰牌面校验、长列压缩与 `200ms` 滚动防冲突门限、空列禁发牌提示、多落点智能点选、提示轮换、撤销、三档切换二次确认、暂停/玩法说明与 8 组胜利横幅。
+
+### 2. Stage 4 待真机验收项（当前：**未验证**）
+
+- [ ] **未验证**：iPad / Android 平板横竖屏下长列压缩与纵向滚动不溢出、200ms 长按起手拖拽不与滚动冲突。
+- [ ] **未验证**：边缘列拖牌不误触系统边缘返回手势。
+- [ ] **未验证**：真机暗色模式下 `#E5DDD0` 暖灰牌面的实际观感与抗眩光体验。
+
+---
+
+## Stage 5：全场景集成、离线外网扫描与收口
+
+**状态**：自动验收全绿，等待真机验收。
+
+### 1. Stage 5 交付摘要
+
+- **正式上架全部 4 款小游戏**：更新 `registry.ts` 与 `lobby/MiniGameLobby.tsx`，生产态正式上架 `minesweeper`（扫雷）、`sudoku`（数独）、`match3`（消消乐）、`spider`（蜘蛛纸牌），清空 `COMING_SOON_GAMES` 并隐藏空分区，保留 `_devDummy` 仅 `__DEV__` 可见。
+- **全场景联调稳定性测试**（`apps/tablet-rn/__tests__/minigames/stage5Integration.test.tsx`）：
+  1. 校验生产态注册齐全部 4 款游戏且不含 `devDummy`；
+  2. 依次通过 `MiniGameHost` 打开/操作/退出/重进 4 款游戏验证存档恢复与切换 `roomId` 清档；
+  3. 连续打开和关闭覆层 50 次（覆盖大厅与 4 款游戏轮换），验证零定时器残留、零崩溃、底层主局组件零卸载。
+- **网页端构建与离线零外网 URL 扫描**：导出 Web 构建产物并扫描小游戏相关代码，确认全部 4 款游戏与大厅均打入产物且含 **0 处** `http://` / `https://` 外网地址；扫描后已清理 `/tmp/minigames-web-export`。
+- **零新增依赖**：`package.json` 与 `pnpm-lock.yaml` 零改动，仅修改 `apps/tablet-rn/` 与 `docs/minigames/PROGRESS.md`。
+
+### 2. Stage 2–5 自动化验证结果（真实命令输出）
+
+| 命令 | 真实结果 |
+| :--- | :--- |
+| `pnpm --filter localdm-tablet typecheck` | 通过（exit 0，0 errors） |
+| `pnpm --dir apps/tablet-rn exec eslint --max-warnings 0 src/features/minigames __tests__/minigames` | 通过（exit 0，0 errors，0 warnings） |
+| `node scripts/check-app-source.mjs` | 通过（exit 0） |
+| `pnpm --filter localdm-tablet test:ci` | 通过（290 passed / 290 total suites，2116 passed / 2116 total tests，含 `ios` 与 `android` 双项目、`webModalAndAriaA11y` 静态无障碍门禁及全部小游戏 core/UI/集成测试） |
+| `pnpm --dir apps/tablet-rn exec expo export --platform web --output-dir /tmp/minigames-web-export` + 离线零外网 URL 扫描 | 通过（exit 0，`1333 modules` 导出成功；产物检出 `minesweeper-game` / `sudoku-game` / `match3-game` / `spider-game` / `minigame-lobby`，小游戏相关代码外网 URL 违规数 `0`，临时输出目录已清理） |
+
+### 3. Stage 5 待真机验收项（当前：**未验证**）
+
+以下项目尚未在真实硬件（iPad / Android 平板 / 平板浏览器，断开外网）上执行，严格标注为 **未验证**：
+
+- [ ] **未验证**：断网环境下在 iPad、Android 平板、平板浏览器实测候场开局自动拉回、局中多事件并发、强杀后恢复残局与换房清理。
+- [ ] **未验证**：真机连续打开和关闭覆层 50 次，实测内存增长不超过 30MB 且主局翻页无明显卡顿。
+- [ ] **未验证**：真机游戏动画播放期间平均帧率不低于 55fps。
+
