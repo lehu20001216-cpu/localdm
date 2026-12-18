@@ -196,7 +196,7 @@ describe('生产主持台 P3', () => {
     const snapshot = makeSnapshot()
     renderHost(snapshot)
 
-    fireEvent.keyDown(screen.getByRole('button', { name: '模型与思考档位' }), { key: 'Enter' })
+    fireEvent.keyDown(screen.getByRole('button', { name: /模型与思考档位/ }), { key: 'Enter' })
     const menu = screen.getByRole('dialog', { name: '主持模型与思考档位' })
     const slider = within(menu).getByRole('slider', { name: '思考档位' })
     expect(menu.querySelector('.p3-effort-value')).toHaveTextContent('Medium')
@@ -224,7 +224,7 @@ describe('生产主持台 P3', () => {
     const snapshot = makeSnapshot()
     snapshot.setup.models[0] = { ...snapshot.setup.models[0], supportedReasoningEfforts: null }
     renderHost(snapshot)
-    fireEvent.keyDown(screen.getByRole('button', { name: '模型与思考档位' }), { key: 'Enter' })
+    fireEvent.keyDown(screen.getByRole('button', { name: /模型与思考档位/ }), { key: 'Enter' })
     const menu = screen.getByRole('dialog', { name: '主持模型与思考档位' })
     expect(within(menu).getByRole('status')).toHaveTextContent('档位能力未知')
     expect(within(menu).getByRole('button', { name: 'Default' })).toBeEnabled()
@@ -234,7 +234,7 @@ describe('生产主持台 P3', () => {
     const unsupported = makeSnapshot()
     unsupported.setup.models[0] = { ...unsupported.setup.models[0], supportedReasoningEfforts: [] }
     renderHost(unsupported)
-    fireEvent.keyDown(screen.getByRole('button', { name: '模型与思考档位' }), { key: 'Enter' })
+    fireEvent.keyDown(screen.getByRole('button', { name: /模型与思考档位/ }), { key: 'Enter' })
     expect(within(screen.getByRole('dialog', { name: '主持模型与思考档位' })).getByRole('status')).toHaveTextContent('没有可确认的可调档位')
   })
 
@@ -357,7 +357,7 @@ describe('生产主持台 P3', () => {
 
     render(<ProductionShell adapter={adapter} />)
     expect(screen.getByTestId('countdown-timer')).toHaveTextContent(/0?2:35/)
-    expect(screen.getByRole('button', { name: '进入第一轮搜证' })).toBeVisible()
+    expect(screen.getByRole('button', { name: /推进.*进入第一轮搜证/ })).toBeVisible()
 
     cleanup()
     const ended = makeSnapshot()

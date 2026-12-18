@@ -327,7 +327,7 @@ describe('PC v2 overlays & chat log polish', () => {
     expect(closedPointerDownCalls).toHaveLength(0)
 
     // Open V2ModelPicker and search for non-existent model -> clear empty-search fallback
-    const modelTrigger = await screen.findByRole('button', { name: '模型选择' })
+    const modelTrigger = await screen.findByRole('button', { name: /模型选择/ })
     fireEvent.click(modelTrigger)
     const searchInput = await screen.findByRole('searchbox', { name: '搜索模型' })
     fireEvent.change(searchInput, { target: { value: '不存在的模型xyz' } })

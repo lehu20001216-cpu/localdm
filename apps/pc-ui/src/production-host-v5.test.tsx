@@ -150,7 +150,7 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     const pill = screen.getByTestId('composer-model-pill')
     expect(pill).toBeVisible()
     expect(pill.textContent?.trim().length).toBeGreaterThan(0)
-    expect(within(pill).getByRole('img', { name: '模型图标' })).toBeVisible()
+    expect(pill.querySelector('.host-model-mark svg[aria-hidden="true"]')).toBeVisible()
     expect(pill).toHaveTextContent('GPT 6.2')
   })
 
@@ -163,7 +163,7 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
       { id: 'codex/gpt-6-luna', provider: 'Codex CLI', label: 'GPT-6 Luna', availability: 'Unavailable' },
     ]
     const { sent } = renderV5(snapshot)
-    const pill = screen.getByRole('button', { name: '模型与思考档位' })
+    const pill = screen.getByRole('button', { name: /模型与思考档位/ })
     expect(pill).toHaveTextContent(/^GPT 6\.2 Sol$/)
     fireEvent.click(pill)
     const menu = screen.getByTestId('composer-model-menu')

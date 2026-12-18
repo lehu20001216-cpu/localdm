@@ -137,7 +137,7 @@ describe('生产主持台本幕专属音频', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '私密音频' }))
     expect(screen.getByTestId('private-audio-progress').textContent).toContain('已播放 0/1')
-    const button = screen.getByRole('button', { name: '发本幕专属音频' })
+    const button = screen.getByRole('button', { name: /分发.*发本幕专属音频/ })
     expect(button).toBeEnabled()
     fireEvent.click(button)
     expect(sent).toContainEqual({ command: 'session.dispatch-private-audio', payload: {} })

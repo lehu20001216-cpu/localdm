@@ -19,11 +19,11 @@ function modelIcon(name: string) {
   return Cpu
 }
 
-export function HostModelMark({ label }: { label: string }) {
+export function HostModelMark({ label, decorative = false }: { label: string; decorative?: boolean }) {
   const name = displayHostModel(label)
   const Icon = modelIcon(name)
   return <span className="host-model-mark" title={name}>
-    <Icon size={15} role="img" aria-label="模型图标" />
+    {decorative ? <Icon size={15} aria-hidden="true" /> : <Icon size={15} role="img" aria-label="模型图标" />}
     <span>{name}</span>
   </span>
 }

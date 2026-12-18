@@ -640,7 +640,7 @@ describe('PC 端剧本库 3D 书架', () => {
     expect(document.activeElement).toBe(thumb)
 
     // 切到角色详情：第 2 次 Esc 只关角色详情并把焦点还给角色卡片
-    fireEvent.click(screen.getByRole('button', { name: '返回剧本详情' }))
+    fireEvent.click(screen.getByRole('button', { name: '原件，返回剧本详情' }))
     fireEvent.click(screen.getByRole('tab', { name: '角色' }))
     const roleCard = await screen.findByRole('button', { name: /林医生/ })
     fireEvent.click(roleCard)
