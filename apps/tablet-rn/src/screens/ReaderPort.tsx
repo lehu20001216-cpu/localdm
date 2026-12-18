@@ -68,8 +68,8 @@ export function useSessionFrame(justReconnected: boolean, onDevices: () => void)
     [api, face, readerAuthorizationPending, networkImageVersion, taskIdentityEpoch, online]);
   const hasManual = app.handbookPageCount > 0 || (app.truthUnlocked && app.truthPageCount > 0);
   const availableSections: V2Section[] = hasManual
-    ? ['book', 'cards', 'manual', 'talk', 'whisper', 'board']
-    : ['book', 'cards', 'talk', 'whisper', 'board'];
+    ? ['book', 'cards', 'manual', 'talk', 'whisper', 'board', 'timeline']
+    : ['book', 'cards', 'talk', 'whisper', 'board', 'timeline'];
   const frame: Omit<FrameProps, 'section'> = {
     fresh,
     availableSections,
@@ -324,9 +324,13 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
       app.personalBoard.addTextBox({
         text: item.text,
         page: item.sourcePage,
+        sourceLabel: item.sourceLabel,
+        sourceRoleId: item.sourceRoleId,
         phaseTitle: app.ui?.phaseTitle ?? null,
         x,
         y,
+        width: item.width ? Math.min(380, Math.max(220, item.width)) : undefined,
+        height: item.height ? Math.min(340, Math.max(108, item.height)) : undefined,
       });
     }
   }, [app]);

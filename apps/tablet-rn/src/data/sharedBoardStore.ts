@@ -966,7 +966,9 @@ export class SharedBoardStore {
     return this.addTextBox({
       text: item.text ?? item.sourceLabel ?? '摘录',
       sourceLabel: item.sourceLabel,
-      sourcePage: item.sourcePage,
+      sourcePage: item.sourcePage > 0 ? item.sourcePage : null,
+      width: item.width ? Math.min(380, Math.max(220, item.width)) : undefined,
+      height: item.height ? Math.min(340, Math.max(110, item.height)) : undefined,
     });
   }
 
@@ -1000,6 +1002,8 @@ export class SharedBoardStore {
       sourcePage: item.sourcePage > 0 ? item.sourcePage : null,
       x,
       y,
+      width: item.width ? Math.min(380, Math.max(220, item.width)) : undefined,
+      height: item.height ? Math.min(340, Math.max(110, item.height)) : undefined,
     });
   }
 

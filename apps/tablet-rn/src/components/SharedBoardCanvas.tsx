@@ -399,20 +399,47 @@ function SharedElementCard({
               )
             ) : null}
           </View>
-        ) : editing ? (
-          <TextInput
-            testID={`shared-board-element-input-${element.id}`}
-            value={draft}
-            onChangeText={setDraft}
-            multiline
-            autoFocus
-            onBlur={commitEdit}
-            style={[styles.textInput, { color: c.ink }]}
-          />
         ) : (
-          <Text style={[styles.noteText, { color: c.ink }]}>
-            {element.text || '空白便签'}
-          </Text>
+          <View style={styles.textBody}>
+            {editing ? (
+              <TextInput
+                testID={`shared-board-element-input-${element.id}`}
+                value={draft}
+                onChangeText={setDraft}
+                multiline
+                autoFocus
+                onBlur={commitEdit}
+                style={[styles.textInput, { color: c.ink }]}
+              />
+            ) : (
+              <Text style={[styles.noteText, { color: c.ink }]}>
+                {element.text || '空白便签'}
+              </Text>
+            )}
+            {element.sourceLabel ? (
+              onJumpToSource && (element.sourcePage ?? 0) > 0 ? (
+                <V2Pressable
+                  testID={`shared-board-source-${element.id}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={`跳回${element.sourceLabel}`}
+                  onPress={() => onJumpToSource(element)}
+                  style={styles.textSourceBtn}
+                >
+                  <Text numberOfLines={1} style={styles.textSourceLink}>
+                    {element.sourceLabel}
+                  </Text>
+                </V2Pressable>
+              ) : (
+                <Text
+                  testID={`shared-board-source-${element.id}`}
+                  numberOfLines={1}
+                  style={styles.textSource}
+                >
+                  {element.sourceLabel}
+                </Text>
+              )
+            ) : null}
+          </View>
         )}
 
         <View style={styles.authorStrip}>
@@ -1523,6 +1550,9 @@ const styles = StyleSheet.create({
     color: 'rgba(244, 241, 230, 0.42)',
     textAlign: 'center',
   },
+  textBody: {
+    gap: 6,
+  },
   noteText: {
     fontSize: 14,
     lineHeight: 21,
@@ -1534,6 +1564,22 @@ const styles = StyleSheet.create({
     minHeight: 56,
     fontFamily: SONG,
     padding: 0,
+  },
+  textSource: {
+    fontSize: 11,
+    color: 'rgba(237, 209, 154, 0.78)',
+  },
+  textSourceBtn: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: 'rgba(237, 209, 154, 0.12)',
+  },
+  textSourceLink: {
+    fontSize: 11,
+    color: '#edd19a',
+    fontWeight: '600',
   },
   authorStrip: {
     flexDirection: 'row',
