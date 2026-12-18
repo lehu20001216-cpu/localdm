@@ -22,7 +22,13 @@ import { useAndroidBack } from '../components/androidSystemUi';
 import { toggleButtonA11y, WEB_NON_FOCUSABLE_PROPS } from '../components/webAria';
 import { WebDialogContainer } from '../components/WebDialogContainer';
 import { APP_MOTION } from '../theme/appMotion';
-import { computeFittedPageDimensions, computeReaderStageLayout, READER_DOTS_BOTTOM_OFFSET } from '../utils/readerLayout';
+import {
+  computeFittedPageDimensions,
+  computeReaderStageLayout,
+  READER_DOTS_BOTTOM_OFFSET,
+  READER_STAGE_UNSEAL_BOTTOM_OFFSET,
+  READER_STAGE_UNSEAL_EXTRA_BOTTOM,
+} from '../utils/readerLayout';
 import { Frame, type FrameProps } from '../v2/Frame';
 import { Capsule, IconButton, type KeyDownEventLike, Rise, ScreenHeading, Tabs, Toast, V2Pressable, V2TextInput, webKeyProps } from '../v2/kit';
 import { MOTION, SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
@@ -87,6 +93,15 @@ export interface ReaderViewProps {
   openedPages: number;
   unsealHoldMs?: number;
   onUnsealPage?: (pageNum: number) => void;
+  /** 停读点阶段批量拆封控制（角色本）：严禁越过本阶段停读边界 */
+  stageUnseal?: {
+    stageLabel: string;
+    displayEndPage: number;
+    completed: boolean;
+    hasNextStage: boolean;
+    busy?: boolean;
+    onUnsealStage: () => void;
+  } | null;
   /** 手册模式：所有平板随时看真相，不加门槛 */
   hasTruth?: boolean;
   manualTab?: 'manual' | 'truth';
@@ -978,6 +993,9 @@ export function ReaderView(p: ReaderViewProps) {
   const activeItem = p.pages[p.currentIndex];
   const activeManualAspect = resolveManualItemAspect(activeItem);
 
+  const hasStageUnsealBar = !hideChrome && isRole && Boolean(p.stageUnseal);
+  const stageUnsealVisible = hasStageUnsealBar && !jumpOpen && !notesOpen;
+
   const stageLayout = computeReaderStageLayout({
     width: w,
     height: h,
@@ -988,6 +1006,7 @@ export function ReaderView(p: ReaderViewProps) {
     layout: p.layout,
     penBarOpen: penToolbarVisible,
     hasTopStatusPill: Boolean(p.downloadBanner || p.hostStatus),
+    hasStageUnsealBar,
     scale: s,
     pageAspectRatio: activeManualAspect,
   });
@@ -1054,15 +1073,20 @@ export function ReaderView(p: ReaderViewProps) {
             pageNum={item.pageNum}
             pw={pw}
             active={slotActive}
-            canUnseal={item.pageNum === p.openedPages + 1}
+            canUnseal={
+              item.pageNum === p.openedPages + 1 &&
+              (!p.stageUnseal || item.pageNum <= p.stageUnseal.displayEndPage)
+            }
             paperTone={p.paperTone}
             holdMs={p.unsealHoldMs ?? APP_MOTION.afterRevealFade.duration}
             onUnseal={() => p.onUnsealPage?.(item.pageNum)}
             onShortTap={() =>
               flashTip(
-                item.pageNum === p.openedPages + 1
-                  ? `长按拆开第 ${item.pageNum} 页`
-                  : `先拆第 ${p.openedPages + 1} 页`,
+                p.stageUnseal && item.pageNum > p.stageUnseal.displayEndPage
+                  ? '已到达本阶段停读点，请等待主持人放行下一阶段'
+                  : item.pageNum === p.openedPages + 1
+                    ? `长按拆开第 ${item.pageNum} 页`
+                    : `先拆第 ${p.openedPages + 1} 页`,
               )
             }
           />
@@ -1432,11 +1456,29 @@ export function ReaderView(p: ReaderViewProps) {
               },
             ]}
           >
-            <View style={styles.jumpHeaderTitleRow}>
+            <View testID="reader-jump-title-row" style={styles.jumpHeaderTitleRow}>
               <ScreenHeading level={2} testID="reader-jump-heading" style={{ fontFamily: SONG, fontWeight: '600', fontSize: 26, color: c.ink }}>跳页</ScreenHeading>
               <Text style={{ fontFamily: SONG, fontSize: 17, color: c.ink2 }}>
                 {isRole ? `已拆封 ${p.openedPages} / ${contentPagesCount}` : `共 ${contentPagesCount} 页`}
               </Text>
+              {isRole && p.stageUnseal && !p.stageUnseal.completed && (
+                <V2Pressable
+                  testID="jump-stage-unseal-btn"
+                  accessibilityRole="button"
+                  accessibilityLabel={`一键拆封本阶段（至第 ${p.stageUnseal.displayEndPage} 页）`}
+                  accessibilityState={{ disabled: Boolean(p.stageUnseal.busy), busy: Boolean(p.stageUnseal.busy) }}
+                  disabled={Boolean(p.stageUnseal.busy)}
+                  onPress={p.stageUnseal.onUnsealStage}
+                  style={[
+                    styles.stageUnsealBtn,
+                    { backgroundColor: c.acc, opacity: p.stageUnseal.busy ? 0.6 : 1 },
+                  ]}
+                >
+                  <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 15, color: c.on }}>
+                    {`一键拆封本阶段（至第 ${p.stageUnseal.displayEndPage} 页）`}
+                  </Text>
+                </V2Pressable>
+              )}
             </View>
             <View
               testID="reader-jump-filter-bar"
@@ -1897,14 +1939,57 @@ export function ReaderView(p: ReaderViewProps) {
         </ScreenHeading>
         {p.stageSlot ?? renderStage()}
 
+        {stageUnsealVisible && p.stageUnseal && (
+          <View
+            testID="reader-stage-unseal-row"
+            pointerEvents="box-none"
+            style={[styles.stageUnsealRow, { bottom: READER_STAGE_UNSEAL_BOTTOM_OFFSET + db }]}
+          >
+            {!p.stageUnseal.completed ? (
+              <V2Pressable
+                testID="reader-stage-unseal-btn"
+                accessibilityRole="button"
+                accessibilityLabel={`一键拆封本阶段（至第 ${p.stageUnseal.displayEndPage} 页）`}
+                accessibilityState={{ disabled: Boolean(p.stageUnseal.busy), busy: Boolean(p.stageUnseal.busy) }}
+                disabled={Boolean(p.stageUnseal.busy)}
+                onPress={p.stageUnseal.onUnsealStage}
+                style={[
+                  styles.stageUnsealBtn,
+                  { boxShadow: SHADOW.toast, backgroundColor: c.acc, opacity: p.stageUnseal.busy ? 0.6 : 1 },
+                ]}
+              >
+                <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 16, color: c.on }}>
+                  {`一键拆封本阶段（至第 ${p.stageUnseal.displayEndPage} 页）`}
+                </Text>
+              </V2Pressable>
+            ) : (
+              <View
+                testID="reader-stage-completed-badge"
+                style={[
+                  styles.stageCompletedPill,
+                  { backgroundColor: mix(c.pop, 0.88), borderColor: c.hair },
+                ]}
+              >
+                <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 14, color: c.ink2 }}>
+                  {p.stageUnseal.hasNextStage
+                    ? `本阶段已全部拆封（至第 ${p.stageUnseal.displayEndPage} 页） · 等待主持人放行下一阶段`
+                    : `本阶段已全部拆封（至第 ${p.stageUnseal.displayEndPage} 页）`}
+                </Text>
+              </View>
+            )}
+          </View>
+        )}
+
         {!hideChrome && p.pages.length > 0 && (
           <View testID="reader-page-dots-row" pointerEvents="box-none" style={[styles.dotsRow, { bottom: READER_DOTS_BOTTOM_OFFSET + db }]}>
             {pillVisible && activeItem && (
               <Rise
+                testID="reader-page-pill"
                 from={8}
                 duration={APP_MOTION.fadeQuick.duration}
                 style={[
                   styles.pagePill,
+                  stageUnsealVisible ? { bottom: 46 + READER_STAGE_UNSEAL_EXTRA_BOTTOM } : null,
                   { backgroundColor: mix(c.pop, 0.88) },
                   Platform.OS === 'web' ? WEB_BLUR_22 : null,
                 ]}
@@ -1994,8 +2079,16 @@ export function ReaderView(p: ReaderViewProps) {
 
       {!hideChrome && shownTip && (
         <Toast
+          testID="reader-toast"
           text={shownTip}
-          bottom={(p.stageSlot && activeItem?.isCover ? 78 + Math.round(h * 0.16) : 118) + db}
+          bottom={
+            (p.stageSlot && activeItem?.isCover
+              ? Math.max(
+                  118 + (stageUnsealVisible ? READER_STAGE_UNSEAL_EXTRA_BOTTOM : 0),
+                  78 + Math.round(h * 0.16),
+                )
+              : 118 + (stageUnsealVisible ? READER_STAGE_UNSEAL_EXTRA_BOTTOM : 0)) + db
+          }
           onPress={p.tip ? p.onDismissTip : () => setInternalTip(null)}
           label={`关闭提示：${shownTip}`}
         />
@@ -2133,6 +2226,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  stageUnsealRow: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    zIndex: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stageUnsealBtn: {
+    paddingVertical: 10,
+    paddingHorizontal: 20,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stageCompletedPill: {
+    paddingVertical: 7,
+    paddingHorizontal: 16,
+    borderRadius: 999,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   pagePill: {
     position: 'absolute',
     bottom: 46,
@@ -2182,7 +2298,8 @@ const styles = StyleSheet.create({
   },
   jumpHeaderTitleRow: {
     flexDirection: 'row',
-    alignItems: 'baseline',
+    flexWrap: 'wrap',
+    alignItems: 'center',
     gap: 14,
   },
   jumpFilterBar: {

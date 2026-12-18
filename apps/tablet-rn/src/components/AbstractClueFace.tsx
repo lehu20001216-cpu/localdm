@@ -6,6 +6,7 @@ import { useTheme } from '../theme/ThemeContext';
 import { FONT } from '../theme/tokens';
 import { SPACE, COLORS, alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
+import { formatClueCoverNumber, resolveClueGroupLabel } from '../utils/clueIndex';
 
 /**
  * 无外部卡图资源时的线框/文字牌面绘制，供线索墙（轮播、网格）与全屏看卡共用：
@@ -17,6 +18,7 @@ import { APP_COLORS } from '../theme/appColors';
 export function AbstractClueFace({
   card,
   back,
+  coverNumber,
   compact = false,
   fullscreen = false,
   wireframeBack = false,
@@ -27,6 +29,8 @@ export function AbstractClueFace({
 }: {
   card: ClueCard;
   back: boolean;
+  /** 组内唯一展示序号（缺省时回退到 card.sourceOrder） */
+  coverNumber?: number;
   compact?: boolean;
   fullscreen?: boolean;
   /** 轮播侧翼卡或网格卡套用暗色卡面时仍保持线框/左上排版（对照 sG / t5s3 / t5s4 / t5s5） */
@@ -56,10 +60,11 @@ export function AbstractClueFace({
   const backPadX = backSearch ? 22 : 20;
   const backPadY = backSearch ? 20 : 18;
   const gridLine2 = gridSearch ? '74%' : '70%';
-  const backLine2 = backSearch ? '74%' : '70%';
-  const backLineAlpha = backSearch ? 0.14 : 0.12;
-  const orderText = String(card.sourceOrder || 1).padStart(2, '0');
-  const eyeline = `${card.groupName} · ${orderText}`;
+  const orderText = formatClueCoverNumber(coverNumber ?? card.sourceOrder ?? 1);
+  const cleanGroupLabel = card.groupName
+    ? resolveClueGroupLabel(card.groupName, undefined, card.groupDisplayName)
+    : '线索卡';
+  const eyeline = `${cleanGroupLabel} · ${orderText}`;
   const term = highlightQuery.trim();
   const renderHighlightedTitle = () => {
     if (!term) return card.displayName;
@@ -105,35 +110,32 @@ export function AbstractClueFace({
           colors={[APP_COLORS.nightHigh, APP_COLORS.nightBg]}
           start={{ x: 0.15, y: 0 }}
           end={{ x: 0.85, y: 1 }}
-          style={StyleSheet.absoluteFill}
+          style={[StyleSheet.absoluteFill, styles.centerBox]}
         >
-          <View style={[styles.gridFrontInner, { paddingHorizontal: backPadX, paddingVertical: backPadY }]}>
-            <View>
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.gridEyeline,
-                  { color: designAlpha(COLORS.night.ink, 0.6), fontFamily: FONT.sans },
-                  FONT.tabularNums,
-                ]}
-              >
-                {eyeline}
-              </Text>
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.gridTitle,
-                  backSearch ? styles.gridTitleSearch : null,
-                  { color: COLORS.night.ink, fontFamily: FONT.serif },
-                ]}
-              >
-                {renderHighlightedTitle()}
-              </Text>
-            </View>
-            <View style={[styles.gridBottomLines, backSearch ? { gap: SPACE[2] } : null]}>
-              <View style={[styles.gridLine, { width: '100%', backgroundColor: designAlpha(COLORS.night.ink, backLineAlpha) }]} />
-              <View style={[styles.gridLine, { width: backLine2, backgroundColor: designAlpha(COLORS.night.ink, backLineAlpha) }]} />
-            </View>
+          <View
+            testID={`abstract-back-${card.cardId}`}
+            style={[styles.backCoverBody, { paddingHorizontal: backPadX, paddingVertical: backPadY, gap: SPACE[1] }]}
+          >
+            <Text
+              testID={`abstract-back-number-${card.cardId}`}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.5}
+              ellipsizeMode="clip"
+              style={[styles.backNumberSm, { fontFamily: FONT.serif }, FONT.tabularNums]}
+            >
+              {orderText}
+            </Text>
+            <Text
+              testID={`abstract-back-group-${card.cardId}`}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.65}
+              ellipsizeMode="tail"
+              style={[styles.backGroupSm, { fontFamily: FONT.sans }]}
+            >
+              {cleanGroupLabel}
+            </Text>
           </View>
         </LinearGradient>
       );
@@ -178,38 +180,54 @@ export function AbstractClueFace({
         style={[StyleSheet.absoluteFill, styles.centerBox]}
       >
         {compact ? (
-          <>
+          <View
+            testID={`abstract-back-${card.cardId}`}
+            style={[styles.backCoverBody, { paddingHorizontal: backPadX, paddingVertical: backPadY, gap: SPACE[1] }]}
+          >
             <Text
+              testID={`abstract-back-number-${card.cardId}`}
               numberOfLines={1}
-              style={[styles.backEyelineSm, { fontFamily: FONT.sans }, FONT.tabularNums]}
+              adjustsFontSizeToFit
+              minimumFontScale={0.5}
+              ellipsizeMode="clip"
+              style={[styles.backNumberSm, { fontFamily: FONT.serif }, FONT.tabularNums]}
             >
-              {eyeline}
+              {orderText}
             </Text>
             <Text
+              testID={`abstract-back-group-${card.cardId}`}
               numberOfLines={1}
-              style={[styles.backTitleSm, { fontFamily: FONT.serif }]}
+              adjustsFontSizeToFit
+              minimumFontScale={0.65}
+              ellipsizeMode="tail"
+              style={[styles.backGroupSm, { fontFamily: FONT.sans }]}
             >
-              {renderHighlightedTitle()}
+              {cleanGroupLabel}
             </Text>
-          </>
+          </View>
         ) : (
-          <View style={styles.backFrame}>
+          <View testID={`abstract-back-${card.cardId}`} style={styles.backFrame}>
             <Text
+              testID={`abstract-back-number-${card.cardId}`}
               numberOfLines={1}
-              style={[styles.backEyeline, { fontFamily: FONT.sans }, FONT.tabularNums]}
+              adjustsFontSizeToFit
+              minimumFontScale={0.5}
+              ellipsizeMode="clip"
+              style={[styles.backNumber, { fontFamily: FONT.serif }, FONT.tabularNums]}
             >
-              {eyeline}
+              {orderText}
             </Text>
+            <View style={styles.backDivider} />
             <Text
+              testID={`abstract-back-group-${card.cardId}`}
               numberOfLines={1}
-              style={[styles.backTitle, { fontFamily: FONT.serif }]}
+              adjustsFontSizeToFit
+              minimumFontScale={0.65}
+              ellipsizeMode="tail"
+              style={[styles.backGroup, { fontFamily: FONT.sans }]}
             >
-              {renderHighlightedTitle()}
+              {cleanGroupLabel}
             </Text>
-            <View style={styles.backBars}>
-              <View style={styles.backBarLong} />
-              <View style={styles.backBarShort} />
-            </View>
           </View>
         )}
       </LinearGradient>
@@ -311,46 +329,54 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: SPACE[4],
+    paddingVertical: SPACE[4],
+    gap: 10,
   },
-  backEyeline: {
-    fontSize: 12,
-    letterSpacing: 2,
-    color: designAlpha(COLORS.night.ink, 0.56),
-    marginBottom: 8,
-  },
-  backTitle: {
-    fontSize: 28,
-    letterSpacing: 3,
-    color: COLORS.night.ink,
-    marginBottom: SPACE[6],
-  },
-  backEyelineSm: {
-    fontSize: 10.5,
-    letterSpacing: 1.4,
-    color: designAlpha(COLORS.night.ink, 0.52),
-    marginBottom: SPACE[1],
-  },
-  backTitleSm: {
-    fontSize: 18,
-    letterSpacing: 1.5,
-    color: COLORS.night.ink,
-  },
-  backBars: {
-    width: '44%',
-    alignItems: 'center',
-    gap: 8,
-  },
-  backBarLong: {
+  backCoverBody: {
     width: '100%',
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: designAlpha(COLORS.night.ink, 0.14),
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  backBarShort: {
-    width: '72%',
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: designAlpha(COLORS.night.ink, 0.11),
+  backNumber: {
+    fontSize: 40,
+    lineHeight: 46,
+    fontWeight: '700',
+    letterSpacing: 1,
+    textAlign: 'center',
+    color: COLORS.night.ink,
+    maxWidth: '100%',
+  },
+  backDivider: {
+    width: '28%',
+    height: 1,
+    backgroundColor: designAlpha(COLORS.night.ink, 0.2),
+  },
+  backGroup: {
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '500',
+    letterSpacing: 1,
+    textAlign: 'center',
+    color: designAlpha(COLORS.night.ink, 0.84),
+    maxWidth: '100%',
+  },
+  backNumberSm: {
+    fontSize: 24,
+    lineHeight: 28,
+    fontWeight: '700',
+    letterSpacing: 1,
+    textAlign: 'center',
+    color: COLORS.night.ink,
+    maxWidth: '100%',
+  },
+  backGroupSm: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '500',
+    letterSpacing: 1,
+    textAlign: 'center',
+    color: designAlpha(COLORS.night.ink, 0.82),
+    maxWidth: '100%',
   },
   singleSideFrame: {
     position: 'absolute',

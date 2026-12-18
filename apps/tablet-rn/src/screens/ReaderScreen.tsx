@@ -733,6 +733,7 @@ export function ReaderScreen({
     dr: Math.max(0, insets.right),
     layout: fit ? 'fit' : 'one',
     penBarOpen: !isNativePencilKitAvailable() && penBarOpen,
+    hasStageUnsealBar: isRole && Boolean(app.currentStageUnsealInfo),
     scale: size,
     pageAspectRatio: activeManualAspect,
   });

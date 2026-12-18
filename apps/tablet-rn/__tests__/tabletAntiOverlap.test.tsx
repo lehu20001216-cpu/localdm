@@ -1,8 +1,19 @@
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
 import { View } from 'react-native';
-import { computeBookStage } from '../src/data/bookLayout';
-import { computeReaderStageLayout } from '../src/utils/readerLayout';
+import {
+  BOOK_STAGE_UNSEAL_HEIGHT,
+  computeBookStage,
+} from '../src/data/bookLayout';
+import {
+  computeReaderStageLayout,
+  READER_DOTS_BOTTOM_OFFSET,
+  READER_DOTS_HEIGHT,
+  READER_STAGE_BOTTOM_OFFSET,
+  READER_STAGE_UNSEAL_BOTTOM_OFFSET,
+  READER_STAGE_UNSEAL_EXTRA_BOTTOM,
+  READER_STAGE_UNSEAL_HEIGHT,
+} from '../src/utils/readerLayout';
 import type { V2Clue } from '../src/v2/ClueCard';
 import { CluesView } from '../src/v2/CluesView';
 import type { FrameProps } from '../src/v2/Frame';
@@ -499,6 +510,34 @@ describe('平板端全页面防重叠几何回归测试', () => {
       });
     }
 
+    it('跳页弹窗顶栏标题行（含一键拆封本阶段按钮）支持自动换行与垂直居中对齐，防止窄屏裁切', () => {
+      mockWindow = { width: 768, height: 1024 };
+      mockInsets = { top: 20, right: 0, bottom: 16, left: 0 };
+      renderInV2(
+        <ReaderView
+          {...makeReaderProps({
+            jumpOpen: true,
+            currentIndex: 2,
+            openedPages: 4,
+            stageUnseal: {
+              stageLabel: '第一幕',
+              displayEndPage: 8,
+              completed: false,
+              hasNextStage: true,
+              onUnsealStage: () => {},
+            },
+          })}
+        />,
+      );
+      const titleRow = container.querySelector('[data-testid="reader-jump-title-row"]');
+      const stageBtn = container.querySelector('[data-testid="jump-stage-unseal-btn"]');
+      expect(titleRow).not.toBeNull();
+      expect(stageBtn).not.toBeNull();
+      const titleRowStyle = readStyle(titleRow);
+      expect(titleRowStyle.flexWrap).toBe('wrap');
+      expect(titleRowStyle.alignItems).toBe('center');
+    });
+
     it('放大阅读浮层顶栏同样位于正常 Flex 流中且不遮挡放大页内容', () => {
       mockWindow = { width: 1194, height: 834 };
       mockInsets = { top: 24, right: 0, bottom: 20, left: 0 };
@@ -708,6 +747,179 @@ describe('平板端全页面防重叠几何回归测试', () => {
         expect(book.top).toBeGreaterThanOrEqual(topRightBarBottom + 12);
         expect(book.top + book.pageHeight).toBeLessThan(book.barTop);
         expect(book.barTop + book.barHeight).toBeLessThanOrEqual(vp.height - Math.max(12, vp.insets.bottom));
+        expect(book.leftX).toBeGreaterThanOrEqual(vp.insets.left);
+        expect(book.rightX + book.pageWidth).toBeLessThanOrEqual(vp.width - vp.insets.right);
+      }
+    });
+
+    it('ReaderView 开启阶段一键拆封栏时，剧本页底部、阶段拆封栏、dotsRow、pagePill 与 Toast 互不重叠', () => {
+      const testViewports = [
+        ...VIEWPORTS,
+        { name: '窄分屏', width: 640, height: 834, insets: { top: 24, right: 0, bottom: 20, left: 0 } },
+      ];
+      for (const vp of testViewports) {
+        mockWindow = { width: vp.width, height: vp.height };
+        mockInsets = vp.insets;
+        const db = Math.max(0, vp.insets.bottom - 8);
+
+        const stageUnseal = {
+          stageLabel: '第一幕',
+          displayEndPage: 8,
+          completed: false,
+          hasNextStage: true,
+          onUnsealStage: () => {},
+        };
+
+        // 先渲染第 1 页再切到第 2 页，使瞬态 pagePill 与 Toast 同时可见
+        renderInV2(
+          <ReaderView
+            {...makeReaderProps({
+              section: 'book',
+              layout: 'orig',
+              currentIndex: 1,
+              openedPages: 4,
+              stageUnseal,
+              tip: '已拆封至第 4 页',
+            })}
+          />,
+        );
+        renderInV2(
+          <ReaderView
+            {...makeReaderProps({
+              section: 'book',
+              layout: 'orig',
+              currentIndex: 2,
+              openedPages: 4,
+              stageUnseal,
+              tip: '已拆封至第 4 页',
+            })}
+          />,
+        );
+
+        const leafEl = container.querySelector('[data-testid="reader-active-leaf"]');
+        const unsealRowEl = container.querySelector('[data-testid="reader-stage-unseal-row"]');
+        const dotsEl = container.querySelector('[data-testid="reader-page-dots-row"]');
+        const pagePillEl = container.querySelector('[data-testid="reader-page-pill"]');
+        const toastEl = container.querySelector('[data-testid="reader-toast"]');
+
+        expect(leafEl).not.toBeNull();
+        expect(unsealRowEl).not.toBeNull();
+        expect(dotsEl).not.toBeNull();
+        expect(pagePillEl).not.toBeNull();
+        expect(toastEl).not.toBeNull();
+
+        const leafRect = rectFromAbsStyle(readStyle(leafEl), vp);
+        const unsealRect = rectFromAbsStyle(readStyle(unsealRowEl), vp, { height: READER_STAGE_UNSEAL_HEIGHT });
+        const dotsRect = rectFromAbsStyle(readStyle(dotsEl), vp, { height: READER_DOTS_HEIGHT });
+        const toastRect = rectFromAbsStyle(readStyle(toastEl), vp, { height: 40 });
+
+        // pagePill 位于 dotsRow 内部，相对 dotsRow 底部定位
+        const pillStyle = readStyle(pagePillEl);
+        const pillBottomFromScreen = READER_DOTS_BOTTOM_OFFSET + db + num(pillStyle.bottom);
+        const pillHeight = 40;
+        const pillRect: Rect = {
+          left: 0,
+          right: vp.width,
+          top: vp.height - pillBottomFromScreen - pillHeight,
+          bottom: vp.height - pillBottomFromScreen,
+          width: vp.width,
+          height: pillHeight,
+        };
+
+        // 1) 剧本页底部完全避开阶段拆封栏
+        expect(rectsOverlap(leafRect, unsealRect)).toBe(false);
+        expect(leafRect.bottom).toBeLessThanOrEqual(unsealRect.top - 8);
+        // 2) 阶段拆封栏完全避开 dotsRow
+        expect(rectsOverlap(unsealRect, dotsRect)).toBe(false);
+        expect(unsealRect.bottom).toBeLessThanOrEqual(dotsRect.top - 6);
+        // 3) pagePill 位于阶段拆封栏上方且不重叠
+        expect(rectsOverlap(pillRect, unsealRect)).toBe(false);
+        expect(pillRect.bottom).toBeLessThanOrEqual(unsealRect.top - 6);
+        // 4) Toast 位于阶段拆封栏上方且不重叠
+        expect(rectsOverlap(toastRect, unsealRect)).toBe(false);
+        expect(toastRect.bottom).toBeLessThanOrEqual(unsealRect.top - 8);
+
+        // 适宽模式下 fitOuter 底部同样完全避开阶段拆封栏
+        renderInV2(
+          <ReaderView
+            {...makeReaderProps({
+              section: 'book',
+              layout: 'fit',
+              currentIndex: 2,
+              openedPages: 4,
+              stageUnseal: { ...stageUnseal, completed: true },
+            })}
+          />,
+        );
+        const fitOuterRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="reader-fit-outer"]')), vp);
+        expect(rectsOverlap(fitOuterRect, unsealRect)).toBe(false);
+        expect(fitOuterRect.bottom).toBeLessThanOrEqual(unsealRect.top - 8);
+      }
+    });
+
+    it('computeReaderStageLayout 与 computeBookStage 开启阶段拆封栏时在所有平板及窄屏尺寸下均零重叠', () => {
+      const testViewports = [
+        ...VIEWPORTS,
+        { name: '窄分屏横屏', width: 820, height: 680, insets: { top: 20, right: 0, bottom: 16, left: 0 } },
+        { name: '窄分屏竖屏', width: 640, height: 834, insets: { top: 24, right: 0, bottom: 20, left: 0 } },
+      ];
+
+      for (const vp of testViewports) {
+        const dt = Math.max(0, vp.insets.top - 12);
+        const db = Math.max(0, vp.insets.bottom - 8);
+        const dl = Math.max(0, vp.insets.left);
+        const dr = Math.max(0, vp.insets.right);
+
+        // ReaderView 纯几何校验（含阶段拆封栏）
+        for (const layout of ['one', 'two', 'fit'] as const) {
+          const m = computeReaderStageLayout({
+            width: vp.width,
+            height: vp.height,
+            dt,
+            db,
+            dl,
+            dr,
+            layout,
+            hasStageUnsealBar: true,
+          });
+          expect(m.stageBottomReserve).toBe(READER_STAGE_BOTTOM_OFFSET + READER_STAGE_UNSEAL_EXTRA_BOTTOM + db);
+          const unsealTopY = vp.height - (READER_STAGE_UNSEAL_BOTTOM_OFFSET + READER_STAGE_UNSEAL_HEIGHT + db);
+          const dotsTopY = vp.height - (READER_DOTS_BOTTOM_OFFSET + READER_DOTS_HEIGHT + db);
+          const unsealBottomY = vp.height - (READER_STAGE_UNSEAL_BOTTOM_OFFSET + db);
+          expect(m.pageTop + m.pageHeight).toBeLessThanOrEqual(vp.height - m.stageBottomReserve);
+          expect(m.pageTop + m.pageHeight).toBeLessThanOrEqual(unsealTopY - 8);
+          expect(unsealBottomY).toBeLessThanOrEqual(dotsTopY - 6);
+        }
+
+        // BookView 纯几何校验（含阶段拆封栏 + #tip 浮标 + 圆点条）
+        const book = computeBookStage(
+          vp.width,
+          vp.height,
+          vp.insets.top,
+          vp.insets.bottom,
+          vp.insets.left,
+          vp.insets.right,
+          { hasStageUnsealBar: true },
+        );
+        const closeTop = Math.max(36, vp.insets.top > 0 ? vp.insets.top : 36);
+        const bookBottom = book.top + book.pageHeight;
+        const unsealTop = book.stageUnsealTop;
+        const unsealBottom = book.stageUnsealTop + book.stageUnsealHeight;
+        const tipHeight = Math.max(28, Math.ceil(34 * book.scale));
+        const tipTop = book.barTop + book.tipTopOffset;
+        const tipBottom = tipTop + tipHeight;
+
+        expect(book.stageUnsealHeight).toBe(BOOK_STAGE_UNSEAL_HEIGHT);
+        expect(book.top).toBeGreaterThanOrEqual(closeTop + 40 + 12);
+        // 摊开书页底部与阶段拆封栏零重叠（留出 >= 8px 安全间距）
+        expect(bookBottom).toBeLessThanOrEqual(unsealTop - 8);
+        // 阶段拆封栏与底部圆点条零重叠（留出 >= 8px 安全间距）
+        expect(unsealBottom).toBeLessThanOrEqual(book.barTop - 8);
+        // 拖动圆点条时的 #tip 页码浮标完全位于阶段拆封栏上方，零重叠
+        expect(tipBottom).toBeLessThanOrEqual(unsealTop - 8);
+        // 底部圆点条不越出底部安全区
+        expect(book.barTop + book.barHeight).toBeLessThanOrEqual(vp.height - Math.max(12, vp.insets.bottom));
+        // 左右书页不越出左右安全区
         expect(book.leftX).toBeGreaterThanOrEqual(vp.insets.left);
         expect(book.rightX + book.pageWidth).toBeLessThanOrEqual(vp.width - vp.insets.right);
       }

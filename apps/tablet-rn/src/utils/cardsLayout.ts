@@ -1,4 +1,5 @@
-import { cardFrontAspectRatio, type ClueCard } from '../data/models';
+import { cardFrontAspectRatio, type ClueCard, type ClueGroupMeta } from '../data/models';
+import { isDirtyGroupLabel, resolveClueGroupLabel } from './clueIndex';
 
 export const WALL_CARD_GAP = 20;
 export const WALL_SIDE_SCALE = 0.78;
@@ -313,9 +314,23 @@ export function computeGroupedGridCardOffsets<T extends ClueCard>(
  * 格式化线索卡展示名称：「组名 卡名」，若卡名已含组名则只显示卡名。
  */
 export function formatCardDisplayTitle(
-  card: Pick<ClueCard, 'groupName' | 'displayName'>,
+  card: Pick<ClueCard, 'groupName' | 'displayName' | 'groupDisplayName'>,
+  clueGroups?: ReadonlyMap<string, ClueGroupMeta> | readonly ClueGroupMeta[],
 ): string {
-  const group = card.groupName?.trim() ?? '';
+  const rawGroup = card.groupName?.trim() ?? '';
+  const hasCardDisplay = typeof card.groupDisplayName === 'string' && card.groupDisplayName.trim().length > 0;
+  const hasMetaDisplay = Boolean(
+    rawGroup &&
+    clueGroups &&
+    (Array.isArray(clueGroups)
+      ? clueGroups.find((g) => g.rawKey === rawGroup)?.displayName?.trim()
+      : (clueGroups as ReadonlyMap<string, ClueGroupMeta>).get(rawGroup)?.displayName?.trim()),
+  );
+  const group = rawGroup
+    ? hasCardDisplay || hasMetaDisplay || isDirtyGroupLabel(rawGroup)
+      ? resolveClueGroupLabel(rawGroup, clueGroups, card.groupDisplayName)
+      : rawGroup
+    : (card.groupDisplayName?.trim() ?? '');
   const name = card.displayName?.trim() ?? '';
   if (!group) return name;
   if (!name) return group;
