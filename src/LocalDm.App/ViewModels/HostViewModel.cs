@@ -421,8 +421,19 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// <summary>供平板投影线程无锁读取的主持操作快照，避免心跳排队等待 WPF UI 线程。</summary>
     public TabletHostActions ReadTabletHostActionsSnapshot() => _tabletHostActionsSnapshot;
 
-    private void RefreshTabletHostActionsSnapshot() =>
-        _tabletHostActionsSnapshot = TabletAdministrationBridge.ReadHostActions(this);
+    /// <summary>当前是否存在可向平板公开重播的主持消息。</summary>
+    public bool CanReplay => _tabletHostActionsSnapshot.Replay;
+
+    private void RefreshTabletHostActionsSnapshot()
+    {
+        var previous = _tabletHostActionsSnapshot;
+        var next = TabletAdministrationBridge.ReadHostActions(this);
+        _tabletHostActionsSnapshot = next;
+        if (previous.Replay != next.Replay)
+        {
+            OnPropertyChanged(nameof(CanReplay));
+        }
+    }
 
     private void OnMessagePropertyChangedForTabletActions(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {

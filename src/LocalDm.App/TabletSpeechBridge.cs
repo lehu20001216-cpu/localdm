@@ -10,13 +10,15 @@ namespace LocalDm.App;
 /// 外部平板请求运行在 Kestrel 线程池上；修改主持界面状态必须经由 <see cref="Dispatcher"/> 调度。
 /// 开始发言信号先取消后台任务，再异步调度止音，不等待界面线程。
 /// </summary>
-public sealed class TabletSpeechBridge(HostViewModel host, Dispatcher dispatcher) : ITabletSpeech
+public sealed class TabletSpeechBridge(HostViewModel host, Dispatcher dispatcher, Func<float>? speechSpeed = null) : ITabletSpeech
 {
     public bool IsBusy => host.IsBusy;
 
     public bool IsSpeaking => host.IsSpeaking;
 
     public bool MentionOnly => host.TabletMentionOnly;
+
+    public float SpeechSpeed => speechSpeed?.Invoke() ?? 1f;
 
     public bool NeedsHostReply(string text) => host.NeedsHostReplyForTablet(text);
 

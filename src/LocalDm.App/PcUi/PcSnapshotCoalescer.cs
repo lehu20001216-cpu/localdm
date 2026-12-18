@@ -93,6 +93,7 @@ public sealed class PcSnapshotCoalescer : IDisposable
     public long OffloadErrorCount => Interlocked.Read(ref _offloadErrorCount);
     public long SnapshotRevision { get { lock (_gate) return _snapshotRevision; } }
     public long LastEmittedRevision { get { lock (_gate) return _lastEmittedRevision; } }
+    public bool IsDirty { get { lock (_gate) return _dirty; } }
 
     /// <summary>标记状态已变化；按属性名决定走合批窗口（32ms）还是 0 延迟直通。</summary>
     public void NotifyChange(string? propertyName)
@@ -164,32 +165,12 @@ public sealed class PcSnapshotCoalescer : IDisposable
         FlushCaptured(force);
     }
 
-    /// <summary>同步核对当前快照版本；若未标脏且已有缓存则直接 O(1) 返回。</summary>
+    /// <summary>返回最近一次已实际推送到前端的快照版本，绝不在未推送前提前递增版本号或清脏标记。</summary>
     public long RefreshRevision()
     {
         lock (_gate)
         {
-            if (_disposed) return _snapshotRevision;
-            if (!_dirty && _lastSnapshotBytes is not null)
-            {
-                return _snapshotRevision;
-            }
-        }
-
-        var snapshot = _captureSnapshot();
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(snapshot, _wireJson);
-        lock (_gate)
-        {
-            _captureSeq++;
-            _appliedSeq = _captureSeq;
-            _dirty = false;
-            if (_lastSnapshotBytes is null || !bytes.AsSpan().SequenceEqual(_lastSnapshotBytes))
-            {
-                _lastSnapshotBytes = bytes;
-                _snapshotRevision++;
-            }
-
-            return _snapshotRevision;
+            return _lastEmittedRevision;
         }
     }
 
