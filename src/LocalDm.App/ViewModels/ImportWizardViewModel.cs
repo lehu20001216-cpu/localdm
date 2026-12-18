@@ -1077,6 +1077,7 @@ public sealed class ImportWizardViewModel : ObservableObject
                 .Select(page => page.Group)
                 .Distinct(StringComparer.Ordinal)
                 .ToArray(),
+            Bgm = _extraction.Inventory?.Bgm,
         };
 
         var modelId = _modelId();
@@ -1142,6 +1143,87 @@ public sealed class ImportWizardViewModel : ObservableObject
         }
 
         return result;
+    }
+
+    public IReadOnlyList<string> AvailableRoleNames =>
+        _extraction?.Pages
+            .Where(page => page.GroupKind == RealScriptPackageBuilder.ExtractedGroupKind.Role)
+            .Select(page => page.Group)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray() ?? [];
+
+    public IReadOnlyList<ImportInventoryEntry> RolePosterEntries =>
+        _extraction?.Inventory?.Entries
+            .Where(e => e.Disposition is ImportFileDisposition.RolePoster or ImportFileDisposition.CoverCandidate)
+            .ToArray() ?? [];
+
+    public BgmManifest? CurrentBgmManifest => _extraction?.Inventory?.Bgm;
+
+    public IReadOnlyList<string> AvailableAudioPaths =>
+        _extraction?.Inventory?.Entries
+            .Where(e => e.Disposition == ImportFileDisposition.Audio)
+            .Select(e => e.RelativePath)
+            .ToArray() ?? [];
+
+    public void AssignRolePoster(string relativePath, string? roleId)
+    {
+        if (_extraction?.Inventory is not { } inventory)
+        {
+            return;
+        }
+
+        var validRoles = AvailableRoleNames.ToHashSet(StringComparer.Ordinal);
+        var assignments = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+        {
+            [relativePath] = string.IsNullOrWhiteSpace(roleId) ? null : roleId.Trim(),
+        };
+
+        _extraction = _extraction with
+        {
+            Inventory = ImportInventoryBuilder.ApplyRolePosterAssignments(inventory, validRoles, assignments),
+        };
+    }
+
+    public void UpdateBgmOcrText(bool isTracklist, string editedText)
+    {
+        if (_extraction?.Inventory is not { } inventory)
+        {
+            return;
+        }
+
+        _extraction = _extraction with
+        {
+            Inventory = ImportInventoryBuilder.UpdateBgmManifest(
+                inventory,
+                editedTracklistText: isTracklist ? editedText : null,
+                editedUsageText: isTracklist ? null : editedText),
+        };
+    }
+
+    public void AssignBgmTrackAudio(int trackOrder, string? audioRelativePath)
+    {
+        if (_extraction?.Inventory is not { Bgm: { } } inventory)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(audioRelativePath))
+        {
+            var cleared = inventory.Bgm.Tracks
+                .Select(t => t.Index == trackOrder ? t with { MatchedAudioRelativePath = null, IsManualMatch = true } : t)
+                .ToArray();
+            _extraction = _extraction with
+            {
+                Inventory = inventory with { Bgm = inventory.Bgm with { Tracks = cleared } },
+            };
+            return;
+        }
+
+        var manualMatches = new Dictionary<int, string> { [trackOrder] = audioRelativePath.Trim() };
+        _extraction = _extraction with
+        {
+            Inventory = ImportInventoryBuilder.UpdateBgmManifest(inventory, manualTrackMatches: manualMatches),
+        };
     }
 
     /// <summary>逐条过剧透检查：命中的只标隐藏，不显示原文。</summary>

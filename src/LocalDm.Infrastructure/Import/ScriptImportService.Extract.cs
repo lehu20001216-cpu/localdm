@@ -129,7 +129,11 @@ public sealed partial class ScriptImportService
         }
 
         var inventory = !string.IsNullOrWhiteSpace(storyRoot) && Directory.Exists(storyRoot)
-            ? ImportInventoryBuilder.Build(storyRoot, confirmedGroups)
+            ? await ImportInventoryBuilder.BuildAsync(
+                storyRoot,
+                confirmedGroups,
+                fallbackOcr: BgmOcrService.CreateDefaultLocalOcr(),
+                cancellationToken: cancellationToken).ConfigureAwait(false)
             : null;
 
         return new ScriptExtraction
@@ -241,6 +245,7 @@ public sealed partial class ScriptImportService
             var preservedInventory = !string.IsNullOrWhiteSpace(extraction.StoryRoot) && Directory.Exists(extraction.StoryRoot)
                 ? ImportInventoryBuilder.PreserveEntries(rawInventory, extraction.StoryRoot, _options.DataRoot)
                 : rawInventory;
+            preservedInventory = BgmUsageParser.AnnotateBgmUsage(preservedInventory, built.Package.Phases);
             built = built with
             {
                 Package = built.Package with { ImportInventory = preservedInventory },

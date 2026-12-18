@@ -52,7 +52,9 @@ public static class PublicIntroService
 
         foreach (var role in basePackage.Roles)
         {
-            if (!force && intros.TryGetValue(role.RoleId, out var existing) && existing.ApprovedForSelection)
+            var hasExisting = intros.TryGetValue(role.RoleId, out var existing);
+            var hasRolePoster = hasExisting && existing?.ImageAssetId?.StartsWith("public-role-poster-", StringComparison.Ordinal) == true;
+            if (!force && hasExisting && existing!.ApprovedForSelection && !string.IsNullOrWhiteSpace(existing.Description))
             {
                 continue;
             }
@@ -62,9 +64,11 @@ public static class PublicIntroService
                 continue;
             }
 
-            string? imageAssetId = null;
-            SeatArtFrame? art = null;
-            if (extracted.PortraitSource is { } portrait &&
+            string? imageAssetId = hasRolePoster ? existing!.ImageAssetId : null;
+            SeatArtFrame? art = hasRolePoster ? existing!.SeatArtFrame : null;
+            SeatFrame? seatFrame = hasRolePoster ? existing!.SeatFrame : null;
+            if (!hasRolePoster &&
+                extracted.PortraitSource is { } portrait &&
                 assetRoot is not null &&
                 fileById.TryGetValue(portrait.FileId, out var portraitFile))
             {
@@ -72,6 +76,9 @@ public static class PublicIntroService
                 {
                     assets[asset.AssetId] = asset;
                     imageAssetId = asset.AssetId;
+                    seatFrame = extracted.SeatFrame is { } frame &&
+                        frame.TryPixels(asset.PixelWidth ?? 0, asset.PixelHeight ?? 0, out _)
+                        ? frame : null;
                 }
             }
 
@@ -82,9 +89,7 @@ public static class PublicIntroService
                 Description = extracted.Description,
                 ImageAssetId = imageAssetId,
                 SeatArtFrame = art,
-                SeatFrame = imageAssetId is not null && extracted.SeatFrame is { } frame &&
-                    frame.TryPixels(assets[imageAssetId].PixelWidth ?? 0, assets[imageAssetId].PixelHeight ?? 0, out _)
-                    ? frame : null,
+                SeatFrame = seatFrame,
                 Sources = extracted.Sources,
             };
         }

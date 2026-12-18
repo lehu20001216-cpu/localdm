@@ -214,6 +214,10 @@ public static class TabletPackagePreparer
         var coverCandidateAssets = !string.IsNullOrWhiteSpace(dataRoot)
             ? ImportInventoryBuilder.MaterializeCoverCandidates(package, dataRoot, assetRoot)
             : [];
+        var rolePosters = !string.IsNullOrWhiteSpace(dataRoot)
+            ? ImportInventoryBuilder.MaterializeRolePosters(package, dataRoot, assetRoot)
+            : [];
+        var rolePosterAssets = rolePosters.Select(p => p.Asset).ToArray();
 
         var plannedPaths = new List<string>();
         var plannedAssetIds = new List<string>();
@@ -228,7 +232,7 @@ public static class TabletPackagePreparer
             }
         }
 
-        foreach (var roleAsset in roleAssets.Concat(handbookAssets).Concat(truthAssets).Concat(coverCandidateAssets))
+        foreach (var roleAsset in roleAssets.Concat(handbookAssets).Concat(truthAssets).Concat(coverCandidateAssets).Concat(rolePosterAssets))
         {
             plannedPaths.Add(roleAsset.RelativePath);
             plannedAssetIds.Add(roleAsset.AssetId);
@@ -240,7 +244,7 @@ public static class TabletPackagePreparer
             throw new InvalidOperationException("多个平板资产使用了同一个资产 ID。");
         }
 
-        foreach (var roleAsset in roleAssets.Concat(handbookAssets).Concat(truthAssets).Concat(coverCandidateAssets))
+        foreach (var roleAsset in roleAssets.Concat(handbookAssets).Concat(truthAssets).Concat(coverCandidateAssets).Concat(rolePosterAssets))
         {
             assets.Add(roleAsset.AssetId, roleAsset);
         }
@@ -365,6 +369,41 @@ public static class TabletPackagePreparer
             }
         }
 
+        Dictionary<string, TabletPublicRoleIntroduction>? mergedPublicIntros = null;
+        if (package.Tablet?.PublicRoleIntroductions is { Count: > 0 } existingIntros)
+        {
+            mergedPublicIntros = new Dictionary<string, TabletPublicRoleIntroduction>(existingIntros, StringComparer.Ordinal);
+        }
+
+        if (rolePosters.Count > 0)
+        {
+            mergedPublicIntros ??= new Dictionary<string, TabletPublicRoleIntroduction>(StringComparer.Ordinal);
+            foreach (var (roleId, posterAsset, defaultFrame) in rolePosters)
+            {
+                if (mergedPublicIntros.TryGetValue(roleId, out var existing))
+                {
+                    mergedPublicIntros[roleId] = existing with
+                    {
+                        ApprovedForSelection = true,
+                        ImageAssetId = posterAsset.AssetId,
+                        SeatFrame = defaultFrame ?? existing.SeatFrame,
+                        SeatArtFrame = null,
+                    };
+                }
+                else
+                {
+                    mergedPublicIntros[roleId] = new TabletPublicRoleIntroduction
+                    {
+                        ApprovedForSelection = true,
+                        Status = PublicIntroStatus.Confirmed,
+                        Description = string.Empty,
+                        ImageAssetId = posterAsset.AssetId,
+                        SeatFrame = defaultFrame,
+                    };
+                }
+            }
+        }
+
         return new TabletManifest
         {
             ManifestVersion = TabletManifest.CurrentManifestVersion,
@@ -378,6 +417,7 @@ public static class TabletPackagePreparer
             CoverCandidateAssetIds = coverCandidateAssets.Count > 0
                 ? [.. coverCandidateAssets.Select(asset => asset.AssetId)]
                 : null,
+            PublicRoleIntroductions = mergedPublicIntros,
             PreparedAt = DateTimeOffset.UtcNow,
         };
     }

@@ -20,15 +20,31 @@ public sealed record PcInventoryEntry(
     string Disposition,
     string DispositionLabel,
     string Reason,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? DuplicateSources = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? DuplicateSources = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AssignedRoleId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? IsUnused = null);
 public sealed record PcImportInventory(
     int FolderFileCount,
     int UniqueZipMemberCount,
     IReadOnlyList<PcInventoryEntry> Entries);
+public sealed record PcErrataDocument(string Title, string PlainText, string RelativePath);
+public sealed record PcBgmTrackDetail(
+    int Order,
+    string Title,
+    string? Artist,
+    string? MatchedAudioPath,
+    IReadOnlyList<string> UsedInPhases,
+    bool IsUnused);
+public sealed record PcBgmSummary(
+    IReadOnlyList<PcBgmTrackDetail> Tracks,
+    IReadOnlyList<string> UnmatchedTrackTitles,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SimpleVersionRawText = null);
 public sealed record PcLibraryPreview(PcPackageKey Key, string Title, int PlayerCount, int MaterialCount,
     bool CanStart, string? Synopsis, IReadOnlyList<PcPreviewRole> Roles, IReadOnlyList<PcPreviewPhase> Phases,
     [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? ReadinessBlockers = null,
-    [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcImportInventory? ImportInventory = null);
+    [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcImportInventory? ImportInventory = null,
+    [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcErrataDocument>? ErrataDocuments = null,
+    [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcBgmSummary? BgmSummary = null);
 
 public sealed record PcIntroSource(string FileId, string FileName, int PageNumber);
 public sealed record PcIntroRoleReview(string RoleId, string DisplayName, string? Description,
@@ -193,11 +209,58 @@ public static class LibraryPreviewProjection
                         entry.Disposition.ToString(),
                         ImportInventoryLabels.LabelFor(entry.Disposition),
                         entry.Reason,
-                        entry.DuplicateSources);
+                        entry.DuplicateSources,
+                        entry.AssignedRoleId,
+                        entry.IsUnused ? true : null);
                 }).ToArray())
             : null;
+        var errataDocs = package.ImportInventory?.ErrataDocuments is { Count: > 0 } errata
+            ? errata.Select(e => new PcErrataDocument(e.Title, e.PlainText, e.SourceRelativePath)).ToArray()
+            : null;
+        PcBgmSummary? bgmSummary = null;
+        if (package.ImportInventory?.Bgm is { Tracks.Count: > 0 } bgm)
+        {
+            var tracks = bgm.Tracks
+                .OrderBy(t => t.Index)
+                .Select(track =>
+                {
+                    var usedPhases = new List<string>();
+                    if (!string.IsNullOrWhiteSpace(track.MatchedAudioRelativePath))
+                    {
+                        var matchedFile = System.IO.Path.GetFileName(track.MatchedAudioRelativePath);
+                        foreach (var phase in package.Phases)
+                        {
+                            var usesTrack = (phase.AudioCues ?? []).Any(cue =>
+                                string.Equals(cue.Kind, "bgm", StringComparison.OrdinalIgnoreCase) &&
+                                (string.Equals(cue.RelativePath, track.MatchedAudioRelativePath, StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(System.IO.Path.GetFileName(cue.RelativePath), matchedFile, StringComparison.OrdinalIgnoreCase)));
+                            if (usesTrack && !usedPhases.Contains(phase.Title, StringComparer.Ordinal))
+                            {
+                                usedPhases.Add(phase.Title);
+                            }
+                        }
+                    }
+
+                    return new PcBgmTrackDetail(
+                        track.Index,
+                        track.Title,
+                        track.Artist,
+                        track.MatchedAudioRelativePath,
+                        usedPhases,
+                        usedPhases.Count == 0);
+                })
+                .ToArray();
+            var unmatched = bgm.Tracks
+                .Where(t => string.IsNullOrWhiteSpace(t.MatchedAudioRelativePath))
+                .OrderBy(t => t.Index)
+                .Select(t => t.Title)
+                .ToArray();
+            bgmSummary = new PcBgmSummary(tracks, unmatched, bgm.SimpleVersionRawText);
+        }
+
         return new PcLibraryPreview(new PcPackageKey(package.PackageId, package.Version, package.Identity),
-            package.Title, package.PlayerCount, package.Materials.Count, ready, synopsis, roles, phases, blockers, inventory);
+            package.Title, package.PlayerCount, package.Materials.Count, ready, synopsis, roles, phases, blockers,
+            inventory, errataDocs, bgmSummary);
     }
 
     /// <summary>Tablet lobby whitelist. Reuse the desktop preview's approval checks;

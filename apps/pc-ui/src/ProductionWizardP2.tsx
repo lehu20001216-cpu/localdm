@@ -659,6 +659,74 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
                 {reference?.label ?? '分层审核与引用页'}<span className="sr-only">{phase ? `（查看${phase.title}依据）` : '（查看依据页）'}</span>
               </button>
               <p>{reference?.label ?? '起草依据页'}{redraftAction && <button type="button" className="tx" disabled={busy || isPending('wizard.redraft') || !redraftAction.enabled} aria-busy={isPending('wizard.redraft') || undefined} onClick={() => void command('wizard.redraft')}>重新起草</button>}</p>
+              {wizard.rolePosters && wizard.rolePosters.length > 0 && (
+                <div className="v2-wizard-extras" data-testid="wizard-role-posters">
+                  <p className="v2-wizard-extras-title">角色海报归属</p>
+                  {wizard.rolePosters.map((poster, idx) => (
+                    <label key={poster.relativePath} className="v2-wizard-extras-row">
+                      <span>{poster.fileName}</span>
+                      <select
+                        aria-label={`为${poster.fileName}指定角色`}
+                        disabled={busy || isPending('wizard.edit:role-poster')}
+                        value={poster.assignedRoleId ?? ''}
+                        onChange={event => void edit('role-poster', event.target.value, idx)}
+                      >
+                        <option value="">不绑定角色（保留为封面候选）</option>
+                        {poster.roleOptions.map(roleName => (
+                          <option key={roleName} value={roleName}>{roleName}</option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              )}
+              {wizard.bgmReview && (
+                <div className="v2-wizard-extras" data-testid="wizard-bgm-review">
+                  <p className="v2-wizard-extras-title">BGM 歌单与用法识别</p>
+                  <label>
+                    <span>歌单识别文本</span>
+                    <textarea
+                      rows={3}
+                      disabled={busy}
+                      defaultValue={wizard.bgmReview.tracklistOcrText ?? ''}
+                      onBlur={event => {
+                        if (event.target.value !== (wizard.bgmReview?.tracklistOcrText ?? '')) {
+                          void edit('bgm-tracklist-ocr', event.target.value, 0)
+                        }
+                      }}
+                    />
+                  </label>
+                  <label>
+                    <span>用法说明文本</span>
+                    <textarea
+                      rows={3}
+                      disabled={busy}
+                      defaultValue={wizard.bgmReview.usageOcrText ?? ''}
+                      onBlur={event => {
+                        if (event.target.value !== (wizard.bgmReview?.usageOcrText ?? '')) {
+                          void edit('bgm-usage-ocr', event.target.value, 0)
+                        }
+                      }}
+                    />
+                  </label>
+                  {wizard.bgmReview.tracks.map(track => (
+                    <label key={track.order} className="v2-wizard-extras-row">
+                      <span>{track.order}. {track.title}</span>
+                      <select
+                        aria-label={`为第 ${track.order} 首指定音频`}
+                        disabled={busy || isPending('wizard.edit:bgm-track-audio')}
+                        value={track.matchedAudioPath ?? ''}
+                        onChange={event => void edit('bgm-track-audio', event.target.value, track.order)}
+                      >
+                        <option value="">未匹配</option>
+                        {wizard.bgmReview?.audioOptions.map(audio => (
+                          <option key={audio} value={audio}>{audio}</option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              )}
             </div>
           </div>}
 

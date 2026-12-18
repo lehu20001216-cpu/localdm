@@ -447,6 +447,9 @@ public sealed class ScriptedCueRunner
 public sealed class PhaseBgmController(IShowControlBus bus)
 {
     private string? _activePath;
+    private IReadOnlyList<string> _activePlaylist = [];
+    private IReadOnlyList<PhaseAudioCue> _currentPlaylistCues = [];
+    private int _activeTrackIndex;
 
     public string? CurrentCueId { get; private set; }
 
@@ -454,13 +457,27 @@ public sealed class PhaseBgmController(IShowControlBus bus)
 
     public PhaseAudioCue? CurrentCue { get; private set; }
 
+    public IReadOnlyList<PhaseAudioCue> CurrentPlaylist => _currentPlaylistCues;
+
+    public int CurrentTrackIndex => _activeTrackIndex;
+
     public bool EnterPhase(ScriptPhase phase)
     {
-        var cue = phase.AudioCues?.FirstOrDefault(candidate =>
-            string.Equals(candidate.Kind, "bgm", StringComparison.OrdinalIgnoreCase)
-            && !candidate.IsSpoilerCue
-            && !candidate.IsPrivateCue);
-        return cue is not null && SwitchTo(cue);
+        var cues = phase.AudioCues?
+            .Where(candidate =>
+                string.Equals(candidate.Kind, "bgm", StringComparison.OrdinalIgnoreCase)
+                && !candidate.IsSpoilerCue
+                && !candidate.IsPrivateCue
+                && !string.IsNullOrWhiteSpace(candidate.RelativePath))
+            .ToArray() ?? [];
+
+        // 空 BGM 列表时保持当前背景音乐不中断（兼容跨环节连续播放）。
+        if (cues.Length == 0)
+        {
+            return false;
+        }
+
+        return SwitchToPlaylist(cues);
     }
 
     public bool SwitchTo(PhaseAudioCue cue)
@@ -473,29 +490,105 @@ public sealed class PhaseBgmController(IShowControlBus bus)
             return false;
         }
 
-        if (string.Equals(_activePath, cue.RelativePath, StringComparison.OrdinalIgnoreCase))
+        return SwitchToPlaylist([cue]);
+    }
+
+    public bool SwitchToPlaylist(IReadOnlyList<PhaseAudioCue> cues)
+    {
+        ArgumentNullException.ThrowIfNull(cues);
+        var valid = cues
+            .Where(cue =>
+                string.Equals(cue.Kind, "bgm", StringComparison.OrdinalIgnoreCase)
+                && !cue.IsSpoilerCue
+                && !cue.IsPrivateCue
+                && !string.IsNullOrWhiteSpace(cue.RelativePath))
+            .ToArray();
+
+        if (valid.Length == 0)
         {
-            CurrentCueId = cue.CueId;
-            CurrentCue = cue;
             return false;
         }
 
-        if (!bus.TryPublish(new ShowControlCue(ShowControlCueKind.Bgm, cue.RelativePath)))
+        var paths = valid.Select(c => c.RelativePath).ToArray();
+
+        // 若新歌单与当前正在循环的歌单完全一致，或当前正在播的曲子就是新环节的单曲/首曲，绝不从头重播。
+        if (PlaylistEquals(_activePlaylist, paths))
+        {
+            _currentPlaylistCues = valid;
+            var safeIndex = Math.Clamp(_activeTrackIndex, 0, valid.Length - 1);
+            CurrentCue = valid[safeIndex];
+            CurrentCueId = CurrentCue.CueId;
+            return false;
+        }
+
+        if (_activePath is not null
+            && paths.Length == 1
+            && string.Equals(_activePath, paths[0], StringComparison.OrdinalIgnoreCase))
+        {
+            _activePlaylist = paths;
+            _currentPlaylistCues = valid;
+            _activeTrackIndex = 0;
+            CurrentCue = valid[0];
+            CurrentCueId = valid[0].CueId;
+            return false;
+        }
+
+        if (!bus.TryPublish(new ShowControlCue(ShowControlCueKind.Bgm, paths[0], paths.Length > 1 ? paths : null)))
         {
             return false;
         }
 
-        _activePath = cue.RelativePath;
-        CurrentCueId = cue.CueId;
-        CurrentCue = cue;
+        _activePlaylist = paths;
+        _currentPlaylistCues = valid;
+        _activeTrackIndex = 0;
+        _activePath = paths[0];
+        CurrentCue = valid[0];
+        CurrentCueId = valid[0].CueId;
         return true;
+    }
+
+    /// <summary>单环节多首 BGM 按歌单顺序切到下一首，播完末首后整组循环回到首曲。</summary>
+    public PhaseAudioCue? AdvanceTrack()
+    {
+        if (_currentPlaylistCues.Count == 0)
+        {
+            return null;
+        }
+
+        _activeTrackIndex = (_activeTrackIndex + 1) % _currentPlaylistCues.Count;
+        var next = _currentPlaylistCues[_activeTrackIndex];
+        _activePath = next.RelativePath;
+        CurrentCue = next;
+        CurrentCueId = next.CueId;
+        return next;
     }
 
     public void Reset()
     {
         _activePath = null;
+        _activePlaylist = [];
+        _currentPlaylistCues = [];
+        _activeTrackIndex = 0;
         CurrentCueId = null;
         CurrentCue = null;
+    }
+
+    private static bool PlaylistEquals(IReadOnlyList<string> left, IReadOnlyList<string> right)
+    {
+        if (left.Count != right.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < left.Count; i++)
+        {
+            if (!string.Equals(left[i], right[i], StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }
 

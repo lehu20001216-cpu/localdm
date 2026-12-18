@@ -23,7 +23,7 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
     private readonly object _cueGate = new();
     private readonly HashSet<CueAudioPlayback> _cuePlaybacks = [];
     private IDisposable? _bgmLease;
-    private AudioFileReader? _bgmReader;
+    private IDisposable? _bgmSource;
     private string? _currentBgmPath;
     private volatile bool _localFailure;
     private float _speed = 1f;
@@ -741,7 +741,18 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
 
     public void HandleShowControlCue(ShowControlCue cue)
     {
-        if (string.IsNullOrWhiteSpace(_dataRoot) || string.IsNullOrWhiteSpace(cue.Target))
+        if (string.IsNullOrWhiteSpace(_dataRoot))
+        {
+            return;
+        }
+
+        if (cue.Kind == ShowControlCueKind.Bgm)
+        {
+            HandleBgmCue(cue);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(cue.Target))
         {
             return;
         }
@@ -764,52 +775,6 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
             }
 
             reader = new AudioFileReader(path);
-            if (cue.Kind == ShowControlCueKind.Bgm)
-            {
-                lock (_cueGate)
-                {
-                    if (_disposed || string.Equals(_currentBgmPath, path, StringComparison.OrdinalIgnoreCase))
-                    {
-                        reader.Dispose();
-                        return;
-                    }
-                }
-
-                if (!_mixer.TryAddBgm(new LoopingSampleProvider(reader), out var lease))
-                {
-                    reader.Dispose();
-                    return;
-                }
-
-                lock (_cueGate)
-                {
-                    if (_disposed)
-                    {
-                        lease.Dispose();
-                        reader.Dispose();
-                        reader = null;
-                        return;
-                    }
-
-                    if (string.Equals(_currentBgmPath, path, StringComparison.OrdinalIgnoreCase))
-                    {
-                        lease.Dispose();
-                        reader.Dispose();
-                        reader = null;
-                        return;
-                    }
-
-                    _bgmLease?.Dispose();
-                    _bgmReader?.Dispose();
-                    _bgmLease = lease;
-                    _bgmReader = reader;
-                    _currentBgmPath = path;
-                    reader = null;
-                }
-
-                return;
-            }
-
             var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             if (!_mixer.TryAddSfx(new CompletionSampleProvider(reader, () => ended.TrySetResult()), out var sfxLease))
             {
@@ -836,6 +801,78 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
         {
             reader?.Dispose();
             RunLog.Write("ShowControl", $"Cue 音频加载失败：{ex.GetType().Name}");
+        }
+    }
+
+    private void HandleBgmCue(ShowControlCue cue)
+    {
+        var rawTargets = cue.PlaylistTargets is { Count: > 0 } list
+            ? list
+            : !string.IsNullOrWhiteSpace(cue.Target) ? [cue.Target] : [];
+        var resolvedPaths = new List<string>(rawTargets.Count);
+        foreach (var target in rawTargets)
+        {
+            var resolved = ResolveCueAudioPath(target);
+            if (resolved is not null)
+            {
+                resolvedPaths.Add(resolved);
+            }
+        }
+
+        if (resolvedPaths.Count == 0)
+        {
+            return;
+        }
+
+        var playlistKey = string.Join("|", resolvedPaths);
+        PlaylistLoopingSampleProvider? provider = null;
+        try
+        {
+            lock (_stateLock)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+            }
+
+            lock (_cueGate)
+            {
+                if (_disposed || string.Equals(_currentBgmPath, playlistKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+            }
+
+            provider = new PlaylistLoopingSampleProvider(resolvedPaths);
+            if (!_mixer.TryAddBgm(provider, out var lease))
+            {
+                provider.Dispose();
+                return;
+            }
+
+            lock (_cueGate)
+            {
+                if (_disposed || string.Equals(_currentBgmPath, playlistKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    lease.Dispose();
+                    provider.Dispose();
+                    provider = null;
+                    return;
+                }
+
+                _bgmLease?.Dispose();
+                _bgmSource?.Dispose();
+                _bgmLease = lease;
+                _bgmSource = provider;
+                _currentBgmPath = playlistKey;
+                provider = null;
+            }
+        }
+        catch (Exception ex)
+        {
+            provider?.Dispose();
+            RunLog.Write("ShowControl", $"BGM 音频加载失败：{ex.GetType().Name}");
         }
     }
 
@@ -984,8 +1021,8 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
         {
             _bgmLease?.Dispose();
             _bgmLease = null;
-            _bgmReader?.Dispose();
-            _bgmReader = null;
+            _bgmSource?.Dispose();
+            _bgmSource = null;
             _currentBgmPath = null;
             foreach (var playback in _cuePlaybacks)
             {
@@ -1027,32 +1064,85 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
         }
     }
 
-    private sealed class LoopingSampleProvider(AudioFileReader source) : NAudio.Wave.ISampleProvider
+    private sealed class PlaylistLoopingSampleProvider : NAudio.Wave.ISampleProvider, IDisposable
     {
-        public WaveFormat WaveFormat => source.WaveFormat;
+        private readonly IReadOnlyList<string> _paths;
+        private readonly object _gate = new();
+        private AudioFileReader? _current;
+        private int _index;
+        private bool _disposed;
+
+        public PlaylistLoopingSampleProvider(IReadOnlyList<string> paths)
+        {
+            _paths = paths;
+            _current = new AudioFileReader(paths[0]);
+            WaveFormat = _current.WaveFormat;
+        }
+
+        public WaveFormat WaveFormat { get; }
 
         public int Read(Span<float> buffer)
         {
-            var samplesRead = source.Read(buffer);
-            if (samplesRead == buffer.Length || source.Length == 0)
+            lock (_gate)
             {
-                return samplesRead;
-            }
-
-            var totalRead = samplesRead;
-            while (totalRead < buffer.Length)
-            {
-                source.Position = 0;
-                var additional = source.Read(buffer[totalRead..]);
-                if (additional == 0)
+                if (_disposed || _current is null)
                 {
-                    break;
+                    return 0;
                 }
 
-                totalRead += additional;
-            }
+                var totalRead = 0;
+                var attempts = 0;
+                while (totalRead < buffer.Length && attempts <= _paths.Count)
+                {
+                    var read = _current.Read(buffer[totalRead..]);
+                    totalRead += read;
+                    if (totalRead >= buffer.Length)
+                    {
+                        break;
+                    }
 
-            return totalRead;
+                    attempts++;
+                    if (_paths.Count == 1)
+                    {
+                        if (_current.Length == 0)
+                        {
+                            break;
+                        }
+
+                        _current.Position = 0;
+                        continue;
+                    }
+
+                    _index = (_index + 1) % _paths.Count;
+                    try
+                    {
+                        var next = new AudioFileReader(_paths[_index]);
+                        _current.Dispose();
+                        _current = next;
+                    }
+                    catch (Exception)
+                    {
+                        break;
+                    }
+                }
+
+                return totalRead;
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_gate)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _disposed = true;
+                _current?.Dispose();
+                _current = null;
+            }
         }
     }
 

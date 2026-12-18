@@ -28,8 +28,8 @@ public sealed partial class ScriptImportService
     /// <summary>独立真相/复盘手册的关键词：优先于组织者手册判断。</summary>
     private static readonly string[] TruthKeywords = ["真相", "复盘", "结局", "案情"];
 
-    /// <summary>开本资料的关键词（海报、宣传、歌单、开本资料等）：优先于组织者/角色本判断，避免「开本资料」误判为组织者手册或「角色海报」误判为角色本。</summary>
-    private static readonly string[] OpeningMaterialKeywords = ["开本资料", "海报", "宣传", "歌单", "背景图", "封面", "封套", "立绘", "人设"];
+    /// <summary>开本资料的关键词（海报、宣传、歌单、BGM、开本资料等）：优先于组织者/角色本判断，避免「开本资料」误判为组织者手册或「角色海报」误判为角色本。</summary>
+    private static readonly string[] OpeningMaterialKeywords = ["开本资料", "海报", "宣传", "歌单", "bgm", "配乐", "音乐", "背景图", "封面", "封套", "立绘", "人设"];
 
     /// <summary>组织者手册的关键词：命中任一即算候选。</summary>
     private static readonly string[] OrganizerKeywords = ["组织", "主持", "dm", "手册", "说明", "组织者", "总览", "流程", "开本", "裁判"];

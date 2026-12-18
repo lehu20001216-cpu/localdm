@@ -28,15 +28,18 @@ import { usePendingActions } from './usePendingActions'
 import './generated/v2-pc.css'
 
 type Run = (request: PcActionRequest) => Promise<boolean>
-type DrawerView = 'ov' | 'roles' | 'flow' | 'inventory' | 'source'
+type DrawerView = 'ov' | 'roles' | 'flow' | 'bgm' | 'inventory' | 'source'
 
 const INVENTORY_GROUP_ORDER = [
   'Pending',
+  'Unused',
   'Excluded',
   'CoverCandidate',
   'RolePoster',
-  'HostReference',
-  'BgmOrder',
+  'Errata',
+  'BgmTracklist',
+  'BgmUsage',
+  'ReferenceLink',
   'Audio',
   'Handbook',
   'Role',
@@ -45,11 +48,14 @@ const INVENTORY_GROUP_ORDER = [
 
 const INVENTORY_GROUP_LABELS: Record<string, string> = {
   Pending: '待定用途',
+  Unused: '未用到',
   Excluded: '被排除',
   CoverCandidate: '封面候选',
   RolePoster: '角色海报',
-  HostReference: '主持参考',
-  BgmOrder: 'BGM 顺序',
+  Errata: '勘误',
+  BgmTracklist: 'BGM 歌单',
+  BgmUsage: 'BGM 用法',
+  ReferenceLink: '参考链接',
   Audio: '音频',
   Handbook: '手册',
   Role: '角色本',
@@ -1128,6 +1134,7 @@ export function ProductionLibrary({
                       <TabsTrigger unstyled value="ov" className={view === 'ov' ? 'on' : ''} onClick={() => changeView('ov')}>概览</TabsTrigger>
                       <TabsTrigger unstyled value="roles" className={view === 'roles' ? 'on' : ''} onClick={() => changeView('roles')}>角色</TabsTrigger>
                       <TabsTrigger unstyled value="flow" className={view === 'flow' ? 'on' : ''} onClick={() => changeView('flow')}>流程</TabsTrigger>
+                      <TabsTrigger unstyled value="bgm" className={view === 'bgm' ? 'on' : ''} onClick={() => changeView('bgm')}>BGM</TabsTrigger>
                       <TabsTrigger unstyled value="inventory" className={view === 'inventory' ? 'on' : ''} onClick={() => changeView('inventory')}>导入清单</TabsTrigger>
                     </TabsList>
                     <button
@@ -1192,6 +1199,18 @@ export function ProductionLibrary({
                       onConfirm={text => confirmIntro('synopsis', '', text)}
                       testId="synopsis"
                     />
+                    {preview?.errataDocuments && preview.errataDocuments.length > 0 && (
+                      <section className="v2-errata-box" data-testid="errata-section">
+                        <h3>官方勘误</h3>
+                        <p className="v2-errata-note">与手册冲突时以勘误为准</p>
+                        {preview.errataDocuments.map(doc => (
+                          <article key={doc.relativePath} className="v2-errata-doc" data-testid="errata-doc">
+                            <h4>{doc.title}</h4>
+                            <pre className="v2-errata-text">{doc.plainText}</pre>
+                          </article>
+                        ))}
+                      </section>
+                    )}
                     {roleList.length > 0 && (
                       <div className="six">
                         {roleList.map(role => (
@@ -1307,6 +1326,46 @@ export function ProductionLibrary({
                   <TabsContent
                     unstyled
                     forceMount
+                    value="bgm"
+                    className="dt-pane"
+                    data-pane="bgm"
+                    data-testid="bgm-panel"
+                    aria-hidden={view !== 'bgm'}
+                    inert={view !== 'bgm'}
+                  >
+                    {!preview?.bgmSummary || preview.bgmSummary.tracks.length === 0 ? (
+                      <p className="gd-empty" data-testid="bgm-empty">未登记官方歌单</p>
+                    ) : (
+                      <div className="v2-bgm-list" data-testid="bgm-track-list">
+                        <ol className="v2-inventory-rows">
+                          {preview.bgmSummary.tracks.map(track => (
+                            <li key={track.order} className="v2-inventory-row" data-testid={`bgm-track-${track.order}`}>
+                              <div className="v2-inventory-row-main">
+                                <span className="v2-inventory-name">
+                                  {track.order}. {track.title}{track.artist ? ` - ${track.artist}` : ''}
+                                </span>
+                                <span className="v2-inventory-tag">
+                                  {!track.matchedAudioPath ? '未匹配音频' : track.isUnused ? '未用到' : '已排程'}
+                                </span>
+                              </div>
+                              <div className="v2-inventory-path">
+                                {track.matchedAudioPath ? `匹配音频：${track.matchedAudioPath}` : '未匹配到音频文件'}
+                              </div>
+                              {track.usedInPhases.length > 0 && (
+                                <div className="v2-inventory-reason">
+                                  使用环节：{track.usedInPhases.join('、')}
+                                </div>
+                              )}
+                            </li>
+                          ))}
+                        </ol>
+                      </div>
+                    )}
+                  </TabsContent>
+
+                  <TabsContent
+                    unstyled
+                    forceMount
                     value="inventory"
                     className="dt-pane"
                     data-pane="inventory"
@@ -1321,9 +1380,10 @@ export function ProductionLibrary({
                         {(() => {
                           const byDisposition = new Map<string, (typeof preview.importInventory.entries)[number][]>()
                           for (const entry of preview.importInventory.entries) {
-                            const bucket = byDisposition.get(entry.disposition)
+                            const key = entry.isUnused ? 'Unused' : entry.disposition
+                            const bucket = byDisposition.get(key)
                             if (bucket) bucket.push(entry)
-                            else byDisposition.set(entry.disposition, [entry])
+                            else byDisposition.set(key, [entry])
                           }
                           const orderedKeys = [
                             ...INVENTORY_GROUP_ORDER.filter(k => byDisposition.has(k)),
@@ -1333,9 +1393,11 @@ export function ProductionLibrary({
                             const items = byDisposition.get(disposition) ?? []
                             const toneClass = disposition === 'Pending'
                               ? 'is-pending'
-                              : disposition === 'Excluded'
-                                ? 'is-excluded'
-                                : 'is-normal'
+                              : disposition === 'Unused'
+                                ? 'is-unused'
+                                : disposition === 'Excluded'
+                                  ? 'is-excluded'
+                                  : 'is-normal'
                             const groupLabel = INVENTORY_GROUP_LABELS[disposition] ?? items[0]?.dispositionLabel ?? disposition
                             return (
                               <section
@@ -1352,10 +1414,13 @@ export function ProductionLibrary({
                                     <li key={entry.relativePath} className="v2-inventory-row">
                                       <div className="v2-inventory-row-main">
                                         <span className="v2-inventory-name" title={entry.relativePath}>{entry.fileName}</span>
-                                        <span className="v2-inventory-tag">{entry.dispositionLabel}</span>
+                                        <span className="v2-inventory-tag">{entry.isUnused ? '未用到' : entry.dispositionLabel}</span>
                                       </div>
                                       {entry.relativePath !== entry.fileName && (
                                         <div className="v2-inventory-path">{entry.relativePath}</div>
+                                      )}
+                                      {entry.assignedRoleId && (
+                                        <div className="v2-inventory-reason">指定角色：{entry.assignedRoleId}</div>
                                       )}
                                       {entry.reason && (
                                         <div className="v2-inventory-reason">{entry.reason}</div>

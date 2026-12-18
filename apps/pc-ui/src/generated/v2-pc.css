@@ -712,8 +712,41 @@
 .v2-pc-viewport .v2-inventory-group.is-pending .v2-inventory-dot {
   background: var(--acc);
 }
+.v2-pc-viewport .v2-inventory-group.is-unused .v2-inventory-dot {
+  background: var(--acc);
+}
 .v2-pc-viewport .v2-inventory-group.is-excluded .v2-inventory-dot {
   background: var(--v2-danger);
+}
+.v2-pc-viewport .v2-errata-box {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--hair);
+}
+.v2-pc-viewport .v2-errata-note {
+  margin: 4px 0 8px;
+  color: var(--ink3);
+  font-size: 12px;
+}
+.v2-pc-viewport .v2-errata-text {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.v2-pc-viewport .v2-wizard-extras {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.v2-pc-viewport .v2-wizard-extras-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
 }
 .v2-pc-viewport .v2-inventory-rows {
   list-style: none;

@@ -16,9 +16,12 @@ import type {
 export type PcContext=Readonly<{epoch:string;revision:number}>
 export type PcPackageKey=Readonly<{packageId:string;packageVersion:string;identity:string}>
 export type PcLibraryRow=Readonly<{key:PcPackageKey;title:string;playerCount:number;canStart:boolean;lastPlayedAt?:number|null;coverUrl?:string|null;accentColor?:string|null;readinessSummary?:string|null}>
-export type PcInventoryEntry=Readonly<{fileName:string;relativePath:string;disposition:string;dispositionLabel:string;reason:string;duplicateSources?:readonly string[]|null}>
+export type PcInventoryEntry=Readonly<{fileName:string;relativePath:string;disposition:string;dispositionLabel:string;reason:string;duplicateSources?:readonly string[]|null;assignedRoleId?:string|null;isUnused?:boolean|null}>
 export type PcImportInventory=Readonly<{folderFileCount:number;uniqueZipMemberCount:number;entries:readonly PcInventoryEntry[]}>
-export type PcLibraryPreview=PcLibraryRow&Readonly<{materialCount:number;synopsis:string|null;roles:readonly {name:string;description:string|null}[];phases:readonly {title:string}[];readinessBlockers?:readonly string[]|null;importInventory?:PcImportInventory|null}>
+export type PcErrataDocument=Readonly<{title:string;plainText:string;relativePath:string}>
+export type PcBgmTrackDetail=Readonly<{order:number;title:string;artist:string|null;matchedAudioPath:string|null;usedInPhases:readonly string[];isUnused:boolean}>
+export type PcBgmSummary=Readonly<{tracks:readonly PcBgmTrackDetail[];unmatchedTrackTitles:readonly string[];simpleVersionRawText?:string|null}>
+export type PcLibraryPreview=PcLibraryRow&Readonly<{materialCount:number;synopsis:string|null;roles:readonly {name:string;description:string|null}[];phases:readonly {title:string}[];readinessBlockers?:readonly string[]|null;importInventory?:PcImportInventory|null;errataDocuments?:readonly PcErrataDocument[]|null;bgmSummary?:PcBgmSummary|null}>
 export type PcIntroSource=Readonly<{fileId:string;fileName:string;pageNumber:number}>
 export type PcIntroStatus='confirmed'|'pending'|'missing'
 export type PcIntroRoleReview=Readonly<{roleId:string;displayName:string;description:string|null;status:PcIntroStatus;imageUrl:string|null;sources:readonly PcIntroSource[]}>
@@ -80,22 +83,41 @@ function isInventoryEntry(o:unknown):o is PcInventoryEntry{
   if(typeof o!=='object'||o===null||Array.isArray(o))return false
   const r=o as Record<string,unknown>
   const required=['fileName','relativePath','disposition','dispositionLabel','reason']
-  const optional=['duplicateSources']
+  const optional=['duplicateSources','assignedRoleId','isUnused']
   if(!required.every(k=>Object.hasOwn(r,k))||!Object.keys(r).every(k=>required.includes(k)||optional.includes(k)))return false
   if(Object.hasOwn(r,'duplicateSources')&&r.duplicateSources!==null&&(!Array.isArray(r.duplicateSources)||!r.duplicateSources.every(text)))return false
+  if(Object.hasOwn(r,'assignedRoleId')&&!nullableText(r.assignedRoleId))return false
+  if(Object.hasOwn(r,'isUnused')&&r.isUnused!==null&&typeof r.isUnused!=='boolean')return false
   return text(r.fileName)&&text(r.relativePath)&&text(r.disposition)&&text(r.dispositionLabel)&&text(r.reason)
 }
 function isImportInventory(o:unknown):o is PcImportInventory{
   return own(o,['folderFileCount','uniqueZipMemberCount','entries'])&&integer(o.folderFileCount)&&integer(o.uniqueZipMemberCount)&&Array.isArray(o.entries)&&o.entries.every(isInventoryEntry)
 }
+function isErrataDocument(o:unknown):o is PcErrataDocument{
+  return own(o,['title','plainText','relativePath'])&&text(o.title)&&text(o.plainText)&&text(o.relativePath)
+}
+function isBgmTrackDetail(o:unknown):o is PcBgmTrackDetail{
+  return own(o,['order','title','artist','matchedAudioPath','usedInPhases','isUnused'])&&integer(o.order)&&text(o.title)&&nullableText(o.artist)&&nullableText(o.matchedAudioPath)&&Array.isArray(o.usedInPhases)&&o.usedInPhases.every(text)&&typeof o.isUnused==='boolean'
+}
+function isBgmSummary(o:unknown):o is PcBgmSummary{
+  if(typeof o!=='object'||o===null||Array.isArray(o))return false
+  const r=o as Record<string,unknown>
+  const required=['tracks','unmatchedTrackTitles']
+  const optional=['simpleVersionRawText']
+  if(!required.every(k=>Object.hasOwn(r,k))||!Object.keys(r).every(k=>required.includes(k)||optional.includes(k)))return false
+  if(Object.hasOwn(r,'simpleVersionRawText')&&!nullableText(r.simpleVersionRawText))return false
+  return Array.isArray(r.tracks)&&r.tracks.every(isBgmTrackDetail)&&Array.isArray(r.unmatchedTrackTitles)&&r.unmatchedTrackTitles.every(text)
+}
 function isPreview(o:unknown):o is PcLibraryPreview{
   if(typeof o!=='object'||o===null||Array.isArray(o))return false
   const r=o as Record<string,unknown>
   const required=['key','title','playerCount','canStart','materialCount','synopsis','roles','phases']
-  const optional=['readinessBlockers','importInventory']
+  const optional=['readinessBlockers','importInventory','errataDocuments','bgmSummary']
   if(!required.every(k=>Object.hasOwn(r,k))||!Object.keys(r).every(k=>required.includes(k)||optional.includes(k)))return false
   if(Object.hasOwn(r,'readinessBlockers')&&r.readinessBlockers!==null&&(!Array.isArray(r.readinessBlockers)||!r.readinessBlockers.every(text)))return false
   if(Object.hasOwn(r,'importInventory')&&r.importInventory!==null&&!isImportInventory(r.importInventory))return false
+  if(Object.hasOwn(r,'errataDocuments')&&r.errataDocuments!==null&&(!Array.isArray(r.errataDocuments)||!r.errataDocuments.every(isErrataDocument)))return false
+  if(Object.hasOwn(r,'bgmSummary')&&r.bgmSummary!==null&&!isBgmSummary(r.bgmSummary))return false
   return isKey(r.key)&&text(r.title)&&integer(r.playerCount)&&typeof r.canStart==='boolean'&&integer(r.materialCount)&&nullableText(r.synopsis)&&
     Array.isArray(r.roles)&&r.roles.every(role=>own(role,['name','description'])&&text(role.name)&&nullableText(role.description))&&
     Array.isArray(r.phases)&&r.phases.every(p=>own(p,['title'])&&text(p.title))
