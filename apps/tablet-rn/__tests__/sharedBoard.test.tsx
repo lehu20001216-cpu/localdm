@@ -1677,4 +1677,90 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
       'el-snap-5',
     ]);
   });
+
+  test('Web SharedBoardCanvas renders sourceLabel at bottom of text cards', async () => {
+    mockPlatformOS = 'web';
+    mockNativeBoardAvailable = false;
+    const onJumpToSource = jest.fn();
+
+    const { container, root } = setupDom();
+    await act(async () => {
+      root.render(
+        React.createElement(
+          V2Provider,
+          null,
+          React.createElement(SharedBoardCanvas, {
+            currentRoleId: 'role-a',
+            elements: [
+              {
+                id: 'el-timeline-text',
+                kind: 'text',
+                authorRoleId: 'role-a',
+                x: 80,
+                y: 80,
+                width: 240,
+                height: 120,
+                text: '林医生：20:00 走廊发现钥匙',
+                sourceLabel: '时间线 · 框选',
+                createdAt: 1,
+                updatedAt: 1,
+              },
+              {
+                id: 'el-reader-text',
+                kind: 'text',
+                authorRoleId: 'role-a',
+                x: 340,
+                y: 80,
+                width: 220,
+                height: 100,
+                text: '正文摘录',
+                sourceLabel: '角色本 第 3 页',
+                sourcePage: 3,
+                createdAt: 1,
+                updatedAt: 1,
+              },
+            ],
+            ownStrokes: [],
+            otherStrokes: [],
+            toolMode: 'scroll',
+            penColor: '#f4f1e6',
+            zoomScale: 1,
+            hasClipboardItem: false,
+            lassoSelection: null,
+            resolveRoleName: () => '林医生',
+            resolveCardDisplay: () => ({ card: null, view: null, frontUri: null, backUri: null }),
+            onCommitStroke: jest.fn(),
+            onEraseAt: jest.fn(),
+            onMoveElement: jest.fn(),
+            onUpdateElementText: jest.fn(),
+            onDeleteElement: jest.fn(),
+            onDeleteStroke: jest.fn(),
+            onCopyElement: jest.fn(),
+            onJumpToSource,
+            onSelectLasso: jest.fn(),
+            onMoveLasso: jest.fn(),
+            onCopyLasso: jest.fn(),
+            onClearLasso: jest.fn(),
+            onPasteAt: jest.fn(),
+          }),
+        ),
+      );
+    });
+
+    const timelineSource = container.querySelector('[data-testid="shared-board-source-el-timeline-text"]');
+    expect(timelineSource).not.toBeNull();
+    expect(timelineSource?.textContent).toBe('时间线 · 框选');
+
+    const readerSource = container.querySelector('[data-testid="shared-board-source-el-reader-text"]') as HTMLElement | null;
+    expect(readerSource).not.toBeNull();
+    expect(readerSource?.textContent).toBe('角色本 第 3 页');
+    await act(async () => {
+      readerSource?.click();
+    });
+    expect(onJumpToSource).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
 });
