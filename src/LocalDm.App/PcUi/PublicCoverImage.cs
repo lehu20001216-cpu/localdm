@@ -10,30 +10,20 @@ internal static class PublicCoverImage
 {
     internal static (byte[] Jpeg, string Url, TabletPalettePair? Palette) Create(byte[] bytes)
     {
-        var clean = DecodePng(bytes);
+        var clean = IsJpeg(bytes) ? DecodeJpeg(bytes) : DecodePng(bytes);
         var thumb = Resize(clean, 192);
         var palette = CoverAtmosphere.Sample(Pixels(thumb));
         return (Encode(Resize(clean, 1280), 88), "data:image/jpeg;base64," + Convert.ToBase64String(Encode(thumb, 78)), palette);
     }
 
-    /// <summary>仅为用户显式预览的本机/包内图生成不含元数据的副本；外部授权契约仍为纯 PNG。</summary>
+    /// <summary>生成不含元数据的标准化 PNG 副本。</summary>
     internal static byte[] Normalize(byte[] bytes, string extension)
     {
         BitmapSource clean;
-        if (extension is ".jpg" or ".jpeg")
-        {
-            if (bytes.Length < 4 || bytes[0] != 255 || bytes[1] != 216 || bytes[^2] != 255 || bytes[^1] != 217)
-                throw new InvalidDataException();
-            using var input = new MemoryStream(bytes, writable: false);
-            var frame = new JpegBitmapDecoder(input, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnDemand).Frames.Single();
-            var width = frame.PixelWidth;
-            var height = frame.PixelHeight;
-            if (width is < 32 or > 4096 || height is < 32 or > 4096 || width * height > 6_000_000)
-                throw new InvalidDataException();
-            clean = Flatten(frame);
-        }
+        if (extension is ".jpg" or ".jpeg") clean = DecodeJpeg(bytes);
         else if (extension == ".png") clean = DecodePng(bytes);
-        else throw new InvalidDataException();
+        else if (IsJpeg(bytes)) clean = DecodeJpeg(bytes);
+        else clean = DecodePng(bytes);
 
         using var buffer = new MemoryStream();
         var encoder = new PngBitmapEncoder();
@@ -42,22 +32,37 @@ internal static class PublicCoverImage
         return buffer.ToArray();
     }
 
+    private static bool IsJpeg(byte[] bytes) =>
+        bytes.Length >= 4 && bytes[0] == 255 && bytes[1] == 216 && bytes[^2] == 255 && bytes[^1] == 217;
+
+    private static BitmapSource DecodeJpeg(byte[] bytes)
+    {
+        if (!IsJpeg(bytes)) throw new InvalidDataException();
+        using var input = new MemoryStream(bytes, writable: false);
+        var frame = new JpegBitmapDecoder(input, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnDemand).Frames.Single();
+        var width = frame.PixelWidth;
+        var height = frame.PixelHeight;
+        if (width is < 32 or > 4096 || height is < 32 or > 4096 || (long)width * height > 6_000_000)
+            throw new InvalidDataException();
+        return Flatten(frame);
+    }
+
     private static BitmapSource DecodePng(byte[] bytes)
     {
-        // 仅支持单张 8-bit RGB/RGBA PNG。先限边长、总像素，剥离元数据，再由 WIC 解码同一份已核摘要的字节。
+        // 先校验 PNG 头、尺寸上限与块完整性，再由 WIC 解码并剥离元数据。
         ReadOnlySpan<byte> signature = [137, 80, 78, 71, 13, 10, 26, 10];
         if (bytes.Length < 57 || !bytes.AsSpan(0, 8).SequenceEqual(signature)
             || BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(8)) != 13
             || !bytes.AsSpan(12, 4).SequenceEqual("IHDR"u8)
-            || bytes[24] != 8 || bytes[25] is not (2 or 6) || bytes[26] != 0 || bytes[27] != 0 || bytes[28] != 0)
+            || bytes[24] is not (1 or 2 or 4 or 8 or 16)
+            || bytes[25] is not (0 or 2 or 3 or 4 or 6)
+            || bytes[26] != 0 || bytes[27] != 0 || bytes[28] is not (0 or 1))
             throw new InvalidDataException();
         var width = BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(16));
         var height = BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(20));
-        if (width is < 32 or > 4096 || height is < 32 or > 4096 || width * height > 6_000_000)
+        if (width is < 32 or > 4096 || height is < 32 or > 4096 || (long)width * height > 6_000_000)
             throw new InvalidDataException();
 
-        using var safe = new MemoryStream();
-        safe.Write(bytes, 0, 33);
         var ended = false;
         var hasPixels = false;
         for (var i = 33; i <= bytes.Length - 12;)
@@ -69,21 +74,17 @@ internal static class PublicCoverImage
             if (name.SequenceEqual("IDAT"u8))
             {
                 hasPixels = true;
-                safe.Write(bytes, i, length);
             }
             else if (name.SequenceEqual("IEND"u8))
             {
                 if (size != 0 || i + length != bytes.Length) throw new InvalidDataException();
-                safe.Write(bytes, i, length);
                 ended = true;
                 break;
             }
-            else if ((name[0] & 32) == 0 || name.SequenceEqual("acTL"u8) || name.SequenceEqual("tRNS"u8))
-                throw new InvalidDataException();
             i += length;
         }
         if (!ended || !hasPixels) throw new InvalidDataException();
-        safe.Position = 0;
+        using var safe = new MemoryStream(bytes, writable: false);
         var frame = new PngBitmapDecoder(safe, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad).Frames.Single();
         if (frame.PixelWidth != width || frame.PixelHeight != height) throw new InvalidDataException();
 
@@ -94,11 +95,18 @@ internal static class PublicCoverImage
     {
         var width = frame.PixelWidth;
         var height = frame.PixelHeight;
-        // 不导出透明区域中不可见的像素；有透明内容的原稿需先展平再审核。
         var rgb = new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
         var source = Pixels(rgb);
-        for (var i = 3; i < source.Length; i += 4)
-            if (source[i] != 255) throw new InvalidDataException();
+        const int bg = 24;
+        for (var i = 0; i < source.Length; i += 4)
+        {
+            var alpha = source[i + 3];
+            if (alpha == 255) continue;
+            source[i] = (byte)((source[i] * alpha + bg * (255 - alpha)) / 255);
+            source[i + 1] = (byte)((source[i + 1] * alpha + bg * (255 - alpha)) / 255);
+            source[i + 2] = (byte)((source[i + 2] * alpha + bg * (255 - alpha)) / 255);
+            source[i + 3] = 255;
+        }
         return BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, source, width * 4);
     }
 

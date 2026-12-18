@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using LocalDm.Core.Domain;
+using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
 
 namespace LocalDm.Tablet;
@@ -12,10 +13,12 @@ public sealed class TabletEventStream(
     TabletSpeechService speech,
     TabletSpikeState state,
     IHostApplicationLifetime? lifetime = null,
-    TimeSpan? fallbackPollInterval = null) : BackgroundService
+    TimeSpan? fallbackPollInterval = null,
+    ISecretSubmissionStore? secretSubmissions = null) : BackgroundService
 {
     private const int MaxEphemeralFramesPerSubscriber = 128;
     private readonly IPublicFeedSource _source = source;
+    private readonly ISecretSubmissionStore? _secretSubmissions = secretSubmissions ?? source as ISecretSubmissionStore;
     private readonly TimeSpan _fallbackPollInterval = fallbackPollInterval ?? TimeSpan.FromMilliseconds(500);
     private readonly object _gate = new();
     private readonly Queue<(long Id, string Type, string? Data, string? TargetDeviceKey, TabletTaskIdentity? TargetIdentity)> _history = new();
@@ -30,10 +33,15 @@ public sealed class TabletEventStream(
     private TaskCompletionSource _pollReset = NewSignal();
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     private void OnSessionChanged() => Publish("state");
+    private void OnSecretSubmissionsChanged(SecretSubmissionsChanged _) => Publish("state");
 
     public override Task StartAsync(CancellationToken cancellationToken)
     {
         state.Changed += OnSessionChanged;
+        if (_secretSubmissions is not null)
+        {
+            _secretSubmissions.SecretSubmissionsChanged += OnSecretSubmissionsChanged;
+        }
         if (lifetime is not null)
         {
             _stoppingRegistration = lifetime.ApplicationStopping.Register(SignalShutdown);
@@ -44,6 +52,10 @@ public sealed class TabletEventStream(
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         state.Changed -= OnSessionChanged;
+        if (_secretSubmissions is not null)
+        {
+            _secretSubmissions.SecretSubmissionsChanged -= OnSecretSubmissionsChanged;
+        }
         _stoppingRegistration.Dispose();
         SignalShutdown();
         await base.StopAsync(cancellationToken);
@@ -75,6 +87,10 @@ public sealed class TabletEventStream(
         }
 
         state.Changed -= OnSessionChanged;
+        if (_secretSubmissions is not null)
+        {
+            _secretSubmissions.SecretSubmissionsChanged -= OnSecretSubmissionsChanged;
+        }
         _stoppingRegistration.Dispose();
         SignalShutdown();
         _shutdownCts.Dispose();
@@ -322,14 +338,17 @@ public sealed class TabletEventStream(
                     sequence = projection.NextSequence;
                 }
                 string current;
+                var speedKey = speech.SpeechSpeed.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
                 if (projection is null)
                 {
-                    current = $"{state.ContentGeneration}:{state.StateVersion}:{speech.HostBusy}:{speech.HostSpeaking}:{speech.HostPaused}:{speech.MentionOnly}";
+                    current = $"{state.ContentGeneration}:{state.StateVersion}:{speech.HostBusy}:{speech.HostSpeaking}:{speech.HostPaused}:{speech.MentionOnly}:{speedKey}";
                 }
                 else
                 {
                     var cursor = projection.CuePlaybackCursor;
                     var countdownKey = projection.Countdown?.TransitionKey() ?? string.Empty;
+                    var submissionDigest = await ReadSecretSubmissionDigestAsync(projection.SessionId, projection.PhaseId, loopToken);
+                    var hostActions = projection.HostActions;
                     current = string.Join('|',
                         state.ContentGeneration,
                         state.StateVersion,
@@ -338,6 +357,7 @@ public sealed class TabletEventStream(
                         speech.HostSpeaking,
                         speech.HostPaused,
                         speech.MentionOnly,
+                        speedKey,
                         projection.SessionId,
                         projection.Revision,
                         projection.State,
@@ -346,14 +366,39 @@ public sealed class TabletEventStream(
                         cursor?.CurrentIndex ?? -1,
                         cursor?.PlayheadStatus ?? CuePlayheadStatus.Standby,
                         countdownKey,
-                        projection.HostActions?.ConfirmCorrection ?? false,
-                        projection.HostActions?.CorrectionId ?? string.Empty);
+                        hostActions?.Opening ?? false,
+                        hostActions?.AskStatus ?? false,
+                        hostActions?.AskRules ?? false,
+                        hostActions?.Replay ?? false,
+                        hostActions?.ConfirmCorrection ?? false,
+                        hostActions?.DismissCorrection ?? false,
+                        hostActions?.CorrectionId ?? string.Empty,
+                        submissionDigest);
                 }
                 if (current != last) { last = current; Publish("state"); }
             }
             catch (OperationCanceledException) when (loopToken.IsCancellationRequested) { break; }
             catch (Exception) { /* 下一次采样重试。 */ }
         }
+    }
+
+    private async Task<string> ReadSecretSubmissionDigestAsync(string? sessionId, string? phaseId, CancellationToken cancellationToken)
+    {
+        if (_secretSubmissions is null || string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(phaseId))
+        {
+            return string.Empty;
+        }
+
+        var records = await _secretSubmissions.ReadSecretSubmissionsAsync(sessionId, phaseId, cancellationToken);
+        if (records.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        return string.Join(',', records
+            .GroupBy(record => record.SubmissionId, StringComparer.Ordinal)
+            .OrderBy(group => group.Key, StringComparer.Ordinal)
+            .Select(group => $"{group.Key}:{group.Count()}:{group.Count(r => r.Revealed)}"));
     }
 
     public async Task StreamAsync(HttpContext context)

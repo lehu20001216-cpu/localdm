@@ -341,7 +341,7 @@ export function PageDots({
           testID={testID}
           accessibilityRole="adjustable"
           accessibilityLabel={label ?? '页码，左右滑动或按方向键翻页'}
-          accessibilityValue={{ min: 1, max: total, now: current + 1 }}
+          accessibilityValue={{ min: 1, max: total, now: current + 1, text: `第 ${current + 1} 项，共 ${total} 项` }}
           accessibilityActions={[{ name: 'decrement' }, { name: 'increment' }]}
           onAccessibilityAction={e => {
             if (e.nativeEvent.actionName === 'decrement') stepBy(-1);
@@ -560,6 +560,11 @@ export function ChatAvatarThumb({
       ) : avatar.kind === 'image' && failed !== avatar.source ? (
         <Image
           source={avatar.source}
+          alt={avatar.fallbackName ? `${avatar.fallbackName}的头像` : ''}
+          accessibilityLabel={avatar.fallbackName ? `${avatar.fallbackName}的头像` : ''}
+          accessible={Boolean(avatar.fallbackName)}
+          accessibilityElementsHidden={!avatar.fallbackName}
+          importantForAccessibility={avatar.fallbackName ? 'auto' : 'no'}
           contentFit="cover"
           transition={0}
           cachePolicy="memory-disk"
@@ -1196,6 +1201,8 @@ export function StoryCoverArt({
       <View testID={publicCover ? 'story-public-cover-image' : undefined} style={[styles.coverArtBox, { borderRadius: radius }]}>
         <Image
           source={source}
+          alt={`剧本《${title}》封面`}
+          accessibilityLabel={`剧本《${title}》封面`}
           contentFit="cover"
           transition={0}
           cachePolicy={publicCover ? 'none' : 'memory-disk'}

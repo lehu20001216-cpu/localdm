@@ -1374,12 +1374,22 @@ public static partial class TabletWebHost
 
                 if (!string.IsNullOrWhiteSpace(persistSessionId))
                 {
-                    await resolvedReadingProgressStore.SaveReadingProgressAsync(
-                        persistSessionId,
-                        savedRoleId,
-                        savedOffset,
-                        savedSettings,
+                    var committed = await state.TryCommitReadingProgressAsync(
+                        identity,
+                        key,
+                        (isCurrent, commitIfCurrent, ct) => resolvedReadingProgressStore.SaveReadingProgressAsync(
+                            persistSessionId,
+                            savedRoleId,
+                            savedOffset,
+                            savedSettings,
+                            isCurrent,
+                            commitIfCurrent,
+                            ct),
                         context.RequestAborted);
+                    if (!committed)
+                    {
+                        return Results.Json(new { saved = false, code = "STALE_CONTEXT", message = "阅读身份已变化，请重新同步。" }, statusCode: 409);
+                    }
                 }
             }
 

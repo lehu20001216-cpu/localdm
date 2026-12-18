@@ -21,11 +21,15 @@
         "NSCameraUsageDescription": "用于扫描电脑屏幕上的局域网连接二维码",
         "NSMicrophoneUsageDescription": "用于按住说话向主持人或全场玩家语音发言",
         "NSSpeechRecognitionUsageDescription": "用于将语音转为文字填入对话输入框",
-        "NSLocalNetworkUsageDescription": "用于连接同一局域网内的主持电脑"
+        "NSLocalNetworkUsageDescription": "用于连接同一局域网内的主持电脑",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        }
       }
     },
     "web": {
-      "bundler": "metro"
+      "bundler": "metro",
+      "lang": "zh-CN"
     },
     "plugins": [
       [

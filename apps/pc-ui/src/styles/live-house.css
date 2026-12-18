@@ -144,11 +144,29 @@
   color: var(--ink2);
   padding: 2px 10px;
 }
-#dm-v2 .ans .cdn-presets .cdn-preset-btn:hover {
+#dm-v2 .ans .cdn-presets .cdn-preset-btn:hover:not(:disabled) {
   border-color: var(--acc);
   color: var(--ink);
 }
+#dm-v2 .ans .cdn-presets.is-active {
+  opacity: 1;
+}
+#dm-v2 .ans .cdn-presets .cdn-preset-btn:disabled {
+  opacity: .42;
+  cursor: not-allowed;
+}
 .cdn-presets-label { font-size: var(--fs-11); color: var(--ink3); margin-inline-end: var(--space-1); }
+.cdn-presets-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px var(--space-2);
+  border-radius: 999px;
+  font-size: var(--fs-11);
+  color: var(--brass);
+  background: color-mix(in srgb, var(--brass) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--brass) 38%, transparent);
+  margin-inline-end: var(--space-1);
+}
 .cdn-preset-btn, .cdn-ctrl-btn, .cue-btn {
   display: inline-flex; align-items: center; gap: 4px;
   padding: 3px var(--space-2); border-radius: 999px;
@@ -320,10 +338,22 @@
   backdrop-filter: blur(12px);
   z-index: 6;
 }
+#dm-v2 .cdn.cdn-docked.is-subdued {
+  background: color-mix(in srgb, var(--pop) 72%, transparent);
+  border-color: color-mix(in srgb, var(--hair) 85%, transparent);
+}
+#dm-v2 .cdn.cdn-docked.is-subdued .cdn-docked-meta p {
+  color: var(--ink2);
+}
 #dm-v2 .cdn.cdn-docked.is-warn,
 #dm-v2 .cdn.cdn-docked.is-ended {
   border-color: color-mix(in srgb, var(--acc) 55%, transparent);
   background: color-mix(in srgb, var(--acc) 10%, var(--pop));
+}
+#dm-v2 .cdn.cdn-docked.is-subdued.is-warn,
+#dm-v2 .cdn.cdn-docked.is-subdued.is-ended {
+  border-color: color-mix(in srgb, var(--acc) 62%, transparent);
+  background: color-mix(in srgb, var(--acc) 12%, var(--pop));
 }
 #dm-v2 .cdn.cdn-docked .cdn-docked-meta {
   display: flex;
@@ -368,6 +398,18 @@
 }
 #dm-v2 .cdn.cdn-docked.is-warn b,
 #dm-v2.nw .cdn.cdn-docked.is-warn b { color: var(--acc); }
+
+#dm-v2 .sc[data-live-scene="host"] > .adv .adv-gate-note {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--fs-11);
+  line-height: 1.35;
+  color: var(--acc);
+}
+#dm-v2 .sc[data-live-scene="host"] .dial.is-gate-blocked .cta {
+  border-color: color-mix(in srgb, var(--acc) 65%, transparent);
+  color: var(--acc);
+}
 
 /* 倒计时停靠时由网格自动分配行高，不再使用固定绝对坐标覆盖 .hist / .say。 */
 
@@ -710,6 +752,11 @@
   max-height: none;
 }
 
+#dm-v2 .sc[data-live-scene="host"] > .ctl .cap,
+#dm-v2 .tru .ctl .cap {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
 #dm-v2[data-keyboard-open="true"] .sc[data-live-scene="host"] {
   padding-top: var(--v2-space-2);
   padding-bottom: calc(var(--kb-inset, 0px) + var(--v2-space-3));

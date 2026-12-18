@@ -383,9 +383,10 @@ public sealed class TabletUiE2ETests
                     Revision = 0,
                     ReleasedMaterialIds = [],
                 });
-                Assert.Empty(host.PublicHandbookSections);
-                Assert.DoesNotContain(package.Segments, segment => segment.Visibility == SegmentVisibility.Public);
-                Assert.Contains("PUBLIC_LAYER_REVIEW_REQUIRED",
+                var section = Assert.Single(host.PublicHandbookSections);
+                Assert.Contains("合成公开说明", section.Text, StringComparison.Ordinal);
+                Assert.Single(package.Segments, segment => segment.Visibility == SegmentVisibility.Public);
+                Assert.DoesNotContain("PUBLIC_LAYER_REVIEW_REQUIRED",
                     RealScriptPackageBuilder.Build("公共审核合成示例", 4,
                         PublicPageFixture().Pages, PublicPageFixture().Sources,
                         flow: PublicPageFixture().UnreviewedFlow).Readiness.IssueCategories);

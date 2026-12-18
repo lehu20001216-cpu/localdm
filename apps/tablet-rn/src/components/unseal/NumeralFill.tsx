@@ -41,8 +41,37 @@ export function NumeralFill({ page, width, height, source, progress, reveal, nig
   const sourceKey = JSON.stringify(source);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const stableSource = useMemo(() => source, [sourceKey]);
-  const blurred = useMemo(() => <Image source={stableSource} blurRadius={30} style={StyleSheet.absoluteFill} contentFit="cover" />, [stableSource]);
-  const clear = useMemo(() => <Image source={stableSource} style={StyleSheet.absoluteFill} contentFit="cover" />, [stableSource]);
+  const blurred = useMemo(
+    () => (
+      <Image
+        source={stableSource}
+        alt=""
+        accessibilityLabel=""
+        accessible={false}
+        accessibilityElementsHidden
+        importantForAccessibility="no"
+        blurRadius={30}
+        style={StyleSheet.absoluteFill}
+        contentFit="cover"
+      />
+    ),
+    [stableSource],
+  );
+  const clear = useMemo(
+    () => (
+      <Image
+        source={stableSource}
+        alt=""
+        accessibilityLabel=""
+        accessible={false}
+        accessibilityElementsHidden
+        importantForAccessibility="no"
+        style={StyleSheet.absoluteFill}
+        contentFit="cover"
+      />
+    ),
+    [stableSource],
+  );
   return <View style={StyleSheet.absoluteFill} pointerEvents="none">
     {source ? <Animated.View style={[StyleSheet.absoluteFill, imageStyle]}>{blurred}</Animated.View> : null}
     {source ? <Animated.View style={[StyleSheet.absoluteFill, clearStyle]}>{clear}</Animated.View> : null}

@@ -17,7 +17,7 @@ internal sealed class LibraryCoverPicker
     internal PcCoverResult? Run(LibraryViewModel library, PcCoverInput input, Func<string?> pick)
     {
         var row = LibraryPreviewProjection.MatchSingle(library.Packages, input.Package);
-        if (row is not { CanStart: true } || string.IsNullOrEmpty(row.FilePath)) return null;
+        if (row is null || string.IsNullOrEmpty(row.FilePath)) return null;
         var packages = Path.GetDirectoryName(Path.GetFullPath(row.FilePath))!;
         var root = CoverSelectionStore.Root(packages, row.Package);
         var original = row.ApprovedCover;
@@ -32,9 +32,11 @@ internal sealed class LibraryCoverPicker
         {
             if (input.Action == "apply" && (pending is null || pending.Ticket != input.Ticket
                 || !ReferenceEquals(row, pending.Row))) return null;
-            if (input.Action == "reset" && original is null) return null;
+            if (input.Action == "reset" && original is null && !File.Exists(CoverSelectionStore.FileFor(root, row.Package))) return null;
             var selected = input.Action == "apply" ? pending : null;
-            var cover = CoverSelectionStore.Save(packages, row.Package, selected?.Png, selected?.Asset);
+            var cover = input.Action == "apply"
+                ? CoverSelectionStore.Save(packages, row.Package, selected?.Png, selected?.Asset)
+                : ResetToDefault(packages, row.Package);
             library.ReplaceCover(row with { Artwork = cover });
             return Result(cover);
         }
@@ -63,5 +65,11 @@ internal sealed class LibraryCoverPicker
         var preview = PublicCoverImage.Create(png).Url;
         _pending = new Pending(row, asset, png, Guid.NewGuid().ToString("N"));
         return Result(original, preview, input.Index, count);
+    }
+
+    private static PublicCover? ResetToDefault(string packages, LocalDm.Core.Domain.ScriptPackage package)
+    {
+        CoverSelectionStore.Save(packages, package, null, null);
+        return PublicCoverStore.Load(packages, package);
     }
 }

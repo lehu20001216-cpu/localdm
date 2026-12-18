@@ -3,7 +3,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { WebDialogContainer } from '../components/WebDialogContainer';
 import { APP_MOTION } from '../theme/appMotion';
-import { IconButton, Rise } from '../v2/kit';
+import { IconButton, Rise, V2Pressable } from '../v2/kit';
 import { V2_LAYERS } from '../v2/layers';
 import { SHADOW, SONG, mix, useV2 } from '../v2/theme';
 import { BackdropBlur, ChatAvatarThumb, type ChatAvatarSource } from './kitExtra';
@@ -21,10 +21,12 @@ export interface DevicesModalProps {
   visible: boolean;
   devices: readonly DeviceItem[];
   onClose: () => void;
+  isAdmin?: boolean;
+  onRequestTakeover?: () => void;
 }
 
 /** 已连平板列表弹窗（对应设计稿 .dg.dvl 与 DevicesPopover.tsx）。 */
-export function DevicesModal({ visible, devices, onClose }: DevicesModalProps) {
+export function DevicesModal({ visible, devices, onClose, isAdmin, onRequestTakeover }: DevicesModalProps) {
   const { c, w, h } = useV2();
   const titleId = useId();
 
@@ -88,6 +90,21 @@ export function DevicesModal({ visible, devices, onClose }: DevicesModalProps) {
             ))
           )}
         </ScrollView>
+
+        {isAdmin === false && onRequestTakeover ? (
+          <View style={[styles.footer, { borderTopColor: c.hair }]}>
+            <V2Pressable
+              testID="devices-takeover-admin-btn"
+              feedback="scale"
+              accessibilityRole="button"
+              accessibilityLabel="接管管理员"
+              onPress={onRequestTakeover}
+              style={[styles.takeoverBtn, { borderColor: c.acc, backgroundColor: c.soft }]}
+            >
+              <Text style={[styles.takeoverBtnText, { color: c.acc }]}>接管管理员</Text>
+            </V2Pressable>
+          </View>
+        ) : null}
       </Rise>
     </WebDialogContainer>
   );
@@ -136,6 +153,23 @@ const styles = StyleSheet.create({
   tag: {
     fontFamily: SONG,
     fontWeight: '500',
+    fontSize: 16,
+  },
+  footer: {
+    marginTop: 12,
+    paddingTop: 16,
+    borderTopWidth: 1,
+    alignItems: 'flex-end',
+  },
+  takeoverBtn: {
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  takeoverBtnText: {
+    fontFamily: SONG,
+    fontWeight: '600',
     fontSize: 16,
   },
 });

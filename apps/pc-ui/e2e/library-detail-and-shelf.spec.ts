@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { waitForLayoutSettle } from './helpers/geometry'
 
 test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: 'ignoreErrors' }) })
 
@@ -204,7 +205,7 @@ async function verifyRealWheelScrollOnBd1(page: Page, tabLabel: string, screensh
   let strictlyIncreasedCount = 0
   for (let step = 0; step < 18; step++) {
     await page.mouse.wheel(0, 600)
-    await page.waitForTimeout(45)
+    await waitForLayoutSettle(page)
     const cur = await bd1.evaluate(el => ({
       scrollTop: el.scrollTop,
       scrollHeight: el.scrollHeight,
@@ -257,17 +258,20 @@ test('Test 1: 剧本详情四分区（含 56 张原件线索卡）真实鼠标�
 
   // 2) 概览
   await detail.getByRole('tab', { name: '概览' }).click()
-  await page.waitForTimeout(50)
+  await expect(detail.getByRole('tab', { name: '概览' })).toHaveAttribute('aria-selected', 'true')
+  await waitForLayoutSettle(page)
   await verifyRealWheelScrollOnBd1(page, '概览', '/tmp/detail-overview-scrolled.png')
 
   // 3) 角色
   await detail.getByRole('tab', { name: '角色' }).click()
-  await page.waitForTimeout(50)
+  await expect(detail.getByRole('tab', { name: '角色' })).toHaveAttribute('aria-selected', 'true')
+  await waitForLayoutSettle(page)
   await verifyRealWheelScrollOnBd1(page, '角色')
 
   // 4) 流程
   await detail.getByRole('tab', { name: '流程' }).click()
-  await page.waitForTimeout(50)
+  await expect(detail.getByRole('tab', { name: '流程' })).toHaveAttribute('aria-selected', 'true')
+  await waitForLayoutSettle(page)
   await verifyRealWheelScrollOnBd1(page, '流程')
 })
 
@@ -317,18 +321,17 @@ test('Test 3: 书架快速连点相邻剧本绝不误弹详情，点击「看详
 
   const detail = page.getByTestId('shelf-detail')
   const clickSequence = [2, 3, 2, 1, 2]
-  const intervals = [140, 180, 130, 210, 160]
 
   for (let i = 0; i < clickSequence.length; i++) {
     const book = page.getByTestId(`shelf-book-${clickSequence[i]}`)
     await book.click()
     await expect(detail).toBeHidden()
-    await page.waitForTimeout(intervals[i])
+    await waitForLayoutSettle(page)
   }
 
   // 即使快速连点同一本书也不误弹详情
   await page.getByTestId('shelf-book-2').click()
-  await page.waitForTimeout(120)
+  await waitForLayoutSettle(page)
   await page.getByTestId('shelf-book-2').click()
   await expect(detail).toBeHidden()
 

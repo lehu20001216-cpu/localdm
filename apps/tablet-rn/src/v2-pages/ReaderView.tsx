@@ -115,6 +115,8 @@ export interface ReaderViewProps {
   penTool: PenTool;
   penColor: string;
   penBarOpen: boolean;
+  /** 笔工具是否处于激活态（iPad 原生 PencilKit 时与 JS penBarOpen 解耦） */
+  penActive?: boolean;
   fingerWriting: boolean;
   canUndo: boolean;
   canRedo: boolean;
@@ -226,10 +228,14 @@ function PagePaperImage({
     );
   }
 
+  const pageAlt = isCover ? '角色本封面' : `第 ${fallbackNum} 页`;
+
   return (
     <View style={styles.paperClip}>
       <Image
         source={source}
+        alt={pageAlt}
+        accessibilityLabel={pageAlt}
         contentFit={isManual ? 'contain' : 'cover'}
         transition={0}
         cachePolicy="memory-disk"
@@ -1275,6 +1281,7 @@ export function ReaderView(p: ReaderViewProps) {
   }));
 
   const hideChrome = Boolean(p.hideChrome);
+  const penActive = p.penActive ?? p.penBarOpen;
   const penToolbarVisible =
     !hideChrome &&
     p.penBarOpen &&
@@ -1609,7 +1616,7 @@ export function ReaderView(p: ReaderViewProps) {
                     testID="zoom-pen-btn"
                     icon="pen"
                     label="笔"
-                    on={p.penBarOpen}
+                    on={penActive}
                     onPress={p.onTogglePenBar}
                   />
                   <ExtraIconButton
@@ -1904,7 +1911,7 @@ export function ReaderView(p: ReaderViewProps) {
                       testID={`jump-cell-${item.isCover ? 'cover' : item.pageNum}`}
                       feedback="scale"
                       {...toggleButtonA11y(active, { disabled })}
-                      accessibilityLabel={sealed ? `第 ${item.pageNum} 页，还没拆封` : `跳转到${label}`}
+                      accessibilityLabel={sealed ? `${label}，还没拆封` : `${label}，跳转`}
                       disabled={disabled}
                       onPress={() => {
                         p.onChangeIndex(item.index);
@@ -2258,7 +2265,7 @@ export function ReaderView(p: ReaderViewProps) {
                 onPress={p.onOpenPdf}
               />
             )}
-            {p.stageSlot && p.penBarOpen && canMarkActivePage && (
+            {p.stageSlot && penActive && canMarkActivePage && (
               <HoldIconButton testID="reader-clear-ink-hold" holdMs={1200} icon="trash" label="清空本页笔迹"
                 onDone={() => p.onClearPage(activeKey)} />
             )}
@@ -2266,7 +2273,7 @@ export function ReaderView(p: ReaderViewProps) {
               testID="reader-pen-btn"
               icon="pen"
               label="笔"
-              on={p.penBarOpen}
+              on={penActive}
               onPress={p.onTogglePenBar}
             />
           </>

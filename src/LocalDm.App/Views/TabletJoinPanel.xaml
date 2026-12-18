@@ -50,6 +50,98 @@
                 <Button Grid.Column="1" Content="复制网址" Command="{Binding CopyCommand}"
                         Style="{StaticResource QuietButton}" MinHeight="36" Height="36" Padding="14,0" Margin="8,0,0,0" />
             </Grid>
+
+            <!-- 管理员接管码卡片：原管理员断电/离线时由电脑端生成 6 位动态接管码 -->
+            <Border x:Name="TabletTakeoverPinCard" Background="{DynamicResource Bubble}"
+                    BorderBrush="{DynamicResource Rule}" BorderThickness="1"
+                    CornerRadius="8" Padding="14,12" Margin="0,12,0,0"
+                    Visibility="{Binding IsRunning, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="管理员接管码" FontSize="{StaticResource TypeBody}" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Ink}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" x:Name="TabletTakeoverPinCountdown"
+                                   Text="{Binding TakeoverPinCountdown, StringFormat=剩余 {0}}"
+                                   FontFamily="{StaticResource MonoFace}" FontSize="{StaticResource TypeCaption}"
+                                   Foreground="{DynamicResource Seal}" VerticalAlignment="Center"
+                                   Visibility="{Binding IsTakeoverPinActive, Converter={StaticResource BoolToVisibility}}" />
+                    </Grid>
+                    <Border Background="{DynamicResource PaperDim}" CornerRadius="6" Padding="12,8" Margin="0,8,0,0"
+                            Visibility="{Binding IsTakeoverPinActive, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock x:Name="TabletTakeoverPinValue" Text="{Binding ActiveTakeoverPin}"
+                                   FontFamily="{StaticResource MonoFace}" FontSize="26" FontWeight="Bold"
+                                   Foreground="{DynamicResource Ink}" HorizontalAlignment="Center"
+                                   TextAlignment="Center" />
+                    </Border>
+                    <TextBlock x:Name="TabletTakeoverPinStatus" Text="{Binding TakeoverPinStatusText}"
+                               Style="{StaticResource ChatMeta}" FontSize="{StaticResource TypeCaption}"
+                               Foreground="{DynamicResource InkSoft}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                    <Border Background="{DynamicResource ErrorWash}" CornerRadius="6" Padding="8,6" Margin="0,6,0,0"
+                            Visibility="{Binding IsTakeoverPinLockedOut, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock Text="接管码已因连续输错 5 次被锁定，请点击下方重新生成。"
+                                   FontSize="{StaticResource TypeCaption}" Foreground="{DynamicResource SealDeep}"
+                                   TextWrapping="Wrap" />
+                    </Border>
+                    <WrapPanel Margin="0,10,0,0">
+                        <Button x:Name="TabletGenerateTakeoverPin" Content="生成接管码"
+                                AutomationProperties.AutomationId="TabletGenerateTakeoverPin"
+                                Command="{Binding GenerateTakeoverPinCommand}"
+                                Style="{StaticResource ChipButton}" FontSize="{StaticResource TypeCaption}"
+                                Margin="0,0,8,0" />
+                        <Button x:Name="TabletRevokeTakeoverPin" Content="撤销接管码"
+                                AutomationProperties.AutomationId="TabletRevokeTakeoverPin"
+                                Command="{Binding RevokeTakeoverPinCommand}"
+                                Style="{StaticResource ChipButton}" FontSize="{StaticResource TypeCaption}" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Windows 防火墙检测与一键放行提示卡片 -->
+            <Border x:Name="TabletFirewallCard" Background="{DynamicResource Bubble}"
+                    BorderBrush="{DynamicResource Rule}" BorderThickness="1"
+                    CornerRadius="8" Padding="14,12" Margin="0,10,0,0"
+                    Visibility="{Binding IsRunning, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel>
+                    <TextBlock Text="局域网防火墙状态" FontSize="{StaticResource TypeBody}" FontWeight="SemiBold"
+                               Foreground="{DynamicResource Ink}" />
+                    <TextBlock x:Name="TabletFirewallStatus" Text="{Binding FirewallStatusText}"
+                               FontSize="{StaticResource TypeCaption}" Foreground="{DynamicResource Ink}"
+                               TextWrapping="Wrap" Margin="0,6,0,0"
+                               Visibility="{Binding FirewallStatusText, Converter={StaticResource NotEmptyToVisibility}}" />
+                    <TextBlock x:Name="TabletFirewallHint" Text="{Binding FirewallHintText}"
+                               Style="{StaticResource ChatMeta}" FontSize="{StaticResource TypeCaption}"
+                               Foreground="{DynamicResource InkSoft}" TextWrapping="Wrap" Margin="0,4,0,0"
+                               Visibility="{Binding FirewallHintText, Converter={StaticResource NotEmptyToVisibility}}" />
+                    <WrapPanel Margin="0,8,0,0">
+                        <Button x:Name="TabletCheckFirewall" Content="检测防火墙"
+                                AutomationProperties.AutomationId="TabletCheckFirewall"
+                                Command="{Binding CheckFirewallCommand}"
+                                Style="{StaticResource ChipButton}" FontSize="{StaticResource TypeCaption}"
+                                Margin="0,0,6,4" />
+                        <Button x:Name="TabletConfigureFirewall" Content="一键放行端口"
+                                AutomationProperties.AutomationId="TabletConfigureFirewall"
+                                Command="{Binding ConfigureFirewallCommand}"
+                                Style="{StaticResource ChipButton}" FontSize="{StaticResource TypeCaption}"
+                                Margin="0,0,6,4"
+                                Visibility="{Binding IsFirewallWarning, Converter={StaticResource BoolToVisibility}}" />
+                        <Button x:Name="TabletCopyFirewallCommand" Content="复制放行命令"
+                                AutomationProperties.AutomationId="TabletCopyFirewallCommand"
+                                Command="{Binding CopyFirewallCommand}"
+                                Style="{StaticResource ChipButton}" FontSize="{StaticResource TypeCaption}"
+                                Margin="0,0,6,4"
+                                Visibility="{Binding HasFirewallCommand, Converter={StaticResource BoolToVisibility}}" />
+                        <Button x:Name="TabletOpenFirewallSettings" Content="防火墙设置"
+                                AutomationProperties.AutomationId="TabletOpenFirewallSettings"
+                                Command="{Binding OpenFirewallSettingsCommand}"
+                                Style="{StaticResource ChipButton}" FontSize="{StaticResource TypeCaption}"
+                                Margin="0,0,0,4" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
             <TextBlock Text="{Binding JoinedSummary}" Style="{StaticResource ChatMeta}" FontSize="{StaticResource TypeBody}" Margin="0,14,0,0"
                        Visibility="{Binding JoinedSummary, Converter={StaticResource NotEmptyToVisibility}}" />
             <TextBlock Text="{Binding PrivateGrantStatus}" Style="{StaticResource ChatMeta}"
