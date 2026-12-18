@@ -79,6 +79,7 @@ import { APP_COLORS } from '../theme/appColors';
 import { MINIGAMES_INGAME_ENTRY_ENABLED } from '../features/minigames/featureFlags';
 import { useOptionalMiniGames } from '../features/minigames/host/MiniGameContext';
 import { MinigameEntryButton } from '../features/minigames/shared/MinigameEntryButton';
+import { BoardSpikeScreen } from '../features/board-spike/BoardSpikeScreen';
 
 interface NavTab {
   key: Section;
@@ -147,6 +148,8 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
   const shellControls = useTabletControls();
   const wallpaperUri = shellControls.settings.wallpaperUri ?? null;
   const [devicesOpen, setDevicesOpen] = useState(false);
+  const [boardSpikeOpen, setBoardSpikeOpen] = useState(false);
+  const showBoardSpikeEntry = typeof __DEV__ !== 'undefined' && __DEV__;
   const [mentionToast, setMentionToast] = useState<string | null>(null);
   const mentionToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [countdownNowMs, setCountdownNowMs] = useState(() => Date.now());
@@ -1223,6 +1226,39 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
         </View>
       ) : null}
 
+      {showBoardSpikeEntry && !chromeHidden && !backdropDimmed && !boardSpikeOpen ? (
+        <View
+          pointerEvents="box-none"
+          style={[
+            styles.minigameEntryFloat,
+            {
+              bottom: Math.max(20, insets.bottom + 14),
+              right: Math.max(16, insets.right + 16),
+              zIndex: V2_LAYERS.floatingControl,
+            },
+          ]}
+        >
+          <ActionPressable
+            testID="shell-board-spike-entry-btn"
+            accessibilityRole="button"
+            accessibilityLabel="打开黑板真机小样"
+            onPress={() => {
+              playSfx('tap');
+              setBoardSpikeOpen(true);
+            }}
+          >
+            <GlassSurface borderRadius={999} style={styles.chip}>
+              <View style={styles.chipInnerConn}>
+                <AppIcon name="draft" size={14} color={palette.brass} />
+                <Text style={[styles.chipText, { color: palette.brass, fontFamily: FONT.sans }]}>
+                  黑板小样
+                </Text>
+              </View>
+            </GlassSurface>
+          </ActionPressable>
+        </View>
+      ) : null}
+
       {/* 底部液态玻璃胶囊导航 */}
       {!chatFrame && !cardsFrame && !readingFrame && !boardFrame && !timelineFrame && <Animated.View
         testID="shell-bottom-capsule"
@@ -1400,6 +1436,15 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
           </V2Screen>
         )}
       </View>
+
+      {boardSpikeOpen ? (
+        <View
+          testID="shell-board-spike-overlay"
+          style={[StyleSheet.absoluteFill, { zIndex: V2_LAYERS.floatingControl + 40 }]}
+        >
+          <BoardSpikeScreen onClose={() => setBoardSpikeOpen(false)} />
+        </View>
+      ) : null}
 
 
     </View>
