@@ -749,6 +749,13 @@
   line-height: 1.6;
 }
 
+/* <= 1100px 窄屏/竖屏下为消息流分配视口比例高度并内部滚动，避免长历史把输入栏顶出视口且不压缩至旧版 11rem。 */
+@media (max-width: 1100px) {
+  #dm-v2 .sc.on[data-live-scene="host"] > .hist {
+    height: clamp(10rem, 46dvh, 34rem);
+  }
+}
+
 #dm-v2 .sc[data-live-scene="host"] > .hist > * {
   flex: none;
   min-width: 0;
