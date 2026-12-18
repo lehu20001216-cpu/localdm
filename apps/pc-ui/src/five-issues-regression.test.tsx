@@ -536,7 +536,7 @@ describe('Issue 5: 统一宿主诊断管线与实时状态渲染', () => {
     expect(screen.getByText(/可用 3 个音色/)).toBeInTheDocument()
   })
 
-  it('宿主侧诊断检查中时，文档识别修复引导卡的重新检查按钮保持禁用', () => {
+  it('宿主侧诊断检查中时，文档识别与听写修复引导卡的重新检查按钮保持禁用', () => {
     const run = vi.fn(async () => true)
     const snap = makeHostSnapshot({
       page: 'settings',
@@ -547,7 +547,7 @@ describe('Issue 5: 统一宿主诊断管线与实时状态渲染', () => {
           ocr: { status: 'ok', errorCode: '', summary: 'OCR 就绪', detail: 'ocr ok', elapsedMs: 110 },
           mineru: { status: 'error', errorCode: 'missing-mineru', summary: '未找到文档工具', detail: '请安装 MinerU', elapsedMs: 90 },
           voices: { status: 'ok', errorCode: '', summary: '可用 2 个音色', detail: 'voices ok', elapsedMs: 35 },
-          dictation: { status: 'ok', errorCode: '', summary: '听写可用', detail: 'mic ok', elapsedMs: 45 },
+          dictation: { status: 'error', errorCode: 'missing-dictation', summary: '未找到听写模型', detail: '请放置听写模型文件', elapsedMs: 45 },
           models: { status: 'ok', errorCode: '', summary: '可用 2 个模型', detail: 'models ok', elapsedMs: 180 },
         },
       },
@@ -560,7 +560,10 @@ describe('Issue 5: 统一宿主诊断管线与实时状态渲染', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: '诊断' }))
-    const recoveryCard = screen.getByRole('region', { name: '文档识别组件引导修复' })
-    expect(within(recoveryCard).getByRole('button', { name: '重新检查' })).toBeDisabled()
+    const mineruCard = screen.getByRole('region', { name: '文档识别组件引导修复' })
+    expect(within(mineruCard).getByRole('button', { name: '重新检查' })).toBeDisabled()
+    const dictationCard = screen.getByRole('region', { name: '本机语音识别引导修复' })
+    expect(within(dictationCard).getByRole('button', { name: '重新检查' })).toBeDisabled()
+    expect(screen.getByTestId('diagnostics-rerun')).toBeDisabled()
   })
 })

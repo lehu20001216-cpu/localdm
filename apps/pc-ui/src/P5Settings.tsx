@@ -1879,7 +1879,7 @@ export function P5Settings({
                               {copiedRecovery === 'dictation-path' ? '已复制路径' : '复制路径'}
                             </button>
                           )}
-                          <button type="button" className="tx" disabled={checking} onClick={() => void runDiagnostics()}>
+                          <button type="button" className="tx" disabled={activeChecking} onClick={() => void runDiagnostics()}>
                             重新检查
                           </button>
                         </div>
@@ -1986,10 +1986,10 @@ export function P5Settings({
                         type="button"
                         className="cta"
                         data-testid="diagnostics-rerun"
-                        disabled={checking || hostChecking}
+                        disabled={activeChecking}
                         onClick={runDiagnostics}
                       >
-                        {checking || hostChecking ? '检查中…' : hasMeasured ? '重新检查' : '全部检查'}
+                        {activeChecking ? '检查中…' : hasMeasured ? '重新检查' : '全部检查'}
                       </button>
                     </div>
                   </>
