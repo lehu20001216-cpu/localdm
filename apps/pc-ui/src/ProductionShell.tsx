@@ -41,7 +41,7 @@ import { ProductionBoot } from './ProductionBoot'
 import { P5Settings } from './P5Settings'
 import { NARRATION_SIZE_OPTIONS, useNarrationSize, type NarrationSizeKey } from './narration-size'
 import { groupPhases } from './phase-groups'
-import { HostModelMark } from './HostModelMark'
+import { displayHostModel, HostModelMark } from './HostModelMark'
 import { BackdropControl, HostBackdrop, publicHostBackdropHash } from './HostBackdrop'
 import { getVerticalTitleDensity, splitVerticalTitleTokens } from './shelf-layout'
 import { ProductionWizardP2 } from './ProductionWizardP2'
@@ -1364,7 +1364,9 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
           <button type="button" className={'fy-step-next' + (isCheckpointGateBlocked ? ' is-gate-blocked' : '')}
             data-testid="flow-cta"
             data-checkpoint-blocked={isCheckpointGateBlocked ? 'true' : undefined}
-            aria-label={isCheckpointGateBlocked ? '必要推理节点未达标，点击确认强行推进' : (advanceAction?.label || nextLabel)}
+            aria-label={isCheckpointGateBlocked
+              ? '必要节点未达标 · 强行推进，点击确认'
+              : (advanceAction?.label ? (advanceAction.label.includes(nextLabel) ? advanceAction.label : `${nextLabel}，${advanceAction.label}`) : nextLabel)}
             disabled={(!isCheckpointGateBlocked && !advanceAction?.enabled) || advancePending || !advanceCommand || !isEmptyCommand(advanceCommand)}
             title={isCheckpointGateBlocked ? '必要推理节点未达标，点击确认强行推进' : (next?.title ?? advanceAction?.label)}
             onClick={() => {
@@ -1644,7 +1646,6 @@ function SubmissionProgressSection({
                 <button
                   type="button"
                   className="rev-btn press"
-                  aria-label={item.revealed ? '该项已完成' : '揭晓'}
                   disabled={item.revealed || !canSessionReveal || isPending(revealPendingKey)}
                   aria-busy={isPending(revealPendingKey) || undefined}
                   onClick={() => {
@@ -1937,7 +1938,7 @@ function PrivateAudioSection({
         <div className="pa-v2-footer">
           {privateAudioCues.length > 0 && receiptCounts}
           <button type="button" className="cta s press" data-testid={actionId} disabled={actionDisabled}
-            aria-label={privateAudioSending ? '发送中…' : privateAudioSent || !privateAudioAction ? '已分发' : privateAudioAction.label}
+            aria-label={privateAudioSending ? '发送中…' : privateAudioSent || !privateAudioAction ? '已分发' : (privateAudioAction.label.includes('分发') ? privateAudioAction.label : `分发：${privateAudioAction.label}`)}
             onClick={() => void dispatchPrivateAudio()}>
             {privateAudioSending ? '发送中…' : privateAudioSent || !privateAudioAction ? '已分发' : '分发'}
           </button>
@@ -2421,11 +2422,11 @@ function BgmChannelStrip({
           <button
             type="button"
             className="g" ref={listBtnRef} data-testid="bgm-list-toggle"
-            aria-label="切换背景音乐曲目"
             disabled={tracks.length === 0}
             title={tracks.length > 0 ? '点击切换曲目' : undefined}
           >
             {activeTrack?.title || host.currentBgmName || '暂无可用配乐'}
+            <span className="sr-only">，切换背景音乐曲目</span>
           </button>
         )}
           <button
@@ -2489,7 +2490,6 @@ function BgmChannelStrip({
         <button
           type="button"
           className="bgm-vc-info"
-          aria-label="切换背景音乐曲目"
           aria-expanded={tracks.length > 0 ? popOpen : undefined}
           aria-haspopup={tracks.length > 0 ? 'menu' : undefined}
           disabled={tracks.length === 0}
@@ -2499,6 +2499,7 @@ function BgmChannelStrip({
         >
           <div className="bgm-vc-name">{activeTrack?.title || host.currentBgmName || '暂无可用配乐'}</div>
           <div className="bgm-vc-sub">{activeTrack?.phaseTitle || (bgmMuted ? '已静音' : bgmPaused ? '已暂停' : '本幕配乐')}</div>
+          <span className="sr-only">，切换背景音乐曲目</span>
         </button>
         <div className="bgm-ic-grp">
           {tracks.length > 0 && (
@@ -4554,7 +4555,7 @@ const HostComposerDock = memo(function HostComposerDock({
                   unstyled
                   value={opt.value}
                   data-testid={`narration-size-${opt.value}`}
-                  aria-label={opt.label}
+                  aria-label={stage ? `字号 ${opt.label}` : opt.label}
                   className={(stage ? 'gz' : 'p3-size-pill press') + (narrationSize === opt.value ? ' on' : '')}
                   onSelect={event => event.preventDefault()}
                 >
@@ -4692,7 +4693,7 @@ const HostComposerDock = memo(function HostComposerDock({
                   type="button"
                   className={(stage ? 'mt' : 'cmp-model mdl-btn press') + (modelMenuOpen ? ' on' : '')}
                   data-testid="composer-model-pill"
-                  aria-label="模型与思考档位"
+                  aria-label={`${displayHostModel(modelLabel)}，模型与思考档位`}
                   aria-expanded={modelMenuOpen}
                   aria-haspopup="dialog"
                   title={`切换主持模型与思考深度（当前：${effortLabel}）`}
@@ -4704,7 +4705,7 @@ const HostComposerDock = memo(function HostComposerDock({
                     }
                   }}
                 >
-                  <HostModelMark label={modelLabel} />
+                  <HostModelMark label={modelLabel} decorative />
                   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <polyline points="6 9 12 15 18 9" />
                   </svg>
@@ -4748,7 +4749,7 @@ const HostComposerDock = memo(function HostComposerDock({
                           }}
                         >
                           <i aria-hidden="true" />
-                          <HostModelMark label={candidate.label || candidate.id} />
+                          <HostModelMark label={candidate.label || candidate.id} decorative />
                           <small>{modelMenuHint(candidate.label, candidate.provider)}</small>
                         </button>
                       ))}
@@ -5353,13 +5354,96 @@ function ProductionHost({
   const [hostToastFading, setHostToastFading] = useState(false)
   const [floatPills, setFloatPills] = useState<HostFloatPillsState | null>(null)
   const { isPending, fireLocked } = usePendingActions()
+  const [countdownAnnouncement, setCountdownAnnouncement] = useState('')
+  const countdownAnnounceRef = useRef<{
+    hasCountdown: boolean
+    paused: boolean
+    ended: boolean
+    remaining: number | null
+    announced5m: boolean
+    announced1m: boolean
+  }>({
+    hasCountdown,
+    paused: countdownPaused,
+    ended: countdownEnded,
+    remaining: countdownRemaining,
+    announced5m: countdownRemaining !== null && countdownRemaining <= 300,
+    announced1m: countdownRemaining !== null && countdownRemaining <= 60,
+  })
+  useEffect(() => {
+    const prev = countdownAnnounceRef.current
+    let nextMessage: string | null = null
+    let announced5m = prev.announced5m
+    let announced1m = prev.announced1m
+
+    if (!hasCountdown) {
+      if (prev.hasCountdown) {
+        nextMessage = '倒计时已取消'
+      }
+      announced5m = false
+      announced1m = false
+    } else {
+      if (countdownRemaining !== null && countdownRemaining > 300) announced5m = false
+      if (countdownRemaining !== null && countdownRemaining > 60) announced1m = false
+
+      if (countdownEnded && !prev.ended) {
+        nextMessage = '阅读时间到'
+        announced5m = true
+        announced1m = true
+      } else if ((!prev.hasCountdown || prev.ended) && !countdownEnded) {
+        if (countdownPaused) {
+          nextMessage = '倒计时已暂停'
+        } else if (countdownRemaining !== null && countdownRemaining > 0) {
+          const mins = Math.floor(countdownRemaining / 60)
+          const secs = countdownRemaining % 60
+          const durationText = secs === 0 && mins > 0 ? `${mins} 分钟` : formatPhaseClock(countdownRemaining)
+          nextMessage = `倒计时已开始，剩余 ${durationText}`
+        } else {
+          nextMessage = '倒计时已开始'
+        }
+        announced5m = countdownRemaining !== null && countdownRemaining <= 300
+        announced1m = countdownRemaining !== null && countdownRemaining <= 60
+      } else if (countdownPaused && !prev.paused && !countdownEnded) {
+        nextMessage = '倒计时已暂停'
+      } else if (!countdownPaused && prev.paused && !countdownEnded) {
+        nextMessage = '倒计时已继续'
+      } else if (!countdownPaused && !countdownEnded && countdownRemaining !== null) {
+        if (countdownRemaining <= 60 && countdownRemaining > 0 && !announced1m && (prev.remaining === null || prev.remaining > 60)) {
+          nextMessage = '倒计时剩余 1 分钟'
+          announced1m = true
+        } else if (countdownRemaining <= 300 && countdownRemaining > 60 && !announced5m && (prev.remaining === null || prev.remaining > 300)) {
+          nextMessage = '倒计时剩余 5 分钟'
+          announced5m = true
+        }
+      }
+    }
+
+    countdownAnnounceRef.current = {
+      hasCountdown,
+      paused: countdownPaused,
+      ended: countdownEnded,
+      remaining: countdownRemaining,
+      announced5m,
+      announced1m,
+    }
+    if (nextMessage !== null) {
+      setCountdownAnnouncement(nextMessage)
+    }
+  }, [hasCountdown, countdownPaused, countdownEnded, countdownRemaining])
+
   const [adminSeatKey, setAdminSeatKey] = useState<string | null>(null)
   const [adminAnchorRect, setAdminAnchorRect] = useState<DOMRect | null>(null)
   const adminTriggerRef = useRef<HTMLButtonElement | null>(null)
   const adminPopoverRef = useRef<HTMLDivElement | null>(null)
-  const closeAdminPopover = useCallback(() => {
+  const closeAdminPopover = useCallback((restoreFocus = false) => {
     setAdminSeatKey(null)
     setAdminAnchorRect(null)
+    if (restoreFocus) {
+      const trigger = adminTriggerRef.current
+      if (trigger?.isConnected && !trigger.disabled) {
+        trigger.focus()
+      }
+    }
   }, [])
   const findOnlineSeatDevice = (seat: PcSeat | undefined) => {
     if (!seat || !seat.online) return null
@@ -5415,20 +5499,56 @@ function ProductionHost({
 
   useEffect(() => {
     if (!isAdminPopoverActive) return
+    const popover = adminPopoverRef.current
+    if (!popover) return
+    const primaryControl = popover.querySelector<HTMLElement>(
+      'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+    )
+    ;(primaryControl ?? popover).focus()
+  }, [isAdminPopoverActive, adminSeatKey])
+
+  useEffect(() => {
+    if (!isAdminPopoverActive) return
     const onPointerDown = (event: globalThis.PointerEvent) => {
       const target = event.target as Node | null
       if (!target) return
       if (adminPopoverRef.current?.contains(target) || adminTriggerRef.current?.contains(target)) return
-      closeAdminPopover()
+      closeAdminPopover(false)
     }
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      event.preventDefault()
-      closeAdminPopover()
-      adminTriggerRef.current?.focus()
+      if (event.defaultPrevented) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        closeAdminPopover(true)
+        return
+      }
+      if (event.key === 'Tab') {
+        const popover = adminPopoverRef.current
+        if (!popover) return
+        const focusables = Array.from(popover.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+        ))
+        if (focusables.length === 0) {
+          event.preventDefault()
+          popover.focus()
+          return
+        }
+        const first = focusables[0]
+        const last = focusables[focusables.length - 1]
+        const active = document.activeElement
+        if (event.shiftKey) {
+          if (active === first || !popover.contains(active)) {
+            event.preventDefault()
+            last.focus()
+          }
+        } else if (active === last || !popover.contains(active)) {
+          event.preventDefault()
+          first.focus()
+        }
+      }
     }
     const onResize = () => {
-      closeAdminPopover()
+      closeAdminPopover(false)
     }
     const onScroll = (event: Event) => {
       const target = event.target
@@ -5437,7 +5557,7 @@ function ProductionHost({
         || target === document
         || (target instanceof Node && (!adminTriggerRef.current || target.contains(adminTriggerRef.current)))
       ) {
-        closeAdminPopover()
+        closeAdminPopover(false)
       }
     }
     window.addEventListener('pointerdown', onPointerDown)
@@ -5771,7 +5891,7 @@ function ProductionHost({
               ? <button type="button" className="cta" data-testid="prep-start"
                   disabled={!startAction.enabled || requiresAdmin || isPending('session.start')}
                   aria-busy={isPending('session.start') || undefined}
-                  aria-label={startAction.label || '开始这一局'}
+                  aria-label={startAction.label ? (startAction.label.includes('开始') ? startAction.label : `开始，${startAction.label}`) : '开始这一局'}
                   onClick={() => fireLocked('session.start', () => run({command:'session.start',payload:{}}))}>开始</button>
               : <span role="status">{prepared ? '等待开局操作' : '已开局'}</span>}
           </div>
@@ -5857,6 +5977,7 @@ function ProductionHost({
         className="seat-admin-popover"
         style={adminPopoverStyle}
         role="dialog"
+        tabIndex={-1}
         aria-label={`${activeAdminEntry.name} 权限管理`}
         data-testid="seat-admin-popover"
       >
@@ -5885,7 +6006,7 @@ function ProductionHost({
                   command: 'tablet.edit',
                   payload: { operation: 'device-admin', row: activeAdminMatch.row, column: 0, desired: false },
                 }).then(accepted => {
-                  if (accepted) closeAdminPopover()
+                  if (accepted) closeAdminPopover(true)
                 })
               }}
             >
@@ -5904,7 +6025,7 @@ function ProductionHost({
                     command: 'tablet.edit',
                     payload: { operation: 'device-admin', row: activeAdminMatch.row, column: 0, desired: true },
                   }).then(accepted => {
-                    if (accepted) closeAdminPopover()
+                    if (accepted) closeAdminPopover(true)
                     return accepted
                   }))
               }}
@@ -6035,7 +6156,7 @@ function ProductionHost({
                   onClick={event => {
                     if (!canManageAdmin) return
                     if (isPopoverOpen) {
-                      closeAdminPopover()
+                      closeAdminPopover(true)
                       return
                     }
                     adminTriggerRef.current = event.currentTarget
@@ -6118,13 +6239,14 @@ function ProductionHost({
         </div> : <>
         <h1 className="sr-only">{session.title || '主持'}{session.phaseTitle ? ` · ${session.phaseTitle}` : ''}</h1>
         <HostBackdrop state={state} stage/>
+        <span className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="countdown-announcer">
+          {countdownAnnouncement}
+        </span>
         {showCountdown && (
           <div
             className={'cdn cdn-docked' + (countdownSubdued ? ' is-subdued' : '') + (countdownWarn ? ' is-warn' : '') + (countdownEnded ? ' is-ended' : '') + (countdownPaused ? ' is-paused' : '')}
             data-testid="countdown-ring"
             data-subdued={countdownSubdued ? 'true' : undefined}
-            role="status"
-            aria-live="polite"
           >
             <div className="cdn-docked-meta">
               <span className="cdn-docked-dot" aria-hidden="true" />

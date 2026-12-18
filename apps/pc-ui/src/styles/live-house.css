@@ -684,6 +684,13 @@
   font-size: var(--v2-fs-md);
 }
 
+/* <= 1100px 窄屏/竖屏未启用 100dvh 固定网格，需限制对话流最大高度以免长记录将输入栏挤出视口。 */
+@media (max-width: 1100px) {
+  #dm-v2 .sc[data-live-scene="host"] > .hist {
+    max-height: clamp(7rem, 44dvh, 32rem);
+  }
+}
+
 #dm-v2 .sc[data-live-scene="host"] > .hist > * {
   flex: none;
   min-width: 0;

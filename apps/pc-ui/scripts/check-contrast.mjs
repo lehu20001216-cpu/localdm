@@ -9,6 +9,7 @@ const read = file => readFileSync(new URL(file, import.meta.url), 'utf8')
 const dtcg = JSON.parse(read('../../../design/tokens/paletale.tokens.json'))
 const css = read('../src/generated/tokens.css').split('/* Product roles */')[1]
 const styles = read('../src/styles.css')
+const p5Css = read('../src/styles/p5.css')
 const v2Tokens = read('../src/styles/v2-tokens.css')
 const glass = read('../../tablet-rn/src/theme/appColors.ts')
 assert(glass.includes('export const APP_GLASS = GLASS'))
@@ -56,6 +57,10 @@ const disabledOpacity = fraction(styles, /\.ui-button:disabled\s*\{[^}]*opacity:
 assert(styles.includes('--disabled-text: var(--ink3)'))
 assert(styles.includes('--color-input: var(--control-border-strong);'))
 assert(styles.includes('--control-border: var(--control-border-strong);'))
+assert(
+  /\.fy-qr-dialog\.is-address \.p5-nic \.rec,\s*#p5s1 \.nic \.rec\s*\{[^}]*background:\s*var\(--panel\)/.test(p5Css),
+  'Expected .rec badge to use opaque var(--panel) background to avoid double-tinting over .nic.sel',
+)
 
 function extractHex(block, tokenName) {
   const match = new RegExp(`--${tokenName}:\\s*(#[0-9a-fA-F]{6})\\s*;`).exec(block)
@@ -82,6 +87,9 @@ for (const theme of ['dark', 'light']) {
   }))
   const controlBorder = c['control-border-strong']
   assert(controlBorder, `Missing control-border-strong in ${theme}`)
+  const brass = rgb(dtcg[theme].brass.$value.hex)
+  const selNicRecRatio = wcagRatio(brass, c.panel)
+  assert(selNicRecRatio >= 4.5, `WCAG 2.2 contrast failure: ${theme}.nic.sel .rec (--brass on --panel) = ${selNicRecRatio.toFixed(2)}:1 < 4.5:1`)
   if (theme === 'light') {
     const popRatio = wcagRatio(controlBorder, v2DayPop)
     assert(popRatio >= 3.0, `WCAG 2.2 SC 1.4.11 failure: light.control-border-strong on pop = ${popRatio.toFixed(2)}:1 < 3.0:1`)

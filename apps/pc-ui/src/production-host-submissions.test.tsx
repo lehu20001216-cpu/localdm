@@ -89,7 +89,7 @@ describe('主持台私密提交进度', () => {
     snapshot.session.submissionProgress[0].revealed = true
     renderHost(snapshot)
     fireEvent.click(screen.getByRole('button', { name: '私密提交' }))
-    expect(screen.getByRole('button', { name: '该项已完成' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '已揭晓' })).toBeDisabled()
     expect(screen.getByText('未公开选项')).toBeVisible()
     expect(screen.getByText('未公开自由回答')).toBeVisible()
     expect(document.body).toHaveTextContent('5943')
