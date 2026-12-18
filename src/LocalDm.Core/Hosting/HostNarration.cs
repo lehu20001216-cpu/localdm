@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Ports;
 using LocalDm.Core.Tablet;
@@ -560,6 +561,11 @@ public static class HostNarration
             }
 
             AppendCurrentPhaseSlice(builder, package, session, currentPhase, privateRoleId, checkpointProgress, secretSubmissions);
+            // 揭晓环节不放：按下揭晓前不给真相，按下后下面整段注入。
+            if (string.IsNullOrEmpty(privateRoleId) && !truthUnlocked && !currentPhase.IsRevealPhase)
+            {
+                AppendCurrentStepHandbookScript(builder, package, index, currentPhase, includedSegmentIds);
+            }
         }
 
         // Only legacy paper packages lack the per-card source index. Tablet packages get scoped evidence above.
@@ -798,6 +804,98 @@ public static class HostNarration
         }
 
         AppendEligibleCardsSlice(builder, package, session, phase, privateRoleId);
+    }
+
+    private static readonly Regex SourceRefPage = new(@"第\s*(\d+)\s*(?:[–\-~]\s*(\d+)\s*)?页", RegexOptions.CultureInvariant);
+    private static readonly char[] SourceRefWordBreaks = [' ', '；', ';', '、', '，', ',', '（', '(', '）', ')', '：', ':'];
+    private const int HandbookScriptCharBudget = 9000;
+
+    // 导入时判为真相的手册页揭晓前整体隔离，主持就念不出本环节的话术；这里只放出本环节 SourceRef 写明的那几页。
+    private static void AppendCurrentStepHandbookScript(
+        StringBuilder builder,
+        ScriptPackage package,
+        ScriptPackageIndex index,
+        ScriptPhase phase,
+        HashSet<string> includedSegmentIds)
+    {
+        var pages = CurrentStepHandbookPages(package, phase.SourceRef);
+        if (pages.Count == 0)
+        {
+            return;
+        }
+
+        var spanById = package.Spans.ToDictionary(span => span.SpanId, StringComparer.Ordinal);
+        var segments = index.Segments
+            .Where(seg => seg.Category == SegmentCategory.Truth && seg.RoleId is null && seg.MaterialIds.Count == 0)
+            .Where(seg => seg.Segment.SourceSpanIds.Any(id => spanById.TryGetValue(id, out var span) && pages.Contains((span.FileId, span.PageNumber))))
+            .ToArray();
+        if (segments.Length == 0)
+        {
+            return;
+        }
+
+        builder.AppendLine();
+        builder.AppendLine("【本环节主持稿】（手册原文，主持专用。标明的话术可以照念；判定、答案和幕后说明只用来主持，不说出来；同页里属于后面环节的段落不念、不提前透露）");
+        var chars = 0;
+        foreach (var seg in segments)
+        {
+            if (chars >= HandbookScriptCharBudget)
+            {
+                break;
+            }
+
+            includedSegmentIds.Add(seg.Segment.SegmentId);
+            builder.AppendLine(seg.Segment.OriginalText);
+            chars += seg.Segment.OriginalText.Length;
+        }
+    }
+
+    /// <summary>解析「组织者手册 平板第 26–30 页（印刷 23–27 页）；平板第 37 页」：取「第…页」，前面没写文件名的沿用上一个；印刷页码不算。</summary>
+    private static HashSet<(string FileId, int Page)> CurrentStepHandbookPages(ScriptPackage package, string? sourceRef)
+    {
+        var result = new HashSet<(string, int)>();
+        if (string.IsNullOrWhiteSpace(sourceRef))
+        {
+            return result;
+        }
+
+        string? doc = null;
+        foreach (Match match in SourceRefPage.Matches(sourceRef))
+        {
+            var before = sourceRef[..match.Index].TrimEnd();
+            if (before.EndsWith("印刷", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (before.EndsWith("平板", StringComparison.Ordinal))
+            {
+                before = before[..^2].TrimEnd();
+            }
+
+            var word = before.Split(SourceRefWordBreaks).LastOrDefault();
+            if (!string.IsNullOrWhiteSpace(word))
+            {
+                doc = word;
+            }
+
+            if (doc is null)
+            {
+                continue;
+            }
+
+            var first = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
+            var last = match.Groups[2].Success ? int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture) : first;
+            foreach (var file in package.SourceFiles.Where(file => file.FileId.Contains(doc, StringComparison.Ordinal)))
+            {
+                for (var page = first; page <= Math.Min(last, file.PageCount); page++)
+                {
+                    result.Add((file.FileId, page));
+                }
+            }
+        }
+
+        return result;
     }
 
     private static void AppendEligibleCardsSlice(
