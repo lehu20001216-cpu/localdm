@@ -11,6 +11,7 @@ export interface AppClipboardItem {
   kind: 'reader-capture' | 'text' | 'card';
   imageDataUri?: string | null;
   text?: string | null;
+  cardId?: string | null;
   sourcePage: number;
   sourceRoleId: string | null;
   sourceLabel: string;

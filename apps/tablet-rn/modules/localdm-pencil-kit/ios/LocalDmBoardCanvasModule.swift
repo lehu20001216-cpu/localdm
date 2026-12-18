@@ -70,15 +70,20 @@ struct LocalDmBoardStrokeDocumentDTO: Codable {
 
 struct LocalDmBoardElementDTO: Codable {
   let id: String
-  let kind: String // "sticker" | "text"
+  let kind: String // "sticker" | "text" | "card"
   let x: Double
   let y: Double
   let width: Double
   let height: Double
   let text: String?
   let imageDataUri: String?
+  let imageHeaders: [String: String]?
   let sourceLabel: String?
   let dimmed: Bool?
+  let canDelete: Bool?
+  let recalled: Bool?
+  let showBack: Bool?
+  let authorLabel: String?
 }
 
 enum LocalDmBoardStrokeCodec {
@@ -236,6 +241,7 @@ private class LocalDmBoardElementView: UIView, UIGestureRecognizerDelegate {
   private let deleteBadgeLabel = UILabel()
 
   private var currentImageDataUri: String?
+  private var currentImageHeaders: [String: String]?
   private var currentKind: String = "text"
 
   init(elementId: String, frame: CGRect) {
@@ -316,21 +322,56 @@ private class LocalDmBoardElementView: UIView, UIGestureRecognizerDelegate {
   func configure(item: LocalDmBoardElementDTO) {
     currentKind = item.kind
     let isSticker = item.kind == "sticker"
-    backgroundColor = isSticker
-      ? UIColor(red: 0.95, green: 0.94, blue: 0.92, alpha: 0.96)
-      : UIColor(red: 0.14, green: 0.18, blue: 0.16, alpha: 0.92)
-
-    stickerImageView.isHidden = !isSticker
-    textLabel.isHidden = isSticker
+    let isCard = item.kind == "card"
+    let isRecalledCard = isCard && (item.recalled == true)
 
     if isSticker {
-      if item.imageDataUri != currentImageDataUri {
-        currentImageDataUri = item.imageDataUri
-        stickerImageView.image = Self.decodeImage(from: item.imageDataUri)
+      backgroundColor = UIColor(red: 0.95, green: 0.94, blue: 0.92, alpha: 0.96)
+    } else if isCard {
+      backgroundColor = UIColor(red: 0.09, green: 0.12, blue: 0.11, alpha: 0.96)
+    } else {
+      backgroundColor = UIColor(red: 0.14, green: 0.18, blue: 0.16, alpha: 0.92)
+    }
+
+    if isSticker {
+      stickerImageView.isHidden = false
+      textLabel.isHidden = true
+      loadElementImage(from: item.imageDataUri, headers: item.imageHeaders)
+    } else if isCard {
+      if isRecalledCard {
+        currentImageDataUri = nil
+        currentImageHeaders = nil
+        stickerImageView.image = nil
+        stickerImageView.isHidden = true
+        textLabel.isHidden = false
+        textLabel.textAlignment = .center
+        textLabel.textColor = UIColor(red: 0.96, green: 0.95, blue: 0.90, alpha: 0.56)
+        let sub = item.sourceLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        textLabel.text = (sub?.isEmpty == false) ? "已收回\n\(sub!)" : "已收回\n这张线索卡已被主持人收回"
+      } else if let uri = item.imageDataUri, !uri.isEmpty {
+        stickerImageView.isHidden = false
+        textLabel.isHidden = true
+        loadElementImage(from: uri, headers: item.imageHeaders)
+      } else {
+        currentImageDataUri = nil
+        currentImageHeaders = nil
+        stickerImageView.image = nil
+        stickerImageView.isHidden = true
+        textLabel.isHidden = false
+        textLabel.textAlignment = .center
+        textLabel.textColor = UIColor(red: 0.95, green: 0.93, blue: 0.88, alpha: 1.0)
+        let title = item.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let faceSuffix = (item.showBack == true) ? "（背面）" : ""
+        textLabel.text = (title.isEmpty ? "线索卡" : title) + faceSuffix
       }
     } else {
       currentImageDataUri = nil
+      currentImageHeaders = nil
       stickerImageView.image = nil
+      stickerImageView.isHidden = true
+      textLabel.isHidden = false
+      textLabel.textAlignment = .left
+      textLabel.textColor = UIColor(red: 0.95, green: 0.93, blue: 0.88, alpha: 1.0)
       let rawText = item.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       textLabel.text = rawText.isEmpty ? "点击输入笔记内容" : rawText
     }
@@ -338,13 +379,55 @@ private class LocalDmBoardElementView: UIView, UIGestureRecognizerDelegate {
     if let label = item.sourceLabel, !label.isEmpty {
       sourceBadgeView.isHidden = false
       sourceBadgeLabel.text = label
+    } else if let author = item.authorLabel, !author.isEmpty {
+      sourceBadgeView.isHidden = false
+      sourceBadgeLabel.text = author
     } else {
       sourceBadgeView.isHidden = true
       sourceBadgeLabel.text = nil
     }
 
+    deleteBadgeView.isHidden = (item.canDelete == false)
     alpha = (item.dimmed ?? false) ? 0.22 : 1.0
     setNeedsLayout()
+  }
+
+  private func loadElementImage(from uriOrBase64: String?, headers: [String: String]? = nil) {
+    if uriOrBase64 == currentImageDataUri && headers == currentImageHeaders {
+      return
+    }
+    currentImageDataUri = uriOrBase64
+    currentImageHeaders = headers
+    guard let raw = uriOrBase64, !raw.isEmpty else {
+      stickerImageView.image = nil
+      return
+    }
+    if raw.hasPrefix("file://"), let url = URL(string: raw) {
+      if let data = try? Data(contentsOf: url), let img = UIImage(data: data) {
+        stickerImageView.image = img
+      } else {
+        stickerImageView.image = nil
+      }
+      return
+    }
+    if raw.hasPrefix("http://") || raw.hasPrefix("https://"), let url = URL(string: raw) {
+      stickerImageView.image = nil
+      var request = URLRequest(url: url)
+      if let headers = headers {
+        for (key, value) in headers {
+          request.setValue(value, forHTTPHeaderField: key)
+        }
+      }
+      URLSession.shared.dataTask(with: request) { [weak self] data, _, _ in
+        guard let data = data, let img = UIImage(data: data) else { return }
+        DispatchQueue.main.async {
+          guard let self = self, self.currentImageDataUri == raw else { return }
+          self.stickerImageView.image = img
+        }
+      }.resume()
+      return
+    }
+    stickerImageView.image = Self.decodeImage(from: raw)
   }
 
   private static func decodeImage(from uriOrBase64: String?) -> UIImage? {
@@ -500,6 +583,7 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
   let onElementLongPress = EventDispatcher()
   let onBlankLongPress = EventDispatcher()
   let onSystemUndoRedo = EventDispatcher()
+  let onViewportChanged = EventDispatcher()
 
   var nextInstanceId = "personal"
   var nextAllowFingerDrawing = false
@@ -515,6 +599,7 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
   let canvasView = LocalDmBoardPKCanvasView()
   private var elementViews: [String: LocalDmBoardElementView] = [:]
   private var isApplyingProgrammaticDrawing = false
+  private var lastReadOnlyStrokesJson = ""
   private var blankLongPressRecognizer: UILongPressGestureRecognizer?
 
   required init(appContext: AppContext? = nil) {
@@ -565,7 +650,12 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
     }
 
     LocalDmBoardCanvasManager.shared.register(self, instanceId: currentInstanceId)
-    onReady(["instanceId": currentInstanceId])
+    onReady([
+      "instanceId": currentInstanceId,
+      "offsetX": Double(canvasView.contentOffset.x),
+      "offsetY": Double(canvasView.contentOffset.y),
+      "zoomScale": Double(canvasView.zoomScale),
+    ])
   }
 
   deinit {
@@ -591,16 +681,6 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
 
     elementLayer.transform = CGAffineTransform(scaleX: scale, y: scale)
     elementLayer.layer.position = .zero
-  }
-
-  public func scrollViewDidScroll(_ scrollView: UIScrollView) {
-    guard scrollView === canvasView else { return }
-    syncContentLayers()
-  }
-
-  public func scrollViewDidZoom(_ scrollView: UIScrollView) {
-    guard scrollView === canvasView else { return }
-    syncContentLayers()
   }
 
   @objc private func handleBlankLongPress(_ recognizer: UILongPressGestureRecognizer) {
@@ -638,9 +718,14 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
     canvasView.isUserInteractionEnabled = !nextReadOnly
     LocalDmBoardCanvasManager.shared.setToolPickerVisible(nextShowToolPicker && !nextReadOnly, for: self)
     applyElements(json: nextElementsJson)
-    if !nextReadOnlyStrokesJson.isEmpty {
-      let decoded = LocalDmBoardStrokeCodec.importDrawing(from: nextReadOnlyStrokesJson)
-      readOnlyCanvasView.drawing = decoded.drawing
+    if nextReadOnlyStrokesJson != lastReadOnlyStrokesJson {
+      lastReadOnlyStrokesJson = nextReadOnlyStrokesJson
+      if nextReadOnlyStrokesJson.isEmpty {
+        readOnlyCanvasView.drawing = PKDrawing()
+      } else {
+        let decoded = LocalDmBoardStrokeCodec.importDrawing(from: nextReadOnlyStrokesJson)
+        readOnlyCanvasView.drawing = decoded.drawing
+      }
     }
     syncContentLayers()
   }
@@ -668,8 +753,17 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
             self?.onElementMoved(["id": id, "x": Double(origin.x), "y": Double(origin.y)])
           }
         }
-        view.onLongPressMenu = { [weak self] id, origin in
-          self?.onElementLongPress(["id": id, "x": Double(origin.x), "y": Double(origin.y)])
+        view.onLongPressMenu = { [weak self, weak view] id, origin in
+          guard let self = self else { return }
+          let viewPoint = view.map { self.elementLayer.convert($0.frame.origin, to: self) }
+            ?? self.elementLayer.convert(origin, to: self)
+          self.onElementLongPress([
+            "id": id,
+            "x": Double(origin.x),
+            "y": Double(origin.y),
+            "viewX": Double(viewPoint.x),
+            "viewY": Double(viewPoint.y),
+          ])
         }
         view.onTapElement = { [weak self] id in
           self?.onElementSelected(["id": id])
@@ -695,6 +789,26 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
       "strokeCount": exported.strokeCount,
       "pointCount": exported.pointCount,
     ])
+  }
+
+  private func emitViewportChanged() {
+    onViewportChanged([
+      "offsetX": Double(canvasView.contentOffset.x),
+      "offsetY": Double(canvasView.contentOffset.y),
+      "zoomScale": Double(canvasView.zoomScale),
+    ])
+  }
+
+  public func scrollViewDidScroll(_ scrollView: UIScrollView) {
+    guard scrollView === canvasView else { return }
+    syncContentLayers()
+    emitViewportChanged()
+  }
+
+  public func scrollViewDidZoom(_ scrollView: UIScrollView) {
+    guard scrollView === canvasView else { return }
+    syncContentLayers()
+    emitViewportChanged()
   }
 
   func exportStrokes() -> [String: Any] {
@@ -801,7 +915,8 @@ public class LocalDmBoardCanvasModule: Module {
         "onElementDeleteRequested",
         "onElementLongPress",
         "onBlankLongPress",
-        "onSystemUndoRedo"
+        "onSystemUndoRedo",
+        "onViewportChanged"
       )
 
       Prop("instanceId") { (view: LocalDmBoardCanvasView, v: String?) in view.nextInstanceId = v ?? "personal" }

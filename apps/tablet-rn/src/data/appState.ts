@@ -92,6 +92,11 @@ import { ReaderNotes } from './readerNotes';
 import { AppClipboard, type BoardIsolationScope } from './appClipboard';
 import { PersonalBoardStore } from './personalBoardStore';
 import { SharedBoardPendingQueue } from './sharedBoardQueue';
+import {
+  parseWireSharedBoardEvent,
+  SharedBoardStore,
+  type SharedBoardPresenceViewer,
+} from './sharedBoardStore';
 import { readerPaging } from './readerPaging';
 import { TalkReadScope } from './talkReadScope';
 import { getPref, setPref } from './storage';
@@ -629,6 +634,20 @@ export class AppState {
   readonly personalBoard = new PersonalBoardStore(this.readerNotes);
   readonly appClipboard = new AppClipboard();
   readonly sharedBoardQueue = new SharedBoardPendingQueue();
+  readonly sharedBoard = new SharedBoardStore({
+    getEvents: async (afterSeq) => {
+      if (!this.api || !this.online) return { status: 0, body: null };
+      return this.api.getSharedBoardEvents(afterSeq);
+    },
+    postEvent: async (payload) => {
+      if (!this.api || !this.online) return { status: 0, body: null };
+      return this.api.postSharedBoardEvent(payload);
+    },
+    postPresence: async (payload) => {
+      if (!this.api || !this.online) return { status: 0, body: null };
+      return this.api.postSharedBoardPresence(payload);
+    },
+  });
   personalBoardOpen = false;
   pendingComposerPrefill: ComposerPrefill | null = null;
   private composerPrefillSeq = 0;
@@ -665,6 +684,10 @@ export class AppState {
   private lastAvatarHealAttemptAt = 0;
 
   constructor() {
+    this.sharedBoard.subscribe(() => this.notify());
+    this.sharedBoardQueue.setDeliveryHandler((item) => {
+      return this.sharedBoard.ingestPendingQueueItem(item) !== null;
+    });
     void this.ensureAvatarsLoaded();
   }
 
@@ -1339,6 +1362,9 @@ export class AppState {
       this.clearRetryTimer();
       this._connectionHealth = 'online';
       if (prevHealth !== 'online') {
+        if (this.stage === 'inGame') {
+          void this.sharedBoard.syncFromServer().then(() => this.sharedBoard.flushPendingOps());
+        }
         this.notify();
       }
       return true;
@@ -1565,6 +1591,7 @@ export class AppState {
 
   private unbindBoardScopes(): void {
     void this.personalBoard.bind(null, null, null);
+    void this.sharedBoard.bind(null, null, null);
     this.appClipboard.clear();
     this.sharedBoardQueue.clear();
     this.personalBoardOpen = false;
@@ -1585,8 +1612,16 @@ export class AppState {
         generation,
       ),
       this.personalBoard.bind(sessionId, roleId, generation),
+      this.sharedBoard.bind(sessionId, roleId, generation),
       this.restoreScratchpad(),
     ]);
+    const pendingFromReader = this.sharedBoardQueue.drain(scope);
+    for (const item of pendingFromReader) {
+      this.sharedBoard.ingestPendingQueueItem(item);
+    }
+    if (this.api && this.online && this.stage === 'inGame') {
+      void this.sharedBoard.syncFromServer().then(() => this.sharedBoard.flushPendingOps());
+    }
   }
 
   loadFixtures(): void {
@@ -1767,8 +1802,48 @@ export class AppState {
             }
           }
 
+          const isSharedBoardEventPayload =
+            this.stage === 'inGame' &&
+            (eventType === 'shared_board_event' || payloadType === 'shared_board_event');
+
+          if (isSharedBoardEventPayload) {
+            const matchesScope =
+              (typeof decoded.sessionId !== 'string' || this._sessionId === null || decoded.sessionId === this._sessionId) &&
+              (typeof decoded.generation !== 'number' || this._generation === null || decoded.generation === this._generation);
+            if (matchesScope) {
+              const evt = parseWireSharedBoardEvent(decoded.event ?? decoded);
+              if (evt) {
+                this.sharedBoard.applyIncomingServerEvent(evt);
+              }
+            }
+            handledInline = true;
+          }
+
+          const isSharedBoardPresencePayload =
+            !isSharedBoardEventPayload &&
+            this.stage === 'inGame' &&
+            (eventType === 'shared_board_presence' || payloadType === 'shared_board_presence');
+
+          if (isSharedBoardPresencePayload) {
+            const matchesScope =
+              (typeof decoded.sessionId !== 'string' || this._sessionId === null || decoded.sessionId === this._sessionId) &&
+              (typeof decoded.generation !== 'number' || this._generation === null || decoded.generation === this._generation);
+            if (matchesScope && Array.isArray(decoded.viewers)) {
+              const viewers: SharedBoardPresenceViewer[] = [];
+              for (const raw of decoded.viewers) {
+                if (isRecord(raw) && typeof raw.roleId === 'string' && raw.roleId.trim()) {
+                  viewers.push({ roleId: raw.roleId.trim(), writing: raw.writing === true });
+                }
+              }
+              this.sharedBoard.setViewers(viewers);
+            }
+            handledInline = true;
+          }
+
           const isWhisperStreamPayload =
             !isWhisperPayload &&
+            !isSharedBoardEventPayload &&
+            !isSharedBoardPresencePayload &&
             this.stage === 'inGame' &&
             Boolean(this.myRoleId) &&
             (eventType === 'whisper_stream' || payloadType === 'whisper_stream');
@@ -3946,11 +4021,16 @@ export class AppState {
 
   select(s: Section): void {
     const next = s === 'whisper' && !this.myRoleId ? 'talk' : s;
+    const prev = this.section;
     this.section = next;
     this.closeReaderModes();
     if (next === 'talk') this.unreadTalk = 0;
     if (next === 'whisper') this.unreadWhisper = 0;
     if (next === 'cards') this.hasNewCards = false;
+    if (prev === 'board' && next !== 'board') {
+      this.sharedBoard.setViewing(false);
+      void this.sharedBoard.sendPresence(false, false);
+    }
     this.notify();
   }
 
@@ -4596,10 +4676,14 @@ export class AppState {
 
   setOnline(value: boolean): void {
     if (value) {
+      const wasOffline = this._connectionHealth !== 'online';
       this._connectionHealth = 'online';
       this.consecutiveControlFailures = 0;
       this.reconnectAttempt = 0;
       this.clearRetryTimer();
+      if (wasOffline && this.api && this.stage === 'inGame') {
+        void this.sharedBoard.syncFromServer().then(() => this.sharedBoard.flushPendingOps());
+      }
     } else {
       if (this._connectionHealth !== 'offline') {
         this._connectionHealth = 'offline';
