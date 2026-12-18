@@ -663,7 +663,7 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     await page.goto('https://paletale.local/index.html')
     await page.evaluate(() => document.fonts.ready)
     const trigger = page.getByTestId('shelf-detail-source').or(page.getByRole('button', { name: '看原件' })).first()
-    const startBtn = page.getByRole('button', { name: /^(开局|继续)$/ }).first()
+    const startBtn = page.getByTestId('shelf-detail-cta').or(page.getByRole('button', { name: /^(开局|继续|由平板端选本开局)$/ })).first()
     const k16Book = page.getByRole('option', { name: /^K16-/ }).or(page.getByRole('button', { name: /K16-血色唐人街/ })).first()
     await expect(k16Book).toBeVisible()
     await k16Book.click()

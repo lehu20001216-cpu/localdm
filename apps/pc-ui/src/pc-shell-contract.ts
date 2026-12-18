@@ -73,7 +73,9 @@ export type PcTabletDevice={id:string;label:string;roleName:string;admin:boolean
 export type PcTabletAddressKind='wifi'|'ethernet'|'virtual'|'other'
 export type PcTabletAddress={url:string;kind:PcTabletAddressKind;adapterName:string;hasGateway:boolean;rank:number;recommended:boolean}
 export type PcSeat={roleId:string;name:string;image:string|null;joined:boolean;holding:boolean;device:string|null;deviceId?:string|null;admin:boolean;online:boolean}
-export type PcTabletState={seats?:PcSeat[]|null;running:boolean;summary:string;status:string;error:string|null;localUrl:string;joinedRoles:string[];addresses?:string[];addressItems?:PcTabletAddress[]|null;selectedAddress?:string|null;roles?:{label:string;admin:boolean;cards:{label:string;granted:boolean}[]}[];grantStatus?:string;adminCount?:number;qrCodeDataUrl?:string|null;devices?:PcTabletDevice[]}
+export type PcTabletStoryControlMode='tablet-primary'|'pc-local'
+export type PcTabletSyncState='waiting-tablet'|'waiting-story'|'preparing'|'synced'
+export type PcTabletState={seats?:PcSeat[]|null;running:boolean;summary:string;status:string;error:string|null;localUrl:string;joinedRoles:string[];addresses?:string[];addressItems?:PcTabletAddress[]|null;selectedAddress?:string|null;roles?:{label:string;admin:boolean;cards:{label:string;granted:boolean}[]}[];grantStatus?:string;adminCount?:number;qrCodeDataUrl?:string|null;devices?:PcTabletDevice[];storyControlMode?:PcTabletStoryControlMode;syncState?:PcTabletSyncState;syncedStoryTitle?:string|null;syncedPhaseTitle?:string|null}
 export type PcShellSnapshot={page:'library'|'host'|'settings'|'wizard';session:PcSessionState;host:PcHostState;setup:PcSetupState;wizard:PcWizardState|null;tablet:PcTabletState|null}
 export type PcCommandReceipt={accepted:true;command:string}
 export const idempotentRetrySafeCommands=[
@@ -260,7 +262,9 @@ const tabletAddress=object({url:str,kind:tabletAddressKind,adapterName:str,hasGa
 const seatImage:Validator=v=>typeof v==='string' && /^[a-f0-9]{64}$/.test(v)
 // PcSeats.Project 始终序列化 deviceId（未占用时为 null）；仍严格拒收未知属性。
 const seat=strictObject({roleId:str,name:str,image:nullable(seatImage),joined:bool,holding:bool,device:nullable(str),admin:bool,online:bool},{deviceId:nullable(str)})
-const tablet:Validator=v=>object(tabletFields)(v)||strictObject(tabletExtendedFields,{adminCount:int,qrCodeDataUrl:nullable(qrDataUrl),devices:array(tabletDevice),seats:nullable(array(seat)),addressItems:nullable(array(tabletAddress))})(v)
+const tabletStoryControlMode:Validator=v=>v==='tablet-primary'||v==='pc-local'
+const tabletSyncState:Validator=v=>v==='waiting-tablet'||v==='waiting-story'||v==='preparing'||v==='synced'
+const tablet:Validator=v=>object(tabletFields)(v)||strictObject(tabletExtendedFields,{adminCount:int,qrCodeDataUrl:nullable(qrDataUrl),devices:array(tabletDevice),seats:nullable(array(seat)),addressItems:nullable(array(tabletAddress)),storyControlMode:tabletStoryControlMode,syncState:tabletSyncState,syncedStoryTitle:nullable(str),syncedPhaseTitle:nullable(str)})(v)
 const snapshot=object({page:v=>v==='library'||v==='host'||v==='settings'||v==='wizard',session,host,setup,wizard:nullable(wizard),tablet:nullable(tablet)})
 const mineruReadinessProbeData:Validator=strictObject(
   {available:bool},

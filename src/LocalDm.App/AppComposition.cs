@@ -191,7 +191,7 @@ public sealed class AppComposition : IDisposable
             System.Windows.Application.Current.Dispatcher);
         var tablet = new TabletJoinViewModel(
             feedSource,
-            speech: new TabletSpeechBridge(host, System.Windows.Application.Current.Dispatcher),
+            speech: new TabletSpeechBridge(host, System.Windows.Application.Current.Dispatcher, () => setup.SpeechSpeed),
             ui: new CurrentSessionTabletUiSource(feedSource, host.Session, System.Windows.Application.Current.Dispatcher)
             {
                 Host = host,
@@ -246,13 +246,24 @@ public sealed class AppComposition : IDisposable
                 or nameof(HostViewModel.CuePlaybackCursor)
                 or nameof(HostViewModel.CountdownSnapshot)
                 or nameof(HostViewModel.HintTopics)
-                or nameof(HostViewModel.HintTopicStates))
+                or nameof(HostViewModel.HintTopicStates)
+                or nameof(HostViewModel.ShowOpeningSpeech)
+                or nameof(HostViewModel.ShowSuggestions)
+                or nameof(HostViewModel.CanReplay)
+                or nameof(HostViewModel.CanReplayPhaseScript))
             {
                 tablet.NotifyTabletEvent("state");
             }
             else if (e.PropertyName is nameof(HostViewModel.CurrentSpeechSentenceIndex))
             {
                 tablet.NotifyTabletEvent("speech");
+            }
+        };
+        setup.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(SetupViewModel.SpeechSpeed))
+            {
+                tablet.NotifyTabletEvent("state");
             }
         };
         setup.Tablet = tablet;
@@ -329,6 +340,7 @@ public sealed class AppComposition : IDisposable
             host.ApplySettingsTabletMentionOnly(saved.TabletMentionOnly);
             _dictation?.Configure(ToDictationOptions(saved));
             ApplyUiSettings?.Invoke(saved);
+            tablet.NotifyTabletEvent("state");
         };
 
         // 启动时先把上次的缩放与对话宽度交给窗口。
@@ -359,12 +371,19 @@ public sealed class AppComposition : IDisposable
             }
         };
 
-        // 导入建好一本：装进主持台，并把剧本库刷新一遍（新剧本要出现在列表里）。
+        // 导入建好一本：刷新剧本库。平板主控模式下切回书架并广播状态供平板选本，不从 PC 抢占切本；离线模式保持原行为。
         shell.ImportCompleted += async (_, package) =>
         {
             try
             {
                 await library.LoadAsync(CancellationToken.None);
+                if (tablet.IsRunning)
+                {
+                    tablet.NotifyTabletEvent("state");
+                    library.SetStatus($"已导入「{package.Title}」，请在平板端选本开局。");
+                    shell.ShowLibraryCommand.Execute(null);
+                    return;
+                }
                 await LoadCurrentPackageAsync(package);
                 shell.ShowHostCommand.Execute(null);
             }
@@ -376,6 +395,11 @@ public sealed class AppComposition : IDisposable
         };
         library.PackageOpened += async (_, package) =>
         {
+            if (tablet.IsRunning)
+            {
+                library.SetStatus("当前处于平板主控模式，请在平板端选本开局。");
+                return;
+            }
             try
             {
                 await LoadCurrentPackageAsync(package);

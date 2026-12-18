@@ -504,6 +504,7 @@ public sealed partial class PackageTabletContent : ITabletContent
     }
 
     public string StoryTitle => _storyTitle;
+    public string PackageId => _script.PackageId;
     public string? StoryId { get; }
     public string? GameId { get; }
 
