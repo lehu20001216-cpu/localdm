@@ -68,8 +68,8 @@ export function useSessionFrame(justReconnected: boolean, onDevices: () => void)
     [api, face, readerAuthorizationPending, networkImageVersion, taskIdentityEpoch, online]);
   const hasManual = app.handbookPageCount > 0 || (app.truthUnlocked && app.truthPageCount > 0);
   const availableSections: V2Section[] = hasManual
-    ? ['book', 'cards', 'manual', 'talk', 'whisper', 'board']
-    : ['book', 'cards', 'talk', 'whisper', 'board'];
+    ? ['book', 'cards', 'manual', 'talk', 'whisper', 'board', 'timeline']
+    : ['book', 'cards', 'talk', 'whisper', 'board', 'timeline'];
   const frame: Omit<FrameProps, 'section'> = {
     fresh,
     availableSections,

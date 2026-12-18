@@ -1,0 +1,862 @@
+import React, { act } from 'react';
+import { AppClipboard } from '../src/data/appClipboard';
+import { PersonalBoardStore } from '../src/data/personalBoardStore';
+import {
+  buildTimelineRangeExport,
+  computeLaneEventRows,
+  PersonalTimelineStore,
+} from '../src/data/personalTimelineStore';
+import { ReaderNotes } from '../src/data/readerNotes';
+import { SharedBoardPendingQueue } from '../src/data/sharedBoardQueue';
+import { SharedBoardStore } from '../src/data/sharedBoardStore';
+import { TimelineScreen } from '../src/screens/TimelineScreen';
+import { V2Provider } from '../src/v2/theme';
+
+const { JSDOM } = require('jsdom');
+const { createRoot } = require('react-dom/client');
+
+let mockApp: any = null;
+const mockStorage = new Map<string, string>();
+const mockHandlersByTestId = new Map<string, Record<string, any>>();
+
+jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
+jest.mock('../src/theme/ThemeContext', () => {
+  const { NIGHT_PALETTE } = require('../src/theme/tokens');
+  return { useTheme: () => NIGHT_PALETTE };
+});
+jest.mock('../src/screens/useTabletControls', () => ({
+  useTabletControls: () => ({
+    openSettings: jest.fn(),
+    changePc: jest.fn(),
+    settings: {
+      visible: false,
+      onClose: jest.fn(),
+      paperTone: 'warm',
+      flipMode: 'slide',
+      layout: 'fit',
+      onChangePaperTone: jest.fn(),
+      onChangeFlipMode: jest.fn(),
+      onChangeLayout: jest.fn(),
+      nightMode: 'off',
+      onChangeNightMode: jest.fn(),
+    },
+  }),
+}));
+jest.mock('../src/data/storage', () => ({
+  getPref: jest.fn(async (key: string) => mockStorage.get(key) ?? null),
+  setPref: jest.fn(async (key: string, val: string) => {
+    mockStorage.set(key, val);
+  }),
+  removePref: jest.fn(async (key: string) => {
+    mockStorage.delete(key);
+  }),
+  getAllPrefKeys: jest.fn(async () => Array.from(mockStorage.keys())),
+}));
+jest.mock('../src/utils/sfx', () => ({ playSfx: jest.fn() }));
+jest.mock('expo-haptics', () => ({
+  selectionAsync: jest.fn(),
+  impactAsync: jest.fn(),
+  ImpactFeedbackStyle: { Light: 'light' },
+}));
+jest.mock('@react-native-masked-view/masked-view', () => {
+  const R = require('react');
+  return ({ children }: { children?: React.ReactNode }) => R.createElement('div', null, children);
+});
+jest.mock('expo-linear-gradient', () => ({
+  LinearGradient: ({ children }: { children?: React.ReactNode }) => children ?? null,
+}));
+jest.mock('expo-blur', () => ({
+  BlurView: ({ children }: { children?: React.ReactNode }) => children ?? null,
+}));
+jest.mock('expo-glass-effect', () => ({
+  GlassView: ({ children }: { children?: React.ReactNode }) => children ?? null,
+  isLiquidGlassAvailable: () => false,
+}));
+jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
+jest.mock('expo-image', () => ({
+  Image: Object.assign(
+    ({ testID, source }: { testID?: string; source?: any }) => {
+      const R = require('react');
+      return R.createElement('img', {
+        'data-testid': testID,
+        src: typeof source === 'object' && source ? source.uri : '',
+      });
+    },
+    { prefetch: jest.fn(async () => true) },
+  ),
+}));
+jest.mock('react-native-svg', () => {
+  const R = require('react');
+  const box = ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
+    R.createElement('div', { 'data-testid': testID }, children);
+  const shape = () => R.createElement('div');
+  return {
+    __esModule: true,
+    default: box,
+    Circle: shape,
+    Ellipse: shape,
+    Line: shape,
+    Path: shape,
+    Polyline: shape,
+    Rect: shape,
+    Defs: box,
+    RadialGradient: box,
+    Stop: shape,
+  };
+});
+jest.mock('react-native-gesture-handler', () => {
+  const R = require('react');
+  const chain: any = new Proxy(
+    {},
+    {
+      get: () => () => chain,
+    },
+  );
+  return {
+    Gesture: {
+      Pan: () => chain,
+      Pinch: () => chain,
+      Tap: () => chain,
+      LongPress: () => chain,
+      Simultaneous: () => chain,
+      Race: () => chain,
+      Exclusive: () => chain,
+    },
+    GestureDetector: ({ children }: { children?: React.ReactNode }) =>
+      R.createElement(R.Fragment, null, children),
+    GestureHandlerRootView: ({ children }: { children?: React.ReactNode }) =>
+      R.createElement('div', null, children),
+  };
+});
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
+jest.mock('react-native-reanimated', () => {
+  const R = require('react');
+  return {
+    __esModule: true,
+    default: {
+      View: ({ children, ...rest }: any) => R.createElement('div', rest, children),
+      Text: ({ children, ...rest }: any) => R.createElement('span', rest, children),
+      createAnimatedComponent: (Comp: any) => Comp,
+    },
+    useSharedValue: (v: any) => ({ value: v }),
+    useAnimatedStyle: () => ({}),
+    useAnimatedProps: () => ({}),
+    withTiming: (v: any) => v,
+    withDelay: (_d: number, v: any) => v,
+    withSpring: (v: any) => v,
+    withRepeat: (v: any) => v,
+    withSequence: (...args: any[]) => args[args.length - 1],
+    runOnJS: (fn: any) => fn,
+    Easing: {
+      bezier: () => (t: number) => t,
+      linear: (t: number) => t,
+      ease: (t: number) => t,
+      quad: (t: number) => t,
+      cubic: (t: number) => t,
+      inOut: (fn: any) => fn,
+      out: (fn: any) => fn,
+      in: (fn: any) => fn,
+    },
+    ReduceMotion: { System: 'system' },
+  };
+});
+jest.mock('react-native', () => {
+  const R = require('react');
+  const register = (testID: string | undefined, props: Record<string, any>) => {
+    if (testID) mockHandlersByTestId.set(testID, props);
+  };
+  const View = R.forwardRef(({ children, testID, ...rest }: any, ref: any) => {
+    register(testID, rest);
+    return R.createElement('div', { ref, 'data-testid': testID }, children);
+  });
+  const ScrollView = R.forwardRef(({ children, testID, ...rest }: any, ref: any) => {
+    register(testID, rest);
+    return R.createElement('div', { ref, 'data-testid': testID }, children);
+  });
+  const Text = ({ children, testID }: any) =>
+    R.createElement('span', { 'data-testid': testID }, children);
+  const Pressable = ({ children, testID, onPress, onLongPress, disabled, ...rest }: any) => {
+    register(testID, { onPress, onLongPress, disabled, ...rest });
+    const rendered = typeof children === 'function' ? children({ pressed: false }) : children;
+    return R.createElement(
+      'button',
+      {
+        type: 'button',
+        'data-testid': testID,
+        disabled: Boolean(disabled),
+        onClick: () => {
+          if (!disabled && onPress) onPress();
+        },
+      },
+      rendered,
+    );
+  };
+  const TextInput = R.forwardRef(
+    ({ testID, value, onChangeText, onSubmitEditing, placeholder, ...rest }: any, ref: any) => {
+      register(testID, { value, onChangeText, onSubmitEditing, placeholder, ...rest });
+      return R.createElement('input', {
+        ref,
+        'data-testid': testID,
+        value: value ?? '',
+        placeholder,
+        onChange: (e: any) => onChangeText?.(e.target.value),
+      });
+    },
+  );
+  return {
+    Platform: { OS: 'web', select: (o: any) => o.web ?? o.default },
+    StyleSheet: {
+      create: (s: any) => s,
+      absoluteFill: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 },
+      hairlineWidth: 1,
+    },
+    Dimensions: {
+      get: () => ({ width: 1366, height: 1024 }),
+      addEventListener: () => ({ remove: jest.fn() }),
+    },
+    useWindowDimensions: () => ({ width: 1366, height: 1024 }),
+    AccessibilityInfo: {
+      isReduceMotionEnabled: async () => false,
+      addEventListener: () => ({ remove: jest.fn() }),
+    },
+    AppState: { addEventListener: () => ({ remove: jest.fn() }) },
+    View,
+    ScrollView,
+    Text,
+    Pressable,
+    TextInput,
+    Modal: ({ visible, children }: any) => (visible ? R.createElement('div', null, children) : null),
+  };
+});
+
+function createMockApp(overrides: Record<string, any> = {}) {
+  const readerNotes = new ReaderNotes();
+  const personalBoard = new PersonalBoardStore(readerNotes);
+  const personalTimeline = new PersonalTimelineStore();
+  const appClipboard = new AppClipboard();
+  const sharedBoardQueue = new SharedBoardPendingQueue();
+  const sharedBoard = new SharedBoardStore();
+  sharedBoardQueue.setDeliveryHandler((item) => sharedBoard.ingestPendingQueueItem(item) !== null);
+
+  const sessionId = overrides.sessionId ?? 'sess-tl-1';
+  const generation = overrides.generation ?? 1;
+  const myRoleId = overrides.myRoleId ?? 'role-a';
+  const scope = { sessionId, generation, roleId: myRoleId };
+  appClipboard.setScope(scope);
+  sharedBoardQueue.setScope(scope);
+
+  const cardViews = new Map<string, { seen: boolean; showBack: boolean; version: number }>();
+
+  const app: any = {
+    sessionId,
+    generation,
+    myRoleId,
+    online: true,
+    isAdmin: false,
+    openedPages: 5,
+    rolePageCount: 10,
+    handbookPageCount: 4,
+    truthUnlocked: false,
+    truthPageCount: 0,
+    hasNewCards: false,
+    unreadTalk: false,
+    unreadWhisper: false,
+    readerAuthorizationPending: false,
+    networkImageVersion: 1,
+    taskIdentityEpoch: 1,
+    section: 'timeline',
+    boardIsolationScope: scope,
+    readerNotes,
+    personalBoard,
+    personalTimeline,
+    appClipboard,
+    sharedBoardQueue,
+    sharedBoard,
+    cardViews,
+    api: {
+      baseUrl: 'http://127.0.0.1:5188',
+      device: 'dev-1',
+      imageHeaders: () => ({}),
+    },
+    ui: {
+      sessionId,
+      phaseId: 'p1',
+      phaseIndex: 2,
+      phaseTitle: '补充调查',
+    },
+    catalog: {
+      generation,
+      mine: myRoleId,
+      roles: [
+        { roleId: 'role-a', displayName: '甲角色', seatImage: null },
+        { roleId: 'role-b', displayName: '乙角色', seatImage: null },
+        { roleId: 'role-c', displayName: '丙角色', seatImage: null },
+      ],
+      cards: [
+        {
+          cardId: 'card-single',
+          displayName: '单面线索',
+          groupName: '现场',
+          sourceOrder: 1,
+          isAvailable: true,
+          hasBack: false,
+        },
+        {
+          cardId: 'card-double',
+          displayName: '双面线索',
+          groupName: '现场',
+          sourceOrder: 2,
+          isAvailable: true,
+          hasBack: true,
+        },
+      ],
+    },
+    get myRole() {
+      return this.catalog.roles.find((r: any) => r.roleId === this.myRoleId) ?? null;
+    },
+    select: jest.fn(),
+    setPage: jest.fn(),
+    jumpToCard: jest.fn(),
+    inspectCard: jest.fn(async () => {}),
+    bindReaderNotes: jest.fn(async () => {
+      await personalTimeline.bind(sessionId, myRoleId, generation);
+      await sharedBoard.bind(sessionId, myRoleId, generation);
+    }),
+    notify: jest.fn(),
+    refreshNow: jest.fn(async () => {}),
+    ...overrides,
+  };
+  return app;
+}
+
+describe('PersonalTimelineStore 领域逻辑与隔离测试', () => {
+  beforeEach(() => {
+    mockStorage.clear();
+  });
+
+  it('按 (sessionId, generation, roleId) 严格隔离持久化，换局/换代/换角看不到上一份', async () => {
+    const store = new PersonalTimelineStore();
+    await store.bind('sess-1', 'role-a', 1);
+    const t1 = store.insertTick({ label: '19:00' });
+    store.addEvent({ laneIds: ['lane-me'], startTickId: t1.id, place: '大厅', text: '发现线索' });
+    expect(store.getTicks()).toHaveLength(1);
+    expect(store.getEvents()).toHaveLength(1);
+
+    // 换角色 -> 看不到上一份
+    await store.bind('sess-1', 'role-b', 1);
+    expect(store.isEmpty).toBe(true);
+    expect(store.getTicks()).toHaveLength(0);
+    expect(store.getEvents()).toHaveLength(0);
+
+    // 换代数（重开一局）-> 看不到上一份
+    await store.bind('sess-1', 'role-a', 2);
+    expect(store.isEmpty).toBe(true);
+
+    // 换局次 -> 看不到上一份
+    await store.bind('sess-2', 'role-a', 1);
+    expect(store.isEmpty).toBe(true);
+
+    // 切回原 (sess-1, g1, role-a) -> 数据完整恢复
+    await store.bind('sess-1', 'role-a', 1);
+    expect(store.getTicks().map((t) => t.label)).toEqual(['19:00']);
+    expect(store.getEvents()[0]?.place).toBe('大厅');
+  });
+
+  it('固定时间点编号：重排时间点绝不悬空，软件不自动排序也不校验先后', async () => {
+    const store = new PersonalTimelineStore();
+    await store.bind('sess-1', 'role-a', 1);
+    const t1 = store.insertTick({ label: '20:00' });
+    const t2 = store.insertTick({ label: '18:00' }); // 故意不按时间顺序
+    const t3 = store.insertTick({ label: '模糊时刻' });
+
+    // 软件不自动排序
+    expect(store.getTicks().map((t) => t.label)).toEqual(['20:00', '18:00', '模糊时刻']);
+
+    const ev = store.addEvent({
+      laneIds: ['lane-me'],
+      startTickId: t1.id,
+      endTickId: t3.id,
+      place: '走廊',
+      text: '跨三格事件',
+    })!;
+
+    // 重排：把 t3 拖到最前面
+    expect(store.reorderTick(t3.id, 0)).toBe(true);
+    expect(store.getTicks().map((t) => t.id)).toEqual([t3.id, t1.id, t2.id]);
+
+    // 事件按固定编号解析，不悬空且自动取左右端点
+    const laid = computeLaneEventRows(store.getTicks(), 'lane-me', store.getEvents());
+    expect(laid.items).toHaveLength(1);
+    expect(laid.items[0]?.event.id).toBe(ev.id);
+    expect(laid.items[0]?.startIndex).toBe(0);
+    expect(laid.items[0]?.endIndex).toBe(1);
+  });
+
+  it('一格多条叠放：同人同时段自动分配 track 0 实心点与 track >= 1 空心点，高度自适应', async () => {
+    const store = new PersonalTimelineStore();
+    await store.bind('sess-1', 'role-a', 1);
+    const t1 = store.insertTick({ label: '21:30' });
+    store.addEvent({ laneIds: ['lane-me'], startTickId: t1.id, place: '证言甲', text: '不在场' });
+    store.addEvent({ laneIds: ['lane-me'], startTickId: t1.id, place: '证言乙', text: '在场' });
+    store.addEvent({ laneIds: ['lane-me'], startTickId: t1.id, place: '证言丙', text: '补充' });
+
+    const laid = computeLaneEventRows(store.getTicks(), 'lane-me', store.getEvents());
+    expect(laid.trackCount).toBe(3);
+    expect(laid.items.map((i) => i.track)).toEqual([0, 1, 2]);
+  });
+
+  it('挂多人：共用同一份事件内容，改一处处处变，且支持取消挂载', async () => {
+    const store = new PersonalTimelineStore();
+    await store.bind('sess-1', 'role-a', 1);
+    const laneB = store.addRoleLane('role-b', '乙角色');
+    const t1 = store.insertTick({ label: '18:30' });
+    const ev = store.addEvent({
+      laneIds: ['lane-me'],
+      startTickId: t1.id,
+      place: '酒馆',
+      text: '众人碰面',
+    })!;
+
+    expect(store.toggleEventLane(ev.id, laneB.id)).toBe(true);
+    expect(store.getEvents()[0]?.laneIds).toEqual(['lane-me', laneB.id]);
+
+    // 修改内容后，两条泳道读到同一份新内容
+    store.updateEvent(ev.id, { place: '老酒馆', text: '五人都在' });
+    const meItems = computeLaneEventRows(store.getTicks(), 'lane-me', store.getEvents()).items;
+    const bItems = computeLaneEventRows(store.getTicks(), laneB.id, store.getEvents()).items;
+    expect(meItems[0]?.event.place).toBe('老酒馆');
+    expect(bItems[0]?.event.place).toBe('老酒馆');
+    expect(bItems[0]?.event.text).toBe('五人都在');
+
+    // 不能把最后一条泳道取消挂载
+    expect(store.toggleEventLane(ev.id, laneB.id)).toBe(true);
+    expect(store.toggleEventLane(ev.id, 'lane-me')).toBe(false);
+  });
+
+  it('删时间点：只占该列的事件一起删，跨列的缩短一格，可一步撤销与重做', async () => {
+    const store = new PersonalTimelineStore();
+    await store.bind('sess-1', 'role-a', 1);
+    const t1 = store.insertTick({ label: '20:00' });
+    const t2 = store.insertTick({ label: '20:05' });
+    const t3 = store.insertTick({ label: '20:08' });
+
+    const singleEv = store.addEvent({
+      laneIds: ['lane-me'],
+      startTickId: t2.id,
+      place: '仅20:05',
+      text: '单列事件',
+    })!;
+    const spanEv = store.addEvent({
+      laneIds: ['lane-me'],
+      startTickId: t2.id,
+      endTickId: t3.id,
+      place: '跨列',
+      text: '从20:05到20:08',
+    })!;
+
+    const fb = store.deleteTick(t2.id);
+    expect(fb).toEqual({ toast: '已删掉「20:05」', undoableToast: true });
+    expect(store.getTicks().map((t) => t.id)).toEqual([t1.id, t3.id]);
+    // 单列事件一起删
+    expect(store.getEvents().find((e) => e.id === singleEv.id)).toBeUndefined();
+    // 跨列事件缩短一格（保留在 t3）
+    const remainingSpan = store.getEvents().find((e) => e.id === spanEv.id);
+    expect(remainingSpan?.startTickId).toBe(t3.id);
+    expect(remainingSpan?.endTickId).toBe(t3.id);
+
+    // 一步撤销
+    expect(store.undo()).toBe(true);
+    expect(store.getTicks().map((t) => t.id)).toEqual([t1.id, t2.id, t3.id]);
+    expect(store.getEvents()).toHaveLength(2);
+    expect(store.getEvents().find((e) => e.id === spanEv.id)?.startTickId).toBe(t2.id);
+
+    // 重做
+    expect(store.redo()).toBe(true);
+    expect(store.getTicks().map((t) => t.id)).toEqual([t1.id, t3.id]);
+    expect(store.getEvents()).toHaveLength(1);
+  });
+
+  it('移出泳道：隐藏泳道但保留该人全部事件，加回此人时原样恢复，且可一步撤销', async () => {
+    const store = new PersonalTimelineStore();
+    await store.bind('sess-1', 'role-a', 1);
+    const laneB = store.addRoleLane('role-b', '乙角色');
+    const t1 = store.insertTick({ label: '19:52' });
+    const evB = store.addEvent({
+      laneIds: [laneB.id],
+      startTickId: t1.id,
+      place: '书房',
+      text: '独自停留',
+    })!;
+
+    const fb = store.hideLane(laneB.id);
+    expect(fb).toEqual({ toast: '已移出乙角色', undoableToast: true });
+    expect(store.getVisibleLanes().map((l) => l.id)).toEqual(['lane-me']);
+    // 关键 12-18 拍板：事件全部保留，不删
+    expect(store.getEvents().find((e) => e.id === evB.id)).toBeDefined();
+
+    // 再把乙角色加回来，原有事件原样回来
+    const restored = store.addRoleLane('role-b', '乙角色');
+    expect(restored.id).toBe(laneB.id);
+    expect(store.getVisibleLanes().map((l) => l.id)).toEqual(['lane-me', laneB.id]);
+    expect(computeLaneEventRows(store.getTicks(), laneB.id, store.getEvents()).items[0]?.event.id).toBe(evB.id);
+
+    // 撤销加回 -> 再撤销移出
+    expect(store.undo()).toBe(true);
+    expect(store.getVisibleLanes().map((l) => l.id)).toEqual(['lane-me']);
+    expect(store.undo()).toBe(true);
+    expect(store.getVisibleLanes().map((l) => l.id)).toEqual(['lane-me', laneB.id]);
+  });
+
+  it('清空时间线与移动事件均进统一命令栈一步撤回，框选导出生成清晰 SVG 贴图', async () => {
+    const store = new PersonalTimelineStore();
+    await store.bind('sess-1', 'role-a', 1);
+    const laneCustom = store.addCustomLane('死者')!;
+    const t1 = store.insertTick({ label: '20:05' });
+    const t2 = store.insertTick({ label: '20:08' });
+    const ev = store.addEvent({
+      laneIds: ['lane-me'],
+      startTickId: t1.id,
+      place: '五楼',
+      text: '找人',
+    })!;
+
+    // 移动换泳道与换格
+    expect(store.moveEvent(ev.id, { fromLaneId: 'lane-me', toLaneId: laneCustom.id, toStartTickId: t2.id })).toBe(true);
+    expect(store.getEvents()[0]?.laneIds).toEqual([laneCustom.id]);
+    expect(store.getEvents()[0]?.startTickId).toBe(t2.id);
+
+    // 框选摘要与 SVG 贴图
+    const exported = buildTimelineRangeExport(store.getSnapshot(), {
+      laneIds: ['lane-me', laneCustom.id],
+      tickIds: [t1.id, t2.id],
+    });
+    expect(exported.imageDataUri.startsWith('data:image/svg+xml;utf8,')).toBe(true);
+    expect(exported.summaryText).toContain('死者');
+    expect(exported.summaryText).toContain('五楼');
+
+    // 清空时间线并一步撤销
+    const fb = store.clearTimeline();
+    expect(fb).toEqual({ toast: '已清空时间线', undoableToast: true });
+    expect(store.isEmpty).toBe(true);
+    expect(store.undo()).toBe(true);
+    expect(store.getEvents()).toHaveLength(1);
+    expect(store.getVisibleLanes().map((l) => l.name)).toContain('死者');
+  });
+});
+
+describe('TimelineScreen 完整 14 状态与交互集成测试', () => {
+  let dom: any;
+  let container: HTMLElement;
+  let root: any;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockStorage.clear();
+    mockHandlersByTestId.clear();
+    dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+      url: 'http://localhost/',
+    });
+    (global as any).window = dom.window;
+    (global as any).document = dom.window.document;
+    container = dom.window.document.getElementById('root')!;
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    jest.useRealTimers();
+  });
+
+  async function renderScreen(app: any) {
+    mockApp = app;
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="clear" reduced={false}>
+          <TimelineScreen />
+        </V2Provider>,
+      );
+    });
+  }
+
+  function byTestId(id: string): HTMLElement | null {
+    return container.querySelector(`[data-testid="${id}"]`);
+  }
+
+  it('覆盖空态、点空格新建、一格多条叠放、长按菜单、挂多人、拉长、删单条无 Toast', async () => {
+    const app = createMockApp();
+    await app.personalTimeline.bind('sess-tl-1', 'role-a', 1);
+    await renderScreen(app);
+
+    // 1. 空态：只有「我」、占位「写时间」、引导「点线上记一件事」
+    expect(byTestId('timeline-empty-hint')?.textContent).toContain('点线上记一件事');
+    expect(byTestId('timeline-empty-tick-0')?.textContent).toContain('写时间');
+
+    // 2. 点空格新建
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-empty-lane-tap')?.onPress?.();
+    });
+    expect(byTestId('timeline-inline-editor')).not.toBeNull();
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-editor-place')?.onChangeText?.('酒馆');
+      mockHandlersByTestId.get('timeline-editor-text')?.onChangeText?.('众人聚会');
+    });
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-editor-save')?.onPress?.();
+    });
+    expect(app.personalTimeline.getEvents()).toHaveLength(1);
+    const ev1 = app.personalTimeline.getEvents()[0]!;
+    const tick1 = app.personalTimeline.getTicks()[0]!;
+
+    // 同格再加第二条 -> 叠放空心点
+    let ev2!: ReturnType<typeof app.personalTimeline.addEvent>;
+    await act(async () => {
+      ev2 = app.personalTimeline.addEvent({
+        laneIds: ['lane-me'],
+        startTickId: tick1.id,
+        place: '另一说法',
+        text: '其实没去',
+      })!;
+    });
+    expect(byTestId(`timeline-dot-solid-lane-me-${ev1.id}`)).not.toBeNull();
+    expect(byTestId(`timeline-dot-hollow-lane-me-${ev2.id}`)).not.toBeNull();
+
+    // 加第二个人 + 第二个时间点
+    let laneB!: ReturnType<typeof app.personalTimeline.addRoleLane>;
+    await act(async () => {
+      laneB = app.personalTimeline.addRoleLane('role-b', '乙角色');
+      app.personalTimeline.insertTick({ label: '20:08' });
+    });
+
+    // 长按事件 -> 弹出操作菜单 -> 挂到别人
+    await act(async () => {
+      mockHandlersByTestId.get(`timeline-event-lane-me-${ev1.id}`)?.onLongPress?.();
+    });
+    expect(byTestId('timeline-event-menu')).not.toBeNull();
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-ev-mount')?.onPress?.();
+    });
+    expect(byTestId('timeline-mount-popover')).not.toBeNull();
+    await act(async () => {
+      mockHandlersByTestId.get(`timeline-mount-toggle-${laneB.id}`)?.onPress?.();
+    });
+    expect(byTestId(`timeline-mounted-avatars-${ev1.id}`)).not.toBeNull();
+
+    // 拖右边缘拉长跨时段
+    await act(async () => {
+      mockHandlersByTestId.get(`timeline-event-lane-me-${ev1.id}`)?.onLongPress?.();
+    });
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-ev-span')?.onPress?.();
+    });
+    expect(byTestId('timeline-span-handle')).not.toBeNull();
+    expect(byTestId('timeline-span-ghost')).not.toBeNull();
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-span-extend-next')?.onPress?.();
+    });
+    expect(byTestId(`timeline-span-bar-${ev1.id}`)).not.toBeNull();
+
+    // 删单个事件：直接删进命令栈，不弹底部 Toast
+    await act(async () => {
+      mockHandlersByTestId.get(`timeline-event-lane-me-${ev2.id}`)?.onLongPress?.();
+    });
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-ev-delete')?.onPress?.();
+    });
+    expect(app.personalTimeline.getEvents().find((e: any) => e.id === ev2.id)).toBeUndefined();
+    expect(byTestId('timeline-undo-toast')).toBeNull();
+  });
+
+  it('覆盖时间点编辑/重排/删除、人名移出/加人自定义、3 秒撤销 Toast、框选复制与贴到共享、缩小看全局', async () => {
+    const app = createMockApp();
+    await app.personalTimeline.bind('sess-tl-1', 'role-a', 1);
+    await app.sharedBoard.bind('sess-tl-1', 'role-a', 1);
+    const t1 = app.personalTimeline.insertTick({ label: '19:52' });
+    const t2 = app.personalTimeline.insertTick({ label: '20:05' });
+    const laneB = app.personalTimeline.addRoleLane('role-b', '乙角色');
+    app.personalTimeline.addEvent({
+      laneIds: ['lane-me'],
+      startTickId: t1.id,
+      place: '行政楼',
+      text: '收到消息',
+    });
+    app.personalTimeline.addEvent({
+      laneIds: [laneB.id],
+      startTickId: t2.id,
+      place: '草坪',
+      text: '路过',
+    });
+
+    await renderScreen(app);
+
+    // 长按时间点进入抬起拖动重排态
+    await act(async () => {
+      mockHandlersByTestId.get(`timeline-tick-${t2.id}`)?.onLongPress?.();
+    });
+    expect(byTestId('timeline-tick-lift')).not.toBeNull();
+    // 点击 t1 位置完成重排
+    await act(async () => {
+      mockHandlersByTestId.get(`timeline-tick-${t1.id}`)?.onPress?.();
+    });
+    expect(app.personalTimeline.getTicks()[0]?.id).toBe(t2.id);
+
+    // 点时间点编辑并删掉 -> 弹出 3 秒「撤销」Toast -> 点撤销恢复
+    await act(async () => {
+      mockHandlersByTestId.get(`timeline-tick-${t1.id}`)?.onPress?.();
+    });
+    expect(byTestId('timeline-tick-menu')).not.toBeNull();
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-tick-delete')?.onPress?.();
+    });
+    expect(byTestId('timeline-undo-toast')?.textContent).toContain('已删掉「19:52」');
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-undo-toast-btn')?.onPress?.();
+    });
+    expect(app.personalTimeline.getTicks()).toHaveLength(2);
+    expect(byTestId('timeline-undo-toast')).toBeNull();
+
+    // 点人名 -> 移出泳道 -> 3 秒 Toast -> 3 秒后自动消失 -> 再加回乙角色恢复事件
+    await act(async () => {
+      mockHandlersByTestId.get(`timeline-lane-name-${laneB.id}`)?.onPress?.();
+    });
+    // 找 laneNameBtn（在 lane-name cell 内）
+    const laneMenuBtn = container.querySelector(`[data-testid="timeline-lane-name-${laneB.id}"] button`) as HTMLElement | null;
+    await act(async () => {
+      laneMenuBtn?.click();
+    });
+    expect(byTestId('timeline-lane-menu')).not.toBeNull();
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-lane-hide-btn')?.onPress?.();
+    });
+    expect(byTestId('timeline-undo-toast')?.textContent).toContain('已移出乙角色');
+    await act(async () => {
+      jest.advanceTimersByTime(3100);
+    });
+    expect(byTestId('timeline-undo-toast')).toBeNull();
+
+    // 加一个人：自定义手写角色 + 加回乙角色
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-add-btn')?.onPress?.();
+    });
+    expect(byTestId('timeline-add-popover')).not.toBeNull();
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-custom-name-input')?.onChangeText?.('教授');
+    });
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-custom-name-submit')?.onPress?.();
+    });
+    expect(app.personalTimeline.getVisibleLanes().some((l: any) => l.name === '教授' && l.isCustom)).toBe(true);
+
+    // 框选一段 -> 复制到 AppClipboard & 贴到共享黑板
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-crop-btn')?.onPress?.();
+    });
+    expect(byTestId('timeline-crop-box')).not.toBeNull();
+    expect(byTestId('timeline-crop-menu')).not.toBeNull();
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-crop-copy')?.onPress?.();
+    });
+    const copied = app.appClipboard.read(app.boardIsolationScope);
+    expect(copied?.kind).toBe('reader-capture');
+    expect(copied?.imageDataUri).toContain('data:image/svg+xml');
+
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-crop-btn')?.onPress?.();
+    });
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-crop-share')?.onPress?.();
+    });
+    expect(app.sharedBoard.elements.some((el: any) => el.kind === 'sticker')).toBe(true);
+
+    // 缩小看全局
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-more-btn')?.onPress?.();
+    });
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-zoom-toggle-btn')?.onPress?.();
+    });
+    expect(byTestId('timeline-zoom-reset')).not.toBeNull();
+  });
+
+  it('粘贴线索卡：单面未翻防剧透、翻面实时显示、收回显示「已收回」、出处跳回校验权限与未拆页', async () => {
+    const app = createMockApp();
+    await app.personalTimeline.bind('sess-tl-1', 'role-a', 1);
+    const t1 = app.personalTimeline.insertTick({ label: '20:30' });
+
+    // 复制单面未翻线索卡到 AppClipboard，再长按空格粘贴
+    app.appClipboard.write(app.boardIsolationScope, {
+      kind: 'card',
+      cardId: 'card-single',
+      text: 'card-single',
+      sourcePage: 0,
+      sourceRoleId: 'role-a',
+      sourceLabel: '线索 · 单面线索',
+    });
+
+    await renderScreen(app);
+    await act(async () => {
+      mockHandlersByTestId.get(`timeline-cell-lane-me-${t1.id}`)?.onLongPress?.();
+    });
+    expect(byTestId('timeline-cell-paste-menu')).not.toBeNull();
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-cell-paste-btn')?.onPress?.();
+    });
+
+    const cardEv = app.personalTimeline.getEvents()[0]!;
+    expect(cardEv.kind).toBe('card');
+    expect(cardEv.cardId).toBe('card-single');
+
+    // 未翻开单面卡：必须防剧透（显示「未翻开」，不渲染卡面图）
+    expect(byTestId(`timeline-card-covered-${cardEv.id}`)).not.toBeNull();
+    expect(byTestId(`timeline-card-visible-${cardEv.id}-front`)).toBeNull();
+
+    // 翻开单面卡后：实时显示正面
+    app.cardViews.set('card-single', { seen: true, showBack: true, version: 2 });
+    await renderScreen(app);
+    expect(byTestId(`timeline-card-visible-${cardEv.id}-front`)).not.toBeNull();
+
+    // 线索卡被收回（isAvailable = false）：显示「已收回」
+    app.catalog.cards[0].isAvailable = false;
+    await renderScreen(app);
+    expect(byTestId(`timeline-card-retracted-${cardEv.id}`)).not.toBeNull();
+
+    // 出处跳回校验：未拆页（第 8 页 > openedPages 5）拒绝跳转；已拆页（第 3 页）允许跳转
+    let lockedEv!: ReturnType<typeof app.personalTimeline.addEvent>;
+    let openEv!: ReturnType<typeof app.personalTimeline.addEvent>;
+    await act(async () => {
+      lockedEv = app.personalTimeline.addEvent({
+        laneIds: ['lane-me'],
+        startTickId: t1.id,
+        place: '密室',
+        text: '未拆页摘录',
+        sourceLabel: '角色本 8',
+        sourcePage: 8,
+        sourceRoleId: 'role-a',
+      })!;
+      openEv = app.personalTimeline.addEvent({
+        laneIds: ['lane-me'],
+        startTickId: t1.id,
+        place: '客厅',
+        text: '已拆页摘录',
+        sourceLabel: '角色本 3',
+        sourcePage: 3,
+        sourceRoleId: 'role-a',
+      })!;
+    });
+
+    await act(async () => {
+      mockHandlersByTestId.get(`timeline-event-source-${lockedEv.id}`)?.onPress?.();
+    });
+    expect(app.setPage).not.toHaveBeenCalled();
+    expect(byTestId('timeline-undo-toast')?.textContent).toContain('尚未拆封');
+
+    await act(async () => {
+      mockHandlersByTestId.get(`timeline-event-source-${openEv.id}`)?.onPress?.();
+    });
+    expect(app.setPage).toHaveBeenCalledWith(3);
+    expect(app.select).toHaveBeenCalledWith('book');
+  });
+});

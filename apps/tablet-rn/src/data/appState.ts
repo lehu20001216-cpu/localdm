@@ -91,6 +91,7 @@ import { friction } from './friction';
 import { ReaderNotes } from './readerNotes';
 import { AppClipboard, type BoardIsolationScope } from './appClipboard';
 import { PersonalBoardStore } from './personalBoardStore';
+import { PersonalTimelineStore } from './personalTimelineStore';
 import { SharedBoardPendingQueue } from './sharedBoardQueue';
 import {
   parseWireSharedBoardEvent,
@@ -632,6 +633,7 @@ export class AppState {
   private readonly confirmedWhisperRequests = new Set<string>();
   readonly readerNotes = new ReaderNotes();
   readonly personalBoard = new PersonalBoardStore(this.readerNotes);
+  readonly personalTimeline = new PersonalTimelineStore();
   readonly appClipboard = new AppClipboard();
   readonly sharedBoardQueue = new SharedBoardPendingQueue();
   readonly sharedBoard = new SharedBoardStore({
@@ -1591,6 +1593,7 @@ export class AppState {
 
   private unbindBoardScopes(): void {
     void this.personalBoard.bind(null, null, null);
+    void this.personalTimeline.bind(null, null, null);
     void this.sharedBoard.bind(null, null, null);
     this.appClipboard.clear();
     this.sharedBoardQueue.clear();
@@ -1612,6 +1615,7 @@ export class AppState {
         generation,
       ),
       this.personalBoard.bind(sessionId, roleId, generation),
+      this.personalTimeline.bind(sessionId, roleId, generation),
       this.sharedBoard.bind(sessionId, roleId, generation),
       this.restoreScratchpad(),
     ]);

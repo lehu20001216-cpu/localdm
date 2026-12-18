@@ -44,6 +44,12 @@ const ICONS = {
   star: { sf: 'star', shapes: [{ d: STAR_PATH }] },
   starFill: { sf: 'star.fill', shapes: [{ d: STAR_PATH, fill: true }] },
   dev: { sf: 'ipad', shapes: [{ r: [4, 2, 16, 20, 2] }, { d: 'M12 18h.01' }] },
+  userPlus: { sf: 'person.badge.plus', shapes: [{ d: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2' }, { c: [9, 7, 4] }, { d: 'M19 8v6M22 11h-6' }] },
+  lasso: { sf: 'rectangle.dashed', shapes: [{ d: 'M5 3a2 2 0 0 0-2 2M19 3a2 2 0 0 1 2 2M21 19a2 2 0 0 1-2 2M5 21a2 2 0 0 1-2-2M9 3h1M9 21h1M14 3h1M14 21h1M3 9v1M21 9v1M3 14v1M21 14v1' }] },
+  more: { sf: 'ellipsis', shapes: [{ c: [5, 12, 1] }, { c: [12, 12, 1] }, { c: [19, 12, 1] }] },
+  undo: { sf: 'arrow.uturn.backward', shapes: [{ d: 'M9 14 4 9l5-5' }, { d: 'M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11' }] },
+  redo: { sf: 'arrow.uturn.forward', shapes: [{ d: 'm15 14 5-5-5-5' }, { d: 'M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13' }] },
+  pen: { sf: 'pencil', shapes: [{ d: 'M21.17 6.81a2.82 2.82 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z' }] },
 } satisfies Record<string, { sf: SFSymbol; shapes: Shape[] }>;
 export type V2Icon = keyof typeof ICONS;
 
