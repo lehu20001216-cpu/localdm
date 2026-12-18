@@ -1095,3 +1095,16 @@ body,
     animation: none !important;
   }
 }
+
+/* 「平板主控」四个字放不进圆按钮的默认字号：缩字、不折行 */
+#dm-v2 .cta.cta-passive {
+  font-size: 18px;
+  letter-spacing: 0;
+  text-indent: 0;
+  white-space: nowrap;
+}
+#dm-v2 .prep .go1 .cta.cta-passive { font-size: 24px; }
+@media (max-width: 640px) {
+  #dm-v2 .cta.cta-passive { font-size: 13px; }
+  #dm-v2 .prep .go1 .cta.cta-passive { font-size: 16px; }
+}

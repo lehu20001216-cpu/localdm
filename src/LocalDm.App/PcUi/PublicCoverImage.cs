@@ -42,9 +42,21 @@ internal static class PublicCoverImage
         var frame = new JpegBitmapDecoder(input, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnDemand).Frames.Single();
         var width = frame.PixelWidth;
         var height = frame.PixelHeight;
-        if (width is < 32 or > 4096 || height is < 32 or > 4096 || (long)width * height > 6_000_000)
+        if (width is < 32 or > 16384 || height is < 32 or > 16384 || (long)width * height > 40_000_000)
             throw new InvalidDataException();
-        return Flatten(frame);
+        if (width <= 4096 && height <= 4096 && (long)width * height <= 6_000_000)
+            return Flatten(frame);
+
+        // 官方海报原图常有 5000×7000：按比例缩小解码，不整幅载入内存
+        var scaled = new BitmapImage();
+        scaled.BeginInit();
+        scaled.CacheOption = BitmapCacheOption.OnLoad;
+        scaled.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+        scaled.StreamSource = new MemoryStream(bytes, writable: false);
+        if (width >= height) scaled.DecodePixelWidth = 2048; else scaled.DecodePixelHeight = 2048;
+        scaled.EndInit();
+        scaled.Freeze();
+        return Flatten(scaled);
     }
 
     private static BitmapSource DecodePng(byte[] bytes)

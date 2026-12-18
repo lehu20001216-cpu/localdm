@@ -834,8 +834,10 @@ export function ProductionLibrary({
           data-sync-state={effectiveSyncState}
           style={{
             position: 'absolute',
-            top: 76,
+            top: 16,
             left: '50%',
+            // 深色底：提示永远不直接压在封面图上
+            background: 'color-mix(in srgb, var(--v2-mask-solid) 62%, transparent)',
             transform: 'translateX(-50%)',
             zIndex: 12,
             maxWidth: 'calc(100% - 48px)',
@@ -1014,7 +1016,7 @@ export function ProductionLibrary({
                 </button>
                 <button
                   type="button"
-                  className="cta"
+                  className={`cta${selected.canStart && passiveLocked ? ' cta-passive' : ''}`}
                   id="gocta"
                   data-testid="shelf-detail-cta"
                   aria-label={selected.canStart ? (passiveLocked ? '平板主控，由平板端选本开局' : '开局') : '继续准备'}
@@ -1464,7 +1466,7 @@ export function ProductionLibrary({
                 {!coverOpen && view !== 'source' && view !== 'flow' && (
                   <button
                     type="button"
-                    className="cta go1"
+                    className={`cta go1${selected.canStart && passiveLocked ? ' cta-passive' : ''}`}
                     title={selected.canStart && passiveLocked ? '由平板端选本开局，PC 端自动跟随同步' : undefined}
                     disabled={startPending || (passiveLocked && selected.canStart)}
                     aria-busy={startPending || undefined}

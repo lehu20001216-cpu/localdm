@@ -68,6 +68,19 @@ public sealed class PublicCoverTests : IDisposable
     }
 
     [Fact]
+    public void Oversized_official_poster_jpeg_is_downscaled_not_rejected()
+    {
+        // 宽 4200 超过旧上限 4096；官方海报原图常见 5000×7000
+        var source = BitmapSource.Create(4200, 1500, 96, 96, System.Windows.Media.PixelFormats.Bgr24, null, new byte[4200 * 1500 * 3], 4200 * 3);
+        var encoder = new JpegBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(source));
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+
+        Assert.NotEmpty(PublicCoverImage.Create(stream.ToArray()).Jpeg);
+    }
+
+    [Fact]
     public async Task Authorized_art_projects_both_modes()
     {
         var ct = TestContext.Current.CancellationToken;
