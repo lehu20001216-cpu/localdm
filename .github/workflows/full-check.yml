@@ -442,3 +442,44 @@ jobs:
         run: pnpm exec playwright install chromium
       - name: 运行平板端 Expo Web Playwright 布局与交互门禁（768x1024 & 1180x820）
         run: pnpm run test:e2e:web
+
+  # iOS 原生编译把关：Swift 在 Windows 上编不了，12-18 一摞黑板 PR 带着 2000+ 行从没编译过的 Swift 走到了验收。
+  # 只编模拟器版、不签名、不出 ipa；能挡住编译错误，挡不住真机手感。
+  # 只手动触发：macOS 机时按 10 倍扣额度（同 tablet-ipa.yml）。改了 Swift 的一摞 PR 只在最上层跑一次：
+  #   gh workflow run full-check.yml --ref <分支>
+  ios-native-build:
+    needs: scope
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/tablet-rn
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+      - name: 缓存 CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/CocoaPods
+            ~/.cocoapods
+          key: pods-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/tablet-rn/app.json', 'apps/tablet-rn/modules/**/*.podspec') }}
+          restore-keys: |
+            pods-${{ runner.os }}-
+      - working-directory: .
+        run: pnpm install --frozen-lockfile
+      - name: 生成 iOS 原生工程
+        run: npx expo prebuild --platform ios --clean
+      - name: 编译 iOS 模拟器版（不签名）
+        run: |
+          WS=$(ls -d ios/*.xcworkspace | head -1)
+          SCHEME=$(basename "$WS" .xcworkspace)
+          xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tail -60
+          exit ${PIPESTATUS[0]}

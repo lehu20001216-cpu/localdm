@@ -333,23 +333,25 @@ public sealed class PdfPageImportTests : IDisposable
             Buffer.BlockCopy(decoy, 0, imagePayload, i, decoy.Length);
         }
 
-        using var fs = new FileStream(path, FileMode.Create, FileAccess.Write);
-        void WriteAscii(string s)
+        // Close the writer before inspecting: on Windows an open write handle makes the FileShare.Read open fail.
+        using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write))
         {
-            var b = Encoding.Latin1.GetBytes(s);
-            fs.Write(b, 0, b.Length);
-        }
+            void WriteAscii(string s)
+            {
+                var b = Encoding.Latin1.GetBytes(s);
+                fs.Write(b, 0, b.Length);
+            }
 
-        WriteAscii("%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n");
-        WriteAscii("2 0 obj << /Type /Pages /Count 3 /Kids [3 0 R 4 0 R 5 0 R] >> endobj\n");
-        WriteAscii("3 0 obj << /Type /Page /Parent 2 0 R >> endobj\n");
-        WriteAscii($"6 0 obj << /Subtype /Image /Length {imagePayload.Length} >>\nstream\n");
-        fs.Write(imagePayload, 0, imagePayload.Length);
-        WriteAscii("\nendstream\nendobj\n");
-        WriteAscii("4 0 obj << /Type /Page /Parent 2 0 R >> endobj\n");
-        WriteAscii("5 0 obj << /Type /Page /Parent 2 0 R >> endobj\n");
-        WriteAscii("trailer << /Root 1 0 R >>\n%%EOF\n");
-        fs.Flush();
+            WriteAscii("%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n");
+            WriteAscii("2 0 obj << /Type /Pages /Count 3 /Kids [3 0 R 4 0 R 5 0 R] >> endobj\n");
+            WriteAscii("3 0 obj << /Type /Page /Parent 2 0 R >> endobj\n");
+            WriteAscii($"6 0 obj << /Subtype /Image /Length {imagePayload.Length} >>\nstream\n");
+            fs.Write(imagePayload, 0, imagePayload.Length);
+            WriteAscii("\nendstream\nendobj\n");
+            WriteAscii("4 0 obj << /Type /Page /Parent 2 0 R >> endobj\n");
+            WriteAscii("5 0 obj << /Type /Page /Parent 2 0 R >> endobj\n");
+            WriteAscii("trailer << /Root 1 0 R >>\n%%EOF\n");
+        }
 
         var inspection = ScriptImportService.InspectPdf(path);
         Assert.False(inspection.IsEncrypted);
