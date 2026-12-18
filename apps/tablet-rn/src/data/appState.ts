@@ -2278,6 +2278,7 @@ export class AppState {
     this.handbookPage = 1;
     this.resetCardViews();
     this.pendingComposerPrefill = null;
+    this.pendingFocusMessage = null;
     this.bookReloadPending = false;
     this._connectionHealth = 'online';
     this.linkFailure = null;
@@ -2557,6 +2558,7 @@ export class AppState {
         this.pendingWhisper = null;
         this.streamingWhisper = null;
         this.pendingComposerPrefill = null;
+        this.pendingFocusMessage = null;
         this.ui = waitingTableUi();
         this.hostBusy = false;
         this.hostSpeaking = false;
@@ -2830,6 +2832,7 @@ export class AppState {
         this.pendingWhisper = null;
         this.streamingWhisper = null;
         this.pendingComposerPrefill = null;
+        this.pendingFocusMessage = null;
         this.unreadTalk = 0;
         this.unreadWhisper = 0;
         this.nextSequence = 0;
@@ -2842,6 +2845,7 @@ export class AppState {
     const switchedFromKnown = this._sessionId !== null;
     if (switchedFromKnown) {
       this.pendingComposerPrefill = null;
+      this.pendingFocusMessage = null;
       this.resetReaderAuthorization(true);
       this.resetCardViews();
     }
@@ -2858,6 +2862,7 @@ export class AppState {
       this.pendingWhisper = null;
       this.streamingWhisper = null;
       this.pendingComposerPrefill = null;
+      this.pendingFocusMessage = null;
       this.unreadTalk = 0;
       this.unreadWhisper = 0;
       this.nextSequence = 0;
@@ -2876,6 +2881,7 @@ export class AppState {
     this.pendingWhisper = null;
     this.streamingWhisper = null;
     this.pendingComposerPrefill = null;
+    this.pendingFocusMessage = null;
     this.nextSequence = 0;
     this.unreadTalk = 0;
     this.unreadWhisper = 0;
@@ -2989,6 +2995,7 @@ export class AppState {
     this.handbookPage = 1;
     this.bookReloadPending = false;
     this.pendingComposerPrefill = null;
+    this.pendingFocusMessage = null;
     this.resetCardViews();
     this.ui = waitingTableUi();
     this.stage = next;
@@ -3883,6 +3890,7 @@ export class AppState {
     this.pendingWhisper = null;
     this.streamingWhisper = null;
     this.pendingComposerPrefill = null;
+    this.pendingFocusMessage = null;
     this.resetCardViews();
     this.nextSequence = 0;
     this.resetScratchpad();
@@ -3932,6 +3940,7 @@ export class AppState {
     const current = this.pendingFocusMessage;
     if (!current || current.channel !== channel) return null;
     this.pendingFocusMessage = null;
+    this.notify();
     return current.sequence;
   }
 
@@ -4068,20 +4077,22 @@ export class AppState {
     const hasCardBlock = (blocks?: readonly ChatMessageBlock[]) =>
       Boolean(blocks?.some((b) => b.kind === 'clue_card' && b.cards.some((c) => c.cardId === trimmed)));
 
-    for (const msg of this.messages) {
-      const speaker = resolvePublicSpeaker(msg, {
-        roles: this.catalog.roles,
-        mine,
-        online: this.online,
-      });
-      if (speaker.side !== 'me' || !hasCardBlock(msg.blocks)) continue;
-      out.push({
-        id: `talk:${msg.messageId ?? msg.sequence}`,
-        channel: 'talk',
-        sequence: msg.sequence,
-        text: msg.text,
-        createdAt: msg.createdAt,
-      });
+    if (mine) {
+      for (const msg of this.messages) {
+        const speaker = resolvePublicSpeaker(msg, {
+          roles: this.catalog.roles,
+          mine,
+          online: this.online,
+        });
+        if (speaker.side !== 'me' || !hasCardBlock(msg.blocks)) continue;
+        out.push({
+          id: `talk:${msg.messageId ?? msg.sequence}`,
+          channel: 'talk',
+          sequence: msg.sequence,
+          text: msg.text,
+          createdAt: msg.createdAt,
+        });
+      }
     }
 
     for (const msg of this.whisperMessages) {

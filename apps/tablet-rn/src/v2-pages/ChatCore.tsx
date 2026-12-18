@@ -192,6 +192,8 @@ export interface ChatCoreProps {
   onViewerChange?: (open: boolean) => void;
   cardActions?: ClueZoomCardActions;
   onLongPressMessageText?: (msg: Exclude<ChatMessage, { kind: 'flow' }>) => void;
+  focusMessageId?: string | null;
+  onFocusMessageHandled?: () => void;
   avatarPicker?: AvatarPickerModalProps | null;
   tip?: string | null;
   onDismissTip?: () => void;
@@ -257,6 +259,8 @@ export function ChatCore(p: ChatCoreProps) {
   const followingRef = useRef(true);
   const [readingHistory, setReadingHistory] = useState(false);
   const metricsRef = useRef({ contentH: 0, layoutH: 0, scrollY: 0 });
+  const messageOffsetsRef = useRef<Map<string, number>>(new Map());
+  const pendingFocusIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!controlledSel) return;
@@ -508,6 +512,30 @@ export function ChatCore(p: ChatCoreProps) {
       scrollRef.current?.scrollToEnd({ animated: false });
     }
   }, []);
+
+  const { onFocusMessageHandled } = p;
+  const scrollToFocusedMessage = useCallback(
+    (targetId: string): boolean => {
+      const y = messageOffsetsRef.current.get(targetId);
+      if (y === undefined) return false;
+      followingRef.current = false;
+      setReadingHistory(true);
+      scrollRef.current?.scrollTo({ y: Math.max(0, y - 48), animated: true });
+      pendingFocusIdRef.current = null;
+      onFocusMessageHandled?.();
+      return true;
+    },
+    [onFocusMessageHandled],
+  );
+
+  useEffect(() => {
+    if (!p.focusMessageId) {
+      pendingFocusIdRef.current = null;
+      return;
+    }
+    pendingFocusIdRef.current = p.focusMessageId;
+    scrollToFocusedMessage(p.focusMessageId);
+  }, [p.focusMessageId, p.messages, scrollToFocusedMessage]);
 
   const whisperHeaderShifted = p.section === 'whisper' && p.frame.network !== 'online';
   const adminBannerVisible = Boolean(p.adminNotice);
@@ -1050,27 +1078,37 @@ export function ChatCore(p: ChatCoreProps) {
               p.messages.map((msg, idx) => {
                 const prev = idx > 0 ? p.messages[idx - 1] : undefined;
                 return (
-                  <MessageItem
+                  <View
                     key={msg.id}
-                    msg={msg}
-                    prev={prev}
-                    chatW={chatW}
-                    hostAvatar={p.hostAvatar}
-                    meAvatar={p.meAvatar}
-                    hostModelLabel={p.hostModelLabel}
-                    mentionNames={mentionNames}
-                    clueIndexCards={p.clueIndexCards}
-                    allCardsById={allCardsById}
-                    clueImage={p.clueImage}
-                    groupName={p.groupName}
-                    onPressHostAvatar={p.onPressHostAvatar}
-                    onPressMeAvatar={p.onPressMeAvatar}
-                    onLongPressAvatar={p.section === 'talk' ? insertMentionByName : undefined}
-                    onOpenClues={openClueZoom}
-                    onOpenSingleClueId={openSingleClueById}
-                    onOpenGallery={openGallery}
-                    onLongPressMessageText={p.onLongPressMessageText}
-                  />
+                    testID={`chat-msg-row-${msg.id}`}
+                    onLayout={(e) => {
+                      messageOffsetsRef.current.set(msg.id, e.nativeEvent.layout.y);
+                      if (pendingFocusIdRef.current === msg.id) {
+                        scrollToFocusedMessage(msg.id);
+                      }
+                    }}
+                  >
+                    <MessageItem
+                      msg={msg}
+                      prev={prev}
+                      chatW={chatW}
+                      hostAvatar={p.hostAvatar}
+                      meAvatar={p.meAvatar}
+                      hostModelLabel={p.hostModelLabel}
+                      mentionNames={mentionNames}
+                      clueIndexCards={p.clueIndexCards}
+                      allCardsById={allCardsById}
+                      clueImage={p.clueImage}
+                      groupName={p.groupName}
+                      onPressHostAvatar={p.onPressHostAvatar}
+                      onPressMeAvatar={p.onPressMeAvatar}
+                      onLongPressAvatar={p.section === 'talk' ? insertMentionByName : undefined}
+                      onOpenClues={openClueZoom}
+                      onOpenSingleClueId={openSingleClueById}
+                      onOpenGallery={openGallery}
+                      onLongPressMessageText={p.onLongPressMessageText}
+                    />
+                  </View>
                 );
               })
             )}

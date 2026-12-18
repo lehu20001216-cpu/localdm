@@ -17,6 +17,8 @@ import type { ClueCard, PrivateMessage, PublicMessage, Role } from '../src/data/
 let mockApp: any;
 const mockPrefs = new Map<string, string>();
 const mockTextInputHandlers = new Map<string, (v: string) => void>();
+const mockLayoutHandlers = new Map<string, (e: { nativeEvent: { layout: { y: number } } }) => void>();
+const mockScrollToSpy = jest.fn();
 const gestureHandlers: Array<{
   kind: string;
   minDurationMs?: number;
@@ -281,8 +283,18 @@ jest.mock('react-native', () => {
       hairlineWidth: 1,
     },
     useWindowDimensions: () => ({ width: 1180, height: 820 }),
-    View: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
-      React.createElement('div', { 'data-testid': testID }, children),
+    View: ({
+      children,
+      testID,
+      onLayout,
+    }: {
+      children?: React.ReactNode;
+      testID?: string;
+      onLayout?: (e: { nativeEvent: { layout: { y: number } } }) => void;
+    }) => {
+      if (testID && onLayout) mockLayoutHandlers.set(testID, onLayout);
+      return React.createElement('div', { 'data-testid': testID }, children);
+    },
     Modal: ({ visible = true, children }: { visible?: boolean; children?: React.ReactNode }) =>
       visible ? React.createElement('div', null, children) : null,
     Text: ({
@@ -313,9 +325,9 @@ jest.mock('react-native', () => {
         },
         children,
       ),
-    ScrollView: React.forwardRef(({ children }: { children?: React.ReactNode }, ref: any) => {
-      if (ref && typeof ref === 'object') ref.current = { scrollToEnd: () => {}, scrollTo: () => {} };
-      return React.createElement('div', null, children);
+    ScrollView: React.forwardRef(({ children, testID }: { children?: React.ReactNode; testID?: string }, ref: any) => {
+      if (ref && typeof ref === 'object') ref.current = { scrollToEnd: () => {}, scrollTo: mockScrollToSpy };
+      return React.createElement('div', { 'data-testid': testID }, children);
     }),
     FlatList: React.forwardRef(
       (
@@ -1482,6 +1494,7 @@ describe('V2 真实入口接入（ClueZoom + ChatCore）与边界稳健性', () 
         blocks: [{ kind: 'clue_card', cards: [{ cardId: 'card-1', label: '书房 1' }] }],
         createdAt: new Date(1000),
       },
+      // 即使后端未显式标 isPeer=true，resolvePublicSpeaker 也必须识别为 peer
       {
         sequence: 2,
         messageId: 'pub-other',
@@ -1489,21 +1502,156 @@ describe('V2 真实入口接入（ClueZoom + ChatCore）与边界稳健性', () 
         author: 'Player',
         speakerRoleId: 'r-gu',
         speakerName: '顾先生',
-        // 即使后端未显式标 isPeer=true，resolvePublicSpeaker 也必须识别为 peer
         isPeer: false,
         text: '顾先生附的卡',
         blocks: [{ kind: 'clue_card', cards: [{ cardId: 'card-1', label: '书房 1' }] }],
         createdAt: new Date(2000),
+      },
+      {
+        sequence: 3,
+        messageId: 'pub-other-bracket',
+        kind: 'Text',
+        author: 'Player',
+        isPeer: false,
+        text: '[顾先生] 我也附了这张卡',
+        blocks: [{ kind: 'clue_card', cards: [{ cardId: 'card-1', label: '书房 1' }] }],
+        createdAt: new Date(3000),
+      },
+      {
+        sequence: 4,
+        messageId: 'pub-other-seat',
+        kind: 'Text',
+        author: 'Player',
+        isPeer: false,
+        speakerSeat: 2,
+        text: '另一位玩家附的卡',
+        blocks: [{ kind: 'clue_card', cards: [{ cardId: 'card-1', label: '书房 1' }] }],
+        createdAt: new Date(4000),
       },
     ];
 
     const related = state.relatedMessagesForCard('card-1');
     expect(related.map((m) => m.id)).toEqual(['talk:pub-me']);
 
-    // pendingComposerPrefill 在 disconnect 时清空
+    // 当 mine 为空（即便离线）时，不得把任何公聊消息算作「我附过这张卡的消息」
+    state.myRoleId = null;
+    state.catalog = { ...state.catalog, mine: null };
+    state.online = false;
+    expect(state.relatedMessagesForCard('card-1')).toEqual([]);
+
+    // pendingComposerPrefill 与 pendingFocusMessage 在 disconnect / leaveRole / clearSeatState / syncSessionId / requestTableResync 时均清空
     state.prefillComposer({ target: 'whisper', quote: { speakerName: '主持人', text: '私密引文' } });
+    state.jumpToMessage('whisper', 9);
     expect(state.pendingComposerPrefill).not.toBeNull();
+    expect(state.pendingFocusMessage).toEqual({ channel: 'whisper', sequence: 9 });
     await state.disconnect(true);
     expect(state.pendingComposerPrefill).toBeNull();
+    expect(state.pendingFocusMessage).toBeNull();
+
+    state.prefillComposer({ target: 'talk', cardId: 'card-1', mentionHost: true });
+    state.jumpToMessage('talk', 3);
+    (state as unknown as { clearSeatState: () => void }).clearSeatState();
+    expect(state.pendingComposerPrefill).toBeNull();
+    expect(state.pendingFocusMessage).toBeNull();
+
+    state.prefillComposer({ target: 'talk', cardId: 'card-1', mentionHost: true });
+    state.jumpToMessage('talk', 4);
+    (state as unknown as { leaveRole: (next: string) => void }).leaveRole('pickRole');
+    expect(state.pendingComposerPrefill).toBeNull();
+    expect(state.pendingFocusMessage).toBeNull();
+
+    state.prefillComposer({ target: 'talk', cardId: 'card-1', mentionHost: true });
+    state.jumpToMessage('talk', 5);
+    (state as unknown as { requestTableResync: (silent?: boolean) => void }).requestTableResync(true);
+    expect(state.pendingComposerPrefill).toBeNull();
+    expect(state.pendingFocusMessage).toBeNull();
+
+    (state as unknown as { syncSessionId: (incoming: string | null) => boolean }).syncSessionId('sess-1');
+    state.prefillComposer({ target: 'talk', cardId: 'card-1', mentionHost: true });
+    state.jumpToMessage('talk', 6);
+    (state as unknown as { syncSessionId: (incoming: string | null) => boolean }).syncSessionId('sess-2');
+    expect(state.pendingComposerPrefill).toBeNull();
+    expect(state.pendingFocusMessage).toBeNull();
   });
+
+  test(
+    'V2 ChatCore：支持 focusMessageId 跳转定位并触发 onFocusMessageHandled',
+    withDom(async (container, root) => {
+      mockScrollToSpy.mockClear();
+      mockLayoutHandlers.clear();
+      const onFocusMessageHandled = jest.fn();
+      await act(async () => {
+        root.render(
+          <V2Provider dark={false} glass="regular" reduced={false}>
+            <ChatCore
+              section="talk"
+              frame={{
+                onSection: jest.fn(),
+                fresh: [],
+                seat: { name: '林大小姐', avatar: null, admin: false },
+                onSeat: jest.fn(),
+                onDevices: jest.fn(),
+                phase: { number: 1, name: '一搜' },
+                onPhase: jest.fn(),
+                network: 'online',
+                onReconnect: jest.fn(),
+                onSettings: jest.fn(),
+              }}
+              isAdmin={false}
+              online
+              hostBusy={false}
+              playback="idle"
+              onTogglePlayback={jest.fn()}
+              onStopPlayback={jest.fn()}
+              hostAvatar={{ kind: 'initials', name: '主' }}
+              meAvatar={{ kind: 'initials', name: '林' }}
+              myRoleName="林大小姐"
+              roles={[]}
+              messages={[
+                {
+                  id: 'm-1',
+                  kind: 'me',
+                  showHeader: true,
+                  text: '第一条消息',
+                  sendState: 'sent',
+                },
+                {
+                  id: 'm-target',
+                  kind: 'me',
+                  showHeader: false,
+                  text: '附卡目标消息',
+                  sendState: 'sent',
+                },
+              ]}
+              draft=""
+              onDraftChange={jest.fn()}
+              attachedCardIds={[]}
+              availableCards={[]}
+              clueImage={() => null}
+              groupName={(g) => g}
+              onAttachCardsChange={jest.fn()}
+              onSend={jest.fn()}
+              voiceState="idle"
+              onMicPress={jest.fn()}
+              onFlipClue={jest.fn()}
+              onToggleClueSeen={jest.fn()}
+              onClueShown={jest.fn()}
+              focusMessageId="m-target"
+              onFocusMessageHandled={onFocusMessageHandled}
+            />
+          </V2Provider>,
+        );
+      });
+
+      const targetRow = container.querySelector('[data-testid="chat-msg-row-m-target"]');
+      expect(targetRow).not.toBeNull();
+      const onLayout = mockLayoutHandlers.get('chat-msg-row-m-target');
+      expect(onLayout).toBeDefined();
+      await act(async () => {
+        onLayout?.({ nativeEvent: { layout: { y: 320 } } });
+      });
+      expect(mockScrollToSpy).toHaveBeenCalledWith({ y: 272, animated: true });
+      expect(onFocusMessageHandled).toHaveBeenCalledTimes(1);
+    }),
+  );
 });

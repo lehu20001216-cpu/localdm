@@ -336,10 +336,21 @@ export function PrivateChatPort({ chrome, binding: b }: { chrome: Chrome; bindin
     }
     return rows;
   }, [app, app.whisperMessages, app.readerAuthorizationPending, mine, pending, stream, b.failed, b.retry, byId, rich]);
+  const focusMessageId = useMemo(() => {
+    const pendingFocus = app.pendingFocusMessage;
+    if (!pendingFocus || pendingFocus.channel !== 'whisper') return null;
+    const hit = app.whisperMessages.find(m => m.sequence === pendingFocus.sequence);
+    return hit ? String(hit.sequence) : null;
+  }, [app.pendingFocusMessage, app.whisperMessages]);
+  const handleFocusMessageHandled = useCallback(() => {
+    app.consumePendingFocusMessage?.('whisper');
+  }, [app]);
   return <>
     <WhisperView
       {...base}
       {...b.composer}
+      focusMessageId={focusMessageId}
+      onFocusMessageHandled={handleFocusMessageHandled}
       tip={noteTip ?? b.composer.tip}
       onDismissTip={() => {
         dismissNoteTip();
@@ -382,8 +393,19 @@ export function PublicChatPort({ chrome, binding: b }: { chrome: Chrome; binding
     });
     return rows;
   }, [app, app.catalog.roles, app.myRoleId, app.online, app.hostBusy, app.hostSpeaking, stream, b.messages, b.onReplay, peer, rich]);
+  const focusMessageId = useMemo(() => {
+    const pendingFocus = app.pendingFocusMessage;
+    if (!pendingFocus || pendingFocus.channel !== 'talk') return null;
+    const hit = b.messages.find(m => m.sequence === pendingFocus.sequence);
+    return hit ? (hit.messageId || String(hit.sequence)) : null;
+  }, [app.pendingFocusMessage, b.messages]);
+  const handleFocusMessageHandled = useCallback(() => {
+    app.consumePendingFocusMessage?.('talk');
+  }, [app]);
   return <>
     <TalkView {...base} {...b.composer} hostMentionOnly={app.hostMentionOnly} messages={messages} secret={null}
+      focusMessageId={focusMessageId}
+      onFocusMessageHandled={handleFocusMessageHandled}
       question={React.cloneElement(b.question, {
         renderQuestion: props => <SecretSubmissionOverlay {...props} belowDownload={!!base.downloadBanner} />,
       })}
