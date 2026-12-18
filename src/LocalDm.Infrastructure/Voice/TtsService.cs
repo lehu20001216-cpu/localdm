@@ -344,8 +344,8 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
         {
             _bgmLease?.Dispose();
             _bgmLease = null;
-            _bgmReader?.Dispose();
-            _bgmReader = null;
+            _bgmSource?.Dispose();
+            _bgmSource = null;
             _currentBgmPath = null;
             _mixer.IsBgmPaused = false;
         }
