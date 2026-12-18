@@ -165,6 +165,7 @@ export class ReaderNotes {
   private _entries: NotebookEntry[] = [];
   private _draftText = '';
   private readonly _bookmarks = new Set<number>();
+  private readonly nativeAnnotatedPages = new Set<number>();
   private showcaseInMemory = false;
   private pendingWrites: Promise<void> = Promise.resolve();
   private activeRestore: ActiveRestore | null = null;
@@ -271,12 +272,54 @@ export class ReaderNotes {
         pages.add(page);
       }
     }
+    for (const page of this.nativeAnnotatedPages) {
+      if (Number.isSafeInteger(page) && page !== 0) {
+        pages.add(page);
+      }
+    }
     for (const entry of this._entries) {
       if (Number.isSafeInteger(entry.page) && entry.page !== 0) {
         pages.add(entry.page);
       }
     }
     return pages;
+  }
+
+  setNativeAnnotatedPages(pages: Iterable<number>): void {
+    if (this.disposed) return;
+    const next = new Set<number>();
+    for (const page of pages) {
+      if (Number.isSafeInteger(page) && page !== 0) {
+        next.add(page);
+      }
+    }
+    if (next.size === this.nativeAnnotatedPages.size) {
+      let unchanged = true;
+      for (const page of next) {
+        if (!this.nativeAnnotatedPages.has(page)) {
+          unchanged = false;
+          break;
+        }
+      }
+      if (unchanged) return;
+    }
+    this.nativeAnnotatedPages.clear();
+    for (const page of next) {
+      this.nativeAnnotatedPages.add(page);
+    }
+    this.notify();
+  }
+
+  setNativePageAnnotated(page: number, annotated: boolean): void {
+    if (this.disposed || !Number.isSafeInteger(page) || page === 0) return;
+    if (annotated) {
+      if (this.nativeAnnotatedPages.has(page)) return;
+      this.nativeAnnotatedPages.add(page);
+      this.notify();
+      return;
+    }
+    if (!this.nativeAnnotatedPages.delete(page)) return;
+    this.notify();
   }
 
   setDraftText(text: string): void {
@@ -440,6 +483,7 @@ export class ReaderNotes {
     this._entries = [];
     this._draftText = '';
     this._bookmarks.clear();
+    this.nativeAnnotatedPages.clear();
     this.resetDraft();
     this.highlightedBlockId = null;
     this.tool = 'off';
@@ -1007,6 +1051,7 @@ export class ReaderNotes {
     if (this.draftPage === page) this.cancelStroke();
     this.restoringInk?.replaced.add(page);
     this.byPage.delete(page);
+    this.nativeAnnotatedPages.delete(page);
     this.undoByPage.delete(page);
     this.redoByPage.delete(page);
     this.clearRevision += 1;

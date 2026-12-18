@@ -176,8 +176,6 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
   const [sheetIndex, setSheetIndex] = useState(0)
   const [selectedCard, setSelectedCard] = useState<string | null>(null)
   const [finishing, setFinishing] = useState(false)
-  const [awaitingSave, setAwaitingSave] = useState(false)
-  const [doneMessage, setDoneMessage] = useState('')
   const [copiedPreflight, setCopiedPreflight] = useState(false)
   const [assignmentTarget, setAssignmentTarget] = useState<string | null>(null)
   const { isPending, runLocked, fireLocked } = usePendingActions()
@@ -212,9 +210,7 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
     setSheetIndex(0)
     setSelectedCard(null)
     setAssignmentTarget(null)
-    setAwaitingSave(false)
     setFinishing(false)
-    setDoneMessage('')
   }, [wizard.step, initialDonePane])
 
   useEffect(() => {
@@ -275,45 +271,18 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
     }
   }, [extracting, counts.percent])
 
-  // The host ACK is not a save result. Wait for the card operation to finish before opening the book.
-  useEffect(() => {
-    if (!awaitingSave || wizard.busy) return
-    if (wizard.status.includes('保存线索卡失败')) {
-      setAwaitingSave(false)
-      setFinishing(false)
-      return
-    }
-    if (!wizard.status.includes('线索卡已确认')) return
-    setAwaitingSave(false)
-    if (!finishAction?.enabled) {
-      setFinishing(false)
-      setDoneMessage('卡版已保存。请检查准备状态，或返回剧本库。')
-      return
-    }
-    void run({ command: 'wizard.finish', payload: {} }).finally(() => setFinishing(false))
-  }, [awaitingSave, wizard.busy, wizard.status, finishAction?.enabled, run])
-
-  useEffect(() => {
-    if (!awaitingSave) return
-    const timer = window.setTimeout(() => {
-      setAwaitingSave(false)
-      setFinishing(false)
-      setDoneMessage('尚未收到卡版保存结果，请检查状态后重试。')
-    }, 30000)
-    return () => window.clearTimeout(timer)
-  }, [awaitingSave])
-
   async function finishImport() {
     if (busy) return
-    setDoneMessage('')
     setFinishing(true)
-    if (saveAction?.enabled) {
-      if (await command('wizard.save-cards')) setAwaitingSave(true)
-      else setFinishing(false)
-      return
+    try {
+      if (finishAction?.enabled) {
+        await command('wizard.finish')
+      } else if (saveAction?.enabled) {
+        await command('wizard.save-cards')
+      }
+    } finally {
+      setFinishing(false)
     }
-    if (finishAction?.enabled) await command('wizard.finish')
-    setFinishing(false)
   }
 
   async function movePhase(from: number, to: number) {
@@ -745,8 +714,7 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
             onChange={event => void edit('blank-confirm', String(event.target.checked))} /> 确认空白/纯插图文件不入包</label>}
           {reviewing && confirmAction && <button type="button" className="tx on" disabled={busy || isPending('wizard.confirm-public') || !confirmAction.enabled} aria-busy={isPending('wizard.confirm-public') || undefined} onClick={() => void command('wizard.confirm-public')}>{wizard.publicLayerReviewConfirmed ? '公共层已审核' : '确认公共层审核'}</button>}
           {assigning && remaining > 0 && <span>还有 {remaining} 张没有领取者，空着的开局时选</span>}
-          {finishing && <span>{awaitingSave ? '正在保存卡版…' : '正在处理…'}</span>}
-          {doneMessage && <span>{doneMessage}</span>}
+          {finishing && <span>正在处理…</span>}
         </div>
         <div className="ft1">
           {(backAction || assigning) && !folder && <button type="button" className="tx" data-testid="wizard-prev" disabled={busy || (!assigning && (isPending('wizard.back') || !backAction?.enabled))} aria-busy={(!assigning && isPending('wizard.back')) || undefined}
