@@ -178,7 +178,7 @@ function BoardItemCard({
           width: frame.width,
           minHeight: frame.height,
           opacity: dimmed ? 0.22 : 1,
-          backgroundColor: isCapture ? '#f3f1ec' : mix(c.pop, 0.88),
+          backgroundColor: isCapture ? c.paper : mix(c.pop, 0.88),
           borderColor: dragging || highlighted ? c.acc : c.hair,
           borderWidth: dragging || highlighted ? 1.5 : StyleSheet.hairlineWidth,
         },
@@ -190,7 +190,7 @@ function BoardItemCard({
           testID={`board-sticker-img-${entry.id}`}
           source={{ uri: entry.imageDataUri }}
           resizeMode="cover"
-          style={styles.stickerImage}
+          style={[styles.stickerImage, { backgroundColor: c.paper }]}
         />
       ) : editing ? (
         <TextInput
@@ -201,7 +201,17 @@ function BoardItemCard({
           value={draft}
           onChangeText={setDraft}
           onBlur={commitEdit}
-          style={[styles.textInput, { color: c.ink }]}
+          placeholderTextColor={c.ink3}
+          style={[
+            styles.textInput,
+            {
+              color: c.ink,
+              backgroundColor: mix(c.bg, 0.45),
+              borderColor: c.hair,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderRadius: 6,
+            },
+          ]}
         />
       ) : (
         <Pressable
@@ -235,7 +245,7 @@ function BoardItemCard({
             style={[
               styles.sourceBadge,
               {
-                backgroundColor: isCapture ? 'rgba(20, 26, 23, 0.82)' : mix(c.bg, 0.72),
+                backgroundColor: isCapture ? mix(c.pop, 0.92) : mix(c.bg, 0.72),
                 borderColor: c.hair,
               },
             ]}
@@ -253,7 +263,7 @@ function BoardItemCard({
           onPress={onDelete}
           style={[
             styles.deleteChip,
-            { backgroundColor: isCapture ? 'rgba(20, 26, 23, 0.78)' : mix(c.bg, 0.65) },
+            { backgroundColor: isCapture ? mix(c.pop, 0.88) : mix(c.bg, 0.65) },
           ]}
         >
           <Text style={{ fontFamily: SONG, fontSize: 12, color: c.ink2 }}>删除</Text>
@@ -264,7 +274,7 @@ function BoardItemCard({
 }
 
 export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
-  const { c } = useV2();
+  const { c, dark } = useV2();
   const [draftPoints, setDraftPoints] = useState<BoardStrokePoint[] | null>(null);
   const [pasteMenuPos, setPasteMenuPos] = useState<{ x: number; y: number; viewX?: number; viewY?: number } | null>(null);
   const [nativeEditEntryId, setNativeEditEntryId] = useState<string | null>(null);
@@ -374,7 +384,7 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
     const isEditingSticker = Boolean(editingEntry && (editingEntry.kind === 'capture' || editingEntry.imageDataUri));
 
     return (
-      <View testID="personal-board-canvas-native" style={styles.slateRoot}>
+      <View testID="personal-board-canvas-native" style={[styles.slateRoot, { backgroundColor: c.bg }]}>
         <NativeView
           style={StyleSheet.absoluteFill}
           instanceId="personal"
@@ -491,7 +501,17 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
                 autoFocus
                 value={nativeEditDraft}
                 onChangeText={setNativeEditDraft}
-                style={[styles.textInput, { color: c.ink, borderColor: c.hair, borderWidth: StyleSheet.hairlineWidth, borderRadius: 8 }]}
+                placeholderTextColor={c.ink3}
+                style={[
+                  styles.textInput,
+                  {
+                    color: c.ink,
+                    backgroundColor: mix(c.bg, 0.55),
+                    borderColor: c.hair,
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderRadius: 8,
+                  },
+                ]}
               />
             )}
             <View style={styles.nativeEditorActions}>
@@ -557,7 +577,7 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
     <ScrollView
       testID="personal-board-canvas"
       scrollEnabled={props.toolMode === 'scroll'}
-      style={styles.slateRoot}
+      style={[styles.slateRoot, { backgroundColor: c.bg }]}
       contentContainerStyle={styles.canvasScrollContent}
       showsVerticalScrollIndicator={false}
     >
@@ -575,8 +595,14 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
           }}
           style={StyleSheet.absoluteFill}
         />
-        {/* Subtle blackboard chalk-grain grid dots */}
-        <View pointerEvents="none" style={styles.slateTexture} />
+        {/* Subtle blackboard chalk-grain / Xuan-paper surface tint */}
+        <View
+          pointerEvents="none"
+          style={[
+            styles.slateTexture,
+            { backgroundColor: dark ? mix(c.pop, 0.45) : mix(c.paper, 0.45) },
+          ]}
+        />
 
         {/* Elements layer (stickers + text boxes) */}
         {laidOut.map(({ entry, frame }) => (
@@ -662,7 +688,6 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
 const styles = StyleSheet.create({
   slateRoot: {
     flex: 1,
-    backgroundColor: '#151c19',
   },
   canvasScrollContent: {
     minHeight: CANVAS_H,
@@ -678,7 +703,6 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: 'rgba(28, 38, 34, 0.42)',
   },
   itemCard: {
     position: 'absolute',
@@ -691,7 +715,6 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 104,
     borderRadius: 6,
-    backgroundColor: '#ebe7dc',
   },
   textBody: {
     minHeight: 54,

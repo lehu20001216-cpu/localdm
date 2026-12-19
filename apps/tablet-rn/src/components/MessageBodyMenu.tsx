@@ -13,10 +13,10 @@ import { WebDialogContainer } from './WebDialogContainer';
 import { useAndroidBack } from './androidSystemUi';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT } from '../theme/tokens';
-import { SPACE, alpha as designAlpha } from '../theme/design';
-import { APP_COLORS } from '../theme/appColors';
+import { SPACE } from '../theme/design';
 import { MODAL_ORIENTATIONS } from '../utils/modalOrientations';
 import { playSfx } from '../utils/sfx';
+import { mix, resolveV2Colors } from '../v2/theme';
 
 export interface MessageBodyMenuTarget {
   id: string;
@@ -35,12 +35,9 @@ export interface MessageBodyMenuProps {
   onClose: () => void;
 }
 
-const ACCENT_GOLD = '#edd19a';
-const INK_GREEN_PILL = 'rgba(20, 30, 26, 0.96)';
-
 /**
  * 消息气泡正文长按菜单：「追问 · 回复 · 记下」
- * 无确认弹窗，沿用墨绿光晕底、单一强调色 #edd19a、宋体与玻璃质感。
+ * 无确认弹窗，沿用第二版深墨绿/暖金纸张双主题令牌与宋体质感。
  */
 export function MessageBodyMenu({
   target,
@@ -50,6 +47,7 @@ export function MessageBodyMenu({
   onClose,
 }: MessageBodyMenuProps) {
   const palette = useTheme();
+  const v2 = resolveV2Colors(palette.isDark, palette);
   const visible = target !== null;
 
   useAndroidBack(95, visible, () => {
@@ -59,12 +57,11 @@ export function MessageBodyMenu({
 
   if (!target) return null;
 
-  const accent = palette.isDark ? ACCENT_GOLD : palette.brass;
-  const pillBg = palette.isDark ? INK_GREEN_PILL : palette.panel;
-  const borderColor = designAlpha(accent, palette.isDark ? 0.34 : 0.42);
-  const dividerColor = palette.isDark
-    ? 'rgba(236, 232, 222, 0.16)'
-    : designAlpha(palette.ink, 0.14);
+  const accent = v2.acc;
+  const pillBg = mix(v2.pop, 0.96);
+  const borderColor = mix(accent, palette.isDark ? 0.34 : 0.42);
+  const dividerColor = v2.hair;
+  const backdropBg = `rgba(${v2.veil}, ${palette.isDark ? 0.52 : 0.36})`;
   const cleanPreview = target.text.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
   const excerpt =
     cleanPreview.length > 56
@@ -90,7 +87,7 @@ export function MessageBodyMenu({
           accessibilityRole="button"
           accessibilityLabel="关闭消息操作菜单"
           onPress={onClose}
-          style={[styles.backdrop, { backgroundColor: designAlpha(APP_COLORS.black, 0.42) }]}
+          style={[styles.backdrop, { backgroundColor: backdropBg }]}
         />
 
         <View
@@ -103,7 +100,9 @@ export function MessageBodyMenu({
             },
             Platform.OS === 'web'
               ? ({
-                  boxShadow: `0 18px 46px -14px ${designAlpha(APP_COLORS.black, 0.78)}`,
+                  boxShadow: palette.isDark
+                    ? '0 18px 46px -14px rgba(0, 0, 0, 0.78)'
+                    : '0 18px 42px -16px rgba(36, 24, 21, 0.24)',
                 } as unknown as ViewStyle)
               : null,
           ]}
@@ -112,7 +111,7 @@ export function MessageBodyMenu({
             <Text style={[styles.speakerText, { color: accent, fontFamily: FONT.serif }]} numberOfLines={1}>
               {target.speakerName}
             </Text>
-            <Text style={[styles.excerptText, { color: palette.ink2, fontFamily: FONT.serif }]} numberOfLines={2}>
+            <Text style={[styles.excerptText, { color: v2.ink2, fontFamily: FONT.serif }]} numberOfLines={2}>
               {excerpt}
             </Text>
           </View>
@@ -145,7 +144,7 @@ export function MessageBodyMenu({
               }}
               style={styles.actionItem}
             >
-              <Text style={[styles.actionLabel, { color: palette.ink, fontFamily: FONT.serif }]}>
+              <Text style={[styles.actionLabel, { color: v2.ink, fontFamily: FONT.serif }]}>
                 回复
               </Text>
             </ActionPressable>
@@ -162,7 +161,7 @@ export function MessageBodyMenu({
               }}
               style={styles.actionItem}
             >
-              <Text style={[styles.actionLabel, { color: palette.ink, fontFamily: FONT.serif }]}>
+              <Text style={[styles.actionLabel, { color: v2.ink, fontFamily: FONT.serif }]}>
                 记下
               </Text>
             </ActionPressable>

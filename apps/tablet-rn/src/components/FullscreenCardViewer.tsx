@@ -43,10 +43,11 @@ import { useTheme } from '../theme/ThemeContext';
 import { FONT, MOTION } from '../theme/tokens';
 import { rubberPosition, swipeSpring, swipeTarget, usePagedPosition } from '../utils/pagedPosition';
 import { playSfx } from '../utils/sfx';
-import { SPACE, COLORS, alpha as designAlpha } from '../theme/design';
+import { SPACE, alpha as designAlpha } from '../theme/design';
 import { timing } from '../theme/designEasing';
 import { APP_MOTION } from '../theme/appMotion';
 import { APP_COLORS } from '../theme/appColors';
+import { mix, resolveV2Colors } from '../v2/theme';
 
 export interface FullscreenCardViewerProps {
   card?: ClueCard;
@@ -82,6 +83,7 @@ export function FullscreenCardViewer({
 }: FullscreenCardViewerProps) {
   const app = useAppState();
   const palette = useTheme();
+  const v2 = resolveV2Colors(palette.isDark, palette);
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
 
@@ -627,13 +629,13 @@ export function FullscreenCardViewer({
                   <View
                     style={[
                       styles.pinchRing,
-                      { left: -42, top: -32, borderColor: `${palette.brass}88` },
+                      { left: -42, top: -32, borderColor: mix(v2.acc, 0.54), backgroundColor: mix(v2.acc, 0.14) },
                     ]}
                   />
                   <View
                     style={[
                       styles.pinchRing,
-                      { left: 32, top: 24, borderColor: `${palette.brass}88` },
+                      { left: 32, top: 24, borderColor: mix(v2.acc, 0.54), backgroundColor: mix(v2.acc, 0.14) },
                     ]}
                   />
                 </View>
@@ -761,6 +763,7 @@ function ViewerCard({ card, width, height, showBack, flipTarget, seen, seenTestI
 }) {
   const app = useAppState();
   const palette = useTheme();
+  const v2 = resolveV2Colors(palette.isDark, palette);
   const flipVal = useSharedValue(flipTarget);
   useEffect(() => {
     flipVal.value = withTiming(flipTarget, APP_MOTION.flipSettle);
@@ -810,15 +813,15 @@ function ViewerCard({ card, width, height, showBack, flipTarget, seen, seenTestI
               width,
               height,
               borderRadius: radius,
-              backgroundColor: palette.isDark ? 'rgba(20, 29, 25, 0.94)' : palette.panel,
-              borderColor: designAlpha(palette.isDark ? '#edd19a' : palette.brass, 0.34),
+              backgroundColor: mix(v2.pop, 0.94),
+              borderColor: mix(v2.acc, 0.34),
             },
           ]}
         >
-          <Text style={[styles.recalledBadge, { color: palette.isDark ? '#edd19a' : palette.brass, fontFamily: FONT.serif }]}>
+          <Text style={[styles.recalledBadge, { color: v2.acc, fontFamily: FONT.serif }]}>
             已收回
           </Text>
-          <Text style={[styles.recalledSub, { color: palette.ink2, fontFamily: FONT.serif }]}>
+          <Text style={[styles.recalledSub, { color: v2.ink2, fontFamily: FONT.serif }]}>
             这张线索卡已被收回，暂无法查看卡面
           </Text>
         </View>
@@ -885,7 +888,6 @@ const styles = StyleSheet.create({
     height: 32,
     borderRadius: 15,
     borderWidth: 1.5,
-    backgroundColor: designAlpha(COLORS.night.brass, 0.14),
   },
   topBar: {
     position: 'absolute',

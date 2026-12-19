@@ -1290,7 +1290,7 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
     expect(container.querySelector('[data-testid="personal-board-tool-scroll"]')).toBeNull();
     expect(container.querySelector('[data-testid="personal-board-tool-pen"]')).toBeNull();
     expect(container.querySelector('[data-testid="personal-board-tool-eraser"]')).toBeNull();
-    expect(container.querySelector('[data-testid="personal-board-color-f4f1e6"]')).toBeNull();
+    expect(container.querySelector('[data-testid="personal-board-color-f4ece1"]')).toBeNull();
 
     mockPlatformOS = 'web';
     mockNativeBoardAvailable = false;

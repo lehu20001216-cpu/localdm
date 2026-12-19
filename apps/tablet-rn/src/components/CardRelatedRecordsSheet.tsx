@@ -14,9 +14,9 @@ import type { CardRelatedMessage } from '../data/appState';
 import type { NotebookEntry } from '../data/readerNotes';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT } from '../theme/tokens';
-import { SPACE, alpha as designAlpha } from '../theme/design';
-import { APP_COLORS } from '../theme/appColors';
+import { SPACE } from '../theme/design';
 import { playSfx } from '../utils/sfx';
+import { mix, resolveV2Colors } from '../v2/theme';
 
 export interface CardRelatedRecordsSheetProps {
   cardTitle: string;
@@ -26,9 +26,6 @@ export interface CardRelatedRecordsSheetProps {
   onAddNote: (text: string) => boolean;
   onClose: () => void;
 }
-
-const ACCENT_GOLD = '#edd19a';
-const INK_GREEN_SHEET = 'rgba(18, 26, 22, 0.96)';
 
 /**
  * 卡片大图「相关记录」面板：
@@ -44,15 +41,14 @@ export function CardRelatedRecordsSheet({
   onClose,
 }: CardRelatedRecordsSheetProps) {
   const palette = useTheme();
+  const v2 = resolveV2Colors(palette.isDark, palette);
   const [noteDraft, setNoteDraft] = useState('');
   const [addedHint, setAddedHint] = useState<string | null>(null);
 
-  const accent = palette.isDark ? ACCENT_GOLD : palette.brass;
-  const sheetBg = palette.isDark ? INK_GREEN_SHEET : palette.panel;
-  const borderColor = designAlpha(accent, palette.isDark ? 0.28 : 0.34);
-  const itemBg = palette.isDark
-    ? 'rgba(236, 232, 222, 0.06)'
-    : designAlpha(palette.ink, 0.05);
+  const accent = v2.acc;
+  const sheetBg = mix(v2.pop, 0.96);
+  const borderColor = mix(accent, palette.isDark ? 0.28 : 0.34);
+  const itemBg = v2.soft;
 
   const handleSubmitNote = () => {
     const trimmed = noteDraft.trim();
@@ -78,17 +74,19 @@ export function CardRelatedRecordsSheet({
         },
         Platform.OS === 'web'
           ? ({
-              boxShadow: `0 24px 60px -18px ${designAlpha(APP_COLORS.black, 0.8)}`,
+              boxShadow: palette.isDark
+                ? '0 24px 60px -18px rgba(0, 0, 0, 0.8)'
+                : '0 24px 52px -18px rgba(36, 24, 21, 0.22)',
             } as unknown as ViewStyle)
           : null,
       ]}
     >
-      <View style={styles.header}>
+      <View style={[styles.header, { borderBottomColor: v2.hair }]}>
         <View style={styles.headerTextWrap}>
           <Text style={[styles.title, { color: accent, fontFamily: FONT.serif }]} numberOfLines={1}>
             相关记录
           </Text>
-          <Text style={[styles.subtitle, { color: palette.ink3, fontFamily: FONT.serif }]} numberOfLines={1}>
+          <Text style={[styles.subtitle, { color: v2.ink3, fontFamily: FONT.serif }]} numberOfLines={1}>
             {cardTitle}
           </Text>
         </View>
@@ -102,7 +100,7 @@ export function CardRelatedRecordsSheet({
           }}
           style={styles.closeBtn}
         >
-          <AppIcon name="x" size={16} color={palette.ink2} />
+          <AppIcon name="x" size={16} color={v2.ink2} />
         </ActionPressable>
       </View>
 
@@ -113,11 +111,11 @@ export function CardRelatedRecordsSheet({
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: palette.ink2, fontFamily: FONT.serif }]}>
+          <Text style={[styles.sectionTitle, { color: v2.ink2, fontFamily: FONT.serif }]}>
             我附过这张卡的消息（{messages.length}）
           </Text>
           {messages.length === 0 ? (
-            <Text style={[styles.emptyText, { color: palette.ink3, fontFamily: FONT.serif }]}>
+            <Text style={[styles.emptyText, { color: v2.ink3, fontFamily: FONT.serif }]}>
               还没有在对话里附过这张卡
             </Text>
           ) : (
@@ -131,17 +129,17 @@ export function CardRelatedRecordsSheet({
                   playSfx('tap');
                   onJumpToChannel(msg.channel, msg.sequence);
                 }}
-                style={[styles.recordItem, { backgroundColor: itemBg, borderColor: designAlpha(accent, 0.16) }]}
+                style={[styles.recordItem, { backgroundColor: itemBg, borderColor: mix(accent, 0.16) }]}
               >
                 <View style={styles.recordMetaRow}>
                   <Text style={[styles.channelTag, { color: accent, fontFamily: FONT.serif }]}>
                     {msg.channel === 'whisper' ? '私聊' : '公聊'}
                   </Text>
-                  <Text style={[styles.jumpHint, { color: palette.ink3, fontFamily: FONT.sans }]}>
+                  <Text style={[styles.jumpHint, { color: v2.ink3, fontFamily: FONT.sans }]}>
                     去对应对话
                   </Text>
                 </View>
-                <Text style={[styles.recordBody, { color: palette.ink, fontFamily: FONT.sans }]} numberOfLines={3}>
+                <Text style={[styles.recordBody, { color: v2.ink, fontFamily: FONT.sans }]} numberOfLines={3}>
                   {msg.text || '（附带了这张线索卡）'}
                 </Text>
               </ActionPressable>
@@ -150,7 +148,7 @@ export function CardRelatedRecordsSheet({
         </View>
 
         <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: palette.ink2, fontFamily: FONT.serif }]}>
+          <Text style={[styles.sectionTitle, { color: v2.ink2, fontFamily: FONT.serif }]}>
             挂在这张卡上的笔记（{notes.length}）
           </Text>
           <View style={styles.quickAddRow}>
@@ -163,16 +161,16 @@ export function CardRelatedRecordsSheet({
                 if (addedHint) setAddedHint(null);
               }}
               placeholder="写一句关于这张卡的想法…"
-              placeholderTextColor={palette.ink3}
+              placeholderTextColor={v2.ink3}
               maxLength={240}
               returnKeyType="done"
               onSubmitEditing={handleSubmitNote}
               style={[
                 styles.noteInput,
                 {
-                  color: palette.ink,
+                  color: v2.ink,
                   backgroundColor: itemBg,
-                  borderColor: designAlpha(accent, 0.24),
+                  borderColor: mix(accent, 0.24),
                   fontFamily: FONT.sans,
                 },
               ]}
@@ -186,12 +184,20 @@ export function CardRelatedRecordsSheet({
               style={[
                 styles.addBtn,
                 {
-                  backgroundColor: noteDraft.trim().length > 0 ? accent : designAlpha(palette.ink, 0.14),
+                  backgroundColor: noteDraft.trim().length > 0 ? accent : v2.soft,
                   opacity: noteDraft.trim().length > 0 ? 1 : 0.48,
                 },
               ]}
             >
-              <Text style={[styles.addBtnText, { color: palette.on, fontFamily: FONT.serif }]}>
+              <Text
+                style={[
+                  styles.addBtnText,
+                  {
+                    color: noteDraft.trim().length > 0 ? v2.on : v2.ink3,
+                    fontFamily: FONT.serif,
+                  },
+                ]}
+              >
                 记下
               </Text>
             </ActionPressable>
@@ -203,7 +209,7 @@ export function CardRelatedRecordsSheet({
           ) : null}
 
           {notes.length === 0 ? (
-            <Text style={[styles.emptyText, { color: palette.ink3, fontFamily: FONT.serif }]}>
+            <Text style={[styles.emptyText, { color: v2.ink3, fontFamily: FONT.serif }]}>
               还没有挂在这张卡上的笔记
             </Text>
           ) : (
@@ -211,20 +217,20 @@ export function CardRelatedRecordsSheet({
               <View
                 key={entry.id}
                 testID={`related-note-${entry.id}`}
-                style={[styles.recordItem, { backgroundColor: itemBg, borderColor: designAlpha(accent, 0.14) }]}
+                style={[styles.recordItem, { backgroundColor: itemBg, borderColor: mix(accent, 0.14) }]}
               >
                 {entry.quote ? (
-                  <Text style={[styles.quoteText, { color: palette.ink2, fontFamily: FONT.serif }]}>
+                  <Text style={[styles.quoteText, { color: v2.ink2, fontFamily: FONT.serif }]}>
                     {entry.speakerName ? `${entry.speakerName}：` : ''}「{entry.quote}」
                   </Text>
                 ) : null}
                 {entry.text ? (
-                  <Text style={[styles.recordBody, { color: palette.ink, fontFamily: FONT.sans }]}>
+                  <Text style={[styles.recordBody, { color: v2.ink, fontFamily: FONT.sans }]}>
                     {entry.text}
                   </Text>
                 ) : null}
                 {entry.phaseTitle || entry.createdAt ? (
-                  <Text style={[styles.noteMeta, { color: palette.ink3, fontFamily: FONT.sans }]}>
+                  <Text style={[styles.noteMeta, { color: v2.ink3, fontFamily: FONT.sans }]}>
                     {[entry.phaseTitle, entry.createdAt].filter(Boolean).join(' · ')}
                   </Text>
                 ) : null}
@@ -253,7 +259,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACE[4],
     paddingVertical: SPACE[3],
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(236, 232, 222, 0.12)',
   },
   headerTextWrap: {
     flex: 1,
