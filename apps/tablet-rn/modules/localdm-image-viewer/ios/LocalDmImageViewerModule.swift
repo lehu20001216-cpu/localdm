@@ -11,6 +11,7 @@ struct ViewerGalleryItem: Record {
   @Field var uri: String = ""
   @Field var headers: [String: String]?
   @Field var aspectRatio: Double?
+  @Field var cacheKey: String?
 }
 
 public class LocalDmImageViewerModule: Module {
@@ -53,6 +54,29 @@ public class LocalDmImageViewerModule: Module {
 /// Serializes image decoding so only one full-resolution page decodes at a time,
 /// and releases pages outside the +/-1 neighbour window (per T3NativeImageViewer).
 private final class LocalDmGalleryController: UIPageViewController, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
+  private static let maxCachedPixels = 48 * 1024 * 1024
+  private static let ciContext = CIContext(options: nil)
+  private static let decodedImageCache: NSCache<NSString, UIImage> = {
+    let cache = NSCache<NSString, UIImage>()
+    cache.totalCostLimit = maxCachedPixels
+    cache.countLimit = 48
+    return cache
+  }()
+
+  private static func cacheIdentifier(item: ViewerGalleryItem, nightMode: String) -> NSString {
+    let baseKey = (item.cacheKey?.isEmpty == false) ? item.cacheKey! : item.uri
+    return "\(nightMode)|\(baseKey)" as NSString
+  }
+
+  private static func pixelCost(of image: UIImage) -> Int {
+    if let cg = image.cgImage {
+      return max(1, cg.width * cg.height)
+    }
+    let w = max(1, Int((image.size.width * image.scale).rounded()))
+    let h = max(1, Int((image.size.height * image.scale).rounded()))
+    return max(1, w * h)
+  }
+
   private let items: [ViewerGalleryItem]
   private let nightMode: String
   private let onFinish: (Int) -> Void
@@ -111,9 +135,21 @@ private final class LocalDmGalleryController: UIPageViewController, UIPageViewCo
   }
 
   private func makePageController(index: Int) -> GalleryZoomPageController {
+    let cached: UIImage?
+    if let local = decodedImages[index] {
+      cached = local
+    } else if items.indices.contains(index) {
+      let key = Self.cacheIdentifier(item: items[index], nightMode: nightMode)
+      cached = Self.decodedImageCache.object(forKey: key)
+      if let hit = cached {
+        decodedImages[index] = hit
+      }
+    } else {
+      cached = nil
+    }
     let vc = GalleryZoomPageController(
       index: index,
-      initialImage: decodedImages[index],
+      initialImage: cached,
       onDismiss: { [weak self] in self?.handleClose() }
     )
     return vc
@@ -136,12 +172,21 @@ private final class LocalDmGalleryController: UIPageViewController, UIPageViewCo
     guard decodedImages[index] == nil, decodeTasks[index] == nil, items.indices.contains(index) else { return }
     let item = items[index]
     let mode = nightMode
+    let key = Self.cacheIdentifier(item: item, nightMode: mode)
+    if let cached = Self.decodedImageCache.object(forKey: key) {
+      decodedImages[index] = cached
+      if let visible = viewControllers?.first as? GalleryZoomPageController, visible.index == index {
+        visible.setImage(cached)
+      }
+      return
+    }
     let previous = decodeQueue
     let task = Task { @MainActor [weak self] in
       await previous?.value
       guard let self, !Task.isCancelled, !self.finished else { return }
       guard let img = await Self.fetchAndDecode(item: item, nightMode: mode) else { return }
       guard !Task.isCancelled, !self.finished else { return }
+      Self.decodedImageCache.setObject(img, forKey: key, cost: Self.pixelCost(of: img))
       self.decodedImages[index] = img
       self.decodeTasks[index] = nil
       if let visible = self.viewControllers?.first as? GalleryZoomPageController, visible.index == index {
@@ -153,6 +198,10 @@ private final class LocalDmGalleryController: UIPageViewController, UIPageViewCo
   }
 
   private static func fetchAndDecode(item: ViewerGalleryItem, nightMode: String) async -> UIImage? {
+    let key = cacheIdentifier(item: item, nightMode: nightMode)
+    if let cached = decodedImageCache.object(forKey: key) {
+      return cached
+    }
     guard let url = URL(string: item.uri) else { return nil }
     let data: Data?
     if url.isFileURL {
@@ -180,8 +229,7 @@ private final class LocalDmGalleryController: UIPageViewController, UIPageViewCo
       filter.setValue(CIVector(x: 0, y: 0, z: -0.74, w: 0), forKey: "inputBVector")
       filter.setValue(CIVector(x: 242.0 / 255.0, y: 224.0 / 255.0, z: 194.0 / 255.0, w: 0), forKey: "inputBiasVector")
     }
-    let ctx = CIContext(options: nil)
-    guard let out = filter.outputImage, let cg = ctx.createCGImage(out, from: out.extent) else { return image }
+    guard let out = filter.outputImage, let cg = Self.ciContext.createCGImage(out, from: out.extent) else { return image }
     return UIImage(cgImage: cg, scale: image.scale, orientation: image.imageOrientation)
   }
 

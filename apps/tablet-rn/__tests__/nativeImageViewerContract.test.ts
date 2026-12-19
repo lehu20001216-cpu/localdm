@@ -12,3 +12,10 @@ test('iOS viewer single tap resets zoom like the React Native fallback', () => {
   expect(singleTap).toContain('scrollView.setZoomScale(1.0, animated: true)')
   expect(singleTap).toContain('onDismiss()')
 });
+
+test('iOS viewer retains decoded images in a pixel-cost-bounded NSCache', () => {
+  expect(nativeViewer).toContain('NSCache<NSString, UIImage>')
+  expect(nativeViewer).toContain('totalCostLimit = maxCachedPixels')
+  expect(nativeViewer).toContain('decodedImageCache.object(forKey: key)')
+  expect(nativeViewer).toContain('decodedImageCache.setObject(img, forKey: key, cost: Self.pixelCost(of: img))')
+});
