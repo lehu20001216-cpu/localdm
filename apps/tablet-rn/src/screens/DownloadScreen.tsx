@@ -142,6 +142,7 @@ function DownloadPanel() {
         interruptedOnline={app.online && failed}
         onRecheck={() => void restart()} onRetry={() => void restart()}
         onEnter={() => {
+          if (status !== 'done') return;
           if (controls.settings.visible) return;
           if (!sessionIsCurrent()) {
             setTip('对局状态已变化，请稍候');

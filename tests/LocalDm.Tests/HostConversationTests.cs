@@ -172,6 +172,27 @@ public sealed class HostConversationTests : IDisposable
     }
 
     [Fact]
+    public async Task Resume_stays_clickable_while_the_pause_announcement_is_still_generating()
+    {
+        var pauseGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new CountingGateway { Gates = [pauseGate] };
+        using var host = await NewHostAsync(gateway, new CountingTts(), autoRead: false);
+        await host.LoadPackageAsync(OpeningSpeechPackage(scriptedSequence: [new SpeakPerformanceStep { Text = "开场。" }]));
+        await host.Session.ExecuteAsync(GameCommandType.Start);
+        await WaitUntilAsync(() => !host.IsBusy && !host.Session.Busy);
+
+        await host.Session.ExecuteAsync(GameCommandType.Pause);
+        await gateway.FirstCallStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.True(host.Session.IsPausedNow);
+        Assert.True(host.Session.CanPauseResume);
+
+        await host.Session.ExecuteAsync(GameCommandType.Resume);
+        Assert.False(host.Session.IsPausedNow);
+        pauseGate.TrySetResult();
+        await WaitUntilAsync(() => !host.IsBusy && !host.Session.Busy);
+    }
+
+    [Fact]
     public async Task Cue_prefixed_reply_without_newline_shows_live_text_and_sentence_highlight()
     {
         const string sentence = "夜色落下，玩家们听见远处的钟声。";

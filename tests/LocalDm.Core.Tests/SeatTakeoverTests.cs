@@ -156,6 +156,49 @@ public sealed class SeatTakeoverTests
     }
 
     [Fact]
+    public async Task Factory_reset_release_frees_only_the_calling_devices_role()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var content = new SpikeTabletContent(new TabletSpikeData
+        {
+            Roles = [new("r1", "甲"), new("r2", "乙")],
+            Cards = [], AssetRoot = Path.GetTempPath(), StoryTitle = "恢复默认",
+            RoleBooks = new Dictionary<string, RoleBookText>(),
+        });
+        await using var app = TabletWebHost.Create(content, new Feed(),
+            ["--urls", TabletTestEndpoint.ListenUrl], Path.GetTempPath());
+        var port = await TabletTestEndpoint.StartAsync(app, ct);
+        try
+        {
+            var state = app.Services.GetRequiredService<TabletSpikeState>();
+            HttpClient Device(char id, char secret)
+            {
+                var client = new HttpClient(new HttpClientHandler { UseCookies = false })
+                    { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+                client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, new string(id, 20));
+                client.DefaultRequestHeaders.Add(TabletSessions.SecretHeader, new string(secret, 48));
+                return client;
+            }
+            using var a = Device('a', 'a');
+            using var b = Device('b', 'b');
+            Assert.Equal(HttpStatusCode.OK, (await a.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await b.PostAsync("/tablet/claim?roleId=r2", null, ct)).StatusCode);
+
+            using var forged = Device('a', 'z');
+            Assert.Equal(HttpStatusCode.Forbidden, (await forged.PostAsync("/tablet/release", null, ct)).StatusCode);
+            Assert.Equal(["r1", "r2"], state.ClaimedRoles.Order());
+
+            Assert.Equal(HttpStatusCode.OK, (await a.PostAsync("/tablet/release", null, ct)).StatusCode);
+            Assert.Equal(["r2"], state.ClaimedRoles);
+            Assert.Equal(HttpStatusCode.OK, (await b.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
+        }
+        finally
+        {
+            await app.StopAsync(ct);
+        }
+    }
+
+    [Fact]
     public async Task Catalog_and_claim_conflict_expose_presence_and_takeover_countdown_metadata()
     {
         var ct = TestContext.Current.CancellationToken;

@@ -29,7 +29,11 @@ import {
 import { BOARD_MIN_TEXT_HEIGHT, BOARD_MIN_TEXT_WIDTH, clampBoardZoom } from './boardConstants';
 import { BoardDotGrid } from './BoardDotGrid';
 import { BoardTextResizeHandles, type TextBoxFrame } from './BoardTextResizeHandles';
-import type { SkiaStrokeLayerProps } from './SkiaStrokeLayer';
+import {
+  getCachedSkiaStrokeLayerForWeb,
+  loadSkiaStrokeLayerForWeb,
+  type StrokeLayerComponent,
+} from './loadSkiaWeb';
 
 export type SkiaBoardToolMode = 'scroll' | 'pen' | 'eraser' | 'lasso' | 'text';
 
@@ -80,33 +84,9 @@ const LONG_PRESS_MS = 500;
 const STROKE_HIT_RADIUS = 18;
 const BASE_PEN_WIDTH = 3.2;
 
-type StrokeLayerComponent = React.ComponentType<SkiaStrokeLayerProps>;
-
-let webSkiaLoadPromise: Promise<StrokeLayerComponent | null> | null = null;
-let cachedStrokeLayer: StrokeLayerComponent | null = null;
-
-function loadSkiaStrokeLayerForWeb(): Promise<StrokeLayerComponent | null> {
-  if (cachedStrokeLayer) return Promise.resolve(cachedStrokeLayer);
-  if (webSkiaLoadPromise) return webSkiaLoadPromise;
-  webSkiaLoadPromise = (async () => {
-    try {
-      const skiaWeb = await import('@shopify/react-native-skia/lib/module/web');
-      await skiaWeb.LoadSkiaWeb({
-        locateFile: (file: string) => `/${file}`,
-      });
-      const mod = await import('./SkiaStrokeLayer');
-      cachedStrokeLayer = mod.SkiaStrokeLayer;
-      return cachedStrokeLayer;
-    } catch {
-      return null;
-    }
-  })();
-  return webSkiaLoadPromise;
-}
-
 function useSkiaStrokeLayer(): StrokeLayerComponent | null {
   const [layer, setLayer] = useState<StrokeLayerComponent | null>(() => {
-    if (Platform.OS === 'web') return cachedStrokeLayer;
+    if (Platform.OS === 'web') return getCachedSkiaStrokeLayerForWeb();
     try {
       // On native Android/iOS, Skia is initialized synchronously.
       // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1048,7 +1028,8 @@ export function SkiaBoardCanvas({
           {toolMode !== 'scroll' ? (
             <View
               testID="shared-board-draw-overlay"
-              style={[StyleSheet.absoluteFill, { zIndex: 15 }]}
+              // 文字模式压到元素下面：点框上的按钮不会穿透成新建文本框，点空白仍落到这里。
+              style={[StyleSheet.absoluteFill, { zIndex: toolMode === 'text' ? -1 : 15 }]}
               {...drawResponder.panHandlers}
             />
           ) : null}

@@ -409,7 +409,11 @@ public sealed class SessionViewModel : ObservableObject
     public bool IsPauseResumeVisible =>
         IsPlaying || IsPaused || IsRevealed;
 
-    public bool CanPauseResume => !Busy && ((IsPlaying || IsRevealed) || IsPaused);
+    // 暂停后的那句播报可能还在生成或朗读：只挡派发中的命令，不挡「恢复」，恢复时由主持台掐掉它。
+    public bool CanPauseResume => IsPaused ? !_busy : !Busy && (IsPlaying || IsRevealed);
+
+    /// <summary>恢复本局前掐掉暂停播报，由主持台挂上。</summary>
+    public Action? InterruptNarrationForResume { get; set; }
 
     public string PauseResumeLabel => IsPaused ? "继续本局" : "暂停本局";
 
@@ -553,6 +557,11 @@ public sealed class SessionViewModel : ObservableObject
         GameCommandType type,
         bool overrideCheckpointGate = false)
     {
+        if (type == GameCommandType.Resume && IsPaused && !_busy && _narrationBusy)
+        {
+            InterruptNarrationForResume?.Invoke();
+        }
+
         if (Busy)
         {
             // 正在派发或播报：给一句提示，别让主持人以为按钮坏了。

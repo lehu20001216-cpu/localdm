@@ -519,7 +519,8 @@ export function SharedBoardCanvas({
           instanceId={nativeInstanceId}
           style={StyleSheet.absoluteFill}
           allowFingerDrawing={Boolean(allowFingerDrawing) && toolMode === 'pen'}
-          showToolPicker={Boolean(showToolPicker) && toolMode !== 'lasso' && toolMode !== 'text'}
+          // 苹果笔工具栏停靠在屏幕底部会盖住底部导航：只在开笔/橡皮时弹出
+          showToolPicker={Boolean(showToolPicker) && (toolMode === 'pen' || toolMode === 'eraser')}
           readOnly={toolMode === 'lasso' || toolMode === 'text'}
           elementsJson={nativeElementsJson}
           readOnlyStrokesJson={readOnlyStrokesJson}

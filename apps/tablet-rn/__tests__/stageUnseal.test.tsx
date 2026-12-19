@@ -259,11 +259,11 @@ describe('AI 停读点与一键批量拆封（AppState + ReaderView）', () => {
     expect(repeat.ok).toBe(true);
     expect(app.openedPages).toBe(4);
 
-    // 单页手动拆封尝试翻开第 5 页：必须被停读边界拦截，且触发 onRejected
+    // 12-19 用户定：单页拆封随时可拆，停读点只约束「一键拆封」
     const onRejected = jest.fn();
-    expect(app.openPage(5, undefined, onRejected)).toBe(false);
-    expect(onRejected).toHaveBeenCalledTimes(1);
-    expect(app.openedPages).toBe(4);
+    expect(app.openPage(5, undefined, onRejected)).toBe(true);
+    expect(onRejected).not.toHaveBeenCalled();
+    expect(app.openedPages).toBe(5);
   });
 
   test('ReaderView 阅读页与跳页总览展示一键拆封按钮，本阶段拆完后隐藏按钮并显示已拆封提示', () => {
@@ -521,10 +521,9 @@ describe('AI 停读点与一键批量拆封（AppState + ReaderView）', () => {
     (app as any).flushQueuedCardViews = jest.fn(async () => {});
     (app as any).maybeHealMyAvatar = jest.fn(() => {});
 
-    // 1. 第 1 阶段已拆完：按钮应隐藏，且第 5 页（第 2 阶段）被本地上限拦住
+    // 1. 第 1 阶段已拆完：一键拆封按钮隐藏（单页拆封不受阶段上限约束）
     expect(app.currentStageUnsealInfo?.completed).toBe(true);
     expect(app.allowedMaxPhysicalPage).toBe(4);
-    expect(app.openPage(5)).toBe(false);
 
     // 2. 管理员放行第 2 阶段，玩家端收到 state 事件后触发 poll()（sameLiveGame === true）
     const notifyListener = jest.fn();
@@ -547,11 +546,10 @@ describe('AI 停读点与一键批量拆封（AppState + ReaderView）', () => {
       hasNextStage: true,
     });
 
-    // 4. 玩家点击一键拆封第 2 阶段：成功推进至第 7 页，但第 8 页（第 3 阶段）仍被拦截
+    // 4. 玩家点击一键拆封第 2 阶段：只推进到第 7 页停读点
     const stage2Res = await app.openCurrentStage();
     expect(stage2Res.ok).toBe(true);
     expect(app.openedPages).toBe(7);
     expect(app.currentStageUnsealInfo?.completed).toBe(true);
-    expect(app.openPage(8)).toBe(false);
   });
 });

@@ -256,4 +256,27 @@ describe('角色本备用画布：输入仲裁与可撤销的笔迹事务', () =
     expect(notes.strokesFor(1)).toHaveLength(2);
     expect(notes.draftFor(1)).toBeNull();
   });
+
+  test('R5 关闭手指书写时 onTouchesDown 拒绝缺失 pointerType 的触控；开启后放行；onStart 兼容已通过前置校验但省略 pointerType 的笔事件', async () => {
+    await show(false);
+    mockHandlers.onTouchesDown!({ pointerType: undefined, numberOfTouches: 1, allTouches: [{}] }, manager);
+    expect(manager.fail).toHaveBeenCalledTimes(1);
+    expect(notes.strokesFor(1)).toHaveLength(0);
+
+    // 模拟真实 RNGH：onTouchesDown 已按 stylus 激活，但 onStart 省略 pointerType
+    mockHandlers.onTouchesDown!({ pointerType: 1, numberOfTouches: 1, allTouches: [{ pointerType: 1 }] }, manager);
+    mockHandlers.onStart!({ x: 10, y: 10, pointerType: undefined, numberOfPointers: 1 });
+    move(40, 40);
+    finish();
+    expect(manager.activate).toHaveBeenCalledTimes(1);
+    expect(notes.strokesFor(1)).toHaveLength(1);
+
+    await show(true);
+    mockHandlers.onTouchesDown!({ pointerType: undefined, numberOfTouches: 1, allTouches: [{}] }, manager);
+    mockHandlers.onStart!({ x: 10, y: 10, pointerType: undefined, numberOfPointers: 1 });
+    move(40, 40);
+    finish();
+    expect(manager.activate).toHaveBeenCalledTimes(2);
+    expect(notes.strokesFor(1)).toHaveLength(2);
+  });
 });

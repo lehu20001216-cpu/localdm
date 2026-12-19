@@ -185,8 +185,9 @@
 #dm-v2 .settings-screen .gz:not(:disabled):not([aria-busy="true"]):active,
 #dm-v2 .settings-screen .wd:not(:disabled):not([aria-busy="true"]):active,
 #dm-v2 .settings-screen .th:not(:disabled):not([aria-busy="true"]):active,
-#dm-v2 .settings-screen .pp button:not(:disabled):not([aria-busy="true"]):active,
-#dm-v2 .settings-screen .ok:not(:disabled):not([aria-busy="true"]):active{transform:scale(.97);opacity:.82}
+#dm-v2 .settings-screen .pp button:not(:disabled):not([aria-busy="true"]):active{transform:scale(.97);opacity:.82}
+/* 同意框整行很宽，按下缩放会把最左的方框移出按钮，松手就不算点击 */
+#dm-v2 .settings-screen .ok:not(:disabled):not([aria-busy="true"]):active{opacity:.82}
 #dm-v2 .settings-screen button:disabled{opacity:.42;cursor:default}
 #dm-v2 .settings-screen button[aria-busy="true"]{opacity:.58;cursor:progress}
 @media(prefers-reduced-motion:reduce){

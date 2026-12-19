@@ -547,10 +547,10 @@ test.each([
         await act(async () => root.render(React.createElement(DownloadScreen)));
         expect(container.textContent).toContain('downloadSpaceShortage' in state ? '还差' : '25%');
         const skip = container.querySelector<HTMLButtonElement>('[data-testid="download-enter-btn"]')!;
-        expect(skip.getAttribute('aria-label')).toBe('先进去玩');
+        expect(skip.getAttribute('aria-label')).toBe('等待下载完成');
         await act(async () => skip.click());
       }
-      expect(app.skipDownload).toHaveBeenCalledTimes(3);
+      expect(app.skipDownload).not.toHaveBeenCalled();
       await act(async () => root.render(React.createElement(Shell)));
       expect(container.textContent).toContain('主持人正在说');
       expect(container.textContent).toContain('正在下载剧本 25%');

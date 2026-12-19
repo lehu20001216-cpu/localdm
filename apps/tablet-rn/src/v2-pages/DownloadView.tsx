@@ -556,8 +556,9 @@ export function DownloadView(p: DownloadViewProps) {
         )}
         <V2RoundButton
           testID="download-enter-btn"
-          text={p.status === 'done' ? '开始' : '先进去'}
-          accessibilityLabel={p.status === 'done' ? '开始阅读' : '先进去玩'}
+          text={p.status === 'done' ? '开始' : p.status === 'downloading' ? '下载中' : '未完成'}
+          accessibilityLabel={p.status === 'done' ? '开始阅读' : '等待下载完成'}
+          disabled={p.status !== 'done'}
           size={Math.round(112 * s)}
           fontSize={Math.round(24 * s)}
           onPress={p.onEnter}

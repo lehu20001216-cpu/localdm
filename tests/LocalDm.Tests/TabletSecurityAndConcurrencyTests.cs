@@ -55,7 +55,7 @@ public sealed class TabletSecurityAndConcurrencyTests
     }
 
     [Fact]
-    public async Task Role_book_and_source_enforce_opened_pages()
+    public async Task Role_book_enforces_opened_pages_while_source_serves_own_pages()
     {
         using var host = TabletBlazorHost.Start(Project("LocalDm.Tablet.csproj"));
         var baseAddress = new Uri($"http://127.0.0.1:{host.Port}");
@@ -66,9 +66,9 @@ public sealed class TabletSecurityAndConcurrencyTests
 
         Assert.Equal(HttpStatusCode.OK, (await app.PostAsync("/tablet/claim?roleId=role-1", null, ct)).StatusCode);
 
-        // 未翻页（openedPages == 0）时，原图接口必须拒绝未拆封页（403）。
-        Assert.Equal(HttpStatusCode.Forbidden, (await app.GetAsync("/tablet/role/source/1", ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await app.GetAsync("/tablet/role/source/2", ct)).StatusCode);
+        // 未翻页（openedPages == 0）时，本人原图照样给，封面遮盖由平板负责。
+        Assert.Equal(HttpStatusCode.OK, (await app.GetAsync("/tablet/role/source/1", ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await app.GetAsync("/tablet/role/source/2", ct)).StatusCode);
 
         // 未翻页（openedPages == 0）时：role/book 不给任何带页码的章节/块。
         using (var book0 = JsonDocument.Parse(await app.GetStringAsync("/tablet/role/book", ct)))

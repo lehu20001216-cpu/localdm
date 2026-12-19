@@ -60,7 +60,7 @@ public sealed class TabletStageUnsealTests
     }
 
     [Fact]
-    public async Task Stage_unseal_batch_opens_current_stage_and_strictly_blocks_crossing_stop_point()
+    public async Task Stage_unseal_batch_stops_at_next_stop_point_and_single_pages_open_anytime()
     {
         var ct = TestContext.Current.CancellationToken;
         var state = new TabletSpikeState(new MultiStageTabletContent());
@@ -72,40 +72,36 @@ public sealed class TabletStageUnsealTests
         Assert.Equal(3, batch1.OpenedPages);
         Assert.Equal(3, batch1.AllowedMaxPage);
 
-        // 2. 幂等重试：当前阶段已全部拆封，再次调用不会跨入第 2 阶段
-        var retry = await state.CommitStageUnsealAsync("dev-1", "role-a", requestedTargetPage: null, _ => Task.FromResult(true), ct);
-        Assert.Equal(TabletSpikeState.RoleBookPageCommitResult.Committed, retry.Result);
-        Assert.Equal(3, retry.OpenedPages);
-        Assert.Equal(3, retry.AllowedMaxPage);
-
-        // 3. 反越界红线：单页拆封尝试翻到第 4 页必须被拒绝，且不污染 OpenedPages
-        Assert.False(state.OpenPage("dev-1", 4));
-        Assert.Equal(3, state.Session("dev-1").OpenedPages);
-
-        var singlePrepare = state.PrepareRoleBookPage("dev-1", "role-a", 4, out _);
-        Assert.Equal(TabletSpikeState.RoleBookPagePreparation.BoundaryExceeded, singlePrepare);
-
-        // 4. 反越界红线：批量拆封请求 targetPage=4 必须返回 BoundaryExceeded
-        var crossByPage = await state.CommitStageUnsealAsync("dev-1", "role-a", requestedTargetPage: 4, _ => Task.FromResult(true), ct);
-        Assert.Equal(TabletSpikeState.RoleBookPageCommitResult.BoundaryExceeded, crossByPage.Result);
-        Assert.Equal(3, state.Session("dev-1").OpenedPages);
-
-        // 5. 主持人放行第 2 阶段后，可以单页或批量拆封至第 5 页，但仍不可越界到第 6 页
-        state.ReleaseReadingStage("role-a", 2);
-        Assert.True(state.OpenPage("dev-1", 4));
-        Assert.Equal(4, state.Session("dev-1").OpenedPages);
-
+        // 2. 12-19 用户定：再点一键拆封直接拆到下一个停读点（第 2 阶段，至第 5 页），不用等放行
         var batch2 = await state.CommitStageUnsealAsync("dev-1", "role-a", requestedTargetPage: null, _ => Task.FromResult(true), ct);
         Assert.Equal(TabletSpikeState.RoleBookPageCommitResult.Committed, batch2.Result);
         Assert.Equal(5, batch2.OpenedPages);
         Assert.Equal(5, batch2.AllowedMaxPage);
 
-        Assert.False(state.OpenPage("dev-1", 6));
-        Assert.Equal(5, state.Session("dev-1").OpenedPages);
+        // 3. 单页拆封随时可拆
+        Assert.True(state.OpenPage("dev-1", 6));
+        Assert.Equal(6, state.Session("dev-1").OpenedPages);
     }
 
     [Fact]
-    public async Task Http_endpoints_expose_readingStages_batch_unseal_and_reject_boundary_crossing_with_409()
+    public async Task Single_open_crosses_stop_point_but_batch_target_beyond_next_stop_is_rejected()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var state = new TabletSpikeState(new MultiStageTabletContent());
+        Assert.True(state.TryClaim("dev-1", "role-a"));
+        await state.CommitStageUnsealAsync("dev-1", "role-a", requestedTargetPage: null, _ => Task.FromResult(true), ct);
+
+        Assert.True(state.OpenPage("dev-1", 4));
+        Assert.Equal(4, state.Session("dev-1").OpenedPages);
+
+        // 一键拆封只能到下一个停读点（第 5 页），指定第 6 页越界
+        var cross = await state.CommitStageUnsealAsync("dev-1", "role-a", requestedTargetPage: 6, _ => Task.FromResult(true), ct);
+        Assert.Equal(TabletSpikeState.RoleBookPageCommitResult.BoundaryExceeded, cross.Result);
+        Assert.Equal(4, state.Session("dev-1").OpenedPages);
+    }
+
+    [Fact]
+    public async Task Http_endpoints_expose_readingStages_and_batch_unseal_to_next_stop_point()
     {
         var ct = TestContext.Current.CancellationToken;
         var root = Path.Combine(Path.GetTempPath(), "localdm-stage-http-" + Guid.NewGuid().ToString("N"));
@@ -155,19 +151,14 @@ public sealed class TabletStageUnsealTests
                 Assert.Equal(3, stageDoc.RootElement.GetProperty("allowedMaxPage").GetInt32());
             }
 
-            // 红线 1：POST /tablet/role/open/4 必须返回 409 STOP_POINT_BOUNDARY_EXCEEDED
-            using var singleCrossRes = await client.PostAsync("/tablet/role/open/4", content: null, ct);
-            Assert.Equal(HttpStatusCode.Conflict, singleCrossRes.StatusCode);
-            using (var errDoc = JsonDocument.Parse(await singleCrossRes.Content.ReadAsStringAsync(ct)))
-            {
-                Assert.Equal("STOP_POINT_BOUNDARY_EXCEEDED", errDoc.RootElement.GetProperty("code").GetString());
-                Assert.Equal(3, errDoc.RootElement.GetProperty("allowedMaxPage").GetInt32());
-            }
+            // 单页随时可拆：POST /tablet/role/open/4 成功
+            using var singleRes = await client.PostAsync("/tablet/role/open/4", content: null, ct);
+            Assert.Equal(HttpStatusCode.OK, singleRes.StatusCode);
 
-            // 红线 2：POST /tablet/role/open-stage 指定越界 targetPage=4 必须返回 409 STOP_POINT_BOUNDARY_EXCEEDED
+            // 红线：一键拆封指定超过下一个停读点的 targetPage=6 返回 409 且不改 OpenedPages
             using var batchCrossRes = await client.PostAsync(
                 "/tablet/role/open-stage",
-                new StringContent("""{"targetPage":4}""", Encoding.UTF8, "application/json"),
+                new StringContent("""{"targetPage":6}""", Encoding.UTF8, "application/json"),
                 ct);
             Assert.Equal(HttpStatusCode.Conflict, batchCrossRes.StatusCode);
             using (var errDoc = JsonDocument.Parse(await batchCrossRes.Content.ReadAsStringAsync(ct)))
@@ -175,12 +166,11 @@ public sealed class TabletStageUnsealTests
                 Assert.Equal("STOP_POINT_BOUNDARY_EXCEEDED", errDoc.RootElement.GetProperty("code").GetString());
             }
 
-            // 确认 OpenedPages 未被越界请求污染
             using var verifyBookRes = await client.GetAsync("/tablet/role/book", ct);
             Assert.Equal(HttpStatusCode.OK, verifyBookRes.StatusCode);
             using (var verifyDoc = JsonDocument.Parse(await verifyBookRes.Content.ReadAsStringAsync(ct)))
             {
-                Assert.Equal(3, verifyDoc.RootElement.GetProperty("openedPages").GetInt32());
+                Assert.Equal(4, verifyDoc.RootElement.GetProperty("openedPages").GetInt32());
             }
 
             // 未授管理员权限时，调用放行接口必须返回 403
@@ -199,7 +189,7 @@ public sealed class TabletStageUnsealTests
                 ct);
             Assert.Equal(HttpStatusCode.OK, releaseRes.StatusCode);
 
-            // 放行后一键拆封可合法推进至第 5 页，但第 6 页（第 3 阶段）依然被拦
+            // 一键拆封拆到第 2 阶段末（第 5 页）
             using var stage2Res = await client.PostAsync(
                 "/tablet/role/open-stage",
                 new StringContent("{}", Encoding.UTF8, "application/json"),
@@ -209,15 +199,6 @@ public sealed class TabletStageUnsealTests
             {
                 Assert.True(stage2Doc.RootElement.GetProperty("opened").GetBoolean());
                 Assert.Equal(5, stage2Doc.RootElement.GetProperty("openedPages").GetInt32());
-                Assert.Equal(5, stage2Doc.RootElement.GetProperty("allowedMaxPage").GetInt32());
-            }
-
-            using var stage3CrossRes = await client.PostAsync("/tablet/role/open/6", content: null, ct);
-            Assert.Equal(HttpStatusCode.Conflict, stage3CrossRes.StatusCode);
-            using (var err3Doc = JsonDocument.Parse(await stage3CrossRes.Content.ReadAsStringAsync(ct)))
-            {
-                Assert.Equal("STOP_POINT_BOUNDARY_EXCEEDED", err3Doc.RootElement.GetProperty("code").GetString());
-                Assert.Equal(5, err3Doc.RootElement.GetProperty("allowedMaxPage").GetInt32());
             }
         }
         finally

@@ -942,6 +942,8 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
               { scale: zoomScale },
             ],
           },
+          // 文字模式下框要在绘制覆盖层（zIndex 15）之上，否则点「删除」会穿透成新建文本框。
+          props.toolMode === 'text' ? { zIndex: 16 } : null,
         ]}
       >
         {/* Elements layer (stickers, cards + text boxes) */}

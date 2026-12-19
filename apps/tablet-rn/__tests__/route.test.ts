@@ -119,6 +119,18 @@ describe('routeFor — docs/tablet-entry-state-table.md 第 4 节表驱动覆盖
       'downloading',
     ],
     [
+      '第 8c 行：刚认领、下载清单还没查 -> downloading（不先闪角色本）',
+      snap({ ...storyA, mine: 'r1', sessionStarted: true }),
+      local({ connected: true, myRoleId: 'r1', readerCacheAvailable: false, readerCachePending: true }),
+      'downloading',
+    ],
+    [
+      '第 8d 行：清单查过但电脑不给下载 -> inGame',
+      snap({ ...storyA, mine: 'r1', sessionStarted: true }),
+      local({ connected: true, myRoleId: 'r1', readerCacheAvailable: false, readerCachePending: false }),
+      'inGame',
+    ],
+    [
       '第 8b 行：局中补位认领成功，角色本已下完 -> inGame',
       snap({ ...storyA, mine: 'r1', sessionStarted: true }),
       local({ connected: true, myRoleId: 'r1', waitingForSeats: false, readerCacheAvailable: true, cacheComplete: true }),

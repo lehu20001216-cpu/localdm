@@ -647,6 +647,8 @@ export class AppState {
     },
   });
   personalBoardOpen = false;
+  /** 全局「手指书写」开关（读本与时间线共用） */
+  fingerWriting = false;
   pendingComposerPrefill: ComposerPrefill | null = null;
   private composerPrefillSeq = 0;
   readonly cardViews = new Map<string, CardViewState>();
@@ -1069,6 +1071,8 @@ export class AppState {
   private confirmedReaderCatalog: Record<string, unknown> | null = null;
   readingStages: RoleReadingStagePlan | null = null;
   private readerCacheIdentity: string | null = null;
+  /** 已查过下载清单的角色；没查过时路由先进下载页。 */
+  private readerCacheSyncedRole: string | null = null;
   private readerCacheRevision: string | null = null;
   private readerCardVersions: string | null = null;
   private readerCardHashes = new Map<string, string>();
@@ -1181,6 +1185,7 @@ export class AppState {
         downloadSkipped: this.downloadSkipped,
         downloadDisabled: this.downloadDisabled,
         readerCacheAvailable: this.readerCacheAvailable,
+        readerCachePending: this.myRoleId !== null && !this.readerCacheAvailable && this.readerCacheSyncedRole !== this.myRoleId,
         cacheComplete: this.readerCache.complete,
         myRoleId: this.myRoleId,
         waitingForSeats: this.waitingSeatKey !== null,
@@ -1718,6 +1723,12 @@ export class AppState {
   setPersonalBoardOpen(open: boolean): void {
     if (this.personalBoardOpen === open) return;
     this.personalBoardOpen = open;
+    this.notify();
+  }
+
+  setFingerWriting(enabled: boolean): void {
+    if (this.fingerWriting === enabled) return;
+    this.fingerWriting = enabled;
     this.notify();
   }
 
@@ -2894,6 +2905,7 @@ export class AppState {
         }
         const previousCacheEpoch = this.readerCacheEpoch;
         await this.syncReaderCache(api, !sameLiveGame && (wasOffline || this.readerSnapshotRestored));
+        this.readerCacheSyncedRole = this.myRoleId;
         if (previousCacheEpoch !== this.readerCacheEpoch) dirty = true;
         this.recomputeStage();
       }
@@ -4412,6 +4424,23 @@ export class AppState {
    * 3. 同步重置全部阅读偏好、翻卡状态、页面位置与临时 UI 状态。
    */
   async factoryResetLocalMemory(): Promise<void> {
+    // 0. 先让电脑放开本机占着的角色，再清本地；失败（离线）时只清本地并提示。
+    let released = true;
+    if (this.catalog.mine) {
+      try {
+        released = (await this.api?.post('/tablet/release'))?.status === 200;
+      } catch {
+        released = false;
+      }
+      if (released) {
+        // 与 release() 相同的本地收尾，但要等电脑确认，才能决定提示语。
+        this.talkReads.replace();
+        this.catalog.claimedRoles.delete(this.catalog.mine);
+        this.catalog = { ...this.catalog, mine: null };
+        this.clearSeatState();
+      }
+    }
+
     // 1. Cancel debounced writes and unbind active stores first so no deferred writes fire after storage wipe.
     this.readerNotes.cancelPendingScratchWrites();
     await Promise.all([
@@ -4462,7 +4491,9 @@ export class AppState {
     this.fullscreenCardId = null;
     this.cardViewerOpen = false;
     this.handbookPage = 1;
-    this.pendingToast = '已恢复默认并清空所有本地记忆';
+    this.pendingToast = released
+      ? '已恢复默认并清空所有本地记忆'
+      : '已清空本地记忆；电脑没放开角色，请联网后在电脑上释放';
 
     // 4. Re-bind clean empty stores if currently in an active session or demo.
     if (this.stage === 'inGame' || this.stage === 'downloading' || this.showDemoMode) {
@@ -4669,10 +4700,7 @@ export class AppState {
     const paging = readerPaging(this);
     if (bodyPage !== paging.opened + 1 || (this.rolePageCount > 0 && bodyPage > paging.count)) return false;
     const p = paging.sourcePage(bodyPage);
-    if (this.allowedMaxPhysicalPage > 0 && p > this.allowedMaxPhysicalPage) {
-      onRejected?.();
-      return false;
-    }
+    // 随时可拆（12-19）：不按本地缓存的停读点拦，电脑端为准。
     const identity = captureTaskIdentity(this);
     if (client && identity) {
       const observeOpen = friction.request('unseal', Date.now(), p);

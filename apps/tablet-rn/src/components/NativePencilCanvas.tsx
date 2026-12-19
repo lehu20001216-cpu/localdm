@@ -4,7 +4,7 @@ import React, { useState, useSyncExternalStore } from 'react';
 import { Platform, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import type { ExpoImageSource } from '../data/fakeAssets';
-import { computeContainedPageRect, DEFAULT_PAGE_ASPECT } from '../data/inkGeometry';
+import { computeContainedPageRect, computeCoveredPageRect, DEFAULT_PAGE_ASPECT } from '../data/inkGeometry';
 import { isNativePencilKitAvailable } from '../data/nativeBridge';
 import type { DraftPaperStyle, NightMode } from '../data/models';
 import type { InkStroke, ReaderNotes } from '../data/readerNotes';
@@ -257,18 +257,20 @@ export function NativePencilCanvas({
 
   const resolvedW = boxSize.w > 1 ? boxSize.w : containerWidth;
   const resolvedH = boxSize.h > 1 ? boxSize.h : containerHeight;
-  const containedRect =
-    !backgroundStyle && contentFit === 'contain' && resolvedW > 1 && resolvedH > 1
-      ? computeContainedPageRect(resolvedW, resolvedH, aspectRatio ?? DEFAULT_PAGE_ASPECT)
+  const pageRect =
+    !backgroundStyle && resolvedW > 1 && resolvedH > 1
+      ? contentFit === 'cover'
+        ? computeCoveredPageRect(resolvedW, resolvedH, aspectRatio ?? DEFAULT_PAGE_ASPECT)
+        : computeContainedPageRect(resolvedW, resolvedH, aspectRatio ?? DEFAULT_PAGE_ASPECT)
       : null;
 
-  const svgContainerStyle = containedRect
+  const svgContainerStyle = pageRect
     ? {
         position: 'absolute' as const,
-        left: containedRect.x,
-        top: containedRect.y,
-        width: containedRect.width,
-        height: containedRect.height,
+        left: pageRect.x,
+        top: pageRect.y,
+        width: pageRect.width,
+        height: pageRect.height,
       }
     : StyleSheet.absoluteFill;
 
@@ -276,7 +278,7 @@ export function NativePencilCanvas({
     <View
       style={styles.fill}
       pointerEvents={interactive ? 'auto' : 'none'}
-      onLayout={!backgroundStyle && contentFit === 'contain' ? handleLayout : undefined}
+      onLayout={!backgroundStyle ? handleLayout : undefined}
     >
       {backgroundStyle ? (
         <DraftPaperPattern styleType={backgroundStyle} isDark={palette.isDark} />

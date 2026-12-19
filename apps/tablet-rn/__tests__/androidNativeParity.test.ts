@@ -3,7 +3,7 @@ import path from 'node:path';
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
 import { Platform } from 'react-native';
-import { computeContainedPageRect } from '../src/data/inkGeometry';
+import { computeContainedPageRect, computeCoveredPageRect } from '../src/data/inkGeometry';
 import { ReaderNotes, type InkStroke } from '../src/data/readerNotes';
 import { TabletApi } from '../src/data/api';
 import type { AppState } from '../src/data/appState';
@@ -640,6 +640,33 @@ describe('Stream 1: NativePencilCanvas Android SVG fallback alignment & safety',
     expect(paths[0]!.getAttribute('data-stroke')).toBe('#112233');
     expect(paths[0]!.getAttribute('data-d')).not.toContain('NaN');
     expect(paths[1]!.getAttribute('data-d')).not.toContain('NaN');
+
+    // contentFit="cover" must align the SVG overlay with computeCoveredPageRect
+    const expectedCover = computeCoveredPageRect(containerW, containerH, aspect);
+    act(() => {
+      root.render(
+        React.createElement(CanvasMod.NativePencilCanvas, {
+          sessionKey: 's1',
+          roleId: 'r1',
+          pageKey: 'role_1',
+          nightMode: 'off',
+          contentFit: 'cover',
+          aspectRatio: aspect,
+          containerWidth: containerW,
+          containerHeight: containerH,
+          fallbackStrokes: committed,
+          inkNotes: notes,
+          inkPage: 1,
+          eraseProgress: 0,
+          interactive: false,
+        }),
+      );
+    });
+    const coverWrapper = container.querySelector('svg')!.parentElement as HTMLElement;
+    expect(Number(coverWrapper.getAttribute('data-left'))).toBeCloseTo(expectedCover.x, 3);
+    expect(Number(coverWrapper.getAttribute('data-top'))).toBeCloseTo(expectedCover.y, 3);
+    expect(Number(coverWrapper.getAttribute('data-width'))).toBeCloseTo(expectedCover.width, 3);
+    expect(Number(coverWrapper.getAttribute('data-height'))).toBeCloseTo(expectedCover.height, 3);
 
     act(() => {
       root.unmount();

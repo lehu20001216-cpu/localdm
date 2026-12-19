@@ -916,7 +916,7 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
     ];
 
     const { container, root } = setupDom();
-    const renderNative = (toolMode: 'pen' | 'lasso' = 'pen') =>
+    const renderNative = (toolMode: 'pen' | 'lasso' | 'scroll' = 'pen') =>
       React.createElement(
         V2Provider,
         null,
@@ -1059,6 +1059,12 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
     expect(mockLastNativeBoardProps!.readOnly).toBe(true);
     expect(mockLastNativeBoardProps!.showToolPicker).toBe(false);
     expect(container.querySelector('[data-testid="shared-board-native-lasso-overlay"]')).not.toBeNull();
+
+    // 默认浏览模式不弹苹果笔工具栏，否则它停靠在底部盖住导航
+    await act(async () => {
+      root.render(renderNative('scroll'));
+    });
+    expect(mockLastNativeBoardProps!.showToolPicker).toBe(false);
 
     await act(async () => {
       root.unmount();

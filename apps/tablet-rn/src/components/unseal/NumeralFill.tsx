@@ -33,8 +33,10 @@ export function NumeralFill({ page, width, height, source, progress, reveal, nig
   const glowOpacity = useDerivedValue(() => progress.value > 0 ? 0.15 + 0.35 * (1 - Math.pow(1 - progress.value, 3)) : 0);
   const glowRadius = useDerivedValue(() => 10 + 30 * (1 - Math.pow(1 - progress.value, 3)));
   // 模糊半径不能逐帧变：expo-image 每改一次属性都会重新加载并模糊整张图，改为清晰图淡入
-  const clearStyle = useAnimatedStyle(() => ({ opacity: Math.max(0, Math.min(1, reveal.value)) }));
-  const imageStyle = useAnimatedStyle(() => ({ transform: [{ scale: 1 + progress.value * 0.012 * (1 - reveal.value) }] }));
+  const imageStyle = useAnimatedStyle(() => ({
+    opacity: 1 - Math.max(0, Math.min(1, reveal.value)),
+    transform: [{ scale: 1 + progress.value * 0.012 * (1 - reveal.value) }],
+  }));
   const numberStyle = useAnimatedStyle(() => ({ opacity: 1 - Math.min(1, reveal.value / 0.45), transform: [{ scale: 1 + 0.08 * reveal.value }] }));
   const veilStyle = useAnimatedStyle(() => ({ opacity: (0.5 - 0.1 * progress.value) * (1 - reveal.value) }));
   // 来源对象每次渲染都是新的，内容没变就沿用同一个，免得整张图重载
@@ -73,11 +75,15 @@ export function NumeralFill({ page, width, height, source, progress, reveal, nig
     [stableSource],
   );
   return <View style={StyleSheet.absoluteFill} pointerEvents="none">
+    {/* 清晰图垫在最底下从一开始就加载，拆封时只淡出上面的模糊图：清晰图没载好时不会露出一片淡黄的模糊纸面 */}
+    {source ? <View style={StyleSheet.absoluteFill}>
+      {clear}
+      {/* 夜读色只盖清晰图：叠在模糊盖面上会把未拆封页压成一片淡黑 */}
+      {nightTintColor ? (
+        <View testID="numeral-night-tint" pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: nightTintColor }]} />
+      ) : null}
+    </View> : null}
     {source ? <Animated.View style={[StyleSheet.absoluteFill, imageStyle]}>{blurred}</Animated.View> : null}
-    {source ? <Animated.View style={[StyleSheet.absoluteFill, clearStyle]}>{clear}</Animated.View> : null}
-    {source && nightTintColor ? (
-      <View testID="numeral-night-tint" pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: nightTintColor }]} />
-    ) : null}
     <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: APP_COLORS.nightDeep }, veilStyle]} />
     <Animated.View style={[StyleSheet.absoluteFill, numberStyle]}>
       <Canvas style={StyleSheet.absoluteFill}>
