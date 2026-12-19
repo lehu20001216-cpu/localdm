@@ -25,7 +25,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AbstractClueFace } from './AbstractClueFace';
 import { AppIcon } from './AppIcon';
 import { CardActionBar, type CardMoreMenuItem } from './CardActionBar';
-import { CardRelatedRecordsSheet } from './CardRelatedRecordsSheet';
+import { CardRelatedRecordsSheet, getRelatedDrawerWidth } from './CardRelatedRecordsSheet';
 import { ClueSeenMark } from './ClueSeenMark';
 import { GlassSurface } from './GlassSurface';
 import { WebDialogContainer } from './WebDialogContainer';
@@ -756,7 +756,14 @@ export function FullscreenCardViewer({
 
           <Animated.View
             pointerEvents={barsDisabled ? 'none' : 'box-none'}
-            style={[styles.bottomBar, { bottom: bottomOffset }, closeStyle]}
+            style={[
+              styles.bottomBar,
+              {
+                bottom: bottomOffset,
+                right: relatedOpen ? getRelatedDrawerWidth(winW) + SPACE[4] : SPACE[4],
+              },
+              closeStyle,
+            ]}
           >
             <CardActionBar
               card={latestCard ?? activeCard}

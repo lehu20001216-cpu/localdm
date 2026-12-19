@@ -8,7 +8,7 @@ import Animated, {
 import { AndroidLiquidGlass } from '../components/AndroidLiquidGlass';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { CardActionBar, type CardMoreMenuItem } from '../components/CardActionBar';
-import { CardRelatedRecordsSheet } from '../components/CardRelatedRecordsSheet';
+import { CardRelatedRecordsSheet, getRelatedDrawerWidth } from '../components/CardRelatedRecordsSheet';
 import { WebDialogContainer } from '../components/WebDialogContainer';
 import { WEB_NON_FOCUSABLE_PROPS, toggleButtonA11y } from '../components/webAria';
 import type { CardRelatedMessage } from '../data/appState';
@@ -475,6 +475,7 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
   });
   if (!clue) return null;
   const activeCardLabel = p.groupName(clue.group);
+  const barRightOffset = relatedOpen && cardActions && resolvedCard ? getRelatedDrawerWidth(w) : 0;
   return (
     <WebDialogContainer
       visible
@@ -528,7 +529,7 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
           {clue.seen && !clue.fresh && <Text testID={`focus-seen-mark-${clue.id}`}>　已看</Text>}
         </Text>
       </Animated.View>
-      <Animated.View testID="clue-zoom-bar" pointerEvents="box-none" style={[styles.bar, { bottom: 24 + db }, barOpacity]}>
+      <Animated.View testID="clue-zoom-bar" pointerEvents="box-none" style={[styles.bar, { bottom: 24 + db, right: barRightOffset }, barOpacity]}>
         {cardActions && resolvedCard ? (
           <View pointerEvents={zoomLevel > 1.05 ? 'none' : 'box-none'} style={styles.actionsStack}>
             <CardActionBar
