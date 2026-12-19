@@ -6,9 +6,43 @@ export interface BoardIsolationScope {
   roleId: string | null;
 }
 
+export interface BoardClipboardElementPayload {
+  kind: 'text' | 'sticker' | 'card';
+  offsetX: number;
+  offsetY: number;
+  width: number;
+  height: number;
+  autoWidth?: boolean;
+  text?: string | null;
+  imageDataUri?: string | null;
+  cardId?: string | null;
+  sourceLabel?: string | null;
+  sourcePage?: number | null;
+  sourceRoleId?: string | null;
+}
+
+export interface BoardClipboardStrokePayload {
+  color: string;
+  width: number;
+  highlighter?: boolean;
+  /** 相对于 bundle 原点 (originX, originY) 的点阵偏移。 */
+  points: Array<{
+    x: number;
+    y: number;
+    width?: number;
+    opacity?: number;
+    timeOffset?: number;
+  }>;
+}
+
+export interface BoardSelectionClipboardPayload {
+  elements: BoardClipboardElementPayload[];
+  strokes: BoardClipboardStrokePayload[];
+}
+
 export interface AppClipboardItem {
   id: string;
-  kind: 'reader-capture' | 'text' | 'card';
+  kind: 'reader-capture' | 'text' | 'card' | 'board-selection';
   imageDataUri?: string | null;
   text?: string | null;
   cardId?: string | null;
@@ -18,6 +52,8 @@ export interface AppClipboardItem {
   cropRect?: NotebookCropRect | null;
   width?: number;
   height?: number;
+  autoWidth?: boolean;
+  selection?: BoardSelectionClipboardPayload | null;
   createdAt: number;
 }
 

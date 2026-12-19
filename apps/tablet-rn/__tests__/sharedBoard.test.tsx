@@ -604,6 +604,23 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
       root.render(React.createElement(BoardScreen));
     });
 
+    // 默认进入「我的」页，且切换顺序为「我的」在左、「共享」在右
+    const subTabBar = container.querySelector('[data-testid="board-subtab-bar"]');
+    const tabs = subTabBar ? Array.from(subTabBar.querySelectorAll('[data-testid^="board-subtab-"]')) : [];
+    expect(tabs.map((el: any) => el.getAttribute('data-testid'))).toEqual([
+      'board-subtab-mine',
+      'board-subtab-shared',
+    ]);
+    expect(container.querySelector('[data-testid="board-mine-container"]')).not.toBeNull();
+    expect(container.textContent).toContain('我的私人记录');
+
+    // 切换到「共享」页
+    const sharedBtn = container.querySelector('[data-testid="board-subtab-shared"]') as HTMLElement;
+    expect(sharedBtn).not.toBeNull();
+    await act(async () => {
+      sharedBtn.click();
+    });
+
     // Bare online viewer avatars rendered without bordered pill or count label
     expect(container.querySelector('[data-testid="shared-board-viewers"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="shared-board-viewer-role-a"]')).not.toBeNull();
@@ -618,7 +635,7 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
     // Recall card-1 -> renders「已收回」
     mockApp.catalog.cards = [];
     await act(async () => {
-      root.render(React.createElement(BoardScreen));
+      root.render(React.createElement(BoardScreen, { initialSubTab: 'shared' }));
     });
     expect(container.textContent).toContain('已收回');
 
@@ -1115,7 +1132,7 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
     mockApp = createMockApp(store);
     const { container, root } = setupDom();
     await act(async () => {
-      root.render(React.createElement(BoardScreen));
+      root.render(React.createElement(BoardScreen, { initialSubTab: 'shared' }));
     });
     const trigger = container.querySelector('[data-testid="shared-board-element-trigger-el-b-text"]') as HTMLElement;
     expect(trigger).not.toBeNull();
@@ -1169,7 +1186,7 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
     mockApp = createMockApp(store);
     const { container, root } = setupDom();
     await act(async () => {
-      root.render(React.createElement(BoardScreen));
+      root.render(React.createElement(BoardScreen, { initialSubTab: 'shared' }));
     });
 
     // Open attribution menu on card and click Copy
@@ -1261,7 +1278,7 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
 
     const { container, root } = setupDom();
     await act(async () => {
-      root.render(React.createElement(BoardScreen));
+      root.render(React.createElement(BoardScreen, { initialSubTab: 'shared' }));
     });
 
     // 1. Own unlocked page -> jumps to reader page 2
@@ -1341,7 +1358,7 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
     // 1) Web/JS mode: single-sided unflipped card hides image and shows「未翻开」; double-sided shows front with headers
     const { container, root } = setupDom();
     await act(async () => {
-      root.render(React.createElement(BoardScreen));
+      root.render(React.createElement(BoardScreen, { initialSubTab: 'shared' }));
     });
     expect(container.querySelector(`[data-testid="shared-card-unflipped-${singleEl!.id}"]`)).not.toBeNull();
     expect(container.querySelector(`[data-testid="shared-board-element-${singleEl!.id}"] img`)).toBeNull();
@@ -1356,7 +1373,7 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
     // Flip single-sided card in-place -> now shows real front image with auth headers
     mockApp.cardViews.set('card-single', { seen: true, showBack: true, version: 2 });
     await act(async () => {
-      root.render(React.createElement(BoardScreen));
+      root.render(React.createElement(BoardScreen, { initialSubTab: 'shared' }));
     });
     expect(container.querySelector(`[data-testid="shared-card-unflipped-${singleEl!.id}"]`)).toBeNull();
     const singleImg = container.querySelector(`[data-testid="shared-board-element-${singleEl!.id}"] img`) as HTMLImageElement;
@@ -1380,7 +1397,7 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
 
     const dom2 = setupDom();
     await act(async () => {
-      dom2.root.render(React.createElement(BoardScreen));
+      dom2.root.render(React.createElement(BoardScreen, { initialSubTab: 'shared' }));
     });
     expect(dom2.container.querySelector('[data-testid="shared-tool-zoom-out"]')).toBeNull();
     expect(dom2.container.querySelector('[data-testid="shared-tool-zoom-in"]')).toBeNull();
@@ -1399,7 +1416,7 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
     mockApp.cardViews.set('card-single', { seen: true, showBack: true, version: 2 });
     mockApp.cardViews.set('card-double', { seen: true, showBack: true, version: 2 });
     await act(async () => {
-      dom2.root.render(React.createElement(BoardScreen));
+      dom2.root.render(React.createElement(BoardScreen, { initialSubTab: 'shared' }));
     });
 
     const afterDtos = JSON.parse(mockLastNativeBoardProps!.elementsJson);

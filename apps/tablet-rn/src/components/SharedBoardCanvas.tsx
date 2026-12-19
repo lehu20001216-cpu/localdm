@@ -27,9 +27,10 @@ import type {
 import { V2Pressable } from '../v2/kit';
 import { mix, SONG, useV2 } from '../v2/theme';
 import { BoardSlateSurface } from './BoardSlateSurface';
+import { clampBoardZoom } from './boardConstants';
 import { SkiaBoardCanvas } from './SkiaBoardCanvas';
 
-export type SharedBoardToolMode = 'scroll' | 'pen' | 'eraser' | 'lasso';
+export type SharedBoardToolMode = 'scroll' | 'pen' | 'eraser' | 'lasso' | 'text';
 
 export interface SharedBoardCardDisplay {
   card: ClueCard | null;
@@ -92,6 +93,8 @@ export interface SharedBoardCanvasProps {
   onSyncNativeOwnStrokes?: (strokes: BoardStroke[]) => void;
   onEraseAt: (x: number, y: number) => void;
   onMoveElement: (elementId: string, toX: number, toY: number) => void;
+  onResizeElement?: (elementId: string, frame: BoardRect, autoWidth: boolean) => void;
+  onCreateTextBox?: (rect: BoardRect, autoWidth: boolean) => string | null | void;
   onUpdateElementText: (elementId: string, text: string) => void;
   onDeleteElement: (elementId: string) => void;
   onDeleteStroke: (strokeId: string) => void;
@@ -157,6 +160,8 @@ export function SharedBoardCanvas({
   onSyncNativeOwnStrokes,
   onEraseAt,
   onMoveElement,
+  onResizeElement,
+  onCreateTextBox,
   onUpdateElementText,
   onDeleteElement,
   onDeleteStroke,
@@ -222,9 +227,9 @@ export function SharedBoardCanvas({
   const [pasteMenuPos, setPasteMenuPos] = useState<{ x: number; y: number; viewX?: number; viewY?: number } | null>(null);
   const pinchRef = useRef<{ dist: number; startZoom: number } | null>(null);
 
-  const safeScale = Math.max(0.6, Math.min(2.2, zoomScale || 1));
+  const safeScale = clampBoardZoom(zoomScale || 1);
 
-  const clampZoom = (z: number) => Math.max(0.6, Math.min(2.2, Number(z.toFixed(2))));
+  const clampZoom = clampBoardZoom;
 
   const handleFallbackTouchStart = (evt: { nativeEvent?: { touches?: ReadonlyArray<{ pageX: number; pageY: number }> } }) => {
     if (!onZoomScaleChange || toolMode !== 'scroll') return;
@@ -384,16 +389,24 @@ export function SharedBoardCanvas({
     return JSON.stringify(dtos);
   }, [elements, currentRoleId, resolveRoleName, resolveCardDisplay]);
 
+  useEffect(() => {
+    if (toolMode !== 'lasso') {
+      lassoStartRef.current = null;
+      lassoDraftRef.current = null;
+      setLassoDraft(null);
+    }
+  }, [toolMode]);
+
   const drawResponder = useMemo(
     () =>
       PanResponder.create({
-        onStartShouldSetPanResponder: () => toolMode === 'lasso',
-        onMoveShouldSetPanResponder: () => toolMode === 'lasso',
+        onStartShouldSetPanResponder: () => toolMode === 'lasso' || toolMode === 'text',
+        onMoveShouldSetPanResponder: () => toolMode === 'lasso' || toolMode === 'text',
         onPanResponderGrant: (evt) => {
           setMenu(null);
           setPasteMenuPos(null);
           const { x, y } = nativeViewportToWorld(evt.nativeEvent.locationX, evt.nativeEvent.locationY, nativeViewportRef.current);
-          if (toolMode === 'lasso') {
+          if (toolMode === 'lasso' || toolMode === 'text') {
             lassoStartRef.current = { x, y };
             const initialDraft: BoardRect = { x, y, width: 1, height: 1 };
             lassoDraftRef.current = initialDraft;
@@ -401,7 +414,7 @@ export function SharedBoardCanvas({
           }
         },
         onPanResponderMove: (evt) => {
-          if (toolMode === 'lasso' && lassoStartRef.current) {
+          if ((toolMode === 'lasso' || toolMode === 'text') && lassoStartRef.current) {
             const { x, y } = nativeViewportToWorld(evt.nativeEvent.locationX, evt.nativeEvent.locationY, nativeViewportRef.current);
             const start = lassoStartRef.current;
             const nextDraft: BoardRect = {
@@ -423,6 +436,17 @@ export function SharedBoardCanvas({
             lassoStartRef.current = null;
             lassoDraftRef.current = null;
             setLassoDraft(null);
+          } else if (toolMode === 'text' && lassoStartRef.current) {
+            const committedDraft = lassoDraftRef.current;
+            const start = lassoStartRef.current;
+            lassoStartRef.current = null;
+            lassoDraftRef.current = null;
+            setLassoDraft(null);
+            if (committedDraft && committedDraft.width >= 18 && committedDraft.height >= 18) {
+              onCreateTextBox?.(committedDraft, false);
+            } else {
+              onCreateTextBox?.({ x: start.x, y: start.y, width: 140, height: 52 }, true);
+            }
           }
         },
         onPanResponderTerminate: () => {
@@ -431,7 +455,7 @@ export function SharedBoardCanvas({
           setLassoDraft(null);
         },
       }),
-    [toolMode, onSelectLasso],
+    [toolMode, onSelectLasso, onCreateTextBox],
   );
 
   const lassoDragResponder = useMemo(
@@ -495,8 +519,8 @@ export function SharedBoardCanvas({
           instanceId={nativeInstanceId}
           style={StyleSheet.absoluteFill}
           allowFingerDrawing={Boolean(allowFingerDrawing) && toolMode === 'pen'}
-          showToolPicker={Boolean(showToolPicker) && toolMode !== 'lasso'}
-          readOnly={toolMode === 'lasso'}
+          showToolPicker={Boolean(showToolPicker) && toolMode !== 'lasso' && toolMode !== 'text'}
+          readOnly={toolMode === 'lasso' || toolMode === 'text'}
           elementsJson={nativeElementsJson}
           readOnlyStrokesJson={readOnlyStrokesJson}
           onReady={(event?: { nativeEvent?: { offsetX?: number; offsetY?: number; zoomScale?: number } }) => {
@@ -562,6 +586,13 @@ export function SharedBoardCanvas({
                     : target.y,
             });
           }}
+          onBlankTap={() => {
+            setMenu(null);
+            setPasteMenuPos(null);
+            if (lassoSelection) {
+              onClearLasso();
+            }
+          }}
           onBlankLongPress={(event: { nativeEvent?: { x?: number; y?: number; viewX?: number; viewY?: number } }) => {
             if (!hasClipboardItem) return;
             const payload = event?.nativeEvent;
@@ -606,8 +637,8 @@ export function SharedBoardCanvas({
           }}
         />
 
-        {/* Native lasso overlay: disables PencilKit drawing (readOnly=true) and lets user box-select & drag elements + all strokes */}
-        {toolMode === 'lasso' ? (
+        {/* Native lasso / text creation overlay */}
+        {toolMode === 'lasso' || toolMode === 'text' ? (
           <View
             testID="shared-board-native-lasso-overlay"
             style={StyleSheet.absoluteFill}
@@ -831,7 +862,10 @@ export function SharedBoardCanvas({
         onCommitStroke={onCommitStroke}
         onEraseAt={onEraseAt}
         onMoveElement={onMoveElement}
+        onResizeElement={onResizeElement}
+        onCreateTextBox={onCreateTextBox}
         onUpdateElementText={onUpdateElementText}
+        onZoomScaleChange={onZoomScaleChange}
         onDeleteElement={onDeleteElement}
         onDeleteStroke={onDeleteStroke}
         onCopyElement={onCopyElement}

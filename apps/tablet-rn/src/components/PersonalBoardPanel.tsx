@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Image, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { NotebookEntry } from '../data/readerNotes';
-import type { BoardStroke, BoardStrokePoint } from '../data/personalBoardStore';
+import type { BoardRect, BoardStroke, BoardStrokePoint } from '../data/personalBoardStore';
 import { ExtraIconButton } from '../v2-pages/icons';
 import { IconButton, V2Pressable } from '../v2/kit';
 import { SONG, mix, useV2 } from '../v2/theme';
@@ -9,6 +9,7 @@ import {
   isPersonalBoardNativeActive,
   PersonalBoardCanvas,
   type BoardToolMode,
+  type PersonalBoardLassoSelection,
 } from './PersonalBoardCanvas';
 
 export type PersonalBoardViewMode = 'canvas' | 'list';
@@ -24,6 +25,10 @@ export interface PersonalBoardPanelProps {
   showToolPicker?: boolean;
   embeddedInReader?: boolean;
   onAddTextBox: (text: string, pageNum: number) => void;
+  onCreateTextBox?: (rect: BoardRect, autoWidth: boolean) => string | null | void;
+  onResizeEntry?: (entryId: string, frame: BoardRect, autoWidth: boolean) => void;
+  onCopyEntry?: (entry: NotebookEntry) => void;
+  onCopyLasso?: (selection: PersonalBoardLassoSelection) => void;
   onCommitStroke: (points: BoardStrokePoint[], color: string) => void;
   onSyncNativeStrokes?: (strokes: BoardStroke[]) => void;
   onEraseAt: (x: number, y: number) => void;
@@ -159,6 +164,10 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
             onSyncNativeStrokes={props.onSyncNativeStrokes}
             onEraseAt={props.onEraseAt}
             onMoveEntry={props.onMoveEntry}
+            onResizeEntry={props.onResizeEntry}
+            onCreateTextBox={props.onCreateTextBox}
+            onCopyEntry={props.onCopyEntry}
+            onCopyLasso={props.onCopyLasso}
             onUpdateEntryText={props.onUpdateEntryText}
             onDeleteEntry={props.onDeleteEntry}
             onJumpToSource={props.onJumpToSource}
@@ -224,6 +233,17 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
                 >
                   <Text style={{ fontFamily: SONG, fontSize: 13, color: toolMode === 'eraser' ? c.acc : c.ink2 }}>
                     橡皮
+                  </Text>
+                </V2Pressable>
+                <V2Pressable
+                  testID="personal-board-tool-lasso"
+                  accessibilityRole="button"
+                  accessibilityLabel="套索选择"
+                  onPress={() => setToolMode(toolMode === 'lasso' ? 'scroll' : 'lasso')}
+                  style={[styles.toolChip, toolMode === 'lasso' ? { backgroundColor: mix(c.acc, 0.2) } : null]}
+                >
+                  <Text style={{ fontFamily: SONG, fontSize: 13, color: toolMode === 'lasso' ? c.acc : c.ink2 }}>
+                    整理
                   </Text>
                 </V2Pressable>
                 <View style={styles.colorRow}>
@@ -424,10 +444,17 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
             testID="personal-board-add-text-btn"
             icon="textBox"
             label="新建文字框"
-            on={composerOpen}
+            on={toolMode === 'text' || composerOpen}
             size={36}
             iconSize={18}
-            onPress={() => setComposerOpen((prev) => !prev)}
+            onPress={() => {
+              if (viewMode === 'canvas' && props.onCreateTextBox) {
+                setComposerOpen(false);
+                setToolMode((m) => (m === 'text' ? 'scroll' : 'text'));
+              } else {
+                setComposerOpen((prev) => !prev);
+              }
+            }}
           />
           {props.hasClipboardItem && (
             <V2Pressable

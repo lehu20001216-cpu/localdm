@@ -14,7 +14,9 @@ import { cardImageSource, seatImageSource } from '../data/pageImages';
 import { validateSourceJumpBack, type BoardRect, type BoardStroke, type BoardStrokePoint } from '../data/personalBoardStore';
 import type { NotebookEntry } from '../data/readerNotes';
 import type { SharedBoardElement, SharedBoardLassoSelection } from '../data/sharedBoardStore';
+import { clampBoardZoom } from '../components/boardConstants';
 import { PersonalBoardPanel } from '../components/PersonalBoardPanel';
+import type { PersonalBoardLassoSelection } from '../components/PersonalBoardCanvas';
 import {
   isSharedBoardNativeActive,
   SharedBoardCanvas,
@@ -43,7 +45,7 @@ export interface BoardScreenProps {
 function BoardScreenContent({
   justReconnected = false,
   onDevices = () => {},
-  initialSubTab = 'shared',
+  initialSubTab = 'mine',
 }: BoardScreenProps) {
   const app = useAppState();
   const { frame, seatModal, controls } = useSessionFrame(justReconnected, onDevices);
@@ -153,14 +155,15 @@ function BoardScreenContent({
     };
   }, [app, app.sharedBoard, app.online]);
 
-  // Web keyboard undo/redo shortcut
+  // Web keyboard undo/redo shortcut + system clipboard text paste -> text box
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const isEditable = (target: EventTarget | null) => {
+      const el = target as HTMLElement | null;
+      return Boolean(el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable));
+    };
     const onKeyDown = (ev: KeyboardEvent) => {
-      const target = ev.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
-        return;
-      }
+      if (isEditable(ev.target)) return;
       if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'z') {
         ev.preventDefault();
         if (subTab === 'shared') {
@@ -172,9 +175,29 @@ function BoardScreenContent({
         }
       }
     };
+    const onPaste = (ev: ClipboardEvent) => {
+      if (isEditable(ev.target)) return;
+      const text = ev.clipboardData?.getData('text/plain')?.trim() ?? '';
+      if (!text) return;
+      ev.preventDefault();
+      if (subTab === 'shared') {
+        app.sharedBoard.addTextBox({ text, autoWidth: true });
+      } else {
+        app.personalBoard.addTextBox({
+          text,
+          page: 0,
+          phaseTitle: app.ui?.phaseTitle ?? null,
+          autoWidth: true,
+        });
+      }
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [app.personalBoard, app.sharedBoard, subTab]);
+    window.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('paste', onPaste);
+    };
+  }, [app.personalBoard, app.sharedBoard, app.ui?.phaseTitle, subTab]);
 
   const showToast = useCallback((msg: string, ms = 3000) => {
     setUndoToast(msg);
@@ -273,6 +296,13 @@ function BoardScreenContent({
     setTextModalOpen(false);
   }, [app.sharedBoard, draftText]);
 
+  const changeToolMode = useCallback((next: SharedBoardToolMode) => {
+    setToolMode(next);
+    if (next !== 'lasso') {
+      setLassoSelection(null);
+    }
+  }, []);
+
   const handleCopyElement = useCallback(
     (el: SharedBoardElement) => {
       const scope = app.boardIsolationScope;
@@ -296,17 +326,22 @@ function BoardScreenContent({
           kind: 'card',
           cardId: el.cardId,
           text: el.cardId,
-          sourcePage: 0,
-          sourceRoleId: el.authorRoleId,
+          sourcePage: el.sourcePage ?? 0,
+          sourceRoleId: el.sourceRoleId ?? el.authorRoleId,
           sourceLabel: el.sourceLabel ?? el.cardId,
+          width: el.width,
+          height: el.height,
         });
       } else {
         app.appClipboard.write(scope, {
           kind: 'text',
           text: el.text ?? '',
           sourcePage: el.sourcePage ?? 0,
-          sourceRoleId: el.authorRoleId,
+          sourceRoleId: el.sourceRoleId ?? el.authorRoleId,
           sourceLabel: el.sourceLabel ?? '共享黑板便签',
+          width: el.width,
+          height: el.height,
+          autoWidth: el.autoWidth ?? false,
         });
       }
       showToast('已复制，可贴到黑板或我的板', 2000);
@@ -321,20 +356,41 @@ function BoardScreenContent({
       showToast('当前对局尚未就绪，暂无法复制', 2200);
       return;
     }
-    const texts = lassoSelection.elementIds
-      .map((id: string) => app.sharedBoard.elements.find((e) => e.id === id))
-      .filter((e): e is SharedBoardElement => Boolean(e))
-      .map((e) => e.text || e.sourceLabel || (e.kind === 'card' ? '线索卡' : '贴图'));
-    const selectedStrokeCount = (lassoSelection.strokeIds ?? lassoSelection.ownStrokeIds).length;
-    app.appClipboard.write(scope, {
-      kind: 'text',
-      text: texts.length > 0 ? texts.join('\n') : `套索内容（${selectedStrokeCount} 笔）`,
-      sourcePage: 0,
-      sourceRoleId: currentRoleId,
-      sourceLabel: '共享黑板整理',
-    });
+    const bundle = app.sharedBoard.buildClipboardBundle(lassoSelection);
+    if (!bundle) return;
+    app.appClipboard.write(scope, bundle);
     showToast('已复制选中内容', 2000);
-  }, [app.boardIsolationScope, app.appClipboard, app.sharedBoard, lassoSelection, currentRoleId, showToast]);
+  }, [app.boardIsolationScope, app.appClipboard, app.sharedBoard, lassoSelection, showToast]);
+
+  const handleCopyPersonalEntry = useCallback(
+    (entry: NotebookEntry) => {
+      const scope = app.boardIsolationScope;
+      if (!scope) {
+        showToast('当前对局尚未就绪，暂无法复制', 2200);
+        return;
+      }
+      const bundle = app.personalBoard.buildClipboardBundle({ entryIds: [entry.id], strokeIds: [] });
+      if (!bundle) return;
+      app.appClipboard.write(scope, bundle);
+      showToast('已复制，可贴到共享黑板', 2000);
+    },
+    [app.boardIsolationScope, app.appClipboard, app.personalBoard, showToast],
+  );
+
+  const handleCopyPersonalLasso = useCallback(
+    (selection: PersonalBoardLassoSelection) => {
+      const scope = app.boardIsolationScope;
+      if (!scope) {
+        showToast('当前对局尚未就绪，暂无法复制', 2200);
+        return;
+      }
+      const bundle = app.personalBoard.buildClipboardBundle(selection);
+      if (!bundle) return;
+      app.appClipboard.write(scope, bundle);
+      showToast('已复制选中内容，可贴到共享黑板', 2000);
+    },
+    [app.boardIsolationScope, app.appClipboard, app.personalBoard, showToast],
+  );
 
   const handlePasteAt = useCallback(
     (x = 180, y = 160) => {
@@ -423,16 +479,17 @@ function BoardScreenContent({
           on={toolMode === 'pen'}
           onPress={() => {
             setMoreOpen(false);
-            setToolMode(toolMode === 'pen' ? 'scroll' : 'pen');
+            changeToolMode(toolMode === 'pen' ? 'scroll' : 'pen');
           }}
         />
         <ExtraIconButton
           testID="shared-tool-text"
           icon="textBox"
           label="文字"
+          on={toolMode === 'text'}
           onPress={() => {
             setMoreOpen(false);
-            setTextModalOpen(true);
+            changeToolMode(toolMode === 'text' ? 'scroll' : 'text');
           }}
         />
         <IconButton
@@ -443,10 +500,9 @@ function BoardScreenContent({
           onPress={() => {
             setMoreOpen(false);
             if (toolMode === 'lasso') {
-              setLassoSelection(null);
-              setToolMode('scroll');
+              changeToolMode('scroll');
             } else {
-              setToolMode('lasso');
+              changeToolMode('lasso');
             }
           }}
         />
@@ -455,14 +511,17 @@ function BoardScreenContent({
           icon="more"
           label="更多"
           on={moreOpen}
-          onPress={() => setMoreOpen((v) => !v)}
+          onPress={() => {
+            setLassoSelection(null);
+            setMoreOpen((v) => !v);
+          }}
         />
       </>
     ) : undefined;
 
   const boardOverlay = (
     <>
-      {/* Top-centered「共享 / 我的」toggle aligned with frame banner */}
+      {/* Top-centered「我的 / 共享」toggle aligned with frame banner (默认我的) */}
       <View
         style={[styles.subTabBar, { top: 14 + dt }]}
         testID="board-subtab-bar"
@@ -471,32 +530,12 @@ function BoardScreenContent({
         accessibilityLabel="黑板视图切换"
       >
         <V2Pressable
-          testID="board-subtab-shared"
-          accessibilityRole="tab"
-          accessibilityState={{ selected: subTab === 'shared' }}
-          onPress={() => {
-            setMoreOpen(false);
-            setSubTab('shared');
-          }}
-          style={styles.subTabBtn}
-        >
-          <Text
-            style={[
-              styles.subTabText,
-              subTab === 'shared' ? { color: c.ink, fontWeight: '600' } : { color: c.ink3 },
-            ]}
-          >
-            共享
-          </Text>
-          {subTab === 'shared' ? <View style={[styles.subTabLine, { backgroundColor: c.ink }]} /> : null}
-        </V2Pressable>
-
-        <V2Pressable
           testID="board-subtab-mine"
           accessibilityRole="tab"
           accessibilityState={{ selected: subTab === 'mine' }}
           onPress={() => {
             setMoreOpen(false);
+            setLassoSelection(null);
             setSubTab('mine');
           }}
           style={styles.subTabBtn}
@@ -510,6 +549,28 @@ function BoardScreenContent({
             我的
           </Text>
           {subTab === 'mine' ? <View style={[styles.subTabLine, { backgroundColor: c.ink }]} /> : null}
+        </V2Pressable>
+
+        <V2Pressable
+          testID="board-subtab-shared"
+          accessibilityRole="tab"
+          accessibilityState={{ selected: subTab === 'shared' }}
+          onPress={() => {
+            setMoreOpen(false);
+            setLassoSelection(null);
+            setSubTab('shared');
+          }}
+          style={styles.subTabBtn}
+        >
+          <Text
+            style={[
+              styles.subTabText,
+              subTab === 'shared' ? { color: c.ink, fontWeight: '600' } : { color: c.ink3 },
+            ]}
+          >
+            共享
+          </Text>
+          {subTab === 'shared' ? <View style={[styles.subTabLine, { backgroundColor: c.ink }]} /> : null}
         </V2Pressable>
       </View>
 
@@ -526,7 +587,7 @@ function BoardScreenContent({
           <V2Pressable
             testID="shared-tool-scroll"
             onPress={() => {
-              setToolMode('scroll');
+              changeToolMode('scroll');
               setMoreOpen(false);
             }}
             style={[styles.moreItem, toolMode === 'scroll' && themed.toolBtnActive]}
@@ -538,7 +599,7 @@ function BoardScreenContent({
           <V2Pressable
             testID="shared-tool-eraser"
             onPress={() => {
-              setToolMode(toolMode === 'eraser' ? 'scroll' : 'eraser');
+              changeToolMode(toolMode === 'eraser' ? 'scroll' : 'eraser');
               setMoreOpen(false);
             }}
             style={[styles.moreItem, toolMode === 'eraser' && themed.toolBtnActive]}
@@ -595,14 +656,14 @@ function BoardScreenContent({
             <>
               <V2Pressable
                 testID="shared-tool-zoom-out"
-                onPress={() => setZoomScale((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))}
+                onPress={() => setZoomScale((z) => clampBoardZoom(z - 0.15))}
                 style={styles.moreItem}
               >
                 <Text style={[styles.toolText, themed.toolText]}>缩小画布</Text>
               </V2Pressable>
               <V2Pressable
                 testID="shared-tool-zoom-in"
-                onPress={() => setZoomScale((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
+                onPress={() => setZoomScale((z) => clampBoardZoom(z + 0.15))}
                 style={styles.moreItem}
               >
                 <Text style={[styles.toolText, themed.toolText]}>放大画布</Text>
@@ -642,6 +703,25 @@ function BoardScreenContent({
               onAddTextBox={(text, pageNum) =>
                 app.personalBoard.addTextBox({ text, page: pageNum, phaseTitle: app.ui?.phaseTitle ?? null })
               }
+              onCreateTextBox={(rect, autoWidth) => {
+                const entry = app.personalBoard.addTextBox({
+                  text: '',
+                  allowEmpty: true,
+                  page: 0,
+                  phaseTitle: app.ui?.phaseTitle ?? null,
+                  x: rect.x,
+                  y: rect.y,
+                  width: rect.width,
+                  height: rect.height,
+                  autoWidth,
+                });
+                return entry?.id ?? null;
+              }}
+              onResizeEntry={(id, frame, autoWidth) =>
+                app.personalBoard.resizeEntry(id, frame, autoWidth)
+              }
+              onCopyEntry={handleCopyPersonalEntry}
+              onCopyLasso={handleCopyPersonalLasso}
               onCommitStroke={(pts, color) => app.personalBoard.commitStroke({ points: pts, color, width: 3 })}
               onSyncNativeStrokes={(strokes) => app.personalBoard.syncFromNativeStrokes(strokes)}
               onEraseAt={(x, y) => app.personalBoard.eraseStrokesAt(x, y)}
@@ -656,30 +736,7 @@ function BoardScreenContent({
                 if (!scope) return;
                 const item = app.appClipboard.read(scope);
                 if (!item) return;
-                if (item.imageDataUri) {
-                  app.personalBoard.pasteSticker({
-                    page: item.sourcePage,
-                    imageDataUri: item.imageDataUri,
-                    cropRect: item.cropRect ?? null,
-                    sourceRoleId: item.sourceRoleId,
-                    sourceLabel: item.sourceLabel,
-                    phaseTitle: app.ui?.phaseTitle ?? null,
-                    x,
-                    y,
-                  });
-                } else if (item.text) {
-                  app.personalBoard.addTextBox({
-                    text: item.text,
-                    page: item.sourcePage,
-                    sourceLabel: item.sourceLabel,
-                    sourceRoleId: item.sourceRoleId,
-                    phaseTitle: app.ui?.phaseTitle ?? null,
-                    x,
-                    y,
-                    width: item.width ? Math.min(380, Math.max(220, item.width)) : undefined,
-                    height: item.height ? Math.min(340, Math.max(108, item.height)) : undefined,
-                  });
-                }
+                app.personalBoard.pasteFromClipboard(item, x, y, app.ui?.phaseTitle ?? null);
               }}
               onJumpToSource={handlePersonalJumpToSource}
               onClose={() => setSubTab('shared')}
@@ -709,6 +766,20 @@ function BoardScreenContent({
               onSyncNativeOwnStrokes={handleSyncNativeOwnStrokes}
               onEraseAt={(x, y) => app.sharedBoard.eraseOwnStrokesAt(x, y)}
               onMoveElement={(id, x, y) => app.sharedBoard.moveElement(id, x, y)}
+              onResizeElement={(id, frame, autoWidth) =>
+                app.sharedBoard.resizeElement(id, frame, autoWidth)
+              }
+              onCreateTextBox={(rect, autoWidth) => {
+                const el = app.sharedBoard.addTextBox({
+                  text: '',
+                  x: rect.x,
+                  y: rect.y,
+                  width: rect.width,
+                  height: rect.height,
+                  autoWidth,
+                });
+                return el?.id ?? null;
+              }}
               onUpdateElementText={(id, text) => app.sharedBoard.updateElementText(id, text)}
               onDeleteElement={(id) => app.sharedBoard.deleteElement(id)}
               onDeleteStroke={(id) => app.sharedBoard.deleteOwnStroke(id)}

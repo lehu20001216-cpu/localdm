@@ -571,6 +571,46 @@ final class LocalDmBoardCanvasManager {
   }
 }
 
+// MARK: - Subtle Dot Grid View (Moves & Scales With PencilKit Canvas)
+
+private final class LocalDmDotGridView: UIView {
+  var spacing: CGFloat = 28 {
+    didSet { setNeedsDisplay() }
+  }
+  var dotColor: UIColor = UIColor(red: 0.96, green: 0.93, blue: 0.88, alpha: 0.14) {
+    didSet { setNeedsDisplay() }
+  }
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    isOpaque = false
+    backgroundColor = .clear
+    isUserInteractionEnabled = false
+    contentMode = .redraw
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func draw(_ rect: CGRect) {
+    guard let ctx = UIGraphicsGetCurrentContext(), spacing >= 8 else { return }
+    ctx.setFillColor(dotColor.cgColor)
+    let startX = floor(rect.minX / spacing) * spacing + spacing * 0.5
+    let startY = floor(rect.minY / spacing) * spacing + spacing * 0.5
+    let radius: CGFloat = 1.25
+    var y = startY
+    while y <= rect.maxY + spacing {
+      var x = startX
+      while x <= rect.maxX + spacing {
+        ctx.fillEllipse(in: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2))
+        x += spacing
+      }
+      y += spacing
+    }
+  }
+}
+
 // MARK: - Reusable Native Board Canvas View (Personal Board + Shared Board)
 
 public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGestureRecognizerDelegate {
@@ -582,6 +622,7 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
   let onElementDeleteRequested = EventDispatcher()
   let onElementLongPress = EventDispatcher()
   let onBlankLongPress = EventDispatcher()
+  let onBlankTap = EventDispatcher()
   let onSystemUndoRedo = EventDispatcher()
   let onViewportChanged = EventDispatcher()
 
@@ -593,7 +634,8 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
   var nextReadOnlyStrokesJson = ""
 
   private var currentInstanceId = "personal"
-  private let contentSize = CGSize(width: 2400, height: 2400)
+  private let contentSize = CGSize(width: 12000, height: 12000)
+  private let dotGridView = LocalDmDotGridView()
   private let elementLayer = UIView()
   private let readOnlyCanvasView = PKCanvasView()
   let canvasView = LocalDmBoardPKCanvasView()
@@ -601,6 +643,8 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
   private var isApplyingProgrammaticDrawing = false
   private var lastReadOnlyStrokesJson = ""
   private var blankLongPressRecognizer: UILongPressGestureRecognizer?
+  private var blankTapRecognizer: UITapGestureRecognizer?
+  private var didCenterInitialViewport = false
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -630,8 +674,10 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
     elementLayer.bounds = CGRect(origin: .zero, size: contentSize)
     elementLayer.layer.position = .zero
 
+    dotGridView.frame = CGRect(origin: .zero, size: contentSize)
     canvasView.insertSubview(readOnlyCanvasView, at: 0)
     canvasView.insertSubview(elementLayer, at: 0)
+    canvasView.insertSubview(dotGridView, at: 0)
     syncContentLayers()
     addSubview(canvasView)
 
@@ -641,6 +687,13 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
     blankLongPress.delegate = self
     canvasView.addGestureRecognizer(blankLongPress)
     blankLongPressRecognizer = blankLongPress
+
+    let blankTap = UITapGestureRecognizer(target: self, action: #selector(handleBlankTap(_:)))
+    blankTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+    blankTap.delegate = self
+    blankTap.cancelsTouchesInView = false
+    canvasView.addGestureRecognizer(blankTap)
+    blankTapRecognizer = blankTap
 
     canvasView.bridgedUndoManager.onUndoRequested = { [weak self] in
       self?.onSystemUndoRedo(["action": "undo"])
@@ -665,13 +718,25 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
   public override func layoutSubviews() {
     super.layoutSubviews()
     canvasView.frame = bounds
+    if !didCenterInitialViewport && bounds.width > 10 && bounds.height > 10 {
+      didCenterInitialViewport = true
+      let startX = max(0, (contentSize.width - bounds.width) * 0.5)
+      let startY = max(0, (contentSize.height - bounds.height) * 0.5)
+      canvasView.contentOffset = CGPoint(x: startX, y: startY)
+    }
     syncContentLayers()
   }
 
-  /// Keep readOnlyCanvasView and elementLayer aligned with PKCanvasView's zoomScale (0.5–3.0) and content origin.
+  /// Keep dotGridView, readOnlyCanvasView and elementLayer aligned with PKCanvasView's zoomScale (0.5–3.0) and content origin.
   private func syncContentLayers() {
     let scale = max(canvasView.minimumZoomScale, min(canvasView.maximumZoomScale, canvasView.zoomScale))
     let scaledSize = CGSize(width: contentSize.width * scale, height: contentSize.height * scale)
+
+    dotGridView.frame = CGRect(origin: .zero, size: scaledSize)
+    let nextSpacing = max(10, 28 * scale)
+    if abs(dotGridView.spacing - nextSpacing) > 0.25 {
+      dotGridView.spacing = nextSpacing
+    }
 
     readOnlyCanvasView.frame = CGRect(origin: .zero, size: scaledSize)
     if abs(readOnlyCanvasView.zoomScale - scale) > 0.0001 {
@@ -681,6 +746,11 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
 
     elementLayer.transform = CGAffineTransform(scaleX: scale, y: scale)
     elementLayer.layer.position = .zero
+  }
+
+  @objc private func handleBlankTap(_ recognizer: UITapGestureRecognizer) {
+    guard recognizer.state == .ended else { return }
+    onBlankTap([:])
   }
 
   @objc private func handleBlankLongPress(_ recognizer: UILongPressGestureRecognizer) {
@@ -697,7 +767,7 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
 
   public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
     guard touch.type == .direct else { return false }
-    if gestureRecognizer === blankLongPressRecognizer {
+    if gestureRecognizer === blankLongPressRecognizer || gestureRecognizer === blankTapRecognizer {
       let pt = touch.location(in: elementLayer)
       for elementView in elementViews.values where !elementView.isHidden {
         if elementView.frame.contains(pt) {
@@ -915,6 +985,7 @@ public class LocalDmBoardCanvasModule: Module {
         "onElementDeleteRequested",
         "onElementLongPress",
         "onBlankLongPress",
+        "onBlankTap",
         "onSystemUndoRedo",
         "onViewportChanged"
       )

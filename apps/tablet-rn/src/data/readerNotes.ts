@@ -128,6 +128,7 @@ export interface NotebookEntry {
   boardY?: number | null;
   boardW?: number | null;
   boardH?: number | null;
+  boardAutoWidth?: boolean | null;
 }
 
 export interface AddCaptureNoteOptions {
@@ -142,6 +143,7 @@ export interface AddCaptureNoteOptions {
   boardY?: number | null;
   boardW?: number | null;
   boardH?: number | null;
+  boardAutoWidth?: boolean | null;
 }
 
 export function formatRolePageSourceLabel(page: number): string {
@@ -1428,9 +1430,11 @@ export class ReaderNotes {
       boardY?: number | null;
       boardW?: number | null;
       boardH?: number | null;
+      boardAutoWidth?: boolean | null;
+      allowEmpty?: boolean;
     },
   ): NotebookEntry | null {
-    if (!this.isBound || text.trim().length === 0) return null;
+    if (!this.isBound || (!options?.allowEmpty && text.trim().length === 0)) return null;
     const entry: NotebookEntry = {
       id: `${Date.now()}-${++nextEntrySeq}`,
       page,
@@ -1445,6 +1449,43 @@ export class ReaderNotes {
       boardY: options?.boardY ?? null,
       boardW: options?.boardW ?? null,
       boardH: options?.boardH ?? null,
+      boardAutoWidth: options?.boardAutoWidth ?? null,
+    };
+    return this.prependEntry(entry);
+  }
+
+  addBoardCardEntry(options: {
+    cardId: string;
+    sourceLabel?: string | null;
+    sourcePage?: number;
+    sourceRoleId?: string | null;
+    phaseTitle?: string | null;
+    boardX?: number | null;
+    boardY?: number | null;
+    boardW?: number | null;
+    boardH?: number | null;
+  }): NotebookEntry | null {
+    const trimmedCardId = options.cardId.trim();
+    if (!this.isBound || !trimmedCardId) return null;
+    const page =
+      typeof options.sourcePage === 'number' && Number.isSafeInteger(options.sourcePage) && options.sourcePage > 0
+        ? options.sourcePage
+        : 0;
+    const entry: NotebookEntry = {
+      id: `${Date.now()}-${++nextEntrySeq}`,
+      page,
+      text: '',
+      cardId: trimmedCardId,
+      createdAt: this.formatNoteTimestamp(),
+      phaseTitle: options.phaseTitle ?? null,
+      sourceChannel: 'card',
+      kind: 'card',
+      sourceRoleId: options.sourceRoleId ?? this.roleId,
+      sourceLabel: options.sourceLabel?.trim() || trimmedCardId,
+      boardX: options.boardX ?? null,
+      boardY: options.boardY ?? null,
+      boardW: options.boardW ?? 186,
+      boardH: options.boardH ?? 240,
     };
     return this.prependEntry(entry);
   }
@@ -1475,7 +1516,7 @@ export class ReaderNotes {
 
   updateEntry(
     id: string,
-    patch: Partial<Pick<NotebookEntry, 'text' | 'boardX' | 'boardY' | 'boardW' | 'boardH' | 'sourceLabel'>>,
+    patch: Partial<Pick<NotebookEntry, 'text' | 'boardX' | 'boardY' | 'boardW' | 'boardH' | 'boardAutoWidth' | 'sourceLabel'>>,
   ): NotebookEntry | null {
     const idx = this._entries.findIndex((e) => e.id === id);
     if (idx < 0) return null;
