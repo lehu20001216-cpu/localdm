@@ -27,6 +27,12 @@ import type { PcIntroRoleReview, PcIntroSource, PcLibraryIntroReview, PcLibraryP
 import type { WebView2Adapter } from './webview2-adapter'
 import type { PcActionRequest, PcSessionState, PcTabletState, PcTabletSyncState } from './pc-shell-contract'
 import { usePendingActions } from './usePendingActions'
+import {
+  getCachedSourceThumbnailUrl,
+  getIntroReviewSnapshot,
+  setCachedIntroReview,
+  useCachedSourcePreview,
+} from './useSourceThumbnails'
 import './generated/v2-pc.css'
 
 type Run = (request: PcActionRequest) => Promise<boolean>
@@ -160,7 +166,7 @@ export function ProductionLibrary({
   const [arrivalComplete, setArrivalComplete] = useState(false)
   const [arrivalSettled, setArrivalSettled] = useState(false)
   const [previewCache, setPreviewCache] = useState<Record<string, PcLibraryPreview>>({})
-  const [introReviewCache, setIntroReviewCache] = useState<Record<string, PcLibraryIntroReview>>({})
+  const [introReviewCache, setIntroReviewCache] = useState<Record<string, PcLibraryIntroReview>>(() => getIntroReviewSnapshot())
   const [localLastPlayed, setLocalLastPlayed] = useState<Record<string, number>>(() => readLocalLastPlayed())
   const [error, setError] = useState('')
   const [loadingCatalog, setLoadingCatalog] = useState(false)
@@ -391,7 +397,10 @@ export function ProductionLibrary({
     loadPreviewForRow(selected)
     const loadIntroReview = (attempt = 0) => {
       void adapter.getIntroReview(selected.key)
-        .then(review => { if (live) setIntroReviewCache(prev => ({ ...prev, [key]: review })) })
+        .then(review => {
+          setCachedIntroReview(key, review)
+          if (live) setIntroReviewCache(prev => ({ ...prev, [key]: review }))
+        })
         .catch((err: unknown) => {
           if (!live) return
           const message = err instanceof Error ? err.message : ''
@@ -482,6 +491,7 @@ export function ProductionLibrary({
     if (!selected) throw new Error('no-selection')
     const key = libraryRowKey(selected.key)
     const updated = await adapter.confirmIntro({ package: selected.key, kind, roleId: targetRoleId, text, clearImage })
+    setCachedIntroReview(key, updated)
     setIntroReviewCache(prev => ({ ...prev, [key]: updated }))
     void adapter.previewLibrary(selected.key).then(refreshed => {
       setPreviewCache(prev => ({ ...prev, [key]: refreshed }))
@@ -500,23 +510,7 @@ export function ProductionLibrary({
     sourceTrigger.current = null
   }, [])
 
-  const previewSource = useCallback(async (source: PcIntroSource): Promise<string | null> => {
-    if (!selected || !drawerOpen) return null
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const result = await adapter.previewSourceThumbnail(selected.key, source.fileId, source.pageNumber)
-        return result.dataUrl
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : ''
-        if ((message === 'context-changed' || message === 'selection-superseded') && attempt < 2) {
-          await new Promise(resolve => window.setTimeout(resolve, 40))
-          continue
-        }
-        throw err
-      }
-    }
-    return null
-  }, [adapter, selected, drawerOpen])
+  const previewSource = useCachedSourcePreview(adapter, selected, selectedKey, drawerOpen)
 
   const roleList = useMemo(() => {
     if (introReview) return introReview.roles.map((role, index) => ({ id: role.roleId, name: role.displayName, sub: statusLabel(role.status), review: role as PcIntroRoleReview, index }))
@@ -1454,6 +1448,7 @@ export function ProductionLibrary({
                     {drawerOpen && (view === 'source' || sourceChip) && (
                       <SourcePages
                         key={selectedKey}
+                        packageKey={selectedKey}
                         pages={pages}
                         onPreview={previewSource}
                         viewportEl={viewportRef.current}
@@ -1682,6 +1677,7 @@ function sourcePageKey(page: SourcePageEntry) {
 }
 
 function SourcePages({
+  packageKey,
   pages,
   onPreview,
   viewportEl,
@@ -1689,6 +1685,7 @@ function SourcePages({
   initial,
   onReturn,
 }: {
+  packageKey?: string
   pages: SourcePageEntry[]
   onPreview: (source: PcIntroSource) => Promise<string | null>
   viewportEl: HTMLDivElement | null
@@ -1696,7 +1693,14 @@ function SourcePages({
   onReturn: () => void
   closeLightboxRef?: MutableRefObject<(() => void) | null>
 }) {
-  const [images, setImages] = useState<Map<string, string | null>>(new Map())
+  const [images, setImages] = useState<Map<string, string | null>>(() => {
+    const initialMap = new Map<string, string | null>()
+    for (const page of pages) {
+      const cached = getCachedSourceThumbnailUrl(packageKey, page.source)
+      if (cached) initialMap.set(sourcePageKey(page), cached)
+    }
+    return initialMap
+  })
   const [selectedIndex, setSelectedIndex] = useState<number | null>(() => {
     if (!initial) return null
     const index = pages.findIndex(page => sourcePageKey(page) === sourcePageKey(initial))
@@ -1718,9 +1722,15 @@ function SourcePages({
     // Limit requests sent across the bridge. Don't hold the opened page hostage to a slow thumbnail.
     let live = true
     let active = 0
-    const queue = initial ? [] : pages.filter(page => !isCatalogClue(page) || typeof IntersectionObserver === 'undefined')
-    const requested = new Set<string>()
-    setImages(new Map())
+    const seeded = new Map<string, string | null>()
+    for (const page of pages) {
+      const cached = getCachedSourceThumbnailUrl(packageKey, page.source)
+      if (cached) seeded.set(sourcePageKey(page), cached)
+    }
+    const queue = initial ? [] : pages.filter(page =>
+      !seeded.has(sourcePageKey(page)) && (!isCatalogClue(page) || typeof IntersectionObserver === 'undefined'))
+    const requested = new Set<string>(seeded.keys())
+    setImages(seeded)
     function pump() {
       while (live && active < 2 && queue.length) {
         const page = queue.shift()!
@@ -1762,6 +1772,7 @@ function SourcePages({
     })
     const clueThumbs = new Map<Element, SourcePageEntry>()
     if (visibleClues) for (const clue of pages.filter(isCatalogClue)) {
+      if (requested.has(sourcePageKey(clue))) continue
       const thumb = thumbsRef.current.get(sourcePageKey(clue))
       if (!thumb) continue
       clueThumbs.set(thumb, clue)
@@ -1770,7 +1781,7 @@ function SourcePages({
     // A strict-mode mount that immediately goes away must not send requests.
     queueMicrotask(pump)
     return () => { live = false; visibleClues?.disconnect(); loadFirst.current = null }
-  }, [pages, onPreview, initial])
+  }, [packageKey, pages, onPreview, initial])
 
   useEffect(() => {
     if (visibleSource) loadFirst.current?.(visibleSource, false)

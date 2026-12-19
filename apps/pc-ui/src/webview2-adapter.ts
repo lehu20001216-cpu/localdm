@@ -22,11 +22,11 @@ export type PcErrataDocument=Readonly<{title:string;plainText:string;relativePat
 export type PcBgmTrackDetail=Readonly<{order:number;title:string;artist:string|null;matchedAudioPath:string|null;usedInPhases:readonly string[];isUnused:boolean}>
 export type PcBgmSummary=Readonly<{tracks:readonly PcBgmTrackDetail[];unmatchedTrackTitles:readonly string[];simpleVersionRawText?:string|null}>
 export type PcLibraryPreview=PcLibraryRow&Readonly<{materialCount:number;synopsis:string|null;roles:readonly {name:string;description:string|null}[];phases:readonly {title:string}[];readinessBlockers?:readonly string[]|null;importInventory?:PcImportInventory|null;errataDocuments?:readonly PcErrataDocument[]|null;bgmSummary?:PcBgmSummary|null}>
-export type PcIntroSource=Readonly<{fileId:string;fileName:string;pageNumber:number}>
+export type PcIntroSource=Readonly<{fileId:string;fileName:string;pageNumber:number;thumbnailUrl?:string|null}>
 export type PcIntroStatus='confirmed'|'pending'|'missing'
 export type PcIntroRoleReview=Readonly<{roleId:string;displayName:string;description:string|null;status:PcIntroStatus;imageUrl:string|null;sources:readonly PcIntroSource[]}>
 export type PcLibraryIntroReview=Readonly<{key:PcPackageKey;synopsisText:string|null;synopsisStatus:PcIntroStatus;synopsisSources:readonly PcIntroSource[];clueSources?:readonly PcIntroSource[];roles:readonly PcIntroRoleReview[]}>
-export type PcSourceThumbnail=Readonly<{dataUrl:string}>
+export type PcSourceThumbnail=Readonly<{url:string}>
 export type PcConfirmIntroInput=Readonly<{package:PcPackageKey;kind:'synopsis'|'role';roleId:string;text:string;clearImage:boolean}>
 export type PcCoverInput=Readonly<{package:PcPackageKey;action:'browse'|'pick'|'apply'|'reset';index:number;ticket:string}>
 export type PcCoverResult=Readonly<{key:PcPackageKey;external:boolean;coverUrl:string|null;accentColor:string|null;preview:string|null;ticket:string|null;index:number;count:number}>
@@ -123,7 +123,15 @@ function isPreview(o:unknown):o is PcLibraryPreview{
     Array.isArray(r.phases)&&r.phases.every(p=>own(p,['title'])&&text(p.title))
 }
 function isIntroStatus(s:unknown):s is PcIntroStatus{return s==='confirmed'||s==='pending'||s==='missing'}
-function isIntroSource(s:unknown):s is PcIntroSource{return own(s,['fileId','fileName','pageNumber'])&&text(s.fileId)&&text(s.fileName)&&integer(s.pageNumber)&&s.pageNumber>=1}
+function isIntroSource(s:unknown):s is PcIntroSource{
+  if(typeof s!=='object'||s===null||Array.isArray(s))return false
+  const o=s as Record<string,unknown>
+  const required=['fileId','fileName','pageNumber']
+  const optional=['thumbnailUrl']
+  if(!required.every(k=>Object.hasOwn(o,k))||!Object.keys(o).every(k=>required.includes(k)||optional.includes(k)))return false
+  if(Object.hasOwn(o,'thumbnailUrl')&&!nullableText(o.thumbnailUrl))return false
+  return text(o.fileId)&&text(o.fileName)&&integer(o.pageNumber)&&o.pageNumber>=1
+}
 function isIntroReview(o:unknown):o is PcLibraryIntroReview{
   if(typeof o!=='object'||o===null||Array.isArray(o))return false
   const r=o as Record<string,unknown>
@@ -137,7 +145,7 @@ function isIntroReview(o:unknown):o is PcLibraryIntroReview{
       text(role.roleId)&&text(role.displayName)&&nullableText(role.description)&&isIntroStatus(role.status)&&nullableText(role.imageUrl)&&
       Array.isArray(role.sources)&&role.sources.every(isIntroSource))
 }
-function isSourceThumbnail(o:unknown):o is PcSourceThumbnail{return own(o,['dataUrl'])&&text(o.dataUrl)&&o.dataUrl.startsWith('data:image/')}
+function isSourceThumbnail(o:unknown):o is PcSourceThumbnail{return own(o,['url'])&&text(o.url)&&o.url.startsWith('https://thumbs.paletale.local/')}
 function validateContext(context:PcContext){
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(context.epoch)||!integer(context.revision))throw new Error('invalid-context')
   return Object.freeze({...context})
