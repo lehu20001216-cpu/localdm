@@ -25,13 +25,17 @@ export type PcLibraryPreview=PcLibraryRow&Readonly<{materialCount:number;synopsi
 export type PcIntroSource=Readonly<{fileId:string;fileName:string;pageNumber:number;thumbnailUrl?:string|null}>
 export type PcIntroStatus='confirmed'|'pending'|'missing'
 export type PcIntroRoleReview=Readonly<{roleId:string;displayName:string;description:string|null;status:PcIntroStatus;imageUrl:string|null;sources:readonly PcIntroSource[]}>
-export type PcLibraryIntroReview=Readonly<{key:PcPackageKey;synopsisText:string|null;synopsisStatus:PcIntroStatus;synopsisSources:readonly PcIntroSource[];clueSources?:readonly PcIntroSource[];roles:readonly PcIntroRoleReview[]}>
+export type PcRoleStageItem=Readonly<{stageIndex:number;label:string;startPage:number;endPage:number;stopEvidence?:string|null}>
+export type PcRoleStagePlan=Readonly<{roleId:string;totalPages:number;source:'ai'|'reviewed'|'undetermined';stages:readonly PcRoleStageItem[]}>
+export type PcLibraryIntroReview=Readonly<{key:PcPackageKey;synopsisText:string|null;synopsisStatus:PcIntroStatus;synopsisSources:readonly PcIntroSource[];clueSources?:readonly PcIntroSource[];roles:readonly PcIntroRoleReview[];roleReadingStages?:readonly PcRoleStagePlan[]|null}>
 export type PcSourceThumbnail=Readonly<{url:string}>
 export type PcConfirmIntroInput=Readonly<{package:PcPackageKey;kind:'synopsis'|'role';roleId:string;text:string;clearImage:boolean}>
+export type PcSaveStopPointsInput=Readonly<{package:PcPackageKey;roleId:string;endPages:readonly number[]}>
+export type PcReplaceRoleAvatarInput=Readonly<{package:PcPackageKey;roleId:string;dataUrl:string}>
 export type PcCoverInput=Readonly<{package:PcPackageKey;action:'browse'|'pick'|'apply'|'reset';index:number;ticket:string}>
 export type PcCoverResult=Readonly<{key:PcPackageKey;external:boolean;coverUrl:string|null;accentColor:string|null;preview:string|null;ticket:string|null;index:number;count:number}>
-type Command='library.cover'|'library.list'|'library.preview'|'library.intro-review'|'library.preview-source'|'library.confirm-intro'|'library.select'|'state.get'|PcActionRequest['command']
-export type PcEnvelope=Readonly<PcContext&{version:1;requestId:string;command:Command;payload:Record<string,never>|PcPackageKey|PcActionRequest['payload']|{package:PcPackageKey;fileId:string;pageNumber:number}|PcConfirmIntroInput|PcCoverInput}>
+type Command='library.cover'|'library.list'|'library.preview'|'library.intro-review'|'library.preview-source'|'library.confirm-intro'|'library.save-stop-points'|'library.reanalyze-stop-points'|'library.replace-role-avatar'|'library.select'|'state.get'|PcActionRequest['command']
+export type PcEnvelope=Readonly<PcContext&{version:1;requestId:string;command:Command;payload:Record<string,never>|PcPackageKey|PcActionRequest['payload']|{package:PcPackageKey}|{package:PcPackageKey;fileId:string;pageNumber:number}|PcConfirmIntroInput|PcSaveStopPointsInput|PcReplaceRoleAvatarInput|PcCoverInput}>
 export interface PcTransport {send(message:PcEnvelope):void;subscribe(listener:(data:unknown)=>void):()=>void}
 type Pending={context:PcContext;command:Command;key?:PcPackageKey;selectionSequence?:number;resolve:(value:unknown)=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}
 const MAX_SAFE_RETRY_ATTEMPTS=3
@@ -132,13 +136,29 @@ function isIntroSource(s:unknown):s is PcIntroSource{
   if(Object.hasOwn(o,'thumbnailUrl')&&!nullableText(o.thumbnailUrl))return false
   return text(o.fileId)&&text(o.fileName)&&integer(o.pageNumber)&&o.pageNumber>=1
 }
+function isRoleStagePlan(o:unknown):o is PcRoleStagePlan{
+  if(typeof o!=='object'||o===null||Array.isArray(o))return false
+  const p=o as Record<string,unknown>
+  if(!own(p,['roleId','totalPages','source','stages']))return false
+  if(!text(p.roleId)||!integer(p.totalPages)||p.totalPages<0)return false
+  if(p.source!=='ai'&&p.source!=='reviewed'&&p.source!=='undetermined')return false
+  return Array.isArray(p.stages)&&p.stages.every(s=>{
+    if(typeof s!=='object'||s===null||Array.isArray(s))return false
+    const st=s as Record<string,unknown>
+    const req=['stageIndex','label','startPage','endPage']
+    if(!req.every(k=>Object.hasOwn(st,k))||!Object.keys(st).every(k=>req.includes(k)||k==='stopEvidence'))return false
+    if(Object.hasOwn(st,'stopEvidence')&&!nullableText(st.stopEvidence))return false
+    return integer(st.stageIndex)&&text(st.label)&&integer(st.startPage)&&integer(st.endPage)
+  })
+}
 function isIntroReview(o:unknown):o is PcLibraryIntroReview{
   if(typeof o!=='object'||o===null||Array.isArray(o))return false
   const r=o as Record<string,unknown>
   const required=['key','synopsisText','synopsisStatus','synopsisSources','roles']
-  const optional=['clueSources']
+  const optional=['clueSources','roleReadingStages']
   if(!required.every(k=>Object.hasOwn(r,k))||!Object.keys(r).every(k=>required.includes(k)||optional.includes(k)))return false
   if(Object.hasOwn(r,'clueSources')&&(!Array.isArray(r.clueSources)||!r.clueSources.every(isIntroSource)))return false
+  if(Object.hasOwn(r,'roleReadingStages')&&r.roleReadingStages!==null&&(!Array.isArray(r.roleReadingStages)||!r.roleReadingStages.every(isRoleStagePlan)))return false
   return isKey(r.key)&&nullableText(r.synopsisText)&&isIntroStatus(r.synopsisStatus)&&
     Array.isArray(r.synopsisSources)&&r.synopsisSources.every(isIntroSource)&&
     Array.isArray(r.roles)&&r.roles.every(role=>own(role,['roleId','displayName','description','status','imageUrl','sources'])&&
@@ -343,9 +363,22 @@ export class WebView2Adapter {
     if(!isKey(input.package))return Promise.reject(new Error('invalid-package-key'))
     return this.request('library.confirm-intro',Object.freeze({...input,package:Object.freeze({...input.package})})) as Promise<PcLibraryIntroReview>
   }
+  saveStopPoints(input:PcSaveStopPointsInput):Promise<PcLibraryIntroReview>{
+    if(!isKey(input.package))return Promise.reject(new Error('invalid-package-key'))
+    return this.request('library.save-stop-points',Object.freeze({package:Object.freeze({...input.package}),roleId:input.roleId,endPages:Object.freeze([...input.endPages])})) as Promise<PcLibraryIntroReview>
+  }
+  reanalyzeStopPoints(key:PcPackageKey):Promise<PcLibraryIntroReview>{
+    if(!isKey(key))return Promise.reject(new Error('invalid-package-key'))
+    return this.request('library.reanalyze-stop-points',Object.freeze({package:Object.freeze({...key})})) as Promise<PcLibraryIntroReview>
+  }
+  replaceRoleAvatar(input:PcReplaceRoleAvatarInput):Promise<PcLibraryIntroReview>{
+    if(!isKey(input.package))return Promise.reject(new Error('invalid-package-key'))
+    return this.request('library.replace-role-avatar',Object.freeze({...input,package:Object.freeze({...input.package})})) as Promise<PcLibraryIntroReview>
+  }
   private packageKeyForCommand(command:Command,payload:PcEnvelope['payload']):PcPackageKey|undefined{
     if(command==='library.cover')return (payload as PcCoverInput).package
-    if(command==='library.confirm-intro')return (payload as PcConfirmIntroInput).package
+    if(command==='library.confirm-intro'||command==='library.save-stop-points'||command==='library.replace-role-avatar')return (payload as {package:PcPackageKey}).package
+    if(command==='library.reanalyze-stop-points')return (payload as {package:PcPackageKey}).package
     if(command==='library.preview'||command==='library.intro-review'||command==='library.select')return payload as PcPackageKey
     return undefined
   }
@@ -441,7 +474,7 @@ export class WebView2Adapter {
     const valid=pending.command==='library.list'?Array.isArray(result.data)&&result.data.every(isRow):
       pending.command==='library.cover'?isCoverResult(result.data)&&!!pending.key&&sameKey(result.data.key,pending.key):
       pending.command==='library.preview'?isPreview(result.data)&&!!pending.key&&sameKey(result.data.key,pending.key):
-      pending.command==='library.intro-review'||pending.command==='library.confirm-intro'?isIntroReview(result.data)&&(!pending.key||sameKey(result.data.key,pending.key)):
+      pending.command==='library.intro-review'||pending.command==='library.confirm-intro'||pending.command==='library.save-stop-points'||pending.command==='library.reanalyze-stop-points'||pending.command==='library.replace-role-avatar'?isIntroReview(result.data)&&(!pending.key||sameKey(result.data.key,pending.key)):
       pending.command==='library.preview-source'?isSourceThumbnail(result.data):
       pending.command==='settings.check-mineru'?isMineruReadinessProbeData(result.data)||isReceipt(result.data):
       pending.command==='state.get'?isShellSnapshot(result.data):isReceipt(result.data)

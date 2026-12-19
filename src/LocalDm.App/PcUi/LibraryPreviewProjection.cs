@@ -53,10 +53,16 @@ public sealed record PcIntroSource(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ThumbnailUrl = null);
 public sealed record PcIntroRoleReview(string RoleId, string DisplayName, string? Description,
     string Status, string? ImageUrl, IReadOnlyList<PcIntroSource> Sources);
+public sealed record PcRoleStageItem(int StageIndex, string Label, int StartPage, int EndPage,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? StopEvidence = null);
+public sealed record PcRoleStagePlan(string RoleId, int TotalPages, string Source,
+    IReadOnlyList<PcRoleStageItem> Stages);
 public sealed record PcLibraryIntroReview(PcPackageKey Key, string? SynopsisText, string SynopsisStatus,
     IReadOnlyList<PcIntroSource> SynopsisSources, IReadOnlyList<PcIntroRoleReview> Roles)
 {
     public IReadOnlyList<PcIntroSource> ClueSources { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PcRoleStagePlan>? RoleReadingStages { get; init; }
 }
 public sealed record PcSourceThumbnail(string Url);
 
@@ -333,12 +339,53 @@ public static class LibraryPreviewProjection
             return new PcIntroRoleReview(role.RoleId, role.RoleId, desc, status, imageUrl, sources);
         }).ToArray();
 
+        IReadOnlyList<PcRoleStagePlan>? roleReadingStages = null;
+        if (assetsDir is not null && package.Tablet is { AssetRootFingerprint.Length: > 0 } tabletManifest)
+        {
+            try
+            {
+                var assetRoot = TabletPathValidation.ResolveAssetRoot(assetsDir, tabletManifest.AssetRootFingerprint);
+                var stopCachePath = System.IO.Path.Combine(assetRoot, "stop-points.json");
+                var cachedPlans = RoleStopPointAnalyzer.LoadAllFromCache(stopCachePath);
+                var rolePages = RoleBookSourceIndex.For(package).Pages;
+                var plans = new List<PcRoleStagePlan>(package.Roles.Count);
+                foreach (var role in package.Roles)
+                {
+                    var totalPages = rolePages.TryGetValue(role.RoleId, out var rp) ? rp.Count : 0;
+                    if (cachedPlans.TryGetValue(role.RoleId, out var plan) &&
+                        plan.Stages.Count > 0 &&
+                        RoleStopPointAnalyzer.IsTrustedSource(plan.Source))
+                    {
+                        plans.Add(new PcRoleStagePlan(
+                            role.RoleId,
+                            plan.TotalPages > 0 ? plan.TotalPages : totalPages,
+                            plan.Source,
+                            plan.Stages.Select(s => new PcRoleStageItem(
+                                s.StageIndex, s.Label, s.StartPage, s.EndPage, s.StopEvidence)).ToArray()));
+                    }
+                    else
+                    {
+                        plans.Add(new PcRoleStagePlan(role.RoleId, totalPages, RoleStopPointAnalyzer.SourceUndetermined, []));
+                    }
+                }
+                roleReadingStages = plans;
+            }
+            catch (Exception)
+            {
+                roleReadingStages = null;
+            }
+        }
+
         return new PcLibraryIntroReview(
             new PcPackageKey(package.PackageId, package.Version, package.Identity),
             syn?.Text,
             synStatus,
             synSources,
-            roles) { ClueSources = LibraryClueSources.For(row).BuildSourcesWithCurrentCache() };
+            roles)
+        {
+            ClueSources = LibraryClueSources.For(row).BuildSourcesWithCurrentCache(),
+            RoleReadingStages = roleReadingStages,
+        };
     }
 
     public static PcLibraryIntroReview? FindIntroReview(IReadOnlyList<LibraryPackageRow> rows, PcPackageKey key)

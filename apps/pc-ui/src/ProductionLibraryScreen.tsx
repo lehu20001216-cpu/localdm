@@ -24,7 +24,7 @@ import { LibraryCoverPicker } from './LibraryCoverPicker'
 import { Dialog, DialogContent, DialogTitle } from './components/primitives/dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/primitives/tabs'
 import bootLogoUrl from './assets/paletale.ico?url'
-import type { PcIntroRoleReview, PcIntroSource, PcLibraryIntroReview, PcLibraryPreview, PcLibraryRow } from './webview2-adapter'
+import type { PcIntroRoleReview, PcIntroSource, PcLibraryIntroReview, PcLibraryPreview, PcLibraryRow, PcRoleStagePlan } from './webview2-adapter'
 import type { WebView2Adapter } from './webview2-adapter'
 import type { PcActionRequest } from './pc-shell-contract'
 import { usePendingActions } from './usePendingActions'
@@ -437,6 +437,36 @@ export function ProductionLibrary({
     void adapter.previewLibrary(selected.key).then(refreshed => {
       setPreviewCache(prev => ({ ...prev, [key]: refreshed }))
     }).catch(() => {})
+  }
+
+  async function saveStopPoints(targetRoleId: string, endPages: number[]) {
+    if (!selected) throw new Error('no-selection')
+    const key = libraryRowKey(selected.key)
+    const updated = await adapter.saveStopPoints({ package: selected.key, roleId: targetRoleId, endPages })
+    setCachedIntroReview(key, updated)
+    setIntroReviewCache(prev => ({ ...prev, [key]: updated }))
+  }
+
+  async function reanalyzeStopPoints() {
+    if (!selected) throw new Error('no-selection')
+    const key = libraryRowKey(selected.key)
+    const updated = await adapter.reanalyzeStopPoints(selected.key)
+    setCachedIntroReview(key, updated)
+    setIntroReviewCache(prev => ({ ...prev, [key]: updated }))
+  }
+
+  async function replaceRoleAvatar(targetRoleId: string, file: File) {
+    if (!selected) throw new Error('no-selection')
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('read-failed'))
+      reader.onerror = () => reject(new Error('read-failed'))
+      reader.readAsDataURL(file)
+    })
+    const key = libraryRowKey(selected.key)
+    const updated = await adapter.replaceRoleAvatar({ package: selected.key, roleId: targetRoleId, dataUrl })
+    setCachedIntroReview(key, updated)
+    setIntroReviewCache(prev => ({ ...prev, [key]: updated }))
   }
 
   function openSource(category: string, source: PcIntroSource, trigger: HTMLButtonElement) {
@@ -1160,9 +1190,69 @@ export function ProductionLibrary({
                         ))
                       )}
                     </div>
+                    {!activeRole && introReview?.roleReadingStages && introReview.roleReadingStages.length > 0 && (
+                      <section className="v2-stage-table-wrap" data-testid="role-stage-table" aria-label="角色停读阶段表">
+                        <div className="v2-stage-head">
+                          <h3>停读阶段</h3>
+                          <button
+                            type="button"
+                            className="tx"
+                            data-testid="reanalyze-stop-points"
+                            onClick={() => { void reanalyzeStopPoints().catch(() => {}) }}
+                          >
+                            重新分析
+                          </button>
+                        </div>
+                        <table className="v2-stage-table">
+                          <thead>
+                            <tr>
+                              <th>角色</th>
+                              <th>阶段</th>
+                              <th>停在页码</th>
+                              <th>依据</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {introReview.roleReadingStages.map(plan => {
+                              if (plan.source === 'undetermined' || plan.stages.length === 0) {
+                                return (
+                                  <tr key={plan.roleId}>
+                                    <td>{plan.roleId}</td>
+                                    <td colSpan={3} className="v2-stage-undetermined">阶段未定（平板只能逐页翻开）</td>
+                                  </tr>
+                                )
+                              }
+                              return plan.stages.map((st, idx) => (
+                                <tr key={`${plan.roleId}-${st.stageIndex}`}>
+                                  <td>{idx === 0 ? plan.roleId : ''}</td>
+                                  <td>{st.label}</td>
+                                  <td>第 {st.endPage} 页</td>
+                                  <td>{st.stopEvidence ?? (plan.source === 'reviewed' ? '管理员确认' : 'AI 识别')}</td>
+                                </tr>
+                              ))
+                            })}
+                          </tbody>
+                        </table>
+                      </section>
+                    )}
                     <div className="rdetail rl1" aria-hidden={!activeRole} inert={!activeRole} hidden={!activeRole}>
                       <div className="rl1-art">
                         {activeRole?.review?.imageUrl ? <img src={activeRole.review.imageUrl} alt="" /> : <span>{[...(activeRole?.name ?? '')][0] ?? ''}</span>}
+                        {activeRole && (
+                          <label className="tx v2-avatar-upload" data-testid="replace-role-avatar">
+                            换头像
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              style={{ display: 'none' }}
+                              onChange={e => {
+                                const file = e.target.files?.[0]
+                                if (file) void replaceRoleAvatar(activeRole.id, file).catch(() => {})
+                                e.target.value = ''
+                              }}
+                            />
+                          </label>
+                        )}
                       </div>
                       <div>
                         <h2>{activeRole?.name ?? ''}</h2>
@@ -1179,6 +1269,13 @@ export function ProductionLibrary({
                             onConfirm={(text, clearImage) => confirmIntro('role', activeRole.id, text, clearImage)}
                             hasImage={Boolean(activeRole.review?.imageUrl)}
                             testId="role"
+                          />
+                        )}
+                        {activeRole && (
+                          <RoleStopPointEditor
+                            key={`${selectedKey}:stops:${activeRole.id}`}
+                            plan={introReview?.roleReadingStages?.find(p => p.roleId === activeRole.id) ?? null}
+                            onSave={endPages => saveStopPoints(activeRole.id, endPages)}
                           />
                         )}
                         <div className="sta">
@@ -1763,5 +1860,59 @@ function SourcePages({
       {pages.length > 0 && !categories.includes('线索卡') && <h3>线索 <em>当前没有可查看的线索原件</em></h3>}
       {lightboxNode}
     </div>
+  )
+}
+
+function RoleStopPointEditor({ plan, onSave }: { plan: PcRoleStagePlan | null; onSave: (endPages: number[]) => Promise<void> }) {
+  const [draft, setDraft] = useState<string>(() => (plan?.stages ?? []).map(s => String(s.endPage)).join(', '))
+  const [saving, setSaving] = useState(false)
+  const [msg, setMsg] = useState<string | null>(null)
+
+  useEffect(() => {
+    setDraft((plan?.stages ?? []).map(s => String(s.endPage)).join(', '))
+  }, [plan])
+
+  if (!plan || plan.totalPages <= 0) return null
+
+  async function handleSave() {
+    const parsed = draft.split(/[,，\s]+/).map(s => Number(s.trim())).filter(n => Number.isInteger(n) && n >= 1)
+    if (parsed.length === 0) {
+      setMsg('请输入至少一个正整数页码')
+      return
+    }
+    setSaving(true)
+    setMsg(null)
+    try {
+      await onSave(parsed)
+      setMsg('已保存停读页码')
+    } catch {
+      setMsg('保存失败，请确认页码递增且不超过总页数')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="v2-stage-editor" data-testid="role-stop-editor">
+      <div className="v2-stage-head">
+        <h3>停读页码（共 {plan.totalPages} 页）</h3>
+        <span className="v2-stage-source">
+          {plan.source === 'reviewed' ? '管理员确认' : plan.source === 'ai' ? 'AI 识别' : '阶段未定'}
+        </span>
+      </div>
+      <div className="v2-stage-edit-row">
+        <input
+          type="text"
+          value={draft}
+          aria-label="各阶段停读页码，用逗号分隔"
+          placeholder={`例如：7, 8, 19, ${plan.totalPages}`}
+          onChange={e => setDraft(e.target.value)}
+        />
+        <button type="button" className="tx" disabled={saving} onClick={() => { void handleSave() }}>
+          {saving ? '保存中' : '保存页码'}
+        </button>
+      </div>
+      {msg && <p className="v2-stage-msg" role="status">{msg}</p>}
+    </section>
   )
 }
