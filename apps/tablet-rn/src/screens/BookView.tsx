@@ -684,6 +684,7 @@ export function BookView({
 }) {
   const app = useAppState();
   const palette = useTheme();
+  const reducedMotion = useAppReducedMotion();
   const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, right: 0, bottom: 0, left: 0 };
   const closeTop = Math.max(36, insets.top > 0 ? insets.top : 36);
   const { sourcePage } = readerPaging(app, pageKind);
@@ -691,7 +692,70 @@ export function BookView({
   const effectivePage = effectiveHasCover && showingCover ? 0 : page;
   const minDotPage = effectiveHasCover ? 0 : 1;
 
-  const hasStageUnsealBar = Boolean(isRole && app.currentStageUnsealInfo);
+  const stageUnsealInfo = isRole ? app.currentStageUnsealInfo : null;
+  const stageUnsealCompleted = Boolean(stageUnsealInfo?.completed);
+  const stageUnsealEndPage = stageUnsealInfo?.displayEndPage ?? null;
+  const [completedBannerVisible, setCompletedBannerVisible] = useState(false);
+  const completedOpacity = useSharedValue(1);
+  const completedHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const completedFadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (completedHideTimerRef.current !== null) {
+      clearTimeout(completedHideTimerRef.current);
+      completedHideTimerRef.current = null;
+    }
+    if (completedFadeTimerRef.current !== null) {
+      clearTimeout(completedFadeTimerRef.current);
+      completedFadeTimerRef.current = null;
+    }
+    if (!stageUnsealInfo) {
+      setCompletedBannerVisible(false);
+      completedOpacity.value = 0;
+      return;
+    }
+    if (!stageUnsealCompleted) {
+      setCompletedBannerVisible(false);
+      completedOpacity.value = 1;
+      return;
+    }
+    setCompletedBannerVisible(true);
+    completedOpacity.value = 1;
+    completedHideTimerRef.current = setTimeout(() => {
+      completedHideTimerRef.current = null;
+      if (reducedMotion) {
+        completedOpacity.value = 0;
+        setCompletedBannerVisible(false);
+        return;
+      }
+      completedOpacity.value = withTiming(0, { duration: 300 }, (finished) => {
+        if (finished) runOnJS(setCompletedBannerVisible)(false);
+      });
+      completedFadeTimerRef.current = setTimeout(() => {
+        completedFadeTimerRef.current = null;
+        setCompletedBannerVisible(false);
+      }, 320);
+    }, 2000);
+    return () => {
+      if (completedHideTimerRef.current !== null) {
+        clearTimeout(completedHideTimerRef.current);
+        completedHideTimerRef.current = null;
+      }
+      if (completedFadeTimerRef.current !== null) {
+        clearTimeout(completedFadeTimerRef.current);
+        completedFadeTimerRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [Boolean(stageUnsealInfo), stageUnsealCompleted, stageUnsealEndPage, reducedMotion]);
+
+  const completedBannerStyle = useAnimatedStyle(() => ({
+    opacity: completedOpacity.value,
+  }));
+
+  const hasStageUnsealBar = Boolean(
+    stageUnsealInfo && (!stageUnsealInfo.completed || completedBannerVisible),
+  );
   const metrics = computeBookStage(
     width,
     height,
@@ -1502,7 +1566,7 @@ export function BookView({
       ) : null}
 
       {/* 角色本阶段一键批量拆封入口（位于书页底部与页点条之间的预留带内，不越过停读边界） */}
-      {hasStageUnsealBar && app.currentStageUnsealInfo ? (
+      {hasStageUnsealBar && stageUnsealInfo ? (
         <View
           testID="book-stage-unseal-row"
           pointerEvents="box-none"
@@ -1517,11 +1581,11 @@ export function BookView({
             zIndex: 46,
           }}
         >
-          {!app.currentStageUnsealInfo.completed ? (
+          {!stageUnsealInfo.completed ? (
             <ActionPressable
               testID="book-stage-unseal-btn"
               accessibilityRole="button"
-              accessibilityLabel={`一键拆封本阶段（至第 ${app.currentStageUnsealInfo.displayEndPage} 页）`}
+              accessibilityLabel={`一键拆封本阶段（至第 ${stageUnsealInfo.displayEndPage} 页）`}
               onPress={() => {
                 playSfx('tap');
                 void app.openCurrentStage();
@@ -1534,27 +1598,29 @@ export function BookView({
               }}
             >
               <Text style={{ fontFamily: FONT.serif, fontWeight: '600', fontSize: 15, color: palette.deep }}>
-                {`一键拆封本阶段（至第 ${app.currentStageUnsealInfo.displayEndPage} 页）`}
+                {`一键拆封本阶段（至第 ${stageUnsealInfo.displayEndPage} 页）`}
               </Text>
             </ActionPressable>
           ) : (
-            <View
+            <Animated.View
               testID="book-stage-completed-badge"
-              style={{
-                paddingVertical: 6,
-                paddingHorizontal: 14,
-                borderRadius: 999,
-                backgroundColor: designAlpha(palette.deep, 0.82),
-                borderWidth: 1,
-                borderColor: designAlpha(palette.brass, 0.35),
-              }}
+              pointerEvents="none"
+              style={[
+                {
+                  paddingVertical: 6,
+                  paddingHorizontal: 14,
+                  borderRadius: 999,
+                  backgroundColor: designAlpha(palette.deep, 0.82),
+                  borderWidth: 1,
+                  borderColor: designAlpha(palette.brass, 0.35),
+                },
+                completedBannerStyle,
+              ]}
             >
               <Text style={{ fontFamily: FONT.serif, fontSize: 13, color: palette.ink2 }}>
-                {app.currentStageUnsealInfo.hasNextStage
-                  ? `本阶段已全部拆封（至第 ${app.currentStageUnsealInfo.displayEndPage} 页） · 等待主持人放行下一阶段`
-                  : `本阶段已全部拆封（至第 ${app.currentStageUnsealInfo.displayEndPage} 页）`}
+                本阶段已拆完
               </Text>
-            </View>
+            </Animated.View>
           )}
         </View>
       ) : null}

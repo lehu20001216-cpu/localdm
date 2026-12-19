@@ -67,6 +67,11 @@ import { getMeteorPage } from '../data/meteorPage';
 import { UnsealFx } from '../components/unseal/UnsealFx';
 import { useAppState } from '../data/AppStateContext';
 import { rubberPosition, swipeSpring, swipeTarget, usePagedPosition } from '../utils/pagedPosition';
+import {
+  carouselOffsetX,
+  carouselOpacityAt,
+  computeCarouselMetrics,
+} from '../utils/carouselLayout';
 import { useAppReducedMotion } from '../theme/motion';
 import { resolveImageSource } from '../data/fakeAssets';
 import { getNativeImageViewerModule, isNativePencilKitAvailable, PencilKitBridge } from '../data/nativeBridge';
@@ -809,9 +814,18 @@ export function ReaderScreen({
               ? 1
               : 0.78;
 
-  const sideGap = Math.max(24, Math.min(44, (effectiveW - centerW * (1 + 2 * sideScale)) * 0.25));
+  const sideGap = Math.max(20, Math.min(44, Math.round(centerW * 0.06)));
+  const carouselMetrics = computeCarouselMetrics({
+    centerW,
+    sideScale,
+    minGap: sideGap,
+    maxVisibleSide: 1,
+    dark: palette.isDark,
+  });
   const sideOffset = renderFrame && !offlineStripShown
-    ? fit ? centerW * 1.12 : centerW * (isPortrait ? 0.86 : 0.95)
+    ? fit
+      ? carouselOffsetX(1, computeCarouselMetrics({ centerW, sideScale, minGap: Math.max(24, Math.round(centerW * 0.1)), maxVisibleSide: 1, dark: palette.isDark }))
+      : carouselMetrics.stepX
     : isPreviewSettings
     ? app.readingLayout === 'fit'
       ? Math.round(450 * stageScale)
@@ -822,18 +836,18 @@ export function ReaderScreen({
         ? Math.round(420 * stageScale)
         : !isRole
           ? isPortrait
-            ? Math.round(530 * manualScale)
+            ? Math.max(Math.round(530 * manualScale), carouselMetrics.stepX)
             : effectiveW >= 1100
-              ? Math.round(442 * manualScale)
-              : centerW * 0.5 + sideGap + (centerW * sideScale) * 0.5
+              ? Math.max(Math.round(442 * manualScale), carouselMetrics.stepX)
+              : carouselMetrics.stepX
           : isPortraitRoleFull
-            ? Math.round(centerW * 1.04)
+            ? carouselMetrics.stepX
             : !isPortrait && effectiveW >= 1100
-              ? 440
-              : centerW * 0.5 + sideGap + (centerW * sideScale) * 0.5;
+              ? Math.max(440, carouselMetrics.stepX)
+              : carouselMetrics.stepX;
 
-  // 隔一页的也先挂上（平时全透明），滑动途中才不会突然冒出来；横屏打开个人黑板时隐藏前后露边页，保证当前页居中在左半边
-  const pageRangeDelta = splitPersonalBoard ? [0] : [-2, -1, 0, 1, 2];
+  // 仅挂载当前页及前后各一页（共 3 页），减少翻页时的解码与重渲染开销；横屏打开个人黑板时隐藏前后露边页，保证当前页居中在左半边
+  const pageRangeDelta = splitPersonalBoard ? [0] : [-1, 0, 1];
   const pagesToShow = pageRangeDelta
     .map((d) => displayPage + d)
     .filter((p) => p >= minPage && p <= pageCount);
@@ -1301,9 +1315,7 @@ export function ReaderScreen({
                     ? 0.4
                     : isPreviewSettings || offlineStripShown
                       ? 0.54
-                      : !isRole
-                        ? 0.5
-                        : palette.isDark ? 0.5 : 0.82;
+                      : carouselOpacityAt(1, carouselMetrics);
             const errataPage = pageKind === 'handbook' && p > app.handbookImagePageCount
               ? (app.handbookErrata[p - app.handbookImagePageCount - 1] ?? null)
               : null;
@@ -2211,7 +2223,7 @@ export function ReaderScreen({
   );
 }
 
-function TrioPageSlot({
+const TrioPageSlot = React.memo(function TrioPageSlot({
   pageNum,
   isCover = false,
   errataPage = null,
@@ -2419,13 +2431,10 @@ function TrioPageSlot({
     const dp = dealP.value;
     const dealEnterY = (1 - dp) * dealDy;
     const dealScale = 0.2 + 0.8 * dp;
-    // 转轴随位置连续移动，换页途中不跳
-    const origin = rotateSideDeg > 0
-      ? [width * (0.5 - 0.5 * Math.max(-1, Math.min(1, pos))), height / 2, 0] as [number, number, number]
-      : [width / 2, height / 2, 0] as [number, number, number];
+    // 固定以中心为缩放原点，保证与相邻页的中心距计算严格不重叠，并避免每帧新建数组
     const tz = rotateSideDeg > 0 && Platform.OS === 'web' ? -36 * Math.min(1, distance) : 0;
     return {
-      transformOrigin: origin,
+      transformOrigin: '50% 50%',
       transform: [
         ...(rotateSideDeg > 0 && Platform.OS !== 'web' ? [{ perspective: 1600 }] : []),
         { translateX: slotX + ex + shakeAt(fxClock.value, kindIdx.value).x },
@@ -2438,29 +2447,6 @@ function TrioPageSlot({
         interpolate(expandP.value, [0, 1], [0.5, 1], Extrapolation.CLAMP) *
         Math.min(1, dp / 0.45),
       zIndex: pinned ? zIndex : distance < 0.5 ? 10 : distance < 1.5 ? 5 : 1,
-      // 阴影跟着位置走；跟页码状态走会在停稳后突然变一下
-      ...(Platform.OS !== 'web' ? {
-        shadowOpacity: offlineMissing
-          ? 0
-          : flashRim
-            ? 0.65
-            : isManual
-              ? interpolate(distance, [0, 1], [0.24, 0.08], Extrapolation.CLAMP)
-              : interpolate(distance, [0, 1], [0.5, 0.3], Extrapolation.CLAMP),
-        shadowRadius: flashRim
-          ? 28
-          : isManual
-            ? interpolate(distance, [0, 1], [16, 8], Extrapolation.CLAMP)
-            : interpolate(distance, [0, 1], [32, 16], Extrapolation.CLAMP),
-        shadowOffset: {
-          width: 0,
-          height: flashRim
-            ? 10
-            : isManual
-              ? interpolate(distance, [0, 1], [8, 4], Extrapolation.CLAMP)
-              : interpolate(distance, [0, 1], [20, 10], Extrapolation.CLAMP),
-        },
-      } : null),
     };
   });
 
@@ -2596,6 +2582,26 @@ function TrioPageSlot({
           ...(Platform.OS !== 'web'
             ? {
                 shadowColor: flashRim ? palette.brass : APP_COLORS.black,
+                shadowOpacity: offlineMissing
+                  ? 0
+                  : flashRim
+                    ? 0.65
+                    : isManual
+                      ? isCenter ? 0.24 : 0.08
+                      : isCenter ? 0.45 : 0.24,
+                shadowRadius: flashRim
+                  ? 28
+                  : isManual
+                    ? isCenter ? 16 : 8
+                    : isCenter ? 28 : 14,
+                shadowOffset: {
+                  width: 0,
+                  height: flashRim
+                    ? 10
+                    : isManual
+                      ? isCenter ? 8 : 4
+                      : isCenter ? 16 : 8,
+                },
                 ...(isManual
                   ? { elevation: offlineMissing ? 0 : isCenter ? 6 : 2 }
                   : null),
@@ -2717,27 +2723,6 @@ function TrioPageSlot({
               onTap={onPress}
               onPencilTouch={onPencilTouch}
             />
-          ) : !isManual && !sealed && !far ? (
-            <NativePencilCanvas
-              sessionKey={sessionKey}
-              roleId={roleId}
-              pageKey={pageKey}
-              pageNum={pageNum}
-              imageUrl={imageUrl}
-              placeholderUrl={imageUrl}
-              deviceHeader={deviceHeader}
-              secretHeader={secretHeader}
-              nightMode={paperTone === 'dark' ? 'invert' : paperTone === 'eye' ? 'off' : nightMode}
-              paperTone={paperTone}
-              zoomEnabled={false}
-              tapEnabled={false}
-              interactive={false}
-              contentFit="cover"
-              placeholderSource={source}
-              fallbackStrokes={app.readerNotes?.strokesFor?.(inkPage) ?? []}
-              inkNotes={app.readerNotes}
-              inkPage={inkPage}
-            />
           ) : sealed ? null : (
             <NightFilterImage
               source={source}
@@ -2839,7 +2824,7 @@ function TrioPageSlot({
       )}
     </Animated.View>
   );
-}
+});
 
 function WebFrostedSeal({
   pageNum,

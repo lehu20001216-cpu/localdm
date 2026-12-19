@@ -26,6 +26,12 @@ import { ReaderCaptureOverlay, type ReaderCaptureAction } from '../components/Re
 import type { BoardStroke, BoardStrokePoint } from '../data/personalBoardStore';
 import type { NotebookCropRect, NotebookEntry } from '../data/readerNotes';
 import { APP_MOTION } from '../theme/appMotion';
+import {
+  carouselOffsetX,
+  carouselOpacityAt,
+  carouselScaleAt,
+  computeCarouselMetrics,
+} from '../utils/carouselLayout';
 import { readerDrag } from '../utils/readerDrag';
 import {
   computeFittedPageDimensions,
@@ -220,13 +226,14 @@ function usePageToneStyle(paperTone: PaperToneMode, dark: boolean, isCover: bool
   return { webFilter, nativeTint };
 }
 
-function PagePaperImage({
+const PagePaperImage = React.memo(function PagePaperImage({
   source,
   isCover,
   isManual = false,
   paperTone,
   dark,
   fallbackNum,
+  priority = 'normal',
   onImageSize,
 }: {
   source: ImageSource | null;
@@ -235,6 +242,7 @@ function PagePaperImage({
   paperTone: PaperToneMode;
   dark: boolean;
   fallbackNum: number;
+  priority?: 'low' | 'normal' | 'high';
   onImageSize?: (width: number, height: number) => void;
 }) {
   const { c } = useV2();
@@ -275,6 +283,7 @@ function PagePaperImage({
         alt={pageAlt}
         accessibilityLabel={pageAlt}
         contentFit={isManual ? 'contain' : 'cover'}
+        priority={priority}
         transition={0}
         cachePolicy="memory-disk"
         onLoad={
@@ -299,7 +308,7 @@ function PagePaperImage({
       )}
     </View>
   );
-}
+});
 
 /** 未拆封盖面（对应 .sl）：长按数字自底向上染色并带暖光，非激活侧页隐藏底部文字。 */
 function SealedFace({
@@ -602,7 +611,7 @@ function SealedFace({
 }
 
 /** 单个书页槽位（处理单页 3D / 双页跨页的位置、缩放、倾角、阴影与暗化）。 */
-function DeckLeafSlot({
+const DeckLeafSlot = React.memo(function DeckLeafSlot({
   testID,
   w,
   pw,
@@ -702,10 +711,10 @@ function DeckLeafSlot({
   const innerContent = (
     <>
       {children}
-      {dimmed && !isManual && Platform.OS !== 'web' && (
+      {dimmed && Platform.OS !== 'web' && (
         <View
           pointerEvents="none"
-          style={[StyleSheet.absoluteFill, { backgroundColor: fade(dark ? 0.5 : 0.08) }]}
+          style={[StyleSheet.absoluteFill, { backgroundColor: fade(dark ? 0.45 : 0.14) }]}
         />
       )}
     </>
@@ -746,7 +755,7 @@ function DeckLeafSlot({
       )}
     </Animated.View>
   );
-}
+});
 
 /** 第二版「角色本」与「手册/真相」通用阅读器：支持单页 3D、双页捏合跨页、适宽、长按拆封、放大手写、跳页、PDF 导出与阅读设置。 */
 export function ReaderView(p: ReaderViewProps) {
@@ -1494,7 +1503,71 @@ export function ReaderView(p: ReaderViewProps) {
   const activeItem = p.pages[p.currentIndex];
   const activeManualAspect = resolveManualItemAspect(activeItem);
 
-  const hasStageUnsealBar = !hideChrome && isRole && Boolean(p.stageUnseal);
+  const stageUnsealCompleted = Boolean(p.stageUnseal?.completed);
+  const stageUnsealEndPage = p.stageUnseal?.displayEndPage ?? null;
+  const hasStageUnsealObj = Boolean(p.stageUnseal);
+  const [completedBannerVisible, setCompletedBannerVisible] = useState(false);
+  const completedOpacity = useSharedValue(1);
+  const completedHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const completedFadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (completedHideTimerRef.current !== null) {
+      clearTimeout(completedHideTimerRef.current);
+      completedHideTimerRef.current = null;
+    }
+    if (completedFadeTimerRef.current !== null) {
+      clearTimeout(completedFadeTimerRef.current);
+      completedFadeTimerRef.current = null;
+    }
+    if (!hasStageUnsealObj) {
+      setCompletedBannerVisible(false);
+      completedOpacity.value = 0;
+      return;
+    }
+    if (!stageUnsealCompleted) {
+      setCompletedBannerVisible(false);
+      completedOpacity.value = 1;
+      return;
+    }
+    setCompletedBannerVisible(true);
+    completedOpacity.value = 1;
+    completedHideTimerRef.current = setTimeout(() => {
+      completedHideTimerRef.current = null;
+      if (reduced) {
+        completedOpacity.value = 0;
+        setCompletedBannerVisible(false);
+        return;
+      }
+      completedOpacity.value = withTiming(0, { duration: 300 }, (finished) => {
+        if (finished) runOnJS(setCompletedBannerVisible)(false);
+      });
+      completedFadeTimerRef.current = setTimeout(() => {
+        completedFadeTimerRef.current = null;
+        setCompletedBannerVisible(false);
+      }, 320);
+    }, 2000);
+    return () => {
+      if (completedHideTimerRef.current !== null) {
+        clearTimeout(completedHideTimerRef.current);
+        completedHideTimerRef.current = null;
+      }
+      if (completedFadeTimerRef.current !== null) {
+        clearTimeout(completedFadeTimerRef.current);
+        completedFadeTimerRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasStageUnsealObj, stageUnsealCompleted, stageUnsealEndPage, reduced]);
+
+  const completedBannerStyle = useAnimatedStyle(() => ({
+    opacity: completedOpacity.value,
+  }));
+
+  const hasStageUnsealBar =
+    !hideChrome &&
+    isRole &&
+    Boolean(p.stageUnseal && (!p.stageUnseal.completed || completedBannerVisible));
   const stageUnsealVisible = hasStageUnsealBar && !jumpOpen && !notesOpen;
 
   const stageLayout = computeReaderStageLayout({
@@ -1550,11 +1623,12 @@ export function ReaderView(p: ReaderViewProps) {
             paperTone={p.paperTone}
             dark={dark}
             fallbackNum={item.pageNum}
+            priority={slotActive ? 'high' : 'low'}
             onImageSize={!isRole ? (imgW, imgH) => recordManualAspect(pageKey, imgW, imgH) : undefined}
           />
         )}
 
-        {!item.isCover && !sealed && !item.offlineMissing && (
+        {!item.isCover && !sealed && !item.offlineMissing && (slotActive || strokes.length > 0) && (
           <InkCanvasOverlay
             strokes={strokes}
             tool={p.penTool}
@@ -1691,8 +1765,7 @@ export function ReaderView(p: ReaderViewProps) {
 
             const q = k - p.currentIndex;
             const dist = Math.abs(q);
-            if (dist > 2) return null;
-            const sgn = Math.sign(q);
+            if (dist > 1) return null;
             const on = dist === 0;
             const sealed = isPageSealed(item);
             const itemAspect = resolveManualItemAspect(item);
@@ -1703,10 +1776,17 @@ export function ReaderView(p: ReaderViewProps) {
             const leafW = leafDims.width;
             const leafH = leafDims.height;
             const leafTop = stageLayout.stageTop + Math.max(0, Math.floor((stageLayout.availableHeight - leafH) / 2));
-            const tx = dist ? sgn * pw * (tall ? 0.86 : 0.95) + (dist - 1) * pw * 0.8 : 0;
-            const scale = dist ? 0.82 : 1;
-            const rot = dist ? -sgn * 22 : 0;
-            const opacity = splitLandscape ? (on ? 1 : 0) : (dist > 1 ? 0 : !isRole && !on ? 0.5 : 1);
+            const carouselMetrics = computeCarouselMetrics({
+              centerW: pw,
+              sideScale: 0.78,
+              minGap: Math.max(20, Math.round(pw * 0.06)),
+              maxVisibleSide: 1,
+              dark,
+            });
+            const tx = carouselOffsetX(q, carouselMetrics);
+            const scale = carouselScaleAt(q, carouselMetrics);
+            const rot = dist ? -Math.sign(q) * 14 : 0;
+            const opacity = splitLandscape ? (on ? 1 : 0) : carouselOpacityAt(q, carouselMetrics);
 
             return (
               <DeckLeafSlot
@@ -1722,7 +1802,7 @@ export function ReaderView(p: ReaderViewProps) {
                 opacity={opacity}
                 zIndex={on ? 5 : 1}
                 originStr="50% 50%"
-                dimmed={isRole && !on}
+                dimmed={!on}
                 isManual={!isRole}
                 isActive={on}
                 onPress={
@@ -2672,19 +2752,19 @@ export function ReaderView(p: ReaderViewProps) {
                 </Text>
               </V2Pressable>
             ) : (
-              <View
+              <Animated.View
                 testID="reader-stage-completed-badge"
+                pointerEvents="none"
                 style={[
                   styles.stageCompletedPill,
                   { backgroundColor: mix(c.pop, 0.88), borderColor: c.hair },
+                  completedBannerStyle,
                 ]}
               >
                 <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 14, color: c.ink2 }}>
-                  {p.stageUnseal.hasNextStage
-                    ? `本阶段已全部拆封（至第 ${p.stageUnseal.displayEndPage} 页） · 等待主持人放行下一阶段`
-                    : `本阶段已全部拆封（至第 ${p.stageUnseal.displayEndPage} 页）`}
+                  本阶段已拆完
                 </Text>
-              </View>
+              </Animated.View>
             )}
           </View>
         )}

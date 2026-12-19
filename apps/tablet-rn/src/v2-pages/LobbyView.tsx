@@ -5,6 +5,14 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, type SharedValue, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { APP_MOTION } from '../theme/appMotion';
 import { toggleButtonA11y } from '../components/webAria';
+import {
+  carouselOffsetX,
+  carouselOpacityAt,
+  carouselScaleAt,
+  carouselWebFilterAt,
+  computeCarouselMetrics,
+  type CarouselLayoutMetrics,
+} from '../utils/carouselLayout';
 import { chineseNumber } from '../v2/fanLayout';
 import { Capsule, Glow, HoldDial, IconButton, LiveStatusRegion, MainRegion, ScreenHeading, TextButton, Toast, V2Pressable } from '../v2/kit';
 import { MOTION } from '../v2/motion';
@@ -79,6 +87,7 @@ function LobbyCoverCard({
   dragX,
   cardW,
   cardH,
+  metrics,
   scale,
   selected,
   disabled,
@@ -92,6 +101,7 @@ function LobbyCoverCard({
   dragX: SharedValue<number>;
   cardW: number;
   cardH: number;
+  metrics: CarouselLayoutMetrics;
   scale: number;
   selected: boolean;
   disabled: boolean;
@@ -102,10 +112,11 @@ function LobbyCoverCard({
 }) {
   const { c } = useV2();
   const abs = Math.abs(offset);
-  const hidden = (selected && offset !== 0) || abs > (tall ? 1 : 3);
-  const targetX = Math.sign(offset) * (cardW * 0.86 + (abs - 1) * cardW * 0.62) * (abs ? 1 : 0);
-  const targetScale = abs ? 0.78 - 0.08 * (abs - 1) : 1;
-  const targetOpacity = hidden ? 0 : 1;
+  const hidden = (selected && offset !== 0) || abs > metrics.maxVisibleSide;
+  const targetX = carouselOffsetX(offset, metrics);
+  const targetScale = carouselScaleAt(offset, metrics);
+  const targetOpacity = hidden ? 0 : carouselOpacityAt(offset, metrics);
+  const webFilter = carouselWebFilterAt(offset, !isDay);
 
   const tx = useSharedValue(targetX);
   const sc = useSharedValue(targetScale);
@@ -123,7 +134,7 @@ function LobbyCoverCard({
 
   const animStyle = useAnimatedStyle(() => {
     const drag = dragX.value;
-    const step = Math.max(1, cardW * 0.86);
+    const step = Math.max(1, metrics.stepX);
     const dragRatio = Math.max(-1, Math.min(1, drag / step));
     const effScale = Math.max(0.55, Math.min(1.02, sc.value + (offset === 0 ? -Math.abs(dragRatio) * 0.14 : Math.sign(offset) * -dragRatio * 0.1)));
     return {
@@ -144,6 +155,7 @@ function LobbyCoverCard({
           height: cardH,
           marginLeft: -cardW / 2,
           zIndex: 9 - abs,
+          transformOrigin: '50% 50%',
           boxShadow: isDay
             ? '0 22px 44px rgba(0,0,0,.18), 0 0 0 1px rgba(90,50,30,.12)'
             : '0 30px 60px rgba(0,0,0,.5), 0 0 0 1px rgba(255,255,255,.1)',
@@ -160,8 +172,8 @@ function LobbyCoverCard({
         onPress={onPress}
         style={[
           styles.coverBtn,
-          offset !== 0 && Platform.OS === 'web'
-            ? ({ filter: isDay ? 'saturate(0.75) brightness(1.06)' : 'brightness(0.55)' } as object)
+          offset !== 0 && Platform.OS === 'web' && webFilter
+            ? ({ filter: webFilter } as object)
             : null,
         ]}
       >
@@ -180,7 +192,7 @@ function LobbyCoverCard({
             pointerEvents="none"
             style={[
               StyleSheet.absoluteFill,
-              { backgroundColor: isDay ? c.bg : fade(0.35), opacity: isDay ? 0.22 : 1 },
+              { backgroundColor: isDay ? c.bg : fade(0.42), opacity: isDay ? 0.28 : 1 },
             ]}
           />
         )}
@@ -259,7 +271,20 @@ export function LobbyView(p: LobbyViewProps) {
   const maxCarouselH = Math.max(Math.round((tall ? 240 : 200) * s), stageH - dotsReserveH - portraitActionReserveH - infoReserveH);
   const carouselScale = Math.min(1, maxCarouselH / Math.max(1, baseCarouselH));
   const cardW = Math.round(baseCardW * carouselScale);
-  const swipeStep = Math.max(1, cardW * 0.86);
+  const carouselMetrics = useMemo(
+    () =>
+      computeCarouselMetrics({
+        centerW: cardW,
+        sideScale: 0.78,
+        scaleStep: 0.08,
+        minScale: 0.56,
+        minGap: Math.max(20, Math.round(cardW * 0.075)),
+        maxVisibleSide: tall ? 1 : 3,
+        dark,
+      }),
+    [cardW, tall, dark],
+  );
+  const swipeStep = Math.max(1, carouselMetrics.stepX);
   const swipe = useMemo(
     () =>
       Gesture.Pan()
@@ -420,6 +445,7 @@ export function LobbyView(p: LobbyViewProps) {
                   dragX={dragX}
                   cardW={cardW}
                   cardH={cardH}
+                  metrics={carouselMetrics}
                   scale={s * carouselScale}
                   selected={Boolean(p.selected)}
                   disabled={Boolean(p.selected || locked)}
