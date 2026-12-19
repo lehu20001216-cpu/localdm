@@ -357,7 +357,9 @@ describe('Tablet RN 7 accessibility fixes', () => {
     expect(imgs.some((img) => img.getAttribute('alt') === '沈知微的头像')).toBe(true);
     expect(imgs.some((img) => img.getAttribute('alt') === '书房 线索卡第 1 张')).toBe(true);
     // 用户 12-19 决定书架一律用书名占位、不显示封面图（StoryCoverArt 走竖排书名占位）
-    expect(container.querySelector('[data-testid="story-cover-title-fallback"]')).not.toBeNull();
+    const coverFallback = container.querySelector('[data-testid="story-cover-title-fallback"]');
+    expect(coverFallback).not.toBeNull();
+    expect(coverFallback?.textContent).toContain('雾夜庄园');
     expect(imgs.some((img) => img.getAttribute('alt') === '第 1 页')).toBe(true);
 
     // Decorative Avatar + AmbientBackdrop layers must have alt="" and aria-hidden="true"

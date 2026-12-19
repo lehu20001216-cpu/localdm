@@ -23,7 +23,7 @@ import {
 } from '../components/SharedBoardCanvas';
 import { Frame } from '../v2/Frame';
 import { Avatar, V2Pressable } from '../v2/kit';
-import { SONG, useV2 } from '../v2/theme';
+import { SONG, fade, mix, useV2 } from '../v2/theme';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
 import { MODAL_ORIENTATIONS } from '../utils/modalOrientations';
@@ -31,8 +31,6 @@ import { useSessionFrame } from './ReaderPort';
 import { V2Screen } from './V2Screen';
 
 export type BoardSubTab = 'shared' | 'mine';
-
-const PEN_COLORS = ['#f4f1e6', '#edd19a', '#ff8a7a', '#8fd3c8'] as const;
 
 export interface BoardScreenProps {
   justReconnected?: boolean;
@@ -49,10 +47,52 @@ function BoardScreenContent({
   const { frame, seatModal, controls } = useSessionFrame(justReconnected, onDevices);
   const { c, dt, db } = useV2();
 
+  const penColors = useMemo(
+    () => [c.ink, c.acc, c.modelClaude, c.glow] as const,
+    [c.ink, c.acc, c.modelClaude, c.glow],
+  );
+  const themed = useMemo(
+    () => ({
+      viewersPill: { backgroundColor: mix(c.pop, 0.88), borderColor: c.hair },
+      viewerWritingRing: { borderColor: c.acc },
+      viewersLabel: { color: c.ink2 },
+      syncBadge: { backgroundColor: mix(c.acc, 0.16), borderColor: mix(c.acc, 0.35) },
+      syncBadgeText: { color: c.acc },
+      toolbar: { backgroundColor: mix(c.pop, 0.9), borderColor: c.hair },
+      toolBtnActive: { backgroundColor: mix(c.acc, 0.22) },
+      toolText: { color: mix(c.ink, 0.86) },
+      toolTextActive: { color: c.acc },
+      colorStrip: { backgroundColor: mix(c.pop, 0.92), borderColor: c.hair },
+      colorDotActive: { borderColor: c.bg },
+      moreMenu: { backgroundColor: mix(c.pop, 0.96), borderColor: c.hair },
+      moreDangerText: { color: c.modelClaude },
+      toast: { backgroundColor: mix(c.pop, 0.95), borderColor: mix(c.acc, 0.34) },
+      toastText: { color: c.ink },
+      toastUndoBtn: { backgroundColor: mix(c.acc, 0.22) },
+      toastUndoText: { color: c.acc },
+      modalBackdrop: { backgroundColor: fade(0.56) },
+      modalCard: { backgroundColor: c.pop, borderColor: mix(c.acc, 0.24) },
+      modalTitle: { color: c.ink },
+      modalInput: { backgroundColor: c.soft, color: c.ink },
+      modalBtn: { backgroundColor: c.soft },
+      modalBtnText: { color: c.ink },
+      modalBtnPrimary: { backgroundColor: c.acc },
+      modalBtnPrimaryDisabled: { backgroundColor: c.soft },
+      modalBtnPrimaryText: { color: c.on },
+      modalBtnPrimaryTextDisabled: { color: c.ink3 },
+      emptyCardsText: { color: c.ink3 },
+      cardPickRow: { backgroundColor: c.soft },
+      cardPickTitle: { color: c.ink },
+      cardPickMeta: { color: c.ink3 },
+    }),
+    [c],
+  );
+
   const [subTab, setSubTab] = useState<BoardSubTab>(initialSubTab);
   const nativeBoardActive = useMemo(() => isSharedBoardNativeActive(), []);
   const [toolMode, setToolMode] = useState<SharedBoardToolMode>('scroll');
-  const [penColor, setPenColor] = useState<string>(PEN_COLORS[0]);
+  const [penColorIndex, setPenColorIndex] = useState<number>(0);
+  const penColor = penColors[penColorIndex] ?? penColors[0];
   const [zoomScale, setZoomScale] = useState(1);
   const [textModalOpen, setTextModalOpen] = useState(false);
   const [draftText, setDraftText] = useState('');
@@ -507,7 +547,7 @@ function BoardScreenContent({
             {/* Top-left online viewer avatars + offline sync badge */}
             <View pointerEvents="box-none" style={styles.topLeftOverlay}>
               {viewers.length > 0 ? (
-                <View testID="shared-board-viewers" style={styles.viewersPill}>
+                <View testID="shared-board-viewers" style={[styles.viewersPill, themed.viewersPill]}>
                   {viewers.map((v) => {
                     const roleInfo = roleMap.get(v.roleId);
                     const name = roleInfo?.displayName ?? v.roleId;
@@ -518,22 +558,22 @@ function BoardScreenContent({
                         testID={`shared-board-viewer-${v.roleId}`}
                         style={[
                           styles.viewerAvatarWrap,
-                          v.writing ? styles.viewerWritingRing : null,
+                          v.writing ? themed.viewerWritingRing : null,
                         ]}
                       >
                         <Avatar source={face} name={name} size={26} decorative />
                       </View>
                     );
                   })}
-                  <Text style={styles.viewersLabel}>
+                  <Text style={[styles.viewersLabel, themed.viewersLabel]}>
                     {viewers.length} 人在看
                   </Text>
                 </View>
               ) : null}
 
               {!app.online || pendingCount > 0 ? (
-                <View testID="shared-board-sync-badge" style={styles.syncBadge}>
-                  <Text style={styles.syncBadgeText}>
+                <View testID="shared-board-sync-badge" style={[styles.syncBadge, themed.syncBadge]}>
+                  <Text style={[styles.syncBadgeText, themed.syncBadgeText]}>
                     {!app.online
                       ? pendingCount > 0
                         ? `离线暂存 · ${pendingCount} 项待同步`
@@ -549,6 +589,7 @@ function BoardScreenContent({
               testID="shared-board-toolbar"
               style={[
                 styles.toolbar,
+                themed.toolbar,
                 Platform.OS === 'web'
                   ? ({ backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)' } as object)
                   : null,
@@ -557,30 +598,30 @@ function BoardScreenContent({
               <V2Pressable
                 testID="shared-tool-scroll"
                 onPress={() => setToolMode('scroll')}
-                style={[styles.toolBtn, toolMode === 'scroll' && styles.toolBtnActive]}
+                style={[styles.toolBtn, toolMode === 'scroll' && themed.toolBtnActive]}
               >
-                <Text style={[styles.toolText, toolMode === 'scroll' && styles.toolTextActive]}>移动</Text>
+                <Text style={[styles.toolText, themed.toolText, toolMode === 'scroll' && [styles.toolTextActive, themed.toolTextActive]]}>移动</Text>
               </V2Pressable>
               <V2Pressable
                 testID="shared-tool-pen"
                 onPress={() => setToolMode(toolMode === 'pen' ? 'scroll' : 'pen')}
-                style={[styles.toolBtn, toolMode === 'pen' && styles.toolBtnActive]}
+                style={[styles.toolBtn, toolMode === 'pen' && themed.toolBtnActive]}
               >
-                <Text style={[styles.toolText, toolMode === 'pen' && styles.toolTextActive]}>笔</Text>
+                <Text style={[styles.toolText, themed.toolText, toolMode === 'pen' && [styles.toolTextActive, themed.toolTextActive]]}>笔</Text>
               </V2Pressable>
               <V2Pressable
                 testID="shared-tool-eraser"
                 onPress={() => setToolMode(toolMode === 'eraser' ? 'scroll' : 'eraser')}
-                style={[styles.toolBtn, toolMode === 'eraser' && styles.toolBtnActive]}
+                style={[styles.toolBtn, toolMode === 'eraser' && themed.toolBtnActive]}
               >
-                <Text style={[styles.toolText, toolMode === 'eraser' && styles.toolTextActive]}>擦</Text>
+                <Text style={[styles.toolText, themed.toolText, toolMode === 'eraser' && [styles.toolTextActive, themed.toolTextActive]]}>擦</Text>
               </V2Pressable>
               <V2Pressable
                 testID="shared-tool-text"
                 onPress={() => setTextModalOpen(true)}
                 style={styles.toolBtn}
               >
-                <Text style={styles.toolText}>文字</Text>
+                <Text style={[styles.toolText, themed.toolText]}>文字</Text>
               </V2Pressable>
               <V2Pressable
                 testID="shared-tool-lasso"
@@ -592,16 +633,16 @@ function BoardScreenContent({
                     setToolMode('lasso');
                   }
                 }}
-                style={[styles.toolBtn, toolMode === 'lasso' && styles.toolBtnActive]}
+                style={[styles.toolBtn, toolMode === 'lasso' && themed.toolBtnActive]}
               >
-                <Text style={[styles.toolText, toolMode === 'lasso' && styles.toolTextActive]}>整理</Text>
+                <Text style={[styles.toolText, themed.toolText, toolMode === 'lasso' && [styles.toolTextActive, themed.toolTextActive]]}>整理</Text>
               </V2Pressable>
               <V2Pressable
                 testID="shared-tool-card"
                 onPress={() => setCardPickerOpen(true)}
                 style={styles.toolBtn}
               >
-                <Text style={styles.toolText}>贴卡</Text>
+                <Text style={[styles.toolText, themed.toolText]}>贴卡</Text>
               </V2Pressable>
               {app.appClipboard.hasItem(app.boardIsolationScope) ? (
                 <V2Pressable
@@ -618,7 +659,7 @@ function BoardScreenContent({
                 onPress={() => app.sharedBoard.undo()}
                 style={[styles.toolBtn, !app.sharedBoard.canUndo && styles.toolBtnDisabled]}
               >
-                <Text style={styles.toolText}>撤销</Text>
+                <Text style={[styles.toolText, themed.toolText]}>撤销</Text>
               </V2Pressable>
               <V2Pressable
                 testID="shared-tool-redo"
@@ -626,7 +667,7 @@ function BoardScreenContent({
                 onPress={() => app.sharedBoard.redo()}
                 style={[styles.toolBtn, !app.sharedBoard.canRedo && styles.toolBtnDisabled]}
               >
-                <Text style={styles.toolText}>重做</Text>
+                <Text style={[styles.toolText, themed.toolText]}>重做</Text>
               </V2Pressable>
               {!nativeBoardActive ? (
                 <>
@@ -635,14 +676,14 @@ function BoardScreenContent({
                     onPress={() => setZoomScale((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))}
                     style={styles.toolBtn}
                   >
-                    <Text style={styles.toolText}>缩小</Text>
+                    <Text style={[styles.toolText, themed.toolText]}>缩小</Text>
                   </V2Pressable>
                   <V2Pressable
                     testID="shared-tool-zoom-in"
                     onPress={() => setZoomScale((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
                     style={styles.toolBtn}
                   >
-                    <Text style={styles.toolText}>放大</Text>
+                    <Text style={[styles.toolText, themed.toolText]}>放大</Text>
                   </V2Pressable>
                 </>
               ) : null}
@@ -651,21 +692,21 @@ function BoardScreenContent({
                 onPress={() => setMoreOpen((v) => !v)}
                 style={styles.toolBtn}
               >
-                <Text style={styles.toolText}>更多</Text>
+                <Text style={[styles.toolText, themed.toolText]}>更多</Text>
               </V2Pressable>
             </View>
 
             {/* Pen color strip when pen active */}
             {toolMode === 'pen' ? (
-              <View testID="shared-pen-colors" style={styles.colorStrip}>
-                {PEN_COLORS.map((hex) => (
+              <View testID="shared-pen-colors" style={[styles.colorStrip, themed.colorStrip]}>
+                {penColors.map((hex, index) => (
                   <Pressable
-                    key={hex}
-                    onPress={() => setPenColor(hex)}
+                    key={`${index}-${hex}`}
+                    onPress={() => setPenColorIndex(index)}
                     style={[
                       styles.colorDot,
                       { backgroundColor: hex },
-                      penColor === hex ? styles.colorDotActive : null,
+                      penColorIndex === index ? [styles.colorDotActive, themed.colorDotActive] : null,
                     ]}
                   />
                 ))}
@@ -674,21 +715,21 @@ function BoardScreenContent({
 
             {/* More menu dropdown */}
             {moreOpen ? (
-              <View testID="shared-more-menu" style={styles.moreMenu}>
+              <View testID="shared-more-menu" style={[styles.moreMenu, themed.moreMenu]}>
                 <V2Pressable
                   testID="shared-clear-mine-btn"
                   onPress={handleClearMine}
                   style={styles.moreItem}
                 >
-                  <Text style={styles.moreDangerText}>清空我的内容</Text>
+                  <Text style={[styles.moreDangerText, themed.moreDangerText]}>清空我的内容</Text>
                 </V2Pressable>
               </View>
             ) : null}
 
             {/* 3-second bottom undo toast */}
             {undoToast ? (
-              <View testID="shared-board-toast" style={styles.toast}>
-                <Text style={styles.toastText}>{undoToast}</Text>
+              <View testID="shared-board-toast" style={[styles.toast, themed.toast]}>
+                <Text style={[styles.toastText, themed.toastText]}>{undoToast}</Text>
                 {undoToast === '已清空我的内容' && app.sharedBoard.canUndo ? (
                   <V2Pressable
                     testID="shared-board-toast-undo"
@@ -696,9 +737,9 @@ function BoardScreenContent({
                       app.sharedBoard.undo();
                       setUndoToast(null);
                     }}
-                    style={styles.toastUndoBtn}
+                    style={[styles.toastUndoBtn, themed.toastUndoBtn]}
                   >
-                    <Text style={styles.toastUndoText}>撤销</Text>
+                    <Text style={[styles.toastUndoText, themed.toastUndoText]}>撤销</Text>
                   </V2Pressable>
                 ) : null}
               </View>
@@ -714,30 +755,40 @@ function BoardScreenContent({
         animationType="fade"
         onRequestClose={() => setTextModalOpen(false)}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>贴一条文字便签</Text>
+        <View style={[styles.modalBackdrop, themed.modalBackdrop]}>
+          <View style={[styles.modalCard, themed.modalCard]}>
+            <Text style={[styles.modalTitle, themed.modalTitle]}>贴一条文字便签</Text>
             <TextInput
               testID="shared-text-input"
               value={draftText}
               onChangeText={setDraftText}
               placeholder="写下时间点、推理或疑问…"
-              placeholderTextColor="rgba(244,241,230,0.42)"
+              placeholderTextColor={c.ink3}
               multiline
               autoFocus
-              style={styles.modalInput}
+              style={[styles.modalInput, themed.modalInput]}
             />
             <View style={styles.modalActions}>
-              <V2Pressable onPress={() => setTextModalOpen(false)} style={styles.modalBtn}>
-                <Text style={styles.modalBtnText}>取消</Text>
+              <V2Pressable onPress={() => setTextModalOpen(false)} style={[styles.modalBtn, themed.modalBtn]}>
+                <Text style={[styles.modalBtnText, themed.modalBtnText]}>取消</Text>
               </V2Pressable>
               <V2Pressable
                 testID="shared-text-confirm"
                 disabled={!draftText.trim()}
                 onPress={handleAddText}
-                style={[styles.modalBtn, styles.modalBtnPrimary]}
+                style={[
+                  styles.modalBtn,
+                  draftText.trim() ? themed.modalBtnPrimary : themed.modalBtnPrimaryDisabled,
+                ]}
               >
-                <Text style={styles.modalBtnPrimaryText}>贴到黑板</Text>
+                <Text
+                  style={[
+                    styles.modalBtnPrimaryText,
+                    draftText.trim() ? themed.modalBtnPrimaryText : themed.modalBtnPrimaryTextDisabled,
+                  ]}
+                >
+                  贴到黑板
+                </Text>
               </V2Pressable>
             </View>
           </View>
@@ -751,12 +802,12 @@ function BoardScreenContent({
         animationType="fade"
         onRequestClose={() => setCardPickerOpen(false)}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>选一张线索卡贴到黑板</Text>
+        <View style={[styles.modalBackdrop, themed.modalBackdrop]}>
+          <View style={[styles.modalCard, themed.modalCard]}>
+            <Text style={[styles.modalTitle, themed.modalTitle]}>选一张线索卡贴到黑板</Text>
             <ScrollView style={styles.cardList}>
               {app.catalog.cards.length === 0 ? (
-                <Text style={styles.emptyCardsText}>当前还没有已公开的线索卡。</Text>
+                <Text style={[styles.emptyCardsText, themed.emptyCardsText]}>当前还没有已公开的线索卡。</Text>
               ) : (
                 app.catalog.cards.map((card) => (
                   <V2Pressable
@@ -769,17 +820,17 @@ function BoardScreenContent({
                       });
                       setCardPickerOpen(false);
                     }}
-                    style={styles.cardPickRow}
+                    style={[styles.cardPickRow, themed.cardPickRow]}
                   >
-                    <Text style={styles.cardPickTitle}>{card.displayName}</Text>
-                    <Text style={styles.cardPickMeta}>{card.cardId}</Text>
+                    <Text style={[styles.cardPickTitle, themed.cardPickTitle]}>{card.displayName}</Text>
+                    <Text style={[styles.cardPickMeta, themed.cardPickMeta]}>{card.cardId}</Text>
                   </V2Pressable>
                 ))
               )}
             </ScrollView>
             <View style={styles.modalActions}>
-              <V2Pressable onPress={() => setCardPickerOpen(false)} style={styles.modalBtn}>
-                <Text style={styles.modalBtnText}>关闭</Text>
+              <V2Pressable onPress={() => setCardPickerOpen(false)} style={[styles.modalBtn, themed.modalBtn]}>
+                <Text style={[styles.modalBtnText, themed.modalBtnText]}>关闭</Text>
               </V2Pressable>
             </View>
           </View>
@@ -852,34 +903,25 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: 'rgba(18, 25, 22, 0.88)',
     borderWidth: 1,
-    borderColor: 'rgba(244, 241, 230, 0.14)',
   },
   viewerAvatarWrap: {
     borderRadius: 999,
     borderWidth: 1.5,
     borderColor: 'transparent',
   },
-  viewerWritingRing: {
-    borderColor: '#edd19a',
-  },
   viewersLabel: {
     fontSize: 12,
-    color: 'rgba(244, 241, 230, 0.78)',
     marginLeft: 2,
   },
   syncBadge: {
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: 'rgba(237, 209, 154, 0.16)',
     borderWidth: 1,
-    borderColor: 'rgba(237, 209, 154, 0.35)',
   },
   syncBadgeText: {
     fontSize: 12,
-    color: '#edd19a',
   },
   toolbar: {
     position: 'absolute',
@@ -892,9 +934,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 6,
     borderRadius: 999,
-    backgroundColor: 'rgba(18, 25, 22, 0.9)',
     borderWidth: 1,
-    borderColor: 'rgba(244, 241, 230, 0.14)',
     zIndex: 25,
   },
   toolBtn: {
@@ -902,18 +942,13 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: 999,
   },
-  toolBtnActive: {
-    backgroundColor: 'rgba(237, 209, 154, 0.22)',
-  },
   toolBtnDisabled: {
     opacity: 0.36,
   },
   toolText: {
     fontSize: 12,
-    color: 'rgba(244, 241, 230, 0.86)',
   },
   toolTextActive: {
-    color: '#edd19a',
     fontWeight: '600',
   },
   colorStrip: {
@@ -926,9 +961,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 999,
-    backgroundColor: 'rgba(18, 25, 22, 0.92)',
     borderWidth: 1,
-    borderColor: 'rgba(244, 241, 230, 0.14)',
     zIndex: 25,
   },
   colorDot: {
@@ -939,7 +972,6 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
   },
   colorDotActive: {
-    borderColor: '#121816',
     transform: [{ scale: 1.15 }],
   },
   moreMenu: {
@@ -948,9 +980,7 @@ const styles = StyleSheet.create({
     right: 16,
     padding: 6,
     borderRadius: 12,
-    backgroundColor: 'rgba(18, 25, 22, 0.96)',
     borderWidth: 1,
-    borderColor: 'rgba(244, 241, 230, 0.16)',
     zIndex: 30,
   },
   moreItem: {
@@ -960,7 +990,6 @@ const styles = StyleSheet.create({
   },
   moreDangerText: {
     fontSize: 13,
-    color: '#ff8a7a',
   },
   toast: {
     position: 'absolute',
@@ -972,29 +1001,23 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 9,
     borderRadius: 999,
-    backgroundColor: 'rgba(18, 25, 22, 0.95)',
     borderWidth: 1,
-    borderColor: 'rgba(237, 209, 154, 0.34)',
     zIndex: 35,
   },
   toastText: {
     fontSize: 13,
-    color: '#f4f1e6',
   },
   toastUndoBtn: {
     paddingHorizontal: 10,
     paddingVertical: 3,
     borderRadius: 999,
-    backgroundColor: 'rgba(237, 209, 154, 0.22)',
   },
   toastUndoText: {
     fontSize: 12,
-    color: '#edd19a',
     fontWeight: '600',
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.56)',
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
@@ -1004,23 +1027,18 @@ const styles = StyleSheet.create({
     maxWidth: 420,
     borderRadius: 18,
     padding: 18,
-    backgroundColor: '#19221f',
     borderWidth: 1,
-    borderColor: 'rgba(237, 209, 154, 0.24)',
     gap: 12,
   },
   modalTitle: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#f4f1e6',
     fontFamily: SONG,
   },
   modalInput: {
     minHeight: 96,
     borderRadius: 12,
     padding: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
-    color: '#f4f1e6',
     fontSize: 14,
     lineHeight: 20,
     textAlignVertical: 'top',
@@ -1034,18 +1052,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 999,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
   },
   modalBtnText: {
     fontSize: 13,
-    color: '#f4f1e6',
-  },
-  modalBtnPrimary: {
-    backgroundColor: '#edd19a',
   },
   modalBtnPrimaryText: {
     fontSize: 13,
-    color: '#181e1c',
     fontWeight: '600',
   },
   cardList: {
@@ -1053,7 +1065,6 @@ const styles = StyleSheet.create({
   },
   emptyCardsText: {
     fontSize: 13,
-    color: 'rgba(244, 241, 230, 0.58)',
     paddingVertical: 16,
     textAlign: 'center',
   },
@@ -1061,7 +1072,6 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 12,
     borderRadius: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
     marginBottom: 8,
     flexDirection: 'row',
     alignItems: 'center',
@@ -1069,11 +1079,9 @@ const styles = StyleSheet.create({
   },
   cardPickTitle: {
     fontSize: 14,
-    color: '#f4f1e6',
     fontFamily: SONG,
   },
   cardPickMeta: {
     fontSize: 11,
-    color: 'rgba(244, 241, 230, 0.5)',
   },
 });
