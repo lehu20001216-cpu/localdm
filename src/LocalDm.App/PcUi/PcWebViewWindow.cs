@@ -571,6 +571,12 @@ public sealed class PcWebViewWindow : Window
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsWebMessageEnabled = true;
             core.Settings.IsNonClientRegionSupportEnabled = true;
+            var thumbnailCacheDir = LocalDm.Infrastructure.Import.SourceThumbnailCache.ResolveCacheDirectory();
+            Directory.CreateDirectory(thumbnailCacheDir);
+            core.SetVirtualHostNameToFolderMapping(
+                LocalDm.Infrastructure.Import.SourceThumbnailCache.VirtualHostName,
+                thumbnailCacheDir,
+                CoreWebView2HostResourceAccessKind.Allow);
             var needWireCore = !_coreEventsWired;
             if (needWireCore)
             {
@@ -605,6 +611,16 @@ public sealed class PcWebViewWindow : Window
                         if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri))
                         {
                             Forbid(e, environment);
+                            return;
+                        }
+
+                        // 独立虚拟主机映射的原件缩略图缓存目录，由 WebView2 直接从磁盘伺服。
+                        if (uri.Scheme == Uri.UriSchemeHttps &&
+                            string.Equals(uri.Host, LocalDm.Infrastructure.Import.SourceThumbnailCache.VirtualHostName, StringComparison.OrdinalIgnoreCase) &&
+                            uri.IsDefaultPort &&
+                            uri.UserInfo.Length == 0 &&
+                            uri.Query.Length == 0)
+                        {
                             return;
                         }
 

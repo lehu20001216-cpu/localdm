@@ -92,8 +92,8 @@ describe('生产只读适配器',()=>{
     receive({version:1,requestId:sent[0].requestId,epoch,revision:1,ok:true,data:reviewPayload})
     await expect(p1).resolves.toEqual(reviewPayload)
     const p2=adapter.previewSourceThumbnail(key,'org-1',1)
-    receive({version:1,requestId:sent[1].requestId,epoch,revision:1,ok:true,data:{dataUrl:'data:image/jpeg;base64,AAAA'}})
-    await expect(p2).resolves.toEqual({dataUrl:'data:image/jpeg;base64,AAAA'})
+    receive({version:1,requestId:sent[1].requestId,epoch,revision:1,ok:true,data:{url:'https://thumbs.paletale.local/0123abcd-p1-s760.jpg'}})
+    await expect(p2).resolves.toEqual({url:'https://thumbs.paletale.local/0123abcd-p1-s760.jpg'})
     const p3=adapter.confirmIntro({package:key,kind:'synopsis',roleId:'',text:'已确认简介',clearImage:false})
     const confirmed={...reviewPayload,synopsisText:'已确认简介',synopsisStatus:'confirmed'}
     receive({version:1,requestId:sent[2].requestId,epoch,revision:1,ok:true,data:confirmed})
