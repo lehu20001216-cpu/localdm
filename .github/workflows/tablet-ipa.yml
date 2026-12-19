@@ -102,10 +102,21 @@ jobs:
           echo "BUILD_PROFILE=$BUILD_PROFILE" >> "$GITHUB_ENV"
           echo "OUT_DIR=$OUT_DIR" >> "$GITHUB_ENV"
           echo "IPA_NAME=$IPA_NAME" >> "$GITHUB_ENV"
+          set +e
+          mkdir -p build
           xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration "$CONFIG" \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO "$@" build | tail -40
-          exit ${PIPESTATUS[0]}
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO "$@" build > build/xcodebuild.log 2>&1
+          RC=$?
+          set -e
+          if [ "$RC" -ne 0 ]; then
+            echo "=== XCODEBUILD ERRORS ==="
+            grep -nE "error:|fatal error:|BUILD FAILED" build/xcodebuild.log | head -80 || true
+            echo "=== XCODEBUILD TAIL ==="
+            tail -40 build/xcodebuild.log
+            exit "$RC"
+          fi
+          tail -40 build/xcodebuild.log
       - name: 打包成 ipa
         run: |
           APP=$(ls -d "build/Build/Products/${OUT_DIR}/"*.app | head -1)
