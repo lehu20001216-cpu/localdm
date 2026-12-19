@@ -1012,20 +1012,8 @@ export class AppState {
   handbookPage = 1;
   openedPages = 0;
   immersive = false;
-  get bookViewOpen(): boolean {
-    return this.readingLayout === 'spread';
-  }
-  set bookViewOpen(open: boolean) {
-    if (open) {
-      this.readingLayout = 'spread';
-    } else if (this.readingLayout === 'spread') {
-      this.readingLayout = 'orig';
-    }
-  }
-  bookMorphProgress = 0;
   readerJumpOpen = false;
   readerPenOpen = false;
-  private bookMorphListeners = new Set<(p: number) => void>();
 
   night: NightMode = 'dim';
   themePref: ThemeModePref = 'dark';
@@ -1807,6 +1795,8 @@ export class AppState {
       const readingLayout = await getPref('localdm.readingLayout');
       if (readingLayout === 'orig' || readingLayout === 'fit' || readingLayout === 'spread') {
         this.readingLayout = readingLayout;
+      } else {
+        this.readingLayout = 'orig';
       }
       const paperTone = await getPref('localdm.paperTone');
       if (paperTone === 'orig' || paperTone === 'eye' || paperTone === 'dark') {
@@ -4018,14 +4008,12 @@ export class AppState {
   // Remote release and takeover must not send a release or clear the new owner's seat.
   private closeReaderModes(): void {
     this.immersive = false;
-    this.bookViewOpen = false;
     this.readerJumpOpen = false;
     this.readerPenOpen = false;
     if (this.pencilToolPickerVisible) {
       this.pencilToolPickerVisible = false;
       void PencilKitBridge.setToolPickerVisible(false);
     }
-    if (this.bookMorphProgress !== 0) this.setBookMorphProgress(0);
   }
 
   private clearSeatState(): void {
@@ -4397,15 +4385,7 @@ export class AppState {
   }
 
   setReadingLayout(layout: 'orig' | 'fit' | 'spread'): void {
-    const prevSpread = this.readingLayout === 'spread';
     this.readingLayout = layout;
-    const nextSpread = layout === 'spread';
-    if (prevSpread !== nextSpread) {
-      friction.mode('book', nextSpread);
-      if (!nextSpread && this.bookMorphProgress !== 0) {
-        this.setBookMorphProgress(0);
-      }
-    }
     if (!this.showDemoMode) void setPref('localdm.readingLayout', layout);
     this.notify();
   }
@@ -4429,26 +4409,6 @@ export class AppState {
     }
     this.immersive = next;
     this.notify();
-  }
-
-  setBookViewOpen(open: boolean): void {
-    if (this.bookViewOpen === open) return;
-    this.setReadingLayout(open ? 'spread' : 'orig');
-  }
-
-  setBookMorphProgress(progress: number): void {
-    const clamped = Math.max(0, Math.min(1, progress));
-    this.bookMorphProgress = clamped;
-    for (const listener of this.bookMorphListeners) {
-      listener(clamped);
-    }
-  }
-
-  subscribeBookMorph(listener: (p: number) => void): () => void {
-    this.bookMorphListeners.add(listener);
-    return () => {
-      this.bookMorphListeners.delete(listener);
-    };
   }
 
   setReaderJumpOpen(open: boolean): void {

@@ -85,8 +85,6 @@ import { designAnimation } from '../theme/designAnimation';
 import { MotionView } from '../theme/cssMotion';
 import { DesignGlowLayer } from '../components/DesignOverlayLayers';
 import type { ReaderBinding } from './ReaderPort';
-import { BookView } from './BookView';
-import { BookTransition } from './BookTransition';
 import { playSfx } from '../utils/sfx';
 import { APP_COLORS } from '../theme/appColors';
 
@@ -164,244 +162,16 @@ export function ReaderScreen({
     return () => { active = false; };
   }, [app.pencilSessionKey, app.pencilRoleKey, app.rolePageCount]);
   const restoreSplitOnCloseRef = useRef(false);
-  const bookView = app.readingLayout === 'spread';
-  const [bookTransition, setBookTransition] = useState<'enter' | 'exit' | null>(null);
-  const [liveMorphMode, setLiveMorphMode] = useState<'enter' | 'exit' | null>(null);
-  const morphProgressSV = useSharedValue(app.readingLayout === 'spread' ? 1 : 0);
-  const morphPinchStarted = useSharedValue(0);
-  const morphLastJsP = useSharedValue(-1);
-  const syncMorphToApp = useCallback((p: number) => {
-    app.setBookMorphProgress(p);
-  }, [app]);
-  const syncMorphProgress = useCallback((p: number) => {
-    morphProgressSV.value = p;
-    app.setBookMorphProgress(p);
-  }, [app, morphProgressSV]);
-
-  const useFrame = !!renderFrame;
-  const morphEpochRef = useRef(0);
-  const livePinchSessionRef = useRef<'enter' | 'exit' | null>(null);
-  const finishBookTransition = useCallback((entered?: boolean) => {
-    livePinchSessionRef.current = null;
-    morphEpochRef.current += 1;
-    const nextEntered = entered ?? (bookTransition === 'enter');
-    if (nextEntered) {
-      app.setReadingLayout('spread');
-    } else if (app.readingLayout === 'spread') {
-      app.setReadingLayout('orig');
-    }
-    app.setBookMorphProgress(nextEntered ? 1 : 0);
-    morphProgressSV.value = nextEntered ? 1 : 0;
-    setBookTransition(null);
-    setLiveMorphMode(null);
-  }, [app, bookTransition, morphProgressSV]);
-
-  const finishBookTransitionForEpoch = useCallback((epoch: number, entered: boolean) => {
-    if (!viewerMounted.current || epoch !== morphEpochRef.current) return;
-    finishBookTransition(entered);
-  }, [finishBookTransition]);
-
-  const enterBookView = useCallback(() => {
-    livePinchSessionRef.current = null;
-    const epoch = ++morphEpochRef.current;
-    setLiveMorphMode('enter');
-    setBookTransition('enter');
-    morphProgressSV.value = 0;
-    app.setBookMorphProgress(0);
-    morphProgressSV.value = withTiming(
-      1,
-      timing('common.deal'),
-      (done) => {
-        'worklet';
-        runOnJS(finishBookTransitionForEpoch)(epoch, Boolean(done));
-      },
-    );
-  }, [app, finishBookTransitionForEpoch, morphProgressSV]);
-
-  const exitBookView = useCallback(() => {
-    livePinchSessionRef.current = null;
-    const epoch = ++morphEpochRef.current;
-    app.setBookViewOpen(false);
-    setLiveMorphMode('exit');
-    setBookTransition('exit');
-    morphProgressSV.value = 1;
-    morphProgressSV.value = withTiming(
-      0,
-      timing('common.deal'),
-      () => {
-        'worklet';
-        runOnJS(finishBookTransitionForEpoch)(epoch, false);
-      },
-    );
-  }, [app, finishBookTransitionForEpoch, morphProgressSV]);
-
-  const beginLivePinchEnter = useCallback(() => {
-    livePinchSessionRef.current = 'enter';
-    morphEpochRef.current += 1;
-    setLiveMorphMode('enter');
-    setBookTransition(null);
-  }, []);
-
-  const endLivePinchEnter = useCallback((shouldEnter: boolean) => {
-    if (livePinchSessionRef.current !== 'enter') return;
-    livePinchSessionRef.current = null;
-    const epoch = ++morphEpochRef.current;
-    const target = shouldEnter ? 1 : 0;
-    setBookTransition('enter');
-    morphProgressSV.value = withTiming(
-      target,
-      shouldEnter ? timing('common.deal') : timing('common.stackIn'),
-      (done) => {
-        'worklet';
-        runOnJS(finishBookTransitionForEpoch)(epoch, done ? shouldEnter : false);
-      },
-    );
-  }, [finishBookTransitionForEpoch, morphProgressSV]);
-
-  const beginLivePinchExit = useCallback(() => {
-    livePinchSessionRef.current = 'exit';
-    morphEpochRef.current += 1;
-    app.setBookViewOpen(false);
-    setLiveMorphMode('exit');
-    setBookTransition(null);
-  }, [app]);
-
-  const endLivePinchExit = useCallback((shouldExit: boolean) => {
-    if (livePinchSessionRef.current !== 'exit') return;
-    livePinchSessionRef.current = null;
-    const epoch = ++morphEpochRef.current;
-    const target = shouldExit ? 0 : 1;
-    setBookTransition('exit');
-    if (!shouldExit) app.setBookViewOpen(true);
-    morphProgressSV.value = withTiming(
-      target,
-      shouldExit ? timing('common.deal') : timing('common.stackIn'),
-      () => {
-        'worklet';
-        runOnJS(finishBookTransitionForEpoch)(epoch, !shouldExit);
-      },
-    );
-  }, [app, finishBookTransitionForEpoch, morphProgressSV]);
-
-  useAndroidBack(80, bookView && bookTransition === null && liveMorphMode === null, () => {
-    exitBookView();
-    return true;
-  });
+  const stageZoomScale = useSharedValue(1);
+  const savedStageZoomScale = useSharedValue(1);
+  const stageZoomTx = useSharedValue(0);
+  const stageZoomTy = useSharedValue(0);
+  const savedStageZoomTx = useSharedValue(0);
+  const savedStageZoomTy = useSharedValue(0);
+  const isStageZoomedSV = useSharedValue(0);
   const [tickDragPage, setTickDragPage] = useState<number | null>(null);
   const [manualScrubbing, setManualScrubbing] = useState(false);
   const [msegW, setMsegW] = useState(156);
-  const debugRafRef = useRef<number | null>(null);
-
-  useEffect(() => () => {
-    if (debugRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(debugRafRef.current);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (Platform.OS !== 'web' || !app.showDemoMode || typeof window === 'undefined') return;
-    const bezierEval = (x1: number, y1: number, x2: number, y2: number, t: number) => {
-      const sampleX = (u: number) => ((1 - 3 * x2 + 3 * x1) * u + 3 * (x2 - 2 * x1)) * u * u + 3 * x1 * u;
-      const sampleDX = (u: number) => (3 * (1 - 3 * x2 + 3 * x1) * u + 6 * (x2 - 2 * x1)) * u + 3 * x1;
-      const sampleY = (u: number) => ((1 - 3 * y2 + 3 * y1) * u + 3 * (y2 - 2 * y1)) * u * u + 3 * y1 * u;
-      let u = t;
-      for (let i = 0; i < 6; i++) {
-        const dx = sampleDX(u);
-        if (Math.abs(dx) < 1e-5) break;
-        u = Math.max(0, Math.min(1, u - (sampleX(u) - t) / dx));
-      }
-      return sampleY(u);
-    };
-    (window as unknown as {
-      __tabletBookDebug?: {
-        enter: () => void;
-        exit: () => void;
-        setMorph: (p: number | null, mode?: 'enter' | 'exit') => void;
-        animateMorph: (
-          from: number,
-          to: number,
-          dur: number,
-          mode: 'enter' | 'exit',
-          endSpread: boolean | null,
-          pinchEase?: boolean,
-        ) => void;
-        setSpread: (opened: boolean) => void;
-        setScrub: (p: number | null) => void;
-      };
-    }).__tabletBookDebug = {
-      enter: enterBookView,
-      exit: exitBookView,
-      setMorph: (p, m = 'enter') => {
-        if (debugRafRef.current !== null) {
-          cancelAnimationFrame(debugRafRef.current);
-          debugRafRef.current = null;
-        }
-        if (p === null) {
-          setLiveMorphMode(null);
-          setBookTransition(null);
-          syncMorphProgress(0);
-          return;
-        }
-        if (m === 'exit' && app.bookViewOpen) {
-          app.setBookViewOpen(false);
-        }
-        setLiveMorphMode(m);
-        setBookTransition(null);
-        syncMorphProgress(Math.max(0, Math.min(1, p)));
-      },
-      animateMorph: (from, to, dur, modeKind, endSpread, pinchEase = false) => {
-        if (debugRafRef.current !== null) {
-          cancelAnimationFrame(debugRafRef.current);
-          debugRafRef.current = null;
-        }
-        if (modeKind === 'exit' && app.bookViewOpen) app.setBookViewOpen(false);
-        setLiveMorphMode(modeKind);
-        setBookTransition(null);
-        syncMorphProgress(from);
-        const tStart = performance.now();
-        const step = (now: number) => {
-          const raw = dur <= 0 ? 1 : Math.min(1, (now - tStart) / dur);
-          const eased = pinchEase
-            ? bezierEval(0.35, 0.1, 0.35, 1, raw)
-            : bezierEval(0.3, 1.4, 0.45, 1, raw);
-          const cur = Math.max(0, Math.min(1, from + (to - from) * eased));
-          syncMorphProgress(cur);
-          if (raw < 1) {
-            debugRafRef.current = requestAnimationFrame(step);
-          } else {
-            debugRafRef.current = null;
-            if (endSpread !== null) {
-              finishBookTransition(endSpread);
-            }
-          }
-        };
-        debugRafRef.current = requestAnimationFrame(step);
-      },
-      setSpread: (opened) => {
-        if (debugRafRef.current !== null) {
-          cancelAnimationFrame(debugRafRef.current);
-          debugRafRef.current = null;
-        }
-        setLiveMorphMode(null);
-        setBookTransition(null);
-        app.setBookViewOpen(opened);
-        syncMorphProgress(opened ? 1 : 0);
-      },
-      setScrub: (p) => {
-        if (p === null) {
-          setManualScrubbing(false);
-          setTickDragPage(null);
-          return;
-        }
-        setManualScrubbing(true);
-        setTickDragPage(p);
-        if (mode === 'manual') {
-          if (app.truthUnlocked && app.viewingTruthInHandbook) app.setTruthPage(p);
-          else app.setHandbookPage(p);
-        }
-      },
-    };
-  }, [app, enterBookView, exitBookView, finishBookTransition, mode, morphProgressSV, syncMorphProgress]);
   const [penBarOpen, setPenBarOpen] = useState(app.readerPenOpen);
   const [jumpOpen, setJumpOpen] = useState(app.readerJumpOpen);
   const setJumpVisible = useCallback((open: boolean) => {
@@ -694,13 +464,13 @@ export function ReaderScreen({
   const portraitScale = Math.min(effectiveW / 820, winH / 1180);
   const manualScale = isPortrait ? portraitScale : stageScale;
 
-  const isPreviewSettings = isRole && app.readingSheetOpen && !bookView;
+  const isPreviewSettings = isRole && app.readingSheetOpen;
   const offlineStripShown = Boolean(
-    isRole && !bookView && !isPreviewSettings && (!app.online || reconnectStripLatched),
+    isRole && !isPreviewSettings && (!app.online || reconnectStripLatched),
   );
-  const isPortraitRoleFull = !renderFrame && isRole && isPortrait && !isPreviewSettings && !offlineStripShown && !bookView;
+  const isPortraitRoleFull = !renderFrame && isRole && isPortrait && !isPreviewSettings && !offlineStripShown;
 
-  const isModalBackdrop = isRole && modalBackdrop && !isPortrait && !bookView && !isPreviewSettings && !offlineStripShown;
+  const isModalBackdrop = isRole && modalBackdrop && !isPortrait && !isPreviewSettings && !offlineStripShown;
 
   const resolveSourceAspectRatio = (src: ReturnType<typeof resolveImageSource>): number | null => {
     if (!src) return null;
@@ -966,16 +736,42 @@ export function ReaderScreen({
       .failOffsetY([-20, 20])
       .onStart((e) => {
         if (penDrawingSV.value === 1 || e.pointerType === STYLUS_POINTER_TYPE) return;
+        if (isStageZoomedSV.value === 1) return;
         swiping.value = 1;
         swipeStart.value = pagePosition.value;
       })
       .onUpdate((e) => {
-        if (swiping.value === 0 || e.pointerType === STYLUS_POINTER_TYPE) return;
+        if (e.pointerType === STYLUS_POINTER_TYPE) return;
+        if (isStageZoomedSV.value === 1) {
+          const maxX = Math.max(0, (effectiveW * stageZoomScale.value - effectiveW) / 2);
+          const maxY = Math.max(0, (winH * stageZoomScale.value - winH) / 2);
+          stageZoomTx.value = Math.max(-maxX, Math.min(maxX, savedStageZoomTx.value + e.translationX));
+          stageZoomTy.value = Math.max(-maxY, Math.min(maxY, savedStageZoomTy.value + e.translationY));
+          return;
+        }
+        if (swiping.value === 0) return;
         pagePosition.value = rubberPosition(swipeStart.value - e.translationX / Math.max(1, sideOffset), minPage, swipeHi);
       })
       .onEnd((e, ok) => {
-        if (ok === false) return;
+        if (ok === false) {
+          if (isStageZoomedSV.value === 1) {
+            stageZoomTx.value = savedStageZoomTx.value;
+            stageZoomTy.value = savedStageZoomTy.value;
+          }
+          return;
+        }
         if (penDrawingSV.value === 1 || e.pointerType === STYLUS_POINTER_TYPE) return;
+        if (isStageZoomedSV.value === 1) {
+          const maxX = Math.max(0, (effectiveW * stageZoomScale.value - effectiveW) / 2);
+          const maxY = Math.max(0, (winH * stageZoomScale.value - winH) / 2);
+          const nextX = Math.max(-maxX, Math.min(maxX, savedStageZoomTx.value + e.translationX));
+          const nextY = Math.max(-maxY, Math.min(maxY, savedStageZoomTy.value + e.translationY));
+          stageZoomTx.value = nextX;
+          stageZoomTy.value = nextY;
+          savedStageZoomTx.value = nextX;
+          savedStageZoomTy.value = nextY;
+          return;
+        }
         const from = Math.round(swiping.value === 1 ? swipeStart.value : pagePosition.value);
         swiping.value = 0;
         const target = swipeTarget(from, e.translationX, e.velocityX, swipeThreshold, minPage, swipeHi);
@@ -1018,7 +814,6 @@ export function ReaderScreen({
         }
       }
       viewerCurrent.current = isCurrent;
-      if (bookView && currentPage !== p) setCurrentPage(p);
       app.toggleImmersive(true);
       setViewerPage(p);
       return;
@@ -1052,65 +847,86 @@ export function ReaderScreen({
 
   const fakeKeyOf = (p: number) => (pageKind === 'role' ? `role_${p}` : `handbook_${p}`);
 
-  const hideChrome = app.immersive || bookView || bookTransition !== null || liveMorphMode !== null;
+  const hideChrome = app.immersive;
   const msegPortraitLeft = Math.round(effectiveW * (492 / 820) - msegW / 2);
 
   const leaf = readerDecision({
-    mode: effectiveShowingCover ? 'cover' : bookView ? 'spread' : 'single',
+    mode: effectiveShowingCover ? 'cover' : 'single',
     portrait: isPortrait, finger: false, zoom: false, network: app.connectionHealth,
   }, isNativePencilKitAvailable());
-  const expandSinglePage = () => {
-    if (leaf.pinchOut === 'expand' && displayPage > 0 && displayPage <= openedPages) handleOpenFullscreen(displayPage);
+  // 单页双指捏合：统一为缩放并保持倍数，双击恢复整页（已移除捏合进入 BookView 跨页）
+  const stageZoomAnimStyle = useAnimatedStyle(() => ({
+    transform: [
+      { translateX: stageZoomTx.value },
+      { translateY: stageZoomTy.value },
+      { scale: stageZoomScale.value },
+    ],
+  }));
+  const clampStageOffset = (rawX: number, rawY: number, curScale: number) => {
+    'worklet';
+    const maxX = Math.max(0, (effectiveW * curScale - effectiveW) / 2);
+    const maxY = Math.max(0, (winH * curScale - winH) / 2);
+    return {
+      x: Math.max(-maxX, Math.min(maxX, rawX)),
+      y: Math.max(-maxY, Math.min(maxY, rawY)),
+    };
   };
-  const enterPinchGesture = attachStylusGuard(
+  const stagePinchGesture = attachStylusGuard(
     Gesture.Pinch()
-      .onStart(() => {
-        'worklet';
-        morphPinchStarted.value = 0;
-        morphLastJsP.value = -1;
-      })
       .onUpdate((e) => {
         'worklet';
         if (e.pointerType === STYLUS_POINTER_TYPE) return;
-        if (e.scale < 0.98 || morphPinchStarted.value === 1) {
-          if (morphPinchStarted.value === 0) {
-            morphPinchStarted.value = 1;
-            runOnJS(beginLivePinchEnter)();
-          }
-          const nextP = Math.max(0, Math.min(1, (1 - e.scale) / 0.9));
-          morphProgressSV.value = nextP;
-          if (Math.abs(nextP - morphLastJsP.value) >= 0.025) {
-            morphLastJsP.value = nextP;
-            runOnJS(syncMorphToApp)(nextP);
-          }
-        }
+        const nextScale = Math.min(4, Math.max(1, savedStageZoomScale.value * e.scale));
+        stageZoomScale.value = nextScale;
+        const clamped = clampStageOffset(stageZoomTx.value, stageZoomTy.value, nextScale);
+        stageZoomTx.value = clamped.x;
+        stageZoomTy.value = clamped.y;
+        isStageZoomedSV.value = nextScale > 1.05 ? 1 : 0;
       })
       .onEnd((e, ok) => {
         'worklet';
         if (ok === false) {
-          if (morphPinchStarted.value === 1) {
-            morphPinchStarted.value = 0;
-            runOnJS(endLivePinchEnter)(false);
-          }
+          stageZoomScale.value = savedStageZoomScale.value;
+          stageZoomTx.value = savedStageZoomTx.value;
+          stageZoomTy.value = savedStageZoomTy.value;
+          isStageZoomedSV.value = savedStageZoomScale.value > 1.05 ? 1 : 0;
           return;
         }
         if (e.pointerType === STYLUS_POINTER_TYPE) return;
-        if (morphPinchStarted.value === 1) {
-          morphPinchStarted.value = 0;
-          // A coalesced reversal can end at neutral after a deeper last update.
-          const shouldEnter = e.scale < 0.85 || e.velocity < -0.45;
-          runOnJS(endLivePinchEnter)(shouldEnter);
-        } else if (e.scale < 0.85) {
-          runOnJS(enterBookView)();
-        } else if (e.scale > 1.10) {
-          runOnJS(expandSinglePage)();
+        if (stageZoomScale.value <= 1.05) {
+          stageZoomScale.value = withSpring(1);
+          savedStageZoomScale.value = 1;
+          stageZoomTx.value = withSpring(0);
+          stageZoomTy.value = withSpring(0);
+          savedStageZoomTx.value = 0;
+          savedStageZoomTy.value = 0;
+          isStageZoomedSV.value = 0;
+        } else {
+          savedStageZoomScale.value = stageZoomScale.value;
+          savedStageZoomTx.value = stageZoomTx.value;
+          savedStageZoomTy.value = stageZoomTy.value;
+          isStageZoomedSV.value = 1;
         }
-      })
-      .onFinalize(() => {
+      }),
+  );
+  const stageDoubleTapGesture = attachStylusGuard(
+    Gesture.Tap()
+      .numberOfTaps(2)
+      .onEnd((e, ok) => {
         'worklet';
-        if (morphPinchStarted.value === 1) {
-          morphPinchStarted.value = 0;
-          runOnJS(endLivePinchEnter)(false);
+        if (ok === false || e.pointerType === STYLUS_POINTER_TYPE) return;
+        if (stageZoomScale.value > 1.05) {
+          stageZoomScale.value = withSpring(1);
+          savedStageZoomScale.value = 1;
+          stageZoomTx.value = withSpring(0);
+          stageZoomTy.value = withSpring(0);
+          savedStageZoomTx.value = 0;
+          savedStageZoomTy.value = 0;
+          isStageZoomedSV.value = 0;
+        } else {
+          stageZoomScale.value = withSpring(2.5);
+          savedStageZoomScale.value = 2.5;
+          isStageZoomedSV.value = 1;
         }
       }),
   );
@@ -1234,40 +1050,8 @@ export function ReaderScreen({
   // 共用同一棵手势树。切换工具层时不复制原生画布，不改拆封策略或阅读进度。
   const readingStage = (
     <>
-      {/* 桌面摊开书本层（exit 态保持挂载以便跟手捏出不断触） */}
-      {viewerPage === null && (bookView || liveMorphMode === 'exit' || bookTransition === 'exit') ? (() => {
-        const effectiveBookW = effectiveW;
-        return (
-          <View
-            style={[
-              StyleSheet.absoluteFill,
-              { opacity: liveMorphMode !== null || bookTransition !== null ? 0 : 1, zIndex: 12 },
-            ]}
-          >
-            <BookView
-              page={currentPage}
-              pageCount={pageCount}
-              opened={openedPages}
-              isRole={isRole}
-              pageKind={pageKind}
-              width={effectiveBookW}
-              height={winH}
-              setPage={setCurrentPage}
-              onExit={exitBookView}
-              onZoomPage={(p) => handleOpenFullscreen(p)}
-              hasCover={hasRoleCover}
-              showingCover={effectiveShowingCover}
-              onSetShowingCover={setCoverVisible}
-              morphProgressSV={morphProgressSV}
-              onLivePinchStart={beginLivePinchExit}
-              onLivePinchEnd={endLivePinchExit}
-            />
-          </View>
-        );
-      })() : null}
-
-      {/* 三页并排舞台（enter 态保持挂载以便跟手捏入不断触） */}
-      {viewerPage === null && !bookView && liveMorphMode !== 'exit' && bookTransition !== 'exit' ? (
+      {/* 三页并排舞台（双指捏合缩放保持倍数，双击恢复整页） */}
+      {viewerPage === null ? (
       <View
         testID="reader-trio-stage"
         style={{
@@ -1276,7 +1060,7 @@ export function ReaderScreen({
           alignSelf: splitPersonalBoard ? 'flex-start' : 'center',
         }}
       >
-      <GestureDetector gesture={Gesture.Simultaneous(swipeGesture, enterPinchGesture)}>
+      <GestureDetector gesture={Gesture.Simultaneous(swipeGesture, stagePinchGesture, stageDoubleTapGesture)}>
         <Animated.View
           style={[
             styles.stage,
@@ -1285,8 +1069,8 @@ export function ReaderScreen({
               alignSelf: splitPersonalBoard ? 'flex-start' : 'center',
               paddingTop: stageTopPad,
               paddingBottom: stageBottomPad,
-              opacity: liveMorphMode !== null || bookTransition !== null ? 0 : 1,
             },
+            stageZoomAnimStyle,
             Platform.OS === 'web' ? ({ perspective: '1600px' } as unknown as Record<string, unknown>) : null,
             !isRole ? stackSwapStyle : null,
           ]}
@@ -1583,29 +1367,6 @@ export function ReaderScreen({
           </GlassSurface>
         </View>
       ) : null}
-
-      {/* 双指连续捏合形变浮层 */}
-      {liveMorphMode !== null || bookTransition !== null ? (
-        <View style={[StyleSheet.absoluteFill, { zIndex: 40 }]} pointerEvents="none">
-          <BookTransition
-            entering={(liveMorphMode ?? bookTransition) === 'enter'}
-            page={currentPage}
-            count={pageCount}
-            opened={openedPages}
-            isRole={isRole}
-            kind={pageKind}
-            hasCover={hasRoleCover}
-            showingCover={effectiveShowingCover}
-            width={effectiveW}
-            height={winH}
-            centerWidth={centerW}
-            centerHeight={centerH}
-            sideOffset={sideOffset}
-            externalProgress={morphProgressSV}
-            onDone={() => finishBookTransition((liveMorphMode ?? bookTransition) === 'enter')}
-          />
-        </View>
-      ) : null}
     </>
   );
   const zoomLayer = (
@@ -1670,7 +1431,10 @@ export function ReaderScreen({
       },
       jumpOpen, onJump: setJumpVisible, penOpen: penBarOpen,
       onPen: open => { app.setReaderPenOpen(open); setPenBarOpen(open); },
-      onSpread: open => { if (open !== bookView) finishBookTransition(open); },
+      onSpread: open => {
+        if (open) app.setReadingLayout('spread');
+        else if (app.readingLayout === 'spread') app.setReadingLayout('orig');
+      },
       tip: toastMsg, dismiss: () => setToastMsg(null),
     });
   }

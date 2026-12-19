@@ -383,10 +383,6 @@ describe('平板端防退化机械守卫', () => {
     expect(reader).toMatch(/target\s*>\s*openedPages/);
     expect(reader).toMatch(/p\s*>\s*openedPages/);
 
-    const bookView = readRel('screens/BookView.tsx');
-    expect(bookView).toContain('limitBookPage');
-    expect(bookView).toContain('opened');
-
     const appState = readRel('data/appState.ts');
     const authIdx = appState.indexOf('authorizedReaderPaths(');
     const authBlock = appState.slice(authIdx, authIdx + 1200);

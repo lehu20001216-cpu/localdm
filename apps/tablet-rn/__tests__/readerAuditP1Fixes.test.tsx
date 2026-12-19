@@ -275,26 +275,31 @@ function makeReaderProps(overrides: Partial<ReaderViewProps> = {}): ReaderViewPr
 }
 
 describe('Reader Audit P1 Fixes', () => {
-  test('R-09: app.readingLayout is the single source of truth for bookViewOpen', () => {
+  test('R-09 & 移除跨页: bookViewOpen/BookView/BookTransition 已清除，旧 readingLayout 持久化值回落 orig', () => {
     const app = new AppState();
     app.showDemoMode = true;
     expect(app.readingLayout).toBe('orig');
-    expect(app.bookViewOpen).toBe(false);
+    expect('bookViewOpen' in app).toBe(false);
+    expect('bookMorphProgress' in app).toBe(false);
 
-    app.setReadingLayout('spread');
-    expect(app.bookViewOpen).toBe(true);
-
-    app.setBookViewOpen(false);
-    expect(app.readingLayout).toBe('orig');
-    expect(app.bookViewOpen).toBe(false);
-
-    app.setBookViewOpen(true);
-    expect(app.readingLayout).toBe('spread');
-    expect(app.bookViewOpen).toBe(true);
+    const appStateSrc = readSrc('src/data/appState.ts');
+    expect(appStateSrc).not.toContain('bookViewOpen');
+    expect(appStateSrc).not.toContain('setBookViewOpen');
+    expect(appStateSrc).not.toContain('bookMorphProgress');
+    // 旧持久化值回落单页 'orig'
+    expect(appStateSrc).toMatch(/readingLayout === 'spread'\)\s*\{\s*this\.readingLayout = readingLayout;\s*\}\s*else\s*\{\s*this\.readingLayout = 'orig';/);
 
     const readerSrc = readSrc('src/screens/ReaderScreen.tsx');
-    expect(readerSrc).toContain("const bookView = app.readingLayout === 'spread';");
-    expect(readerSrc).not.toContain('useState(app.bookViewOpen)');
+    expect(readerSrc).not.toContain('import { BookView }');
+    expect(readerSrc).not.toContain('<BookView');
+    expect(readerSrc).not.toContain('BookTransition');
+    expect(readerSrc).not.toContain('enterBookView');
+    expect(readerSrc).not.toContain('__tabletBookDebug');
+    expect(readerSrc).toContain('stagePinchGesture');
+    expect(readerSrc).toContain('stageDoubleTapGesture');
+
+    const readerViewSrc = readSrc('src/v2-pages/ReaderView.tsx');
+    expect(readerViewSrc).not.toContain("if (e.scale < 0.8 && p.layout !== 'two')");
   });
 
   test('R-01: closing personalBoard in ReaderView does NOT auto-restore spread (two) layout', () => {
@@ -377,13 +382,7 @@ describe('Reader Audit P1 Fixes', () => {
     expect(readerSrc).toContain('第 {page} / {totalPages} 页');
   });
 
-  test('R-02 / R-03 / R-04: BookView spread zooms as one sheet without exiting; JS fallback & Swift preserve zoom on page turn', () => {
-    const bookSrc = readSrc('src/screens/BookView.tsx');
-    expect(bookSrc).toContain('spreadScale');
-    expect(bookSrc).toContain('clampSpreadOffset');
-    expect(bookSrc).toContain('spreadDoubleTap');
-    expect(bookSrc).not.toContain('if (e.scale > 1.15) runOnJS(onExit)();');
-
+  test('R-03 / R-04: 单页 JS 回落全屏 & Swift 翻页均保持放大倍数不弹回', () => {
     const readerSrc = readSrc('src/screens/ReaderScreen.tsx');
     expect(readerSrc).toMatch(/if \(scale\.value > 1\.05\) \{\s*runOnJS\(toggleControls\)\(\);\s*return;\s*\}/);
     expect(readerSrc).toContain('const curScale = savedScale.value > 1.05 ? savedScale.value : 1;');

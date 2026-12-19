@@ -781,8 +781,6 @@ export function applyParitySceneQuery(
       app.rolePageCount = 12;
       app.openedPages = 7;
       app.page = settled ? 6 : 4;
-      app.bookViewOpen = settled;
-      app.bookMorphProgress = settled ? 1 : 0;
 
       driver.trigger = (action: string) => {
         const dbg = (window as unknown as {

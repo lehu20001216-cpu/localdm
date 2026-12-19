@@ -1,11 +1,9 @@
 import React, { act } from 'react';
 import { ReaderScreen } from '../src/screens/ReaderScreen';
-import { BookView } from '../src/screens/BookView';
 import { NumeralFill } from '../src/components/unseal/NumeralFill';
 // 只为让 check.ps1 在改到这些组件时选中本文件。
 import '../src/components/RoleCoverFace';
 import '../src/components/SegmentedControl';
-import '../src/screens/BookTransition';
 import { APP_COLORS } from '../src/theme/appColors';
 import { dur } from '../src/theme/design';
 import { clearCoverPositionsForTest } from '../src/utils/readerLayout';
@@ -530,70 +528,6 @@ describe('角色封面独立可返回与未拆封透明度/模糊还原', () => 
     expect(container.textContent).toContain('离线暂未缓存封面图');
   }));
 
-  test('R6 BookView 书本模式支持独立封面、轻触翻到第 1 页、长按时间保留 250ms 且封面不触发拆封', withDom(async (container, root) => {
-    const setPage = jest.fn((p: number) => { mockApp.page = p; });
-    const setShowingCover = jest.fn();
-    mockApp = makeApp({ openedPages: 0, page: 1, setPage });
-
-    await act(async () => {
-      root.render(
-        React.createElement(BookView, {
-          page: 1,
-          pageCount: 6,
-          opened: 0,
-          isRole: true,
-          pageKind: 'role',
-          width: 1180,
-          height: 820,
-          setPage,
-          onExit: jest.fn(),
-          hasCover: true,
-          showingCover: true,
-          onSetShowingCover: setShowingCover,
-        }),
-      );
-    });
-
-    const rightPage = container.querySelector('[data-testid="book-page-right"]') as HTMLButtonElement;
-    expect(rightPage.getAttribute('data-delay-long-press')).toBe('250');
-    expect(container.querySelector('[data-testid="role-cover-face"]')).not.toBeNull();
-
-    // 封面长按不会调用 openPage
-    await act(async () => {
-      rightPage.dispatchEvent(new (container.ownerDocument.defaultView!.MouseEvent)('contextmenu', { bubbles: true }));
-    });
-    expect(mockApp.openPage).not.toHaveBeenCalled();
-
-    // 轻触封面切到正文第 1 页（退出封面）
-    await act(async () => {
-      rightPage.click();
-    });
-    expect(setShowingCover).toHaveBeenCalledWith(false);
-    expect(mockApp.openPage).not.toHaveBeenCalled();
-
-    // 正文第 1 页在 BookView 上只有大数字，没有拆封提示文字（12-12 用户定）
-    await act(async () => {
-      root.render(
-        React.createElement(BookView, {
-          page: 1,
-          pageCount: 6,
-          opened: 0,
-          isRole: true,
-          pageKind: 'role',
-          width: 1180,
-          height: 820,
-          setPage,
-          onExit: jest.fn(),
-          hasCover: true,
-          showingCover: false,
-          onSetShowingCover: setShowingCover,
-        }),
-      );
-    });
-    const matches = (container.textContent || '').match(/长按拆封/g) || [];
-    expect(matches.length).toBe(0);
-  }));
-
   test('R1 角色本没翻开的页是盖着的，长按才翻开，只能按顺序翻下一页', withDom(async (container, root) => {
     jest.useFakeTimers();
     try {
@@ -680,39 +614,6 @@ describe('角色封面独立可返回与未拆封透明度/模糊还原', () => 
       spring.mockRestore();
       jest.useRealTimers();
     }
-  }));
-
-  test('R3 双指捏合从单页进入书本跨页，反向张开回到单页', withDom(async (container, root) => {
-    const setBookViewOpen = jest.fn((open: boolean) => {
-      mockApp.bookViewOpen = open;
-    });
-    mockApp = makeApp({ openedPages: 3, page: 2, bookViewOpen: false, setBookViewOpen });
-
-    await act(async () => {
-      root.render(React.createElement(ReaderScreen, { mode: 'role' }));
-    });
-    expect(container.querySelector('[data-testid="book-exit-btn"]')).toBeNull();
-
-    const enterPinch = mockPinchHandlers[mockPinchHandlers.length - 1];
-    expect(enterPinch).toBeDefined();
-    await act(async () => {
-      enterPinch.onStart?.();
-      enterPinch.onEnd?.({ pointerType: 0, scale: 0.65, velocity: -0.6 });
-    });
-    expect(setBookViewOpen).toHaveBeenCalledWith(true);
-
-    await act(async () => {
-      root.render(React.createElement(ReaderScreen, { mode: 'role' }));
-    });
-    expect(container.querySelector('[data-testid="book-exit-btn"]')).not.toBeNull();
-
-    const exitPinch = mockPinchHandlers[mockPinchHandlers.length - 1];
-    expect(exitPinch).toBeDefined();
-    await act(async () => {
-      exitPinch.onStart?.();
-      exitPinch.onEnd?.({ pointerType: 0, scale: 1.4, velocity: 0.6 });
-    });
-    expect(setBookViewOpen).toHaveBeenCalledWith(false);
   }));
 
   test('Tablet v2 renderFrame 拆封：离线返回 false 显示离线提示，在线拒绝显示重试提示，卸载后迟到拒绝不报错，正常确认翻到新页', withDom(async (container, root) => {

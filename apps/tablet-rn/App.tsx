@@ -174,7 +174,6 @@ function applyWebQueryShowcase(app: AppState): { forceCameraUnavailable: boolean
     app.downloadSkipped = true;
     app.openedPages = Math.max(1, Number(params.get('opened') ?? 5));
     app.page = Math.max(1, Number(params.get('page') ?? 4));
-    app.bookViewOpen = true;
   }
 
   const pageParam = params.get('page');

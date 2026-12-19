@@ -1,6 +1,4 @@
 import React, { act } from 'react';
-import { Image } from 'expo-image';
-import { BookView } from '../src/screens/BookView';
 import { TalkScreen } from '../src/screens/TalkScreen';
 import { WhisperScreen } from '../src/screens/WhisperScreen';
 import type { ClueCard, PrivateMessage, PublicMessage } from '../src/data/models';
@@ -389,42 +387,5 @@ describe('平板长局输入隔离、3 卡上限与翻页预加载性能测试',
       requestId: 'uuid-perf',
     });
     expect(container.textContent).toContain('参数无效（400）');
-  }));
-
-  test('BookView 翻页时后台静默预加载相邻页并携带鉴权头', withDom(async (_container, root) => {
-    const prefetchSpy = Image.prefetch as jest.Mock;
-    mockApp = createAppMock({
-      api: {
-        imageSource: (path: string) => ({
-          uri: `http://pc:5188${path}`,
-          headers: { 'X-LocalDm-Device': 'dev-1' },
-        }),
-      },
-    });
-
-    await act(async () => {
-      root.render(
-        <BookView
-          page={2}
-          pageCount={8}
-          opened={8}
-          isRole
-          pageKind="role"
-          width={1180}
-          height={820}
-          setPage={() => {}}
-          onExit={() => {}}
-        />,
-      );
-    });
-
-    const calledUris = prefetchSpy.mock.calls.map((c) => String(c[0]));
-    expect(calledUris.some((u) => u.includes('/tablet/role/source/1'))).toBe(true);
-    expect(calledUris.some((u) => u.includes('/tablet/role/source/3'))).toBe(true);
-    expect(calledUris.some((u) => u.includes('/tablet/role/source/4'))).toBe(true);
-    expect(prefetchSpy.mock.calls[0]?.[1]).toEqual({
-      cachePolicy: 'memory-disk',
-      headers: { 'X-LocalDm-Device': 'dev-1' },
-    });
   }));
 });
