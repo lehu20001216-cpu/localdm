@@ -33,13 +33,25 @@ public sealed partial class RapidOcrFallback : IFallbackOcr
 
     public string Name => "rapidocr";
 
+    /// <summary>最近一次调用失败或返回空结果的原因；成功时为 null。</summary>
+    public string? LastError { get; private set; }
+
     public async Task<IReadOnlyList<ExtractionBatch>> TryReadAsync(
         string imagePath,
         CancellationToken cancellationToken)
     {
+        LastError = null;
+
         // 裸命令（默认 "python"）交给进程启动按 PATH 找；File.Exists 不查 PATH。
-        if ((Path.IsPathRooted(_pythonPath) && !File.Exists(_pythonPath)) || !File.Exists(_scriptPath))
+        if (Path.IsPathRooted(_pythonPath) && !File.Exists(_pythonPath))
         {
+            LastError = $"找不到 Python 可执行文件：{_pythonPath}";
+            return [];
+        }
+
+        if (string.IsNullOrWhiteSpace(_scriptPath) || !File.Exists(_scriptPath))
+        {
+            LastError = $"找不到回退 OCR 脚本：{_scriptPath}";
             return [];
         }
 
@@ -63,11 +75,13 @@ public sealed partial class RapidOcrFallback : IFallbackOcr
         {
             if (!process.Start())
             {
+                LastError = $"无法启动 Python OCR 进程：{_pythonPath}";
                 return [];
             }
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
+            LastError = $"启动 Python OCR 失败（{ex.GetType().Name}）：{ex.Message}";
             return [];
         }
 
@@ -82,19 +96,27 @@ public sealed partial class RapidOcrFallback : IFallbackOcr
         catch (OperationCanceledException)
         {
             TryKill(process);
+            LastError = cancellationToken.IsCancellationRequested ? "OCR 已取消" : "Python OCR 执行超时（180 秒）";
             return [];
         }
 
         var stdout = await stdoutTask;
-        _ = await stderrTask;
+        var stderr = (await stderrTask).Trim();
         if (process.ExitCode != 0)
         {
+            var detail = ExtractConciseError(stderr);
+            LastError = string.IsNullOrWhiteSpace(detail)
+                ? $"Python OCR 退出码 {process.ExitCode}"
+                : $"Python OCR 退出码 {process.ExitCode}：{detail}";
             return [];
         }
 
         var text = stdout.Trim();
         if (text.Length == 0)
         {
+            LastError = string.IsNullOrWhiteSpace(stderr)
+                ? "Python OCR 未识别出文字"
+                : $"Python OCR 未识别出文字：{ExtractConciseError(stderr)}";
             return [];
         }
 
@@ -111,6 +133,20 @@ public sealed partial class RapidOcrFallback : IFallbackOcr
                 EndLocator = null,
             },
         ];
+    }
+
+    private static string ExtractConciseError(string stderr)
+    {
+        if (string.IsNullOrWhiteSpace(stderr))
+        {
+            return string.Empty;
+        }
+
+        var lines = stderr
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n')
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return lines.Length == 0 ? string.Empty : lines[^1];
     }
 
     private static void TryKill(Process process)

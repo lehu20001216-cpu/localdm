@@ -68,16 +68,23 @@ public static class ImportInventoryBuilder
             roleNames,
             manualRolePosterAssignments);
 
-        var bgmManifest = await BuildBgmManifestAsync(
+        var (bgmManifest, updatedEntries) = await BuildBgmManifestAsync(
             inventory.Entries,
             diskPathByRelPath,
             fallbackOcr,
             manualBgmTrackMatches,
             cancellationToken).ConfigureAwait(false);
 
-        return bgmManifest is not null
-            ? inventory with { Bgm = bgmManifest }
-            : inventory;
+        if (bgmManifest is null)
+        {
+            return inventory;
+        }
+
+        return inventory with
+        {
+            Entries = updatedEntries,
+            Bgm = bgmManifest,
+        };
     }
 
     private static (ImportInventory Inventory, Dictionary<string, string> DiskPathByRelPath) BuildSyncCore(
@@ -217,6 +224,9 @@ public static class ImportInventoryBuilder
                 : $"压缩包容器，已展开 {totalMembers} 个成员（新增 {addedMembers}，哈希去重 {dedupMembers}）";
             entries[zipEntryIndex] = entries[zipEntryIndex] with { Reason = summary };
         }
+
+        // 压缩包/根目录里与已有角色本同名的 PDF 拆分版，归入角色本组并说明收录来源（不进角色本实际页面）
+        RefineDuplicateRoleSplitEntries(entries);
 
         // 海报组二次判定：当海报组里已有角色海报且唯一剩下一张未对应角色的图时，标注为主海报封面候选
         RefineMainPosterReasons(entries);
@@ -741,7 +751,7 @@ public static class ImportInventoryBuilder
         return (null, null);
     }
 
-    private static async Task<BgmManifest?> BuildBgmManifestAsync(
+    private static async Task<(BgmManifest? Manifest, IReadOnlyList<ImportInventoryEntry> Entries)> BuildBgmManifestAsync(
         IReadOnlyList<ImportInventoryEntry> entries,
         Dictionary<string, string> diskPathByRelPath,
         IFallbackOcr? fallbackOcr,
@@ -752,8 +762,10 @@ public static class ImportInventoryBuilder
         var usageEntry = entries.FirstOrDefault(e => e.Disposition == ImportFileDisposition.BgmUsage);
         if (tracklistEntry is null && usageEntry is null)
         {
-            return null;
+            return (null, entries);
         }
+
+        var updatedEntries = entries.ToList();
 
         BgmOcrArtifact? tracklistOcr = null;
         if (tracklistEntry is not null)
@@ -763,6 +775,7 @@ public static class ImportInventoryBuilder
                 diskPathByRelPath,
                 fallbackOcr,
                 cancellationToken).ConfigureAwait(false);
+            AppendOcrErrorToEntry(updatedEntries, tracklistEntry.RelativePath, tracklistOcr);
         }
 
         BgmOcrArtifact? usageOcr = null;
@@ -773,21 +786,44 @@ public static class ImportInventoryBuilder
                 diskPathByRelPath,
                 fallbackOcr,
                 cancellationToken).ConfigureAwait(false);
+            AppendOcrErrorToEntry(updatedEntries, usageEntry.RelativePath, usageOcr);
         }
 
         var tracks = BgmTracklistParser.ParseAndMatch(
             tracklistOcr?.EffectiveText,
-            entries,
+            updatedEntries,
             manualTrackMatches);
         var simpleVersion = BgmUsageParser.ExtractSimpleVersionRawText(usageOcr?.EffectiveText);
 
-        return new BgmManifest
+        return (new BgmManifest
         {
             TracklistOcr = tracklistOcr,
             UsageOcr = usageOcr,
             SimpleVersionRawText = simpleVersion,
             Tracks = tracks,
-        };
+        }, updatedEntries);
+    }
+
+    private static void AppendOcrErrorToEntry(
+        List<ImportInventoryEntry> entries,
+        string relativePath,
+        BgmOcrArtifact? artifact)
+    {
+        if (artifact is null || string.IsNullOrWhiteSpace(artifact.OcrError))
+        {
+            return;
+        }
+
+        var idx = entries.FindIndex(e => string.Equals(e.RelativePath, relativePath, StringComparison.Ordinal));
+        if (idx < 0)
+        {
+            return;
+        }
+
+        var current = entries[idx];
+        var note = $"OCR 识别失败：{artifact.OcrError}";
+        var nextReason = string.IsNullOrWhiteSpace(current.Reason) ? note : $"{current.Reason}；{note}";
+        entries[idx] = current with { Reason = nextReason };
     }
 
     private static async Task<BgmOcrArtifact?> ResolveBgmArtifactAsync(
@@ -1151,6 +1187,92 @@ public static class ImportInventoryBuilder
     {
         var stem = Path.GetFileNameWithoutExtension(relativePath).Trim().ToLowerInvariant();
         return ContainsAny(stem, MainPosterKeywords);
+    }
+
+    /// <summary>
+    /// 当本包已有磁盘上的角色本 PDF（如 <c>人物剧本/&lt;名&gt;.pdf</c>）时，
+    /// 压缩包或其它目录中主干名（去掉 <c>.1</c>/<c>.2</c> 等数字后缀）相同的 Pending PDF
+    /// 不再标为「待定用途」，而是归入角色本组并注明收录来源；不改变角色本实际页面。
+    /// </summary>
+    private static void RefineDuplicateRoleSplitEntries(List<ImportInventoryEntry> entries)
+    {
+        var primaryRoleByName = new Dictionary<string, ImportInventoryEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in entries)
+        {
+            if (entry.Disposition != ImportFileDisposition.Role
+                || entry.ArchiveRelativePath is not null
+                || !ScriptFileTypes.IsPdf(entry.RelativePath))
+            {
+                continue;
+            }
+
+            var stem = ExtractPdfFileStem(entry.RelativePath);
+            if (!string.IsNullOrWhiteSpace(stem))
+            {
+                primaryRoleByName.TryAdd(stem, entry);
+            }
+        }
+
+        if (primaryRoleByName.Count == 0)
+        {
+            return;
+        }
+
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var entry = entries[i];
+            if (entry.Disposition != ImportFileDisposition.Pending
+                || !ScriptFileTypes.IsPdf(entry.RelativePath))
+            {
+                continue;
+            }
+
+            var stem = ExtractPdfFileStem(entry.RelativePath);
+            var normalizedStem = StripTrailingNumericSuffix(stem);
+            if (string.IsNullOrWhiteSpace(normalizedStem)
+                || !primaryRoleByName.TryGetValue(normalizedStem, out var primary)
+                || string.Equals(entry.RelativePath, primary.RelativePath, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            entries[i] = entry with
+            {
+                Disposition = ImportFileDisposition.Role,
+                Reason = $"原始拆分版，已由 {primary.RelativePath} 收录",
+            };
+        }
+    }
+
+    private static string ExtractPdfFileStem(string relativePath)
+    {
+        var normalized = relativePath.Replace('\\', '/');
+        var inner = normalized.Contains("!/", StringComparison.Ordinal)
+            ? normalized[(normalized.LastIndexOf("!/", StringComparison.Ordinal) + 2)..]
+            : normalized;
+        var fileName = Path.GetFileName(inner);
+        return Path.GetFileNameWithoutExtension(fileName).Trim();
+    }
+
+    private static string StripTrailingNumericSuffix(string stem)
+    {
+        var current = stem.Trim();
+        while (true)
+        {
+            var dot = current.LastIndexOf('.');
+            if (dot <= 0 || dot == current.Length - 1)
+            {
+                return current;
+            }
+
+            var suffix = current[(dot + 1)..];
+            if (!suffix.All(char.IsAsciiDigit))
+            {
+                return current;
+            }
+
+            current = current[..dot].Trim();
+        }
     }
 
     private static void RefineMainPosterReasons(List<ImportInventoryEntry> entries)
