@@ -514,7 +514,7 @@ public static partial class TabletWebHost
                         var (readingStages, allowedStageIndex, allowedMaxPage) = mine.Length > 0 && storyState == TabletStoryState.Ready
                             ? state.GetReadingStageBoundary(mine)
                             : ((IReadOnlyList<RoleReadingStage>)[], 1, 0);
-                        var catalogEtag = ComputeShortTag("cat", $"{sessionStarted}|{phaseId}|{identity.SessionId}|{identity.Generation}|{identity.TransitionEpoch}|{identity.InstanceId}|{storyState}|{storyTitle}|{roles.Count}|{cards.Count}|{state.StateVersion}|{state.CardViewsVersion}|{mine}|{isAdmin}|{hasAdmin}|{taskIdentity.ClaimEpoch}|{deviceMask}|{avatarMask}|{inspectionMask}|{coverUrl}|{allowedStageIndex}|{allowedMaxPage}");
+                        var catalogEtag = ComputeShortTag("cat", $"{sessionStarted}|{phaseId}|{identity.SessionId}|{identity.Generation}|{taskIdentity.TransitionEpoch}|{taskIdentity.InstanceId}|{storyState}|{storyTitle}|{roles.Count}|{cards.Count}|{state.StateVersion}|{state.CardViewsVersion}|{mine}|{isAdmin}|{hasAdmin}|{taskIdentity.ClaimEpoch}|{deviceMask}|{avatarMask}|{inspectionMask}|{coverUrl}|{allowedStageIndex}|{allowedMaxPage}");
                         if (TryReturnNotModified(context, catalogEtag))
                         {
                             return Results.StatusCode(StatusCodes.Status304NotModified);

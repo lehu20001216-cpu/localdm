@@ -3760,22 +3760,63 @@ export class AppState {
     const api = this.api;
     if (!api) return { ok: false, message: '未连上电脑' };
     const changing = action === 'end' || action === 'restart' || action === 'open' || action === 'confirm-correction';
+    const isLobbyOpen = action === 'open' && captured.phaseId === '' && captured.expectedRevision === 0;
+    const operationId = `admin-${newRandomHex32()}`;
     const resumeReads = changing ? this.talkReads.pause() : null;
-    try {
+    const postAdmin = async (ctx: AdminActionContext) => {
       const body: Record<string, unknown> = {
         action,
-        ...captured,
-        operationId: `admin-${newRandomHex32()}`,
+        ...ctx,
+        operationId,
       };
       if (packageId) {
         body.packageId = packageId;
       }
       const response = await api.post('/tablet/administration', body);
       const data = JSON.parse(await response.text()) as Record<string, unknown>;
-      const ok = data.ok === true;
+      return { status: response.status, data };
+    };
+    const identityChanged = (a: AdminActionContext, b: AdminActionContext) =>
+      a.sessionId !== b.sessionId ||
+      a.contentGeneration !== b.contentGeneration ||
+      a.roleId !== b.roleId ||
+      a.claimEpoch !== b.claimEpoch ||
+      a.transitionEpoch !== b.transitionEpoch ||
+      a.instanceId !== b.instanceId;
+    try {
+      let { status, data } = await postAdmin(captured);
+      let ok = data.ok === true;
       if (api === this.api && (ok || data.code === 'STALE_SESSION' || data.code === 'STALE_CONTEXT')) {
+        if (data.code === 'STALE_SESSION') {
+          api.clearEtags();
+        }
         if (changing) await this.refreshAfterTransition();
         else await this.refreshNow();
+      }
+      if (
+        !ok &&
+        isLobbyOpen &&
+        status === 409 &&
+        data.code === 'STALE_SESSION' &&
+        api === this.api &&
+        this.catalog.storyState === 'None' &&
+        this.isAdmin
+      ) {
+        const refreshed = this.adminActionContext();
+        if (
+          refreshed.phaseId === '' &&
+          refreshed.expectedRevision === 0 &&
+          identityChanged(captured, refreshed)
+        ) {
+          ({ status, data } = await postAdmin(refreshed));
+          ok = data.ok === true;
+          if (api === this.api && (ok || data.code === 'STALE_SESSION' || data.code === 'STALE_CONTEXT')) {
+            if (data.code === 'STALE_SESSION') {
+              api.clearEtags();
+            }
+            await this.refreshAfterTransition();
+          }
+        }
       }
       return { ok, message: typeof data.message === 'string' ? data.message : '操作失败' };
     } catch {

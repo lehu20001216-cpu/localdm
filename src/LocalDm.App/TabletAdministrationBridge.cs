@@ -35,6 +35,8 @@ public sealed class TabletAdministrationBridge : ITabletAdministration
         LibraryPreviewProjection.CreateTabletOption;
     private readonly HashSet<string> _hostOperations = new(StringComparer.Ordinal);
     private int _hostGeneration = -1;
+    private readonly Dictionary<string, string> _openOperations = new(StringComparer.Ordinal);
+    private readonly Queue<string> _openOperationOrder = new();
 
     public TabletAdministrationBridge(
         LibraryViewModel library, SessionViewModel session, Dispatcher dispatcher,
@@ -328,7 +330,30 @@ public sealed class TabletAdministrationBridge : ITabletAdministration
                 var package = action == "restart" ? _session.Package : _library.Packages.FirstOrDefault(x => x.CanStart && x.PackageId == packageId)?.Package;
                 if (package is null)
                     return new TabletFlowActionResult(false, "NOT_FOUND", "剧本不可用。", 404);
-                if (action == "restart") await _restart(package); else await _open(package);
+                if (action == "open" && !string.IsNullOrWhiteSpace(context.OperationId) &&
+                    _openOperations.TryGetValue(context.OperationId, out var committedPackageId))
+                {
+                    return string.Equals(committedPackageId, package.PackageId, StringComparison.Ordinal)
+                        ? new TabletFlowActionResult(true, "COMMITTED", "操作完成，请重新认领角色。", 200)
+                        : new TabletFlowActionResult(false, "OPERATION_CONFLICT", "同一操作标识提交了不同剧本。", 409);
+                }
+                if (action == "restart")
+                {
+                    await _restart(package);
+                }
+                else
+                {
+                    await _open(package);
+                    if (!string.IsNullOrWhiteSpace(context.OperationId))
+                    {
+                        _openOperations[context.OperationId] = package.PackageId;
+                        _openOperationOrder.Enqueue(context.OperationId);
+                        while (_openOperationOrder.Count > 256)
+                        {
+                            _openOperations.Remove(_openOperationOrder.Dequeue());
+                        }
+                    }
+                }
                 return new TabletFlowActionResult(true, "COMMITTED", "操作完成，请重新认领角色。", 200);
             }, DispatcherPriority.Normal, cancellationToken);
             return await task;
