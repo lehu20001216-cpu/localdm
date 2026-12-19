@@ -444,7 +444,8 @@ test('日夜逐本选中：六组兜底、四种强调色和黑白原画的书�
         return targets
       }, row.title)
       expect(face.map(item => item.role).sort(), theme + ' ' + row.packageId).toEqual(['人数', '标题'])
-      if (row.coverUrl) expect(face[0].sig).toContain(row.coverUrl)
+      // 用户 12-19 决定书架一律用书名占位、不显示封面图；恢复封面时还原下方断言
+      // if (row.coverUrl) expect(face[0].sig).toContain(row.coverUrl)
       coverSignatures.add(face[0].sig)
       const clip = {
         x: Math.floor(Math.min(...face.map(item => item.left))),
@@ -486,7 +487,7 @@ test('日夜逐本选中：六组兜底、四种强调色和黑白原画的书�
         expect.soft(worst, theme + ' ' + row.packageId + ' ' + item.role).toBeGreaterThanOrEqual(4.5)
       }
     }
-    expect(coverSignatures.size, '每档底色或原画可辨，不允许全数回退').toBe(rows.length)
+    expect(coverSignatures.size, '每档底色或强调色可辨，不允许全数回退').toBe(rows.length - covers.length)
     minRatios[theme] = Number(min.toFixed(2))
   }
   console.log('CONTRAST_MIN_RATIOS:', JSON.stringify(minRatios))

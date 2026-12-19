@@ -82,7 +82,7 @@ export function MiniGameLobby({
                       {tripped ? '本局内连续异常已自动停用，请稍后重试或返回主局。' : game.meta.subtitle}
                     </Text>
                     <Text style={[styles.cardCta, { color: tripped ? p.danger : p.accent }]}>
-                      {tripped ? '已熔断禁用' : game.meta.devOnly ? '进入演练 →' : '开始游玩 →'}
+                      {tripped ? '已熔断禁用' : game.meta.devOnly ? '进入演练' : '开始游玩'}
                     </Text>
                   </Pressable>
                 );

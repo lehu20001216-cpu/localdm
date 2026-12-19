@@ -346,7 +346,7 @@ describe('Tablet RN 7 accessibility fixes', () => {
             image={() => ({ uri: 'https://example.com/c1.jpg' })}
             height={180}
           />
-          <StoryCoverArt source={{ uri: 'https://example.com/cover.jpg' }} title="雾夜庄园" />
+          <StoryCoverArt source={{ uri: 'https://example.com/cover.jpg' }} title="雾夜庄园" publicCover />
           <NightFilterImage source={{ uri: 'https://example.com/page.jpg' }} nightMode="off" alt="第 1 页" style={{ width: 100, height: 140 }} />
           <AmbientBackdrop wallpaperUri="https://example.com/bg.jpg" />
         </V2Provider>,
@@ -356,7 +356,8 @@ describe('Tablet RN 7 accessibility fixes', () => {
     const imgs = Array.from(container.querySelectorAll('img'));
     expect(imgs.some((img) => img.getAttribute('alt') === '沈知微的头像')).toBe(true);
     expect(imgs.some((img) => img.getAttribute('alt') === '书房 线索卡第 1 张')).toBe(true);
-    expect(imgs.some((img) => img.getAttribute('alt') === '剧本《雾夜庄园》封面')).toBe(true);
+    // 用户 12-19 决定书架一律用书名占位、不显示封面图（StoryCoverArt 走竖排书名占位）
+    expect(container.querySelector('[data-testid="story-cover-title-fallback"]')).not.toBeNull();
     expect(imgs.some((img) => img.getAttribute('alt') === '第 1 页')).toBe(true);
 
     // Decorative Avatar + AmbientBackdrop layers must have alt="" and aria-hidden="true"
