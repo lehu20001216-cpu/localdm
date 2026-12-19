@@ -240,7 +240,7 @@
   height: 100%;
 }
 
-/* 连接平板整屏扫码层 (.ov0) — 直接移植 .local/design/第二版/新页/电脑.css 对应规则 */
+/* 连接平板整屏扫码层 (.ov0) — 按 .local/design/第二版/新页/电脑.css 的 1600×860 舞台原样等比缩放 */
 .ov0.fy-qr-ov0 {
   position: fixed;
   inset: 0;
@@ -252,55 +252,64 @@
   font-family: var(--song);
   outline: none;
   animation: fade .25s both;
-  overflow: auto;
+  overflow: hidden;
 }
-.ov0.fy-qr-ov0 > .ib {
+.ov0.fy-qr-ov0 .fy-ov0-stage {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1600px;
+  height: 860px;
+  transform-origin: center center;
+}
+#dm-v2 .ov0.fy-qr-ov0 .fy-ov0-close,
+.ov0.fy-qr-ov0 .fy-ov0-close {
   all: unset;
   box-sizing: border-box;
   position: absolute;
+  left: auto;
   right: 40px;
-  top: 48px;
-  z-index: 4;
+  top: 80px;
+  z-index: 10;
   width: 48px;
   height: 48px;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 50%;
   color: var(--ink);
-  opacity: .85;
+  opacity: .9;
   visibility: visible;
   cursor: pointer;
   transition: opacity .2s, background .2s;
 }
-.ov0.fy-qr-ov0 > .ib:hover {
+#dm-v2 .ov0.fy-qr-ov0 .fy-ov0-close:hover,
+.ov0.fy-qr-ov0 .fy-ov0-close:hover {
   opacity: 1;
   background: rgba(255, 255, 255, .08);
 }
-.ov0.fy-qr-ov0 > .ib svg {
+.ov0.fy-qr-ov0 .fy-ov0-close svg {
   display: block;
   width: 24px;
   height: 24px;
   stroke: currentColor;
-}
-.ov0.fy-qr-ov0 > .ib:hover {
-  color: var(--ink);
-  background: rgba(255, 255, 255, .06);
+  fill: none;
 }
 .ov0.fy-qr-ov0 .pair {
   position: absolute;
-  left: clamp(48px, 11.8vw, 190px);
-  right: clamp(48px, 9.4vw, 150px);
-  top: clamp(92px, 19vh, 170px);
+  left: 190px;
+  right: 150px;
+  top: 170px;
   display: grid;
-  grid-template-columns: clamp(300px, 26vw, 420px) minmax(0, 1fr);
-  gap: clamp(48px, 6.8vw, 110px);
+  grid-template-columns: 420px minmax(0, 1fr);
+  gap: 110px;
   align-items: start;
 }
 .ov0.fy-qr-ov0 .pair > .qr {
   position: relative;
-  width: clamp(300px, 26vw, 420px);
-  height: clamp(300px, 26vw, 420px);
-  padding: clamp(20px, 1.9vw, 30px);
+  width: 420px;
+  height: 420px;
+  padding: 30px;
   border-radius: 34px;
   background: #f1ece2;
   display: flex;
@@ -364,26 +373,28 @@
   flex-direction: column;
   align-items: flex-start;
 }
+#dm-v2 .ov0.fy-qr-ov0 .pair .cd1,
 .ov0.fy-qr-ov0 .pair .cd1 {
   display: flex;
   align-items: center;
   gap: 20px;
   font-family: "Noto Serif SC", "Source Han Serif SC", "Songti SC", serif;
   font-weight: 500;
-  font-size: clamp(76px, 7.8vw, 124px);
+  font-size: 124px;
   line-height: 1.05;
+  padding-bottom: 12px;
   letter-spacing: .1em;
   color: var(--ink);
   font-variant-numeric: lining-nums tabular-nums;
 }
 .ov0.fy-qr-ov0 .pair .cd1 .ib {
+  all: unset;
+  box-sizing: border-box;
   width: 44px;
   height: 44px;
   display: grid;
   place-items: center;
-  border: 0;
   border-radius: 50%;
-  background: transparent;
   color: var(--ink2);
   cursor: pointer;
   letter-spacing: 0;
@@ -407,12 +418,16 @@
   white-space: nowrap;
   border: 0;
 }
+#dm-v2 .ov0.fy-qr-ov0 .pair .ho,
 .ov0.fy-qr-ov0 .pair .ho {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 26px;
-  margin-top: 38px;
+  margin-top: 40px;
 }
+#dm-v2 .ov0.fy-qr-ov0 .pair .ho .fy-pair-slot,
+#dm-v2 .ov0.fy-qr-ov0 .pair .ho .fy-pair-slot.is-on,
+#dm-v2 .ov0.fy-qr-ov0 .pair .ho .fy-pair-slot.no,
 .ov0.fy-qr-ov0 .pair .ho .fy-pair-slot,
 .ov0.fy-qr-ov0 .pair .ho .fy-pair-slot.is-on,
 .ov0.fy-qr-ov0 .pair .ho .fy-pair-slot.no {
@@ -420,12 +435,13 @@
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  width: 82px;
+  width: 78px;
+  flex: 0 0 78px;
   height: auto;
   min-height: 0;
   max-height: none;
   text-align: center;
-  font: 500 17px/1.3 var(--song);
+  font: 500 17px/1.35 var(--song);
   color: var(--ink2);
   padding: 0;
   border: 0;
@@ -469,6 +485,7 @@
   text-overflow: ellipsis;
   max-width: 96px;
 }
+#dm-v2 .ov0.fy-qr-ov0 .fy-ov0-switch,
 .ov0.fy-qr-ov0 .fy-ov0-switch {
   margin-top: 34px;
   display: flex;
@@ -499,12 +516,13 @@
   opacity: .45;
   cursor: not-allowed;
 }
+#dm-v2 .ov0.fy-qr-ov0 .pin0,
 .ov0.fy-qr-ov0 .pin0 {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 12px 22px;
-  margin-top: 18px;
+  margin-top: 22px;
 }
 .ov0.fy-qr-ov0 .pin0 b {
   font: 600 40px/1.1 var(--song);
@@ -591,13 +609,13 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 10px 22px;
-  margin-top: 24px;
+  margin-top: 26px;
   font: 500 18px/1.4 var(--song);
   color: var(--ink2);
 }
 .ov0.fy-qr-ov0 .fw0 b {
   font-weight: 500;
-  margin-right: 6px;
+  margin-right: 8px;
 }
 .ov0.fy-qr-ov0 .fw0 b.w {
   color: var(--acc);
@@ -625,9 +643,9 @@
 }
 .ov0.fy-qr-ov0 .tip {
   position: absolute;
-  left: clamp(48px, 11.8vw, 190px);
-  top: calc(clamp(92px, 19vh, 170px) + clamp(300px, 26vw, 420px) + 22px);
-  width: clamp(300px, 26vw, 420px);
+  left: 190px;
+  top: 612px;
+  width: 420px;
   margin: 0;
   text-align: center;
   font: 500 19px/1.4 var(--song);
@@ -641,15 +659,16 @@
   justify-content: center;
   gap: 22px;
   width: max-content;
-  min-width: clamp(300px, 26vw, 420px);
+  min-width: 420px;
+  left: 170px;
 }
 .ov0.fy-qr-ov0 .ft2 {
   position: absolute;
-  right: clamp(48px, 9.4vw, 150px);
-  bottom: clamp(36px, 9vh, 80px);
+  right: 150px;
+  bottom: 80px;
   display: flex;
   align-items: center;
-  gap: 36px;
+  gap: 40px;
 }
 .ov0.fy-qr-ov0 .fy-pair-admin-note {
   font: 500 16px/1.4 var(--song);
@@ -657,13 +676,13 @@
   white-space: nowrap;
 }
 .ov0.fy-qr-ov0 .ft2 .cta {
-  width: 112px;
-  height: 112px;
+  width: 118px;
+  height: 118px;
   border-radius: 50%;
   border: 0;
   display: grid;
   place-items: center;
-  font: 600 26px/1 var(--song);
+  font: 600 28px/1 var(--song);
   color: #16130e;
   background: radial-gradient(circle at 38% 30%, #f5dfb0, #d8b26e 72%, #b68c48);
   box-shadow: 0 0 0 8px rgba(var(--veil, 9, 12, 11), .6), 0 0 0 9px rgba(217, 184, 121, .45), 0 18px 46px rgba(217, 184, 121, .28);
@@ -675,40 +694,7 @@
 }
 .ov0.fy-qr-ov0 .ft2 .cta:disabled {
   opacity: .38;
-  filter: grayscale(.6);
+  filter: grayscale(.55);
   cursor: not-allowed;
   box-shadow: 0 0 0 1px var(--hair);
-}
-@media (max-width: 1100px) {
-  .ov0.fy-qr-ov0 .pair {
-    left: 48px;
-    right: 40px;
-    top: 120px;
-    grid-template-columns: 320px minmax(0, 1fr);
-    gap: 52px;
-  }
-  .ov0.fy-qr-ov0 .pair > .qr {
-    width: 320px;
-    height: 320px;
-    padding: 24px;
-  }
-  .ov0.fy-qr-ov0 .pair .cd1 {
-    font-size: 88px;
-    gap: 12px;
-  }
-  .ov0.fy-qr-ov0 .pair .ho {
-    display: grid;
-    grid-template-columns: repeat(3, 96px);
-    gap: 18px 20px;
-  }
-  .ov0.fy-qr-ov0 .tip {
-    left: 48px;
-    top: 462px;
-    width: 320px;
-  }
-  .ov0.fy-qr-ov0 .tip.fwt {
-    width: max-content;
-    min-width: 320px;
-    max-width: calc(100vw - 96px);
-  }
 }

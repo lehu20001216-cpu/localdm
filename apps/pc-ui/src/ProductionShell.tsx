@@ -7392,6 +7392,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const [pairAddress, setPairAddress] = useState(state?.tablet?.selectedAddress ?? state?.tablet?.localUrl ?? '')
   const [pairAddressError, setPairAddressError] = useState<string | null>(null)
   const [pinPanelPref, setPinPanelPref] = useState<boolean | null>(null)
+  const [ov0Scale, setOv0Scale] = useState(1)
   const qrCopiedTimerRef = useRef<number | null>(null)
   const [modelOverride, setModelOverride] = useState('')
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
@@ -7458,6 +7459,17 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
       setPairView('seats')
       setPinPanelPref(null)
     }
+  }, [qrOpen])
+
+  useLayoutEffect(() => {
+    if (!qrOpen) return
+    const updateScale = () => {
+      const next = Math.min(window.innerWidth / 1600, window.innerHeight / 860)
+      setOv0Scale(Number.isFinite(next) && next > 0 ? next : 1)
+    }
+    updateScale()
+    window.addEventListener('resize', updateScale)
+    return () => window.removeEventListener('resize', updateScale)
   }, [qrOpen])
 
   useEffect(() => {
@@ -7849,8 +7861,9 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const seatNames = Array.from({ length: pairTotalSeats }, (_, index) => roster[index]?.name ?? state.session.roleIds?.[index] ?? (state.tablet?.roles?.length === pairTotalSeats ? state.tablet.roles[index]?.label : null) ?? seatRoleName(index))
   const seatDevices = new Map<string, string>()
   for (const device of pairDevices) seatDevices.set(device.roleName, device.label)
-  const showPairingStartCta = effectivePage === 'host' && state.session.state === 'Prepared'
-  const pairStartDisabled = !pairCanStart || isShellPending('session.start')
+  const isPreparedHost = effectivePage === 'host' && state.session.state === 'Prepared'
+  const showPairingStartCta = true
+  const pairStartDisabled = !isPreparedHost || !pairCanStart || isShellPending('session.start')
   const seatHint = pairReady
     ? `${cnCount(seatCount)}位到齐，空着的座位可以开局后再加入`
     : '同一个 Wi-Fi，平板扫左边的码加入'
@@ -8268,14 +8281,18 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                 <DialogTitle className="sr-only">平板扫码连接</DialogTitle>
                 <DialogDescription className="sr-only">用平板 App 扫描二维码连接本机局域网服务</DialogDescription>
 
-                <button
-                  type="button"
-                  className="ib fy-ov0-close"
-                  aria-label="关闭平板扫码"
-                  onClick={() => setQrOpen(false)}
+                <div
+                  className="fy-ov0-stage"
+                  style={{ transform: `translate(-50%, -50%) scale(${ov0Scale})` }}
                 >
-                  <X size={22} strokeWidth={1.6} aria-hidden="true" />
-                </button>
+                  <button
+                    type="button"
+                    className="ib fy-ov0-close"
+                    aria-label="关闭平板扫码"
+                    onClick={() => setQrOpen(false)}
+                  >
+                    <X size={24} strokeWidth={1.6} aria-hidden="true" />
+                  </button>
 
                 <div className="pair">
                   <div className={'qr fy-pair-qr' + (pairReady ? ' is-ready' : '')}>
@@ -8555,7 +8572,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                 )}
 
                 <div className="ft2">
-                  {showPairingStartCta && pairRequiresAdmin && (
+                  {isPreparedHost && pairRequiresAdmin && (
                     <span className="fy-pair-admin-note" role="status" data-testid="pairing-admin-hint">
                       需至少一位在线管理员才能开局
                     </span>
@@ -8584,7 +8601,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                       disabled={pairStartDisabled}
                       aria-busy={isShellPending('session.start') || undefined}
                       onClick={() => {
-                        if (pairCanStart && startAction && isEmptyCommand(startAction.command)) {
+                        if (isPreparedHost && pairCanStart && startAction && isEmptyCommand(startAction.command)) {
                           fireShellLocked('session.start', () =>
                             run({ command: 'session.start', payload: {} }).then(accepted => {
                               if (accepted) setQrOpen(false)
@@ -8596,6 +8613,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                       开始
                     </button>
                   )}
+                </div>
                 </div>
               </DialogContent>
             </Dialog>

@@ -304,14 +304,14 @@ describe('平板扫码入座面板', () => {
 
       const { unmount: unmountState } = render(<ProductionShell adapter={nonPreparedAdapter} />)
       fireEvent.click(screen.getByRole('button', { name: '连接平板' }))
-      expect(screen.queryByTestId('pairing-cta')).toBeNull()
+      expect((screen.getByTestId('pairing-cta') as HTMLButtonElement).disabled).toBe(true)
       expect(screen.queryByTestId('pairing-admin-hint')).toBeNull()
       expect(screen.getByTestId('pairing-hint').textContent).not.toContain('管理员')
       expect(screen.getByTestId('pairing-close')).toBeTruthy()
       unmountState()
     }
 
-    // 4. Library 页面（非 Host 视图）即使有平板接入且无在线管理员，也隐藏开始本局且不显示管理员提示
+    // 4. Library 页面（非 Host 视图）即使有平板接入且无在线管理员，开始按钮照稿显示但置灰且不显示管理员提示
     const librarySnapshot = makeSnapshot(['一号位'], false, 'http://10.0.12.8:5189/', 'library', 6, {
       hasAdminOnline: false,
     })
@@ -326,7 +326,7 @@ describe('平板扫码入座面板', () => {
 
     render(<ProductionShell adapter={adapter3} />)
     fireEvent.click(screen.getByTestId('library-connect-tablet'))
-    expect(screen.queryByTestId('pairing-cta')).toBeNull()
+    expect((screen.getByTestId('pairing-cta') as HTMLButtonElement).disabled).toBe(true)
     expect(screen.queryByTestId('pairing-admin-hint')).toBeNull()
     expect(screen.getByTestId('pairing-hint').textContent).not.toContain('管理员')
     expect(screen.getByTestId('pairing-close')).toBeTruthy()

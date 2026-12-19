@@ -439,7 +439,28 @@ test.describe('详情页与连接平板已签字设计稿验收（请将我深�
     await page.getByRole('button', { name: '连接平板' }).click()
     await waitForLayoutSettle(page)
     await expect(page.getByTestId('pairing-room-code')).toBeVisible()
+    await expect(page.getByTestId('pairing-cta')).toBeVisible()
+    await expect(page.getByRole('button', { name: '关闭平板扫码' })).toBeVisible()
     await expect(page.getByTestId('pairing-slots').locator('.fy-pair-slot')).toHaveCount(6)
+    const noScroll = await page.getByTestId('pairing-pane').evaluate(el => {
+      const btn = el.querySelector('.fy-ov0-close')
+      const br = btn?.getBoundingClientRect()
+      const cr = el.querySelector('.cd1')?.getBoundingClientRect()
+      const hr = el.querySelector('.ho')?.getBoundingClientRect()
+      const swr = el.querySelector('.fy-ov0-switch')?.getBoundingClientRect()
+      return {
+        sx: el.scrollWidth <= el.clientWidth + 1,
+        sy: el.scrollHeight <= el.clientHeight + 1,
+        closeInRightHalf: Boolean(br && br.x > window.innerWidth * 0.75),
+        cd1ToHoGap: cr && hr ? Math.round(hr.top - cr.bottom) : 0,
+        hoToSwGap: hr && swr ? Math.round(swr.top - hr.bottom) : 0,
+      }
+    })
+    expect(noScroll.sx).toBe(true)
+    expect(noScroll.sy).toBe(true)
+    expect(noScroll.closeInRightHalf).toBe(true)
+    expect(noScroll.cd1ToHoGap).toBeGreaterThanOrEqual(30)
+    expect(noScroll.hoToSwGap).toBeGreaterThanOrEqual(24)
     await page.evaluate(async () => {
       await Promise.all(
         Array.from(document.querySelectorAll('.ov0 img')).map(img =>
