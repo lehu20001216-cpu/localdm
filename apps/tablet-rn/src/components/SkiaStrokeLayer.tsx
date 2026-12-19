@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { Canvas, Path, Skia } from '@shopify/react-native-skia';
 import type { BoardStrokePoint } from '../data/personalBoardStore';
 import type { SharedBoardStroke } from '../data/sharedBoardStore';
@@ -104,51 +104,49 @@ export function SkiaStrokeLayer({
   }, [lassoCommittedPolygon, lassoDragOffset?.dx, lassoDragOffset?.dy]);
 
   return (
-    <Canvas
-      testID={testID}
-      pointerEvents="none"
-      style={[StyleSheet.absoluteFill, { width, height }]}
-    >
-      {renderedStrokes.map((item) => (
-        <Path
-          key={item.id}
-          path={item.path}
-          color={item.color}
-          style="fill"
-          opacity={item.highlighter ? 0.35 * opacity : opacity}
-        />
-      ))}
-      {livePath ? (
-        <Path
-          path={livePath}
-          color={liveColor}
-          style="fill"
-          opacity={opacity}
-        />
-      ) : null}
-      {draftLassoPath ? (
-        <>
-          <Path path={draftLassoPath} color={lassoFillColor} style="fill" />
+    <View testID={testID} pointerEvents="none" style={[StyleSheet.absoluteFill, { width, height }]}>
+      <Canvas style={{ width, height }}>
+        {renderedStrokes.map((item) => (
           <Path
-            path={draftLassoPath}
-            color={lassoStrokeColor}
-            style="stroke"
-            strokeWidth={2}
+            key={item.id}
+            path={item.path}
+            color={item.color}
+            style="fill"
+            opacity={item.highlighter ? 0.35 * opacity : opacity}
           />
-        </>
-      ) : null}
-      {committedLassoPath ? (
-        <>
-          <Path path={committedLassoPath} color={lassoFillColor} style="fill" />
+        ))}
+        {livePath ? (
           <Path
-            path={committedLassoPath}
-            color={lassoStrokeColor}
-            style="stroke"
-            strokeWidth={2}
+            path={livePath}
+            color={liveColor}
+            style="fill"
+            opacity={opacity}
           />
-        </>
-      ) : null}
-    </Canvas>
+        ) : null}
+        {draftLassoPath ? (
+          <>
+            <Path path={draftLassoPath} color={lassoFillColor} style="fill" />
+            <Path
+              path={draftLassoPath}
+              color={lassoStrokeColor}
+              style="stroke"
+              strokeWidth={2}
+            />
+          </>
+        ) : null}
+        {committedLassoPath ? (
+          <>
+            <Path path={committedLassoPath} color={lassoFillColor} style="fill" />
+            <Path
+              path={committedLassoPath}
+              color={lassoStrokeColor}
+              style="stroke"
+              strokeWidth={2}
+            />
+          </>
+        ) : null}
+      </Canvas>
+    </View>
   );
 }
 
