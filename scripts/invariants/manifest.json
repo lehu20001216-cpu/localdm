@@ -534,7 +534,7 @@
         {
           "file": "apps/pc-ui/src/ProductionLibraryScreen.tsx",
           "mustMatch": [
-            "DrawerView\\s*=\\s*'ov'\\s*\\|\\s*'roles'\\s*\\|\\s*'flow'\\s*\\|\\s*'source'",
+            "DrawerView\\s*=\\s*'ov'\\s*\\|\\s*'roles'\\s*\\|\\s*'flow'\\s*(?:\\|\\s*'[^']+'\\s*)*\\|\\s*'source'",
             "openSource\\("
           ],
           "description": "PC 剧本详情页支持原件抽屉并打开导入原件"

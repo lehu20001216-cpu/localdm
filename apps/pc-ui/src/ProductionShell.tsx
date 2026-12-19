@@ -8508,7 +8508,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                         </div>
 
                         {pinState && pinOpen && (
-                          <div className="pin0" data-testid="pairing-takeover-panel" aria-label="管理员接管码">
+                          <div className="pin0" data-testid="pairing-takeover-panel" role="region" aria-label="管理员接管码">
                             {pinState.isActive && formattedPin ? (
                               <b data-testid="pairing-takeover-pin">{formattedPin}</b>
                             ) : (
