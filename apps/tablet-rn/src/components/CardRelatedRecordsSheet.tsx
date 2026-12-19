@@ -1,15 +1,16 @@
-import React, { useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  PanResponder,
   Platform,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
+  useWindowDimensions,
   type ViewStyle,
 } from 'react-native';
 import { ActionPressable } from './ActionPressable';
-import { AppIcon } from './AppIcon';
 import type { CardRelatedMessage } from '../data/appState';
 import type { NotebookEntry } from '../data/readerNotes';
 import { useTheme } from '../theme/ThemeContext';
@@ -19,7 +20,14 @@ import { playSfx } from '../utils/sfx';
 import { mix, resolveV2Colors } from '../v2/theme';
 
 export interface CardRelatedRecordsSheetProps {
-  cardTitle: string;
+  /** 顶部标题，默认「相关记录」。 */
+  title?: string;
+  /** 卡片标识（仅用于无障碍语境，不在界面展示副标题）。 */
+  cardTitle?: string;
+  /** 是否显示「我附过这张卡的消息」段；按人物记笔记抽屉设为 false，只显示「笔记」段。 */
+  showMessagesSection?: boolean;
+  /** 笔记段标题，默认「挂在这张卡上的笔记」。 */
+  notesSectionTitle?: string;
   messages: readonly CardRelatedMessage[];
   notes: readonly NotebookEntry[];
   onJumpToChannel: (channel: 'talk' | 'whisper', sequence?: number) => void;
@@ -27,13 +35,22 @@ export interface CardRelatedRecordsSheetProps {
   onClose: () => void;
 }
 
+function formatMessageTime(date: Date | undefined): string {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return '';
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
 /**
- * 卡片大图「相关记录」面板：
- * 1）我附过这张卡的消息（公聊 + 私聊，点开跳到对应对话）；
- * 2）挂在这张卡上的笔记（NotebookEntry，支持面板内快速新增）。
+ * 右侧抽屉：「相关记录」或「关于 TA 的笔记」。
+ * - 抽屉宽约屏宽三分之一，右滑关闭，卡片/时间线留在左侧可见。
+ * - 顶部只写标题，不写数量与说明行；空段只写一行灰字「还没有」。
  */
 export function CardRelatedRecordsSheet({
-  cardTitle,
+  title = '相关记录',
+  showMessagesSection = true,
+  notesSectionTitle = '挂在这张卡上的笔记',
   messages,
   notes,
   onJumpToChannel,
@@ -42,12 +59,29 @@ export function CardRelatedRecordsSheet({
 }: CardRelatedRecordsSheetProps) {
   const palette = useTheme();
   const v2 = resolveV2Colors(palette.isDark, palette);
+  const { width: winW } = useWindowDimensions();
   const [noteDraft, setNoteDraft] = useState('');
   const [addedHint, setAddedHint] = useState<string | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_evt, gesture) =>
+          gesture.dx > 18 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.4,
+        onPanResponderRelease: (_evt, gesture) => {
+          if (gesture.dx > 64 || gesture.vx > 0.65) {
+            onCloseRef.current();
+          }
+        },
+      }),
+    [],
+  );
+
+  const drawerWidth = Math.round(Math.max(300, Math.min(470, winW / 3)));
   const accent = v2.acc;
-  const sheetBg = mix(v2.pop, 0.96);
-  const borderColor = mix(accent, palette.isDark ? 0.28 : 0.34);
+  const sheetBg = mix(v2.pop, 0.97);
   const itemBg = v2.soft;
 
   const handleSubmitNote = () => {
@@ -57,7 +91,7 @@ export function CardRelatedRecordsSheet({
     const ok = onAddNote(trimmed);
     if (ok) {
       setNoteDraft('');
-      setAddedHint('已记入这张卡的笔记');
+      setAddedHint(null);
     } else {
       setAddedHint('认领角色后可记录笔记');
     }
@@ -66,42 +100,32 @@ export function CardRelatedRecordsSheet({
   return (
     <View
       testID="card-related-records-sheet"
+      accessibilityLabel={title}
+      {...panResponder.panHandlers}
       style={[
-        styles.sheet,
+        styles.drawer,
         {
+          width: drawerWidth,
           backgroundColor: sheetBg,
-          borderColor,
+          borderLeftColor: v2.hair,
         },
         Platform.OS === 'web'
           ? ({
               boxShadow: palette.isDark
-                ? '0 24px 60px -18px rgba(0, 0, 0, 0.8)'
-                : '0 24px 52px -18px rgba(36, 24, 21, 0.22)',
+                ? '-30px 0 80px rgba(0, 0, 0, 0.5)'
+                : '-24px 0 60px rgba(36, 24, 21, 0.16)',
             } as unknown as ViewStyle)
           : null,
       ]}
     >
-      <View style={[styles.header, { borderBottomColor: v2.hair }]}>
-        <View style={styles.headerTextWrap}>
-          <Text style={[styles.title, { color: accent, fontFamily: FONT.serif }]} numberOfLines={1}>
-            相关记录
-          </Text>
-          <Text style={[styles.subtitle, { color: v2.ink3, fontFamily: FONT.serif }]} numberOfLines={1}>
-            {cardTitle}
-          </Text>
-        </View>
-        <ActionPressable
-          testID="card-related-close"
-          accessibilityRole="button"
-          accessibilityLabel="收起相关记录"
-          onPress={() => {
-            playSfx('tap');
-            onClose();
-          }}
-          style={styles.closeBtn}
+      <View style={styles.header}>
+        <Text
+          accessibilityRole="header"
+          style={[styles.title, { color: v2.ink, fontFamily: FONT.serif }]}
+          numberOfLines={1}
         >
-          <AppIcon name="x" size={16} color={v2.ink2} />
-        </ActionPressable>
+          {title}
+        </Text>
       </View>
 
       <ScrollView
@@ -110,122 +134,82 @@ export function CardRelatedRecordsSheet({
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: v2.ink2, fontFamily: FONT.serif }]}>
-            我附过这张卡的消息（{messages.length}）
-          </Text>
-          {messages.length === 0 ? (
-            <Text style={[styles.emptyText, { color: v2.ink3, fontFamily: FONT.serif }]}>
-              还没有在对话里附过这张卡
-            </Text>
-          ) : (
-            messages.map((msg) => (
-              <ActionPressable
-                key={msg.id}
-                testID={`related-msg-${msg.id}`}
-                accessibilityRole="button"
-                accessibilityLabel={`跳到${msg.channel === 'whisper' ? '私聊' : '公聊'}查看：${msg.text}`}
-                onPress={() => {
-                  playSfx('tap');
-                  onJumpToChannel(msg.channel, msg.sequence);
-                }}
-                style={[styles.recordItem, { backgroundColor: itemBg, borderColor: mix(accent, 0.16) }]}
-              >
-                <View style={styles.recordMetaRow}>
-                  <Text style={[styles.channelTag, { color: accent, fontFamily: FONT.serif }]}>
-                    {msg.channel === 'whisper' ? '私聊' : '公聊'}
-                  </Text>
-                  <Text style={[styles.jumpHint, { color: v2.ink3, fontFamily: FONT.sans }]}>
-                    去对应对话
-                  </Text>
-                </View>
-                <Text style={[styles.recordBody, { color: v2.ink, fontFamily: FONT.sans }]} numberOfLines={3}>
-                  {msg.text || '（附带了这张线索卡）'}
-                </Text>
-              </ActionPressable>
-            ))
-          )}
-        </View>
-
-        <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: v2.ink2, fontFamily: FONT.serif }]}>
-            挂在这张卡上的笔记（{notes.length}）
-          </Text>
-          <View style={styles.quickAddRow}>
-            <TextInput
-              testID="card-related-note-input"
-              accessibilityLabel="给这张线索卡新增笔记"
-              value={noteDraft}
-              onChangeText={(v) => {
-                setNoteDraft(v);
-                if (addedHint) setAddedHint(null);
-              }}
-              placeholder="写一句关于这张卡的想法…"
-              placeholderTextColor={v2.ink3}
-              maxLength={240}
-              returnKeyType="done"
-              onSubmitEditing={handleSubmitNote}
-              style={[
-                styles.noteInput,
-                {
-                  color: v2.ink,
-                  backgroundColor: itemBg,
-                  borderColor: mix(accent, 0.24),
-                  fontFamily: FONT.sans,
-                },
-              ]}
-            />
-            <ActionPressable
-              testID="card-related-note-submit"
-              accessibilityRole="button"
-              accessibilityLabel="记下这条卡片笔记"
-              disabled={noteDraft.trim().length === 0}
-              onPress={handleSubmitNote}
-              style={[
-                styles.addBtn,
-                {
-                  backgroundColor: noteDraft.trim().length > 0 ? accent : v2.soft,
-                  opacity: noteDraft.trim().length > 0 ? 1 : 0.48,
-                },
-              ]}
+        {showMessagesSection ? (
+          <View style={styles.section}>
+            <Text
+              accessibilityRole="header"
+              style={[styles.sectionTitle, { color: v2.ink3, fontFamily: FONT.serif }]}
             >
-              <Text
-                style={[
-                  styles.addBtnText,
-                  {
-                    color: noteDraft.trim().length > 0 ? v2.on : v2.ink3,
-                    fontFamily: FONT.serif,
-                  },
-                ]}
-              >
-                记下
-              </Text>
-            </ActionPressable>
-          </View>
-          {addedHint ? (
-            <Text accessibilityRole="status" style={[styles.addedHint, { color: accent, fontFamily: FONT.serif }]}>
-              {addedHint}
+              我附过这张卡的消息
             </Text>
-          ) : null}
+            {messages.length === 0 ? (
+              <Text style={[styles.emptyText, { color: v2.ink3, fontFamily: FONT.serif }]}>
+                还没有
+              </Text>
+            ) : (
+              messages.map((msg) => {
+                const timeText = formatMessageTime(msg.createdAt);
+                return (
+                  <ActionPressable
+                    key={msg.id}
+                    testID={`related-msg-${msg.id}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={`跳到${msg.channel === 'whisper' ? '私聊' : '公聊'}查看：${msg.text}`}
+                    onPress={() => {
+                      playSfx('tap');
+                      onJumpToChannel(msg.channel, msg.sequence);
+                    }}
+                    style={[
+                      styles.bubbleItem,
+                      { backgroundColor: itemBg, borderColor: v2.hair },
+                    ]}
+                  >
+                    {timeText ? (
+                      <Text style={[styles.bubbleTime, { color: v2.ink3, fontFamily: FONT.sans }]}>
+                        {timeText}
+                      </Text>
+                    ) : null}
+                    <Text
+                      style={[styles.bubbleBody, { color: v2.ink, fontFamily: FONT.sans }]}
+                      numberOfLines={2}
+                    >
+                      {msg.text || '附带了这张线索卡'}
+                    </Text>
+                  </ActionPressable>
+                );
+              })
+            )}
+          </View>
+        ) : null}
 
+        <View style={[styles.section, styles.notesSection]}>
+          <Text
+            accessibilityRole="header"
+            style={[styles.sectionTitle, { color: v2.ink3, fontFamily: FONT.serif }]}
+          >
+            {notesSectionTitle}
+          </Text>
           {notes.length === 0 ? (
             <Text style={[styles.emptyText, { color: v2.ink3, fontFamily: FONT.serif }]}>
-              还没有挂在这张卡上的笔记
+              还没有
             </Text>
           ) : (
             notes.map((entry) => (
               <View
                 key={entry.id}
                 testID={`related-note-${entry.id}`}
-                style={[styles.recordItem, { backgroundColor: itemBg, borderColor: mix(accent, 0.14) }]}
+                style={[styles.bubbleItem, { backgroundColor: itemBg, borderColor: v2.hair }]}
               >
                 {entry.quote ? (
-                  <Text style={[styles.quoteText, { color: v2.ink2, fontFamily: FONT.serif }]}>
+                  <Text
+                    style={[styles.quoteText, { color: v2.ink2, fontFamily: FONT.serif }]}
+                    numberOfLines={2}
+                  >
                     {entry.speakerName ? `${entry.speakerName}：` : ''}「{entry.quote}」
                   </Text>
                 ) : null}
                 {entry.text ? (
-                  <Text style={[styles.recordBody, { color: v2.ink, fontFamily: FONT.sans }]}>
+                  <Text style={[styles.bubbleBody, { color: v2.ink, fontFamily: FONT.sans }]}>
                     {entry.text}
                   </Text>
                 ) : null}
@@ -239,86 +223,117 @@ export function CardRelatedRecordsSheet({
           )}
         </View>
       </ScrollView>
+
+      <View style={[styles.composerBar, { borderTopColor: v2.hair }]}>
+        {addedHint ? (
+          <Text accessibilityRole="status" style={[styles.addedHint, { color: accent, fontFamily: FONT.serif }]}>
+            {addedHint}
+          </Text>
+        ) : null}
+        <View style={styles.quickAddRow}>
+          <TextInput
+            testID="card-related-note-input"
+            accessibilityLabel={showMessagesSection ? '给这张线索卡新增笔记' : '新增笔记'}
+            value={noteDraft}
+            onChangeText={(v) => {
+              setNoteDraft(v);
+              if (addedHint) setAddedHint(null);
+            }}
+            placeholder="记一条"
+            placeholderTextColor={v2.ink3}
+            maxLength={240}
+            returnKeyType="done"
+            onSubmitEditing={handleSubmitNote}
+            style={[
+              styles.noteInput,
+              {
+                color: v2.ink,
+                borderBottomColor: noteDraft.trim().length > 0 ? accent : v2.hair,
+                fontFamily: FONT.serif,
+              },
+            ]}
+          />
+          <ActionPressable
+            testID="card-related-note-submit"
+            accessibilityRole="button"
+            accessibilityLabel="记下"
+            disabled={noteDraft.trim().length === 0}
+            onPress={handleSubmitNote}
+            style={styles.addBtn}
+          >
+            <Text
+              style={[
+                styles.addBtnText,
+                {
+                  color: noteDraft.trim().length > 0 ? accent : v2.ink3,
+                  fontFamily: FONT.serif,
+                },
+              ]}
+            >
+              记下
+            </Text>
+          </ActionPressable>
+        </View>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  sheet: {
-    width: '100%',
-    maxWidth: 520,
-    maxHeight: 380,
-    borderRadius: 20,
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: 'hidden',
+  drawer: {
+    position: 'absolute',
+    right: 0,
+    top: 0,
+    bottom: 0,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    paddingTop: 40,
+    paddingHorizontal: 32,
+    paddingBottom: 28,
+    display: 'flex',
+    flexDirection: 'column',
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: SPACE[4],
-    paddingVertical: SPACE[3],
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  headerTextWrap: {
-    flex: 1,
-    gap: 2,
-    minWidth: 0,
+    paddingBottom: SPACE[4],
   },
   title: {
-    fontSize: 16,
+    fontSize: 28,
     fontWeight: '600',
     letterSpacing: 0.6,
   },
-  subtitle: {
-    fontSize: 12,
-  },
-  closeBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   scroll: {
-    flexGrow: 0,
+    flex: 1,
   },
   scrollContent: {
-    padding: SPACE[4],
-    gap: SPACE[4],
+    gap: SPACE[6],
+    paddingBottom: SPACE[4],
   },
   section: {
     gap: SPACE[2],
   },
+  notesSection: {
+    gap: SPACE[2],
+  },
   sectionTitle: {
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: 15,
+    fontWeight: '500',
     letterSpacing: 0.5,
   },
   emptyText: {
-    fontSize: 13,
+    fontSize: 15,
     paddingVertical: SPACE[1],
   },
-  recordItem: {
-    paddingHorizontal: SPACE[3],
-    paddingVertical: SPACE[2],
-    borderRadius: 12,
+  bubbleItem: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     gap: 4,
   },
-  recordMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  channelTag: {
+  bubbleTime: {
     fontSize: 12,
-    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
-  jumpHint: {
-    fontSize: 11,
-  },
-  recordBody: {
+  bubbleBody: {
     fontSize: 14,
     lineHeight: 20,
   },
@@ -329,32 +344,34 @@ const styles = StyleSheet.create({
   noteMeta: {
     fontSize: 11,
   },
+  composerBar: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: SPACE[3],
+    gap: SPACE[2],
+  },
   quickAddRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACE[2],
+    gap: SPACE[3],
   },
   noteInput: {
     flex: 1,
-    minHeight: 38,
-    paddingHorizontal: SPACE[3],
-    paddingVertical: SPACE[2],
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    fontSize: 14,
+    minHeight: 40,
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    fontSize: 16,
   },
   addBtn: {
-    height: 38,
-    paddingHorizontal: SPACE[4],
-    borderRadius: 12,
+    height: 40,
+    paddingHorizontal: SPACE[2],
     alignItems: 'center',
     justifyContent: 'center',
   },
   addBtnText: {
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '600',
   },
   addedHint: {
-    fontSize: 12,
+    fontSize: 13,
   },
 });

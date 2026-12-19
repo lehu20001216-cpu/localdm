@@ -97,6 +97,7 @@ jest.mock('react-native-svg', () => {
 jest.mock('react-native-gesture-handler', () => {
   const chain = (isTap = false): any => ({
     enabled: () => chain(isTap),
+    numberOfTaps: () => chain(isTap),
     activeOffsetX: () => chain(isTap),
     failOffsetY: () => chain(isTap),
     maxPointers: () => chain(isTap),
@@ -120,6 +121,7 @@ jest.mock('react-native-gesture-handler', () => {
       Pinch: () => chain(false),
       Tap: () => chain(true),
       Simultaneous: () => ({}),
+      Exclusive: () => ({}),
     },
   };
 });
