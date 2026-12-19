@@ -326,16 +326,6 @@
 #p2s5 .fly-card .mini-p i{display:block;height:2px;background:color-mix(in srgb,var(--paperInk) 24%,transparent)}
 #p2s5 .fly-card .cname{font-size: var(--fs-14);font-weight: var(--weight-500);color:var(--ink)}
 
-#p2s5 .shelf-dock{position:absolute;right:calc(var(--p2-edge) + 16px);bottom:86px;width:420px;height:164px;border-radius:16px;padding:12px var(--space-4) var(--space-2);display:flex;flex-direction:column;justify-content:flex-end;align-items:center;opacity:0;transform:translateY(24px) scale(.95);pointer-events:none;transition: opacity var(--dur-500),transform .55s var(--ease-0d25-1d35-0d4-1);z-index:30}
-#p2s5.done .shelf-dock{opacity:1;transform:none;pointer-events:auto}
-#p2s5 .shelf-cap{position:absolute;left:16px;top:12px;font-size: var(--fs-12);letter-spacing:.15em;color:var(--brass)}
-#p2s5 .mbooks{display:flex;align-items:flex-end;gap:var(--space-4);height:108px;padding:0 var(--space-2)}
-#p2s5 .mbook{position:relative;width:68px;height:92px;border-radius:2px 6px 6px 2px;background:linear-gradient(150deg,var(--c1),var(--c2));box-shadow:0 10px 18px -10px rgba(0,0,0,.75),inset 6px 0 0 rgba(0,0,0,.28),inset 7px 0 0 rgba(255,255,255,.08)}
-#p2s5 .mbook.dim{opacity:.55;filter:saturate(.65)}
-#p2s5 .mbook span{position:absolute;right:8px;top:10px;writing-mode:vertical-rl;font:400 12px "ZCOOL XiaoWei",serif;letter-spacing:.12em;color:var(--ink)}
-#p2s5 .mbook.new{transform:translate(-90px,-68px) rotate(-10deg) scale(1.06);opacity:0;transition: transform var(--dur-800) var(--ease-0d25-1d25-0d38-1) .15s,opacity var(--dur-450) .15s,box-shadow var(--dur-600) var(--dur-600)}
-#p2s5.done .mbook.new{transform:none;opacity:1;box-shadow:0 14px 24px -10px rgba(0,0,0,.85),0 0 0 1px color-mix(in srgb,var(--brass) 65%,transparent),inset 6px 0 0 rgba(0,0,0,.28)}
-#p2s5 .mplank{width:356px;height:10px;border-radius:2px;background:linear-gradient(180deg,var(--plank1),var(--plank2));box-shadow:0 10px 22px -6px rgba(0,0,0,.65)}
 
 /* 只降低工作台与计数栏的容器感，材料未归类、缺失与阻塞提示不降级。 */
 .p2-stage .rail .node {
@@ -419,5 +409,4 @@
   #p2s4 .preview{min-height:360px;max-width:calc(100% - 24px)}
   #p2s5 .slots-pane{min-height:392px}
   #p2s1 .frow .fn{min-width:0;overflow-wrap:anywhere}
-  #p2s5 .shelf-dock{position:relative;left:12px;right:auto;top:auto;bottom:auto;width:calc(100% - 24px);margin:0 0 100px}
 }
