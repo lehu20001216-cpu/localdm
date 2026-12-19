@@ -18,6 +18,28 @@ public static partial class TabletWebHost
 
     private const int PublicCoverMaxBytes = 4 * 1024 * 1024;
 
+    private const string ImmutableCoverCacheControl = "public, max-age=31536000, immutable";
+
+    private static bool IsHex64(string? value) =>
+        value is { Length: 64 } && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    private static string WaitingPublicCoverHash(TabletCoverPackageKey waitingPackage, ITabletAdministration? administration)
+    {
+        var binding = administration?.WaitingPublicCoverBinding(waitingPackage);
+        if (IsHex64(binding))
+            return binding!;
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes($"{waitingPackage.PackageId}:{waitingPackage.Version}:{waitingPackage.Identity}")));
+    }
+
+    private static string? WaitingPublicCoverUrl(int generation, TabletCoverPackageKey waitingPackage, ITabletAdministration? administration)
+    {
+        if (administration?.HasWaitingPublicCover(waitingPackage) != true)
+            return null;
+        var hash = WaitingPublicCoverHash(waitingPackage, administration);
+        return $"/tablet/public-cover/{generation}?h={hash}";
+    }
+
     private static bool IsCoverLobby(ITabletContent content) =>
         content.StoryState == TabletStoryState.None &&
         content is not SwitchableTabletContent { IsTransitioning: true };
@@ -156,32 +178,45 @@ public static partial class TabletWebHost
 
             var query = context.Request.Query;
             TabletCoverPackageKey? waitingKey = null;
-            string? lobbyId = null, binding = null;
+            string? lobbyId = null, binding = null, waitingHash = null;
+            var isImmutable = false;
             if (query.Count == 0)
             {
                 waitingKey = WaitingCoverKey(content, snapshot);
                 if (waitingKey is null) return Results.NotFound();
             }
+            else if (query.Count == 1 && query.TryGetValue("h", out var hashes) && hashes.Count == 1 && IsHex64(hashes[0]))
+            {
+                waitingKey = WaitingCoverKey(content, snapshot);
+                if (waitingKey is null) return Results.NotFound();
+                waitingHash = hashes[0];
+                isImmutable = true;
+            }
             else
             {
                 if (query.Count != 2 || !IsCoverLobby(content) ||
                     !query.TryGetValue("packageId", out var ids) || ids.Count != 1 || ids[0] is not { Length: > 0 and <= 256 } id ||
-                    !query.TryGetValue("binding", out var bindings) || bindings.Count != 1 || bindings[0] is not { Length: 64 } token ||
-                    !token.All(value => value is >= '0' and <= '9' or >= 'a' and <= 'f'))
+                    !query.TryGetValue("binding", out var bindings) || bindings.Count != 1 || !IsHex64(bindings[0]))
                     return Results.NotFound();
                 lobbyId = id;
-                binding = token;
+                binding = bindings[0];
+                isImmutable = true;
             }
 
             var cover = await admin.ReadPublicCoverAsync(waitingKey, lobbyId, binding, context.RequestAborted);
             if (cover is not { Jpeg.Length: > 0 and <= PublicCoverMaxBytes } ||
-                (waitingKey is null && cover.Binding != binding) || !cover.StillApproved() ||
+                (waitingKey is null && cover.Binding != binding) ||
+                (waitingKey is not null && waitingHash is not null &&
+                    waitingHash != WaitingPublicCoverHash(waitingKey, admin)) ||
+                !cover.StillApproved() ||
                 identity != state.CaptureCurrentTaskIdentity(key) || !ReferenceEquals(snapshot, switching?.Snapshot) ||
                 (waitingKey is null && !IsCoverLobby(content)))
                 return Results.NotFound();
 
-            if (TryReturnNotModified(context, $"\"cover:{cover.Binding}\"", "no-store"))
+            var cacheControl = isImmutable ? ImmutableCoverCacheControl : "no-store";
+            if (TryReturnNotModified(context, $"\"cover:{cover.Binding}\"", cacheControl))
                 return Results.StatusCode(StatusCodes.Status304NotModified);
+            context.Response.Headers.CacheControl = cacheControl;
             return Results.Bytes(cover.Jpeg, "image/jpeg");
         });
 
