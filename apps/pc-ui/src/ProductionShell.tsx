@@ -8345,59 +8345,56 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                       <p className="fy-pair-error" role="alert" data-testid="network-error">{pairAddressError}</p>
                     )}
                     {state.tablet.firewall && (
-                      <div className="fy-pair-fw" data-testid="network-firewall-panel">
-                        <div className="fy-pair-fw-head">
-                          <strong>局域网防火墙</strong>
-                          <span data-testid="network-firewall-status">{state.tablet.firewall.statusText || '等待检测'}</span>
-                        </div>
-                        {state.tablet.firewall.hintText && (
-                          <p className="fy-pair-fw-hint">{state.tablet.firewall.hintText}</p>
-                        )}
-                        <div className="fy-pair-fw-actions">
+                      <div className="fw0" data-testid="network-firewall-panel">
+                        <b
+                          className={state.tablet.firewall.state === 'BlockedOrMissing' || state.tablet.firewall.state === 'Error' ? 'w' : undefined}
+                          data-testid="network-firewall-status"
+                        >
+                          {state.tablet.firewall.statusText || '等待检测'}
+                        </b>
+                        <button
+                          type="button"
+                          className="tx"
+                          data-testid="network-firewall-check"
+                          disabled={state.tablet.firewall.isBusy}
+                          onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'check-firewall', row: 0, column: 0, desired: true } })}
+                        >
+                          {state.tablet.firewall.isBusy ? '检测中' : '检测'}
+                        </button>
+                        {state.tablet.firewall.canConfigure && (
                           <button
                             type="button"
-                            className="fy-pair-mini-btn"
-                            data-testid="network-firewall-check"
+                            className="tx on"
+                            data-testid="network-firewall-configure"
                             disabled={state.tablet.firewall.isBusy}
-                            onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'check-firewall', row: 0, column: 0, desired: true } })}
+                            onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'configure-firewall', row: 0, column: 0, desired: true } })}
                           >
-                            {state.tablet.firewall.isBusy ? '检测中…' : '检测防火墙'}
+                            一键放行
                           </button>
-                          {state.tablet.firewall.canConfigure && (
-                            <button
-                              type="button"
-                              className="fy-pair-mini-btn is-accent"
-                              data-testid="network-firewall-configure"
-                              disabled={state.tablet.firewall.isBusy}
-                              onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'configure-firewall', row: 0, column: 0, desired: true } })}
-                            >
-                              一键放行端口
-                            </button>
-                          )}
-                          {state.tablet.firewall.commandText && (
-                            <button
-                              type="button"
-                              className="fy-pair-mini-btn"
-                              data-testid="network-firewall-copy"
-                              onClick={() => {
-                                void run({ command: 'tablet.edit', payload: { operation: 'copy-firewall-command', row: 0, column: 0, desired: true } })
-                                if (state.tablet?.firewall?.commandText) {
-                                  void navigator.clipboard?.writeText(state.tablet.firewall.commandText).catch(() => {})
-                                }
-                              }}
-                            >
-                              复制命令
-                            </button>
-                          )}
+                        )}
+                        {state.tablet.firewall.commandText && (
                           <button
                             type="button"
-                            className="fy-pair-mini-btn"
-                            data-testid="network-firewall-open-settings"
-                            onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'open-firewall-settings', row: 0, column: 0, desired: true } })}
+                            className="tx"
+                            data-testid="network-firewall-copy"
+                            onClick={() => {
+                              void run({ command: 'tablet.edit', payload: { operation: 'copy-firewall-command', row: 0, column: 0, desired: true } })
+                              if (state.tablet?.firewall?.commandText) {
+                                void navigator.clipboard?.writeText(state.tablet.firewall.commandText).catch(() => {})
+                              }
+                            }}
                           >
-                            防火墙设置
+                            复制命令
                           </button>
-                        </div>
+                        )}
+                        <button
+                          type="button"
+                          className="tx"
+                          data-testid="network-firewall-open-settings"
+                          onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'open-firewall-settings', row: 0, column: 0, desired: true } })}
+                        >
+                          系统设置
+                        </button>
                       </div>
                     )}
                     <div className="p5-pair-foot foot">
@@ -8431,69 +8428,35 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                       })}
                     </div>
                     {state.tablet.takeoverPin && (
-                      <div className="fy-pair-pin" data-testid="pairing-takeover-panel">
-                        <div className="fy-pair-pin-head">
-                          <span>管理员接管码</span>
-                          {state.tablet.takeoverPin.isActive && state.tablet.takeoverPin.countdown && (
-                            <span className="fy-pair-pin-timer" data-testid="pairing-takeover-countdown">
-                              剩余 {state.tablet.takeoverPin.countdown}
-                            </span>
-                          )}
-                        </div>
+                      <div className="pin0" data-testid="pairing-takeover-panel" aria-label="管理员接管码">
                         {state.tablet.takeoverPin.isActive && state.tablet.takeoverPin.activePin ? (
-                          <strong className="fy-pair-pin-digits" data-testid="pairing-takeover-pin">
-                            {state.tablet.takeoverPin.activePin}
-                          </strong>
+                          <b data-testid="pairing-takeover-pin">{state.tablet.takeoverPin.activePin}</b>
                         ) : (
-                          <p className="fy-pair-pin-note" data-testid="pairing-takeover-status">
-                            {state.tablet.takeoverPin.statusText}
-                          </p>
+                          <small data-testid="pairing-takeover-status">{state.tablet.takeoverPin.statusText}</small>
                         )}
-                        <div className="fy-pair-pin-actions">
+                        {state.tablet.takeoverPin.isActive && state.tablet.takeoverPin.countdown && (
+                          <small data-testid="pairing-takeover-countdown">
+                            剩余 {state.tablet.takeoverPin.countdown}
+                          </small>
+                        )}
+                        <button
+                          type="button"
+                          className="tx"
+                          data-testid="pairing-takeover-generate"
+                          onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'generate-takeover-pin', row: 0, column: 0, desired: true } })}
+                        >
+                          {state.tablet.takeoverPin.isActive ? '重新生成' : '管理员接管码'}
+                        </button>
+                        {(state.tablet.takeoverPin.isActive || state.tablet.takeoverPin.isLockedOut) && (
                           <button
                             type="button"
-                            className="fy-pair-mini-btn"
-                            data-testid="pairing-takeover-generate"
-                            onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'generate-takeover-pin', row: 0, column: 0, desired: true } })}
+                            className="tx"
+                            data-testid="pairing-takeover-revoke"
+                            onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'revoke-takeover-pin', row: 0, column: 0, desired: false } })}
                           >
-                            {state.tablet.takeoverPin.isActive ? '重新生成' : '生成接管码'}
+                            作废
                           </button>
-                          {(state.tablet.takeoverPin.isActive || state.tablet.takeoverPin.isLockedOut) && (
-                            <button
-                              type="button"
-                              className="fy-pair-mini-btn"
-                              data-testid="pairing-takeover-revoke"
-                              onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'revoke-takeover-pin', row: 0, column: 0, desired: false } })}
-                            >
-                              撤销
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                    {state.tablet.firewall && (state.tablet.firewall.state === 'BlockedOrMissing' || state.tablet.firewall.state === 'Error') && (
-                      <div className="fy-pair-fw-warn" role="status" data-testid="pairing-firewall-warning">
-                        <span>{state.tablet.firewall.statusText}</span>
-                        <div className="fy-pair-fw-actions">
-                          {state.tablet.firewall.canConfigure && (
-                            <button
-                              type="button"
-                              className="fy-pair-mini-btn is-accent"
-                              data-testid="pairing-firewall-configure"
-                              disabled={state.tablet.firewall.isBusy}
-                              onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'configure-firewall', row: 0, column: 0, desired: true } })}
-                            >
-                              一键放行
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="fy-pair-mini-btn"
-                            onClick={() => { setPairAddressError(null); setPairView('address') }}
-                          >
-                            网络与防火墙
-                          </button>
-                        </div>
+                        )}
                       </div>
                     )}
                     {showPairingStartCta ? (
@@ -8528,6 +8491,29 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                   </div>
                 )}
               </div>
+              {pairView !== 'address' && state.tablet.firewall && (state.tablet.firewall.state === 'BlockedOrMissing' || state.tablet.firewall.state === 'Error') && (
+                <p className="tip fwt" role="status" data-testid="pairing-firewall-warning">
+                  <span>防火墙没放行，平板可能连不上</span>
+                  {state.tablet.firewall.canConfigure && (
+                    <button
+                      type="button"
+                      className="tx on"
+                      data-testid="pairing-firewall-configure"
+                      disabled={state.tablet.firewall.isBusy}
+                      onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'configure-firewall', row: 0, column: 0, desired: true } })}
+                    >
+                      一键放行
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="tx"
+                    onClick={() => { setPairAddressError(null); setPairView('address') }}
+                  >
+                    网络
+                  </button>
+                </p>
+              )}
             </DialogContent>
           </Dialog>
         )}

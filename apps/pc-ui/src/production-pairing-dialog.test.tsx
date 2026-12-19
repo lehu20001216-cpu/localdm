@@ -491,7 +491,7 @@ describe('平板扫码入座面板', () => {
 
     expect(screen.getByTestId('pairing-takeover-pin').textContent).toBe('739104')
     expect(screen.getByTestId('pairing-takeover-countdown').textContent).toContain('02:40')
-    expect(screen.getByTestId('pairing-firewall-warning').textContent).toContain('5189')
+    expect(screen.getByTestId('pairing-firewall-warning').textContent).toContain('防火墙没放行，平板可能连不上')
 
     fireEvent.click(screen.getByTestId('pairing-takeover-generate'))
     fireEvent.click(screen.getByTestId('pairing-takeover-revoke'))
