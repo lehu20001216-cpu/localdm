@@ -119,6 +119,7 @@ jest.mock('react-native-svg', () => {
     Polyline: shape,
     Rect: shape,
     Defs: box,
+    LinearGradient: box,
     RadialGradient: box,
     Stop: shape,
   };
@@ -603,9 +604,11 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
       root.render(React.createElement(BoardScreen));
     });
 
-    // Viewers pill rendered
+    // Bare online viewer avatars rendered without bordered pill or count label
     expect(container.querySelector('[data-testid="shared-board-viewers"]')).not.toBeNull();
-    expect(container.textContent).toContain('2 人在看');
+    expect(container.querySelector('[data-testid="shared-board-viewer-role-a"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="shared-board-viewer-role-b"]')).not.toBeNull();
+    expect(container.textContent).not.toContain('2 人在看');
     // Live clue card rendered
     expect(container.textContent).toContain('书房钥匙');
     // Author attribution badges rendered
@@ -1184,7 +1187,12 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
     expect(clipItem?.kind).toBe('card');
     expect(clipItem?.cardId).toBe('card-1');
 
-    // Paste from toolbar
+    // Paste from「更多」menu (approved 4-icon capsule keeps secondary actions in more menu)
+    const moreBtn = container.querySelector('[data-testid="shared-tool-more"]') as HTMLElement;
+    expect(moreBtn).not.toBeNull();
+    await act(async () => {
+      moreBtn.click();
+    });
     const pasteBtn = container.querySelector('[data-testid="shared-tool-paste"]') as HTMLElement;
     expect(pasteBtn).not.toBeNull();
     await act(async () => {

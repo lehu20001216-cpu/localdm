@@ -30,6 +30,7 @@ import type {
 } from '../data/sharedBoardStore';
 import { V2Pressable } from '../v2/kit';
 import { mix, SONG, useV2 } from '../v2/theme';
+import { BoardSlateSurface } from './BoardSlateSurface';
 
 export type SharedBoardToolMode = 'scroll' | 'pen' | 'eraser' | 'lasso';
 
@@ -81,6 +82,7 @@ export interface SharedBoardCanvasProps {
   toolMode: SharedBoardToolMode;
   penColor: string;
   zoomScale: number;
+  onZoomScaleChange?: (nextZoom: number) => void;
   allowFingerDrawing?: boolean;
   showToolPicker?: boolean;
   canUndo?: boolean;
@@ -470,6 +472,7 @@ export function SharedBoardCanvas({
   toolMode,
   penColor,
   zoomScale,
+  onZoomScaleChange,
   allowFingerDrawing = true,
   showToolPicker = false,
   canUndo = false,
@@ -546,8 +549,47 @@ export function SharedBoardCanvas({
   const [lassoDragOffset, setLassoDragOffset] = useState({ dx: 0, dy: 0 });
   const [menu, setMenu] = useState<AttributionMenuState | null>(null);
   const [pasteMenuPos, setPasteMenuPos] = useState<{ x: number; y: number; viewX?: number; viewY?: number } | null>(null);
+  const pinchRef = useRef<{ dist: number; startZoom: number } | null>(null);
 
   const safeScale = Math.max(0.6, Math.min(2.2, zoomScale || 1));
+
+  const clampZoom = (z: number) => Math.max(0.6, Math.min(2.2, Number(z.toFixed(2))));
+
+  const handleFallbackTouchStart = (evt: { nativeEvent?: { touches?: ReadonlyArray<{ pageX: number; pageY: number }> } }) => {
+    if (!onZoomScaleChange || toolMode !== 'scroll') return;
+    const touches = evt.nativeEvent?.touches;
+    if (touches && touches.length >= 2) {
+      const dx = touches[0]!.pageX - touches[1]!.pageX;
+      const dy = touches[0]!.pageY - touches[1]!.pageY;
+      pinchRef.current = { dist: Math.hypot(dx, dy), startZoom: safeScale };
+    }
+  };
+
+  const handleFallbackTouchMove = (evt: { nativeEvent?: { touches?: ReadonlyArray<{ pageX: number; pageY: number }> } }) => {
+    if (!onZoomScaleChange || !pinchRef.current) return;
+    const touches = evt.nativeEvent?.touches;
+    if (!touches || touches.length < 2 || pinchRef.current.dist <= 1) return;
+    const dx = touches[0]!.pageX - touches[1]!.pageX;
+    const dy = touches[0]!.pageY - touches[1]!.pageY;
+    const cur = Math.hypot(dx, dy);
+    onZoomScaleChange(clampZoom(pinchRef.current.startZoom * (cur / pinchRef.current.dist)));
+  };
+
+  const handleFallbackTouchEnd = () => {
+    pinchRef.current = null;
+  };
+
+  const fallbackWheelProps =
+    Platform.OS === 'web' && onZoomScaleChange
+      ? ({
+          onWheel: (e: { ctrlKey?: boolean; metaKey?: boolean; deltaY?: number; preventDefault?: () => void }) => {
+            if (!e.ctrlKey && !e.metaKey) return;
+            e.preventDefault?.();
+            const delta = (e.deltaY ?? 0) < 0 ? 0.12 : -0.12;
+            onZoomScaleChange(clampZoom(safeScale + delta));
+          },
+        } as object)
+      : null;
 
   const updateNativeViewport = (payload?: { offsetX?: number; offsetY?: number; zoomScale?: number }) => {
     if (!payload) return;
@@ -1155,7 +1197,15 @@ export function SharedBoardCanvas({
   }
 
   return (
-    <View testID="shared-board-canvas" style={[styles.root, { backgroundColor: c.bg }]}>
+    <View
+      testID="shared-board-canvas"
+      style={[styles.root, { backgroundColor: dark ? '#141d19' : c.bg }]}
+      onTouchStart={handleFallbackTouchStart}
+      onTouchMove={handleFallbackTouchMove}
+      onTouchEnd={handleFallbackTouchEnd}
+      {...fallbackWheelProps}
+    >
+      <BoardSlateSurface testID="shared-board-slate-bg" />
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
@@ -1181,7 +1231,7 @@ export function SharedBoardCanvas({
             style={[
               styles.surface,
               {
-                backgroundColor: c.bg,
+                backgroundColor: 'transparent',
                 width: CANVAS_W * safeScale,
                 height: CANVAS_H * safeScale,
               },
@@ -1191,7 +1241,7 @@ export function SharedBoardCanvas({
               style={[
                 styles.scaledCanvas,
                 {
-                  backgroundColor: c.bg,
+                  backgroundColor: 'transparent',
                   width: CANVAS_W,
                   height: CANVAS_H,
                   transform: [
@@ -1202,12 +1252,6 @@ export function SharedBoardCanvas({
                 },
               ]}
             >
-              {/* Subtle chalkboard grid */}
-              <View
-                pointerEvents="none"
-                style={[styles.boardGrid, { borderColor: mix(c.acc, dark ? 0.06 : 0.1) }]}
-              />
-
               {/* Bottom read-only layer: other players' strokes */}
               <Svg
                 testID="shared-board-others-strokes"
