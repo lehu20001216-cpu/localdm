@@ -738,9 +738,13 @@ describe('TimelineScreen 完整 14 状态与交互集成测试', () => {
 
     await renderScreen(app);
 
-    // 长按时间点进入抬起拖动重排态
+    // 长按时间点打开菜单 -> 点「重排」进入抬起拖动重排态
     await act(async () => {
       mockHandlersByTestId.get(`timeline-tick-${t2.id}`)?.onLongPress?.();
+    });
+    expect(byTestId('timeline-tick-menu')).not.toBeNull();
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-tick-reorder')?.onPress?.();
     });
     expect(byTestId('timeline-tick-lift')).not.toBeNull();
     // 点击 t1 位置完成重排
@@ -749,9 +753,9 @@ describe('TimelineScreen 完整 14 状态与交互集成测试', () => {
     });
     expect(app.personalTimeline.getTicks()[0]?.id).toBe(t2.id);
 
-    // 点时间点编辑并删掉 -> 弹出 3 秒「撤销」Toast -> 点撤销恢复
+    // 长按时间点删掉 -> 弹出 3 秒「撤销」Toast -> 点撤销恢复
     await act(async () => {
-      mockHandlersByTestId.get(`timeline-tick-${t1.id}`)?.onPress?.();
+      mockHandlersByTestId.get(`timeline-tick-${t1.id}`)?.onLongPress?.();
     });
     expect(byTestId('timeline-tick-menu')).not.toBeNull();
     await act(async () => {
@@ -931,7 +935,7 @@ describe('TimelineScreen 完整 14 状态与交互集成测试', () => {
     expect(app.select).toHaveBeenCalledWith('book');
   });
 
-  it('P0-2：时间点 TextInput.onBlur 后菜单仍在，可连续点击前后加一格、左右移、删掉与完成', async () => {
+  it('P0-2：轻点时间点仅编辑不弹菜单且 onBlur 保存草稿；长按才弹菜单执行前后加一格、左右移、删掉并支持点外收起', async () => {
     const app = createMockApp();
     await app.personalTimeline.bind('sess-tl-1', 'role-a', 1);
     const t1 = app.personalTimeline.insertTick({ label: '19:00' });
@@ -944,33 +948,32 @@ describe('TimelineScreen 完整 14 状态与交互集成测试', () => {
     expect(mockHandlersByTestId.get('timeline-vertical-scroll')?.keyboardShouldPersistTaps).toBe('handled');
     expect(mockHandlersByTestId.get('timeline-horizontal-scroll')?.keyboardShouldPersistTaps).toBe('handled');
 
-    // 点击中间时间点进入编辑态，修改草稿并触发 onBlur（模拟点击菜单按钮前输入框失焦）
+    // 轻点中间时间点进入编辑态，不弹菜单，修改草稿并触发 onBlur 仍保存草稿
     await act(async () => {
       mockHandlersByTestId.get(`timeline-tick-${t2.id}`)?.onPress?.();
     });
+    expect(byTestId('timeline-tick-menu')).toBeNull();
     await act(async () => {
       mockHandlersByTestId.get('timeline-tick-input')?.onChangeText?.('20:15');
     });
     await act(async () => {
       mockHandlersByTestId.get('timeline-tick-input')?.onBlur?.();
     });
-
-    // onBlur 仅提交草稿，菜单仍保持挂载可见
-    expect(byTestId('timeline-tick-menu')).not.toBeNull();
     expect(app.personalTimeline.getTicks().find((t: any) => t.id === t2.id)?.label).toBe('20:15');
 
-    // 先测左移
+    // 长按 t2 弹出菜单 -> 左移
+    await act(async () => {
+      mockHandlersByTestId.get(`timeline-tick-${t2.id}`)?.onLongPress?.();
+    });
+    expect(byTestId('timeline-tick-menu')).not.toBeNull();
     await act(async () => {
       mockHandlersByTestId.get('timeline-tick-move-left')?.onPress?.();
     });
     expect(app.personalTimeline.getTicks().map((t: any) => t.id)).toEqual([t2.id, t1.id, t3.id]);
 
-    // 再点 t2 -> onBlur -> 右移
+    // 再长按 t2 -> 右移
     await act(async () => {
-      mockHandlersByTestId.get(`timeline-tick-${t2.id}`)?.onPress?.();
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-tick-input')?.onBlur?.();
+      mockHandlersByTestId.get(`timeline-tick-${t2.id}`)?.onLongPress?.();
     });
     expect(byTestId('timeline-tick-menu')).not.toBeNull();
     await act(async () => {
@@ -978,43 +981,41 @@ describe('TimelineScreen 完整 14 状态与交互集成测试', () => {
     });
     expect(app.personalTimeline.getTicks().map((t: any) => t.id)).toEqual([t1.id, t2.id, t3.id]);
 
-    // 点 t2 -> onBlur -> 前面加一格
+    // 长按 t2 -> 前面加一格（自动切到新格子编辑态）
     await act(async () => {
-      mockHandlersByTestId.get(`timeline-tick-${t2.id}`)?.onPress?.();
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-tick-input')?.onBlur?.();
+      mockHandlersByTestId.get(`timeline-tick-${t2.id}`)?.onLongPress?.();
     });
     await act(async () => {
       mockHandlersByTestId.get('timeline-tick-insert-before')?.onPress?.();
     });
     expect(app.personalTimeline.getTicks()).toHaveLength(4);
+    expect(byTestId('timeline-tick-input')).not.toBeNull();
 
-    // onBlur -> 后面加一格
+    // 长按 t2 -> 后面加一格
     await act(async () => {
-      mockHandlersByTestId.get('timeline-tick-input')?.onBlur?.();
+      mockHandlersByTestId.get(`timeline-tick-${t2.id}`)?.onLongPress?.();
     });
     await act(async () => {
       mockHandlersByTestId.get('timeline-tick-insert-after')?.onPress?.();
     });
     expect(app.personalTimeline.getTicks()).toHaveLength(5);
 
-    // onBlur -> 删掉当前格
+    // 长按 t2 -> 删掉当前格
     await act(async () => {
-      mockHandlersByTestId.get('timeline-tick-input')?.onBlur?.();
+      mockHandlersByTestId.get(`timeline-tick-${t2.id}`)?.onLongPress?.();
     });
     await act(async () => {
       mockHandlersByTestId.get('timeline-tick-delete')?.onPress?.();
     });
     expect(app.personalTimeline.getTicks()).toHaveLength(4);
 
-    // 显式「完成」按钮可关闭编辑态
+    // 长按 t1 打开菜单，点菜单外遮罩收起
     await act(async () => {
-      mockHandlersByTestId.get(`timeline-tick-${t1.id}`)?.onPress?.();
+      mockHandlersByTestId.get(`timeline-tick-${t1.id}`)?.onLongPress?.();
     });
     expect(byTestId('timeline-tick-menu')).not.toBeNull();
     await act(async () => {
-      mockHandlersByTestId.get('timeline-tick-done')?.onPress?.();
+      mockHandlersByTestId.get('timeline-menu-backdrop')?.onPress?.();
     });
     expect(byTestId('timeline-tick-menu')).toBeNull();
   });
@@ -1188,5 +1189,100 @@ describe('TimelineScreen 完整 14 状态与交互集成测试', () => {
       mockHandlersByTestId.get('timeline-toolbar-undo-btn')?.onPress?.();
     });
     expect(app.personalTimeline.getEvents()).toHaveLength(1);
+  });
+
+  it('时间点轻点仅编辑不弹菜单，编辑中可直接切格/点空白保存退出，长按才弹菜单且点外收起', async () => {
+    const app = createMockApp();
+    await app.personalTimeline.bind('sess-tl-1', 'role-a', 1);
+    const t1 = app.personalTimeline.insertTick({ label: '19:00' });
+    const t2 = app.personalTimeline.insertTick({ label: '' });
+
+    await renderScreen(app);
+
+    // 空格子有虚线框提示 + 「写时间」占位；已有内容格子有细线/轻底色暗示
+    const resolveStyle = (raw: any) => {
+      const evaluated = typeof raw === 'function' ? raw({ pressed: false }) : raw;
+      return Object.assign({}, ...(Array.isArray(evaluated) ? evaluated.flat(Infinity).filter(Boolean) : [evaluated]));
+    };
+    const flatEmpty = resolveStyle(mockHandlersByTestId.get(`timeline-tick-${t2.id}`)?.style);
+    expect(flatEmpty.borderStyle).toBe('dashed');
+    expect(byTestId(`timeline-tick-${t2.id}`)?.textContent).toContain('写时间');
+
+    const flatFilled = resolveStyle(mockHandlersByTestId.get(`timeline-tick-${t1.id}`)?.style);
+    expect(flatFilled.borderWidth).toBeGreaterThan(0);
+
+    // 1. 轻点 t1 进入文字输入，不应弹出「前面加一格/后面加一格/左移/删掉」菜单
+    await act(async () => {
+      mockHandlersByTestId.get(`timeline-tick-${t1.id}`)?.onPress?.();
+    });
+    expect(byTestId('timeline-tick-input')).not.toBeNull();
+    expect(byTestId('timeline-tick-menu')).toBeNull();
+
+    // 2. 编辑 t1 时修改文字，直接轻点 t2：应先保存 t1 的修改，并切换到 t2 编辑
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-tick-input')?.onChangeText?.('19:15');
+    });
+    await act(async () => {
+      mockHandlersByTestId.get(`timeline-tick-${t2.id}`)?.onPress?.();
+    });
+    expect(app.personalTimeline.getTicks().find((t: any) => t.id === t1.id)?.label).toBe('19:15');
+    expect(byTestId('timeline-tick-input')).not.toBeNull();
+    expect(byTestId('timeline-tick-menu')).toBeNull();
+
+    // 3. 在 t2 输入文字后点空白处：应保存并退出编辑
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-tick-input')?.onChangeText?.('20:30');
+    });
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-stage-blank')?.onPress?.();
+    });
+    expect(app.personalTimeline.getTicks().find((t: any) => t.id === t2.id)?.label).toBe('20:30');
+    expect(byTestId('timeline-tick-input')).toBeNull();
+
+    // 4. 长按 t1 才弹出操作菜单；点菜单外收起
+    await act(async () => {
+      mockHandlersByTestId.get(`timeline-tick-${t1.id}`)?.onLongPress?.();
+    });
+    expect(byTestId('timeline-tick-menu')).not.toBeNull();
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-menu-backdrop')?.onPress?.();
+    });
+    expect(byTestId('timeline-tick-menu')).toBeNull();
+  });
+
+  it('行内事件编辑中点别的格子会先保存当前格再切换，点空白处保存并关闭', async () => {
+    const app = createMockApp();
+    await app.personalTimeline.bind('sess-tl-1', 'role-a', 1);
+    const t1 = app.personalTimeline.insertTick({ label: '19:00' });
+    const t2 = app.personalTimeline.insertTick({ label: '20:00' });
+
+    await renderScreen(app);
+
+    // 点第一个格子输入并直接点第二个格子 -> 第一个事件必须被保存，编辑器切到第二格
+    await act(async () => {
+      mockHandlersByTestId.get(`timeline-cell-lane-me-${t1.id}`)?.onPress?.();
+    });
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-editor-place')?.onChangeText?.('大厅');
+      mockHandlersByTestId.get('timeline-editor-text')?.onChangeText?.('集合');
+    });
+    await act(async () => {
+      mockHandlersByTestId.get(`timeline-cell-lane-me-${t2.id}`)?.onPress?.();
+    });
+    expect(app.personalTimeline.getEvents()).toHaveLength(1);
+    expect(app.personalTimeline.getEvents()[0]?.place).toBe('大厅');
+    expect(byTestId('timeline-inline-editor')).not.toBeNull();
+
+    // 在第二格输入后点空白处 -> 第二格保存且编辑器关闭
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-editor-place')?.onChangeText?.('书房');
+      mockHandlersByTestId.get('timeline-editor-text')?.onChangeText?.('看信');
+    });
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-stage-blank')?.onPress?.();
+    });
+    expect(app.personalTimeline.getEvents()).toHaveLength(2);
+    expect(app.personalTimeline.getEvents()[1]?.place).toBe('书房');
+    expect(byTestId('timeline-inline-editor')).toBeNull();
   });
 });
