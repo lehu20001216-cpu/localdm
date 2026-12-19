@@ -24,7 +24,9 @@ import {
   manifestPaths,
   manifestTotalBytes,
   manifestVersions,
+  parsePublicReaderManifest,
   parseReaderManifest,
+  type PublicReaderManifest,
   type ReaderManifest,
 } from './readerManifest';
 import { readerCacheProgress } from './readerCacheProgress';
@@ -104,6 +106,7 @@ import { getPref, setPref } from './storage';
 import { CardInspectionQueue, inspectionKey } from './cardInspections';
 import { captureTaskIdentity, isTaskIdentityCurrent, type TabletTaskIdentity } from './taskIdentity';
 import { findLocalDm, probeIdentify, type ProbeFetch } from './discovery';
+import { publicCacheKey, roleCacheKey, routeFor, storyOpenKey } from './route';
 
 export interface ImageSourceDesc {
   kind: 'uri' | 'fake' | 'unavailable';
@@ -205,16 +208,6 @@ function cardViewsRecordEqual(a: Record<string, CardViewState>, b: Record<string
     }
   }
   return true;
-}
-
-export interface ActiveStorySnapshot {
-  packageId: string | null;
-  storyId: string | null;
-  storyTitle: string;
-  sessionId: string | null;
-  phaseId: string | null;
-  generation: number;
-  instanceId: string | null;
 }
 
 function readingStagePlansEqual(
@@ -944,16 +937,16 @@ export class AppState {
   private waitForSeats(role: string, key: string): void {
     if (this.waitingSeatKey !== key) {
       this.clearWaitingSeats();
-      if (this.stage === 'inGame') {
+      if (this.stage === 'inGame' || this.stage === 'downloading') {
         const saved = this.confirmedReaderCatalog;
         this.resetReaderAuthorization(true);
         this.confirmedReaderCatalog = saved;
       }
     }
     this.myRoleId = role;
-    this.stage = 'waitingSeats';
     this.waitingSeatKey = key;
     this.bookReloadPending = false;
+    this.recomputeStage();
     if (!this.seatsFull) {
       if (this.readySeatsTimer !== null) clearTimeout(this.readySeatsTimer);
       this.readySeatsTimer = null;
@@ -965,9 +958,13 @@ export class AppState {
     }
   }
 
+  get waitingForSeats(): boolean {
+    return this.waitingSeatKey !== null;
+  }
+
   async continueFromSeats(): Promise<void> {
     const key = this.waitingSeatKey;
-    if (this.stage !== 'waitingSeats' || !key || this.passedSeatKey === key) return;
+    if (!this.waitingForSeats || !key || this.passedSeatKey === key) return;
     this.passedSeatKey = key;
     await setPref('localdm.admittedSeat', key);
     if (this.waitingSeatKey !== key) return;
@@ -1029,9 +1026,6 @@ export class AppState {
   flipMode: 'slide' | 'tap' = 'slide';
 
   private _connectionHealth: ConnectionHealth = 'online';
-  private activeStorySnapshot: ActiveStorySnapshot | null = null;
-  private reconcilingActiveStory = false;
-  private lastReconcileAttemptKey: string | null = null;
   consecutiveControlFailures = 0;
   disconnectCount = 0;
   lastRetryDelayMs = 0;
@@ -1047,11 +1041,6 @@ export class AppState {
 
   get connectionHealth(): ConnectionHealth {
     return this._connectionHealth;
-  }
-
-  /** 平板当前激活的权威剧本与阶段快照（断线期间保留，仅在主动结束本局或断开连接时清空）。 */
-  get activeStory(): ActiveStorySnapshot | null {
-    return this.activeStorySnapshot;
   }
 
   get online(): boolean {
@@ -1089,6 +1078,7 @@ export class AppState {
   private readerCacheEpoch = 0;
   private autoDownloadEpoch = -1;
   private lastAutoDownloadAttemptAt = 0;
+  openedKey: string | null = null;
   downloadSkipped = false;
   downloadDisabled = false;
   downloadStartedAt = 0;
@@ -1097,23 +1087,126 @@ export class AppState {
   downloadFailed = false;
   private downloadPathSizes = new Map<string, number>();
   private downloadPreferenceIdentity: string | null = null;
+  // 两层缓存键：公开层「包标识+代次」，角色层「包标识+代次+角色」。
+  private lastStoryKey: string | null = null;
+  private publicPrefetchKey: string | null = null;
+  private publicPrefetchEpoch = 0;
+  private publicPrefetchBusy = false;
+  private publicPrefetchTotal = 0;
+  private publicPrefetchReadyPaths = new Set<string>();
+  private roleLayerKey: string | null = null;
+
+  private invalidateBothCacheLayers(): void {
+    ++this.publicPrefetchEpoch;
+    this.publicPrefetchKey = null;
+    this.publicPrefetchBusy = false;
+    this.publicPrefetchTotal = 0;
+    this.publicPrefetchReadyPaths.clear();
+    this.roleLayerKey = null;
+    this.resetReaderAuthorization(true);
+  }
+
+  /**
+   * 公开层后台预取（规格第 1/4 节，选项「甲」）：
+   * 在 opened / pickRole 阶段悄悄下载封面、手册页和普通线索卡，写入同一内容寻址缓存。
+   * 认领角色后角色层清单 activate 直接命中这些条目，不再重复下载。
+   */
+  private async prefetchPublicLayer(client: TabletApi): Promise<void> {
+    if (this.api !== client || !this.online || this.catalog.storyState !== 'Ready') return;
+    const key = publicCacheKey(this.catalog);
+    if (!key || key === '|0') return;
+    if (this.publicPrefetchBusy && this.publicPrefetchKey === key) return;
+    if (this.publicPrefetchKey === key && this.publicPrefetchTotal > 0 && this.publicPrefetchReadyPaths.size >= this.publicPrefetchTotal) {
+      return;
+    }
+    const epoch = ++this.publicPrefetchEpoch;
+    this.publicPrefetchKey = key;
+    this.publicPrefetchBusy = true;
+    try {
+      const response = await client.get('/tablet/reader/public-manifest', 8000);
+      if (epoch !== this.publicPrefetchEpoch || this.api !== client || this.catalog.storyState !== 'Ready') return;
+      if (response.status !== 200) return;
+      const manifest: PublicReaderManifest | null = parsePublicReaderManifest(JSON.parse(await response.text()));
+      if (!manifest || epoch !== this.publicPrefetchEpoch || this.api !== client) return;
+      this.publicPrefetchTotal = manifest.items.length;
+      for (const item of manifest.items) {
+        if (epoch !== this.publicPrefetchEpoch || this.api !== client || !this.online) return;
+        if (this.publicPrefetchReadyPaths.has(item.path)) continue;
+        if (await this.readerCache.hasStoredEntry(item.path, item.version)) {
+          this.publicPrefetchReadyPaths.add(item.path);
+          continue;
+        }
+        try {
+          const assetRes = await client.get(item.path, 15000);
+          if (epoch !== this.publicPrefetchEpoch || this.api !== client) return;
+          if (assetRes.status === 200) {
+            const bytes = new Uint8Array(await assetRes.arrayBuffer());
+            if (await this.readerCache.storePublicEntry(item.path, item.version, bytes)) {
+              this.publicPrefetchReadyPaths.add(item.path);
+            }
+          }
+        } catch {
+          // 后台预取单项失败不阻断选角，进入下载页时会由角色层补齐。
+        }
+      }
+    } catch {
+      // 旧电脑没有 public-manifest 或临时网络错误：静默忽略，认领后照常走完整清单。
+    } finally {
+      if (epoch === this.publicPrefetchEpoch) {
+        this.publicPrefetchBusy = false;
+      }
+    }
+  }
+
+  /**
+   * 唯一写入 stage 的入口：所有开局阶段转换都由 routeFor 从快照与本机事实推导。
+   */
+  private recomputeStage(): void {
+    this.stage = routeFor(
+      {
+        storyState: this.catalog.storyState,
+        mine: this.catalog.mine,
+        storyTitle: this.catalog.storyTitle,
+        sessionId: this.catalog.sessionId,
+        generation: this.catalog.generation,
+        packageId: this.catalog.packageId,
+        storyId: this.catalog.storyId,
+        sessionStarted: this.catalog.sessionStarted,
+      },
+      {
+        connected: this.api !== null,
+        isAdmin: this.isAdmin,
+        openedKey: this.openedKey,
+        readerSnapshotRestored: this.readerSnapshotRestored,
+        downloadSkipped: this.downloadSkipped,
+        downloadDisabled: this.downloadDisabled,
+        readerCacheAvailable: this.readerCacheAvailable,
+        cacheComplete: this.readerCache.complete,
+        myRoleId: this.myRoleId,
+        waitingForSeats: this.waitingSeatKey !== null,
+      },
+    );
+  }
 
   skipDownload(): void {
     this.downloadSkipped = true;
+    this.recomputeStage();
     this.notify();
   }
 
   async restartReaderDownload(): Promise<void> {
     this.downloadDisabled = false;
+    this.downloadSkipped = false;
     this.downloadSpaceShortage = null;
     this.downloadFailed = false;
+    this.recomputeStage();
     if (!this.online && this.api) {
       await this.poll();
       if (!this.online) return;
     }
     if (this.readerCacheIdentity) await setPref(`localdm.downloadDisabled.${this.readerCacheIdentity}`, 'false');
     this.notify();
-    if (this.api && !this.readerCache.total && this.stage === 'inGame') {
+    if (this.api && !this.readerCache.total && (this.stage === 'inGame' || this.stage === 'downloading')) {
       await this.syncReaderCache(this.api, true);
     }
     await this.prepareReaderCache();
@@ -1401,7 +1494,7 @@ export class AppState {
       this.clearRetryTimer();
       this._connectionHealth = 'online';
       if (prevHealth !== 'online') {
-        if (this.stage === 'inGame') {
+        if (this.stage === 'inGame' || this.stage === 'downloading') {
           void this.sharedBoard.syncFromServer().then(() => this.sharedBoard.flushPendingOps());
         }
         this.notify();
@@ -1448,7 +1541,7 @@ export class AppState {
   }
 
   get readerCacheCanPrepare(): boolean {
-    return this.stage === 'inGame' && this.online && this.api !== null && this.readerCacheAvailable && !this._readerAuthorizationPending;
+    return (this.stage === 'inGame' || this.stage === 'downloading') && this.online && this.api !== null && this.readerCacheAvailable && !this._readerAuthorizationPending;
   }
 
   /** 总进度百分比：大小齐全按字节算，不齐按份数算，任何时候都有值。 */
@@ -1660,7 +1753,7 @@ export class AppState {
     for (const item of pendingFromReader) {
       this.sharedBoard.ingestPendingQueueItem(item);
     }
-    if (this.api && this.online && this.stage === 'inGame') {
+    if (this.api && this.online && (this.stage === 'inGame' || this.stage === 'downloading')) {
       void this.sharedBoard.syncFromServer().then(() => this.sharedBoard.flushPendingOps());
     }
   }
@@ -1790,7 +1883,7 @@ export class AppState {
           const payloadType = typeof decoded.type === 'string' ? decoded.type : '';
           const isWhisperPayload =
             (eventType === 'whisper' || payloadType === 'whisper') &&
-            this.stage === 'inGame' &&
+            (this.stage === 'inGame' || this.stage === 'downloading') &&
             Boolean(this.myRoleId);
 
           if (isWhisperPayload) {
@@ -1844,7 +1937,7 @@ export class AppState {
           }
 
           const isSharedBoardEventPayload =
-            this.stage === 'inGame' &&
+            (this.stage === 'inGame' || this.stage === 'downloading') &&
             (eventType === 'shared_board_event' || payloadType === 'shared_board_event');
 
           if (isSharedBoardEventPayload) {
@@ -1862,7 +1955,7 @@ export class AppState {
 
           const isSharedBoardPresencePayload =
             !isSharedBoardEventPayload &&
-            this.stage === 'inGame' &&
+            (this.stage === 'inGame' || this.stage === 'downloading') &&
             (eventType === 'shared_board_presence' || payloadType === 'shared_board_presence');
 
           if (isSharedBoardPresencePayload) {
@@ -1885,7 +1978,7 @@ export class AppState {
             !isWhisperPayload &&
             !isSharedBoardEventPayload &&
             !isSharedBoardPresencePayload &&
-            this.stage === 'inGame' &&
+            (this.stage === 'inGame' || this.stage === 'downloading') &&
             Boolean(this.myRoleId) &&
             (eventType === 'whisper_stream' || payloadType === 'whisper_stream');
 
@@ -1916,7 +2009,7 @@ export class AppState {
 
           const isPublicStreamPayload =
             !isWhisperPayload &&
-            this.stage === 'inGame' &&
+            (this.stage === 'inGame' || this.stage === 'downloading') &&
             (eventType === 'public_stream' || payloadType === 'public_stream');
 
           if (isPublicStreamPayload) {
@@ -1941,7 +2034,7 @@ export class AppState {
           const hasPublicShape =
             !isWhisperPayload &&
             !isPublicStreamPayload &&
-            this.stage === 'inGame' &&
+            (this.stage === 'inGame' || this.stage === 'downloading') &&
             (eventType === 'message' ||
               eventType === 'public' ||
               eventType === 'chat' ||
@@ -2023,7 +2116,7 @@ export class AppState {
             handledInline = true;
           }
 
-          if (this.stage === 'inGame' && isRecord(decoded.ui)) {
+          if ((this.stage === 'inGame' || this.stage === 'downloading') && isRecord(decoded.ui)) {
             const nextUi = parseTableUi(decoded.ui);
             const uiMatchesSession =
               (!nextUi.sessionId || this._sessionId === null || nextUi.sessionId === this._sessionId) &&
@@ -2038,7 +2131,7 @@ export class AppState {
               needsFallbackPoll = true;
             }
           } else if (
-            this.stage === 'inGame' &&
+            (this.stage === 'inGame' || this.stage === 'downloading') &&
             (eventType === 'phase' ||
               payloadType === 'phase' ||
               typeof decoded.phaseTitle === 'string' ||
@@ -2290,6 +2383,8 @@ export class AppState {
     ++this.transportToken;
     this.discoveryStatus = 'idle';
     this._readerAuthorizationPending = false;
+    this.openedKey = null;
+    this.lastStoryKey = null;
     this.resetReaderAuthorization(false);
     this.catalogConfirmedSinceConnect = false;
     this.liveEvents?.close();
@@ -2340,7 +2435,6 @@ export class AppState {
     this.disconnectCount = 0;
     this.reconnectAttempt = 0;
     this.clearRetryTimer();
-    this.stage = 'waitingStory';
     this.notify();
 
     const deviceId = await TabletApi.deviceId();
@@ -2355,6 +2449,7 @@ export class AppState {
       deviceSecret,
     );
     this.api = api;
+    this.recomputeStage();
     this.avatarLegacyUnsupported = false;
     this.lastAvatarHealAttemptAt = 0;
     // Older desktop servers may not expose join; catalog remains the compatibility path.
@@ -2411,9 +2506,6 @@ export class AppState {
     this.api = null;
     if (!preserveAddress) await TabletApi.clearAddress();
     this.myRoleId = null;
-    this.activeStorySnapshot = null;
-    this.reconcilingActiveStory = false;
-    this.lastReconcileAttemptKey = null;
     void this.readerNotes.bind(null, null);
     this.unbindBoardScopes();
     this.catalog = emptyCatalog();
@@ -2438,7 +2530,9 @@ export class AppState {
     this.consecutiveControlFailures = 0;
     this.disconnectCount = 0;
     this.reconnectAttempt = 0;
-    this.stage = 'connect';
+    this.openedKey = null;
+    this.lastStoryKey = null;
+    this.recomputeStage();
     this.notify();
   }
 
@@ -2493,79 +2587,9 @@ export class AppState {
         return;
       }
       const incoming = catNotModified ? this.catalog : parseCatalog(catJson);
-      if (
-        incoming.isAdmin &&
-        this.activeStorySnapshot &&
-        (this.activeStorySnapshot.packageId || this.activeStorySnapshot.storyId) &&
-        !this.reconcilingActiveStory
-      ) {
-        const active = this.activeStorySnapshot;
-        const endedSessionId =
-          typeof catJson.endedSessionId === 'string' && catJson.endedSessionId.length > 0
-            ? catJson.endedSessionId
-            : null;
-        const explicitlyEnded = Boolean(endedSessionId && active.sessionId && endedSessionId === active.sessionId);
-        const pcEmpty = incoming.storyState === 'None' && !explicitlyEnded;
-        const incomingInstanceId = incoming.taskIdentity?.instanceId ?? null;
-        const incomingPhaseId = incoming.phaseId ?? null;
-        const instanceChanged = Boolean(
-          incomingInstanceId &&
-            active.instanceId &&
-            incomingInstanceId !== active.instanceId,
-        );
-        const differentStory = Boolean(
-          (active.packageId && incoming.packageId && incoming.packageId !== active.packageId) ||
-            (active.storyId && incoming.storyId && incoming.storyId !== active.storyId),
-        );
-        const differentPhase = Boolean(
-          active.phaseId &&
-            incomingPhaseId !== active.phaseId,
-        );
-        const hostRestartedWithDivergence = Boolean(
-          instanceChanged &&
-            incoming.storyState === 'Ready' &&
-            (differentStory || differentPhase),
-        );
-        if (pcEmpty || hostRestartedWithDivergence) {
-          const attemptKey = `${incomingInstanceId ?? ''}:${incoming.generation}:${incoming.storyState}:${incoming.packageId ?? incoming.storyId ?? ''}:${incomingPhaseId ?? ''}`;
-          if (this.lastReconcileAttemptKey !== attemptKey) {
-            this.lastReconcileAttemptKey = attemptKey;
-            const reconcileResult = await this.reconcileActiveStory(api, active);
-            if (!isTaskIdentityCurrent(this, identity)) return;
-            if (reconcileResult.outcome === 'aligned') {
-              this.activeStorySnapshot = {
-                ...active,
-                packageId: reconcileResult.packageId ?? active.packageId,
-                storyId: reconcileResult.storyId ?? active.storyId,
-                sessionId: reconcileResult.sessionId ?? active.sessionId,
-                phaseId: reconcileResult.phaseId ?? active.phaseId,
-                instanceId: incomingInstanceId ?? active.instanceId,
-              };
-              api.clearEtags();
-              this._connectionHealth = 'online';
-              this.reconnectAttempt = 0;
-              this.linkFailure = null;
-              this.lastReconcileAttemptKey = null;
-              this.requestTableResync(true);
-              return;
-            }
-            if (reconcileResult.outcome === 'not_found') {
-              this.activeStorySnapshot = null;
-              this.lastReconcileAttemptKey = null;
-            } else {
-              // 瞬时错误时清空 attemptKey 并提前返回，确保下次 poll() 继续重试对齐，
-              // 绝不让 PC 空状态或旧状态反向覆盖平板。
-              this.lastReconcileAttemptKey = null;
-              return;
-            }
-          } else {
-            return;
-          }
-        }
-      }
       const catChanged = catNotModified ? false : !catalogEquals(this.catalog, incoming);
       // 首次获悉远端换局或同席重新认领时就撤旧读，不等清缓存、读本或 React 卸载。
-      if (catChanged && this.stage === 'inGame' && (
+      if (catChanged && (this.stage === 'inGame' || this.stage === 'downloading') && (
         incoming.sessionId !== this.catalog.sessionId || incoming.generation !== this.catalog.generation ||
         incoming.storyState !== 'Ready' || incoming.mine !== this.catalog.mine ||
         incoming.taskIdentity?.instanceId !== this.catalog.taskIdentity?.instanceId ||
@@ -2636,7 +2660,7 @@ export class AppState {
       // 仅当离线恢复后发现剧本/对局/代数/角色已变化时，才清空内存校验状态并重验；
       // 同一局同一角色的短暂断线抖动或同局冷启快照重连，直接复用已校验的本地文件，后台静默核验不闪白屏。
       const sameLiveGame =
-        this.stage === 'inGame' &&
+        (this.stage === 'inGame' || this.stage === 'downloading') &&
         incoming.storyState === 'Ready' &&
         incoming.storyTitle === this.catalog.storyTitle &&
         incoming.generation === this._generation &&
@@ -2694,7 +2718,7 @@ export class AppState {
         const newCardAppeared = this.catalog.cards.some(
           (c) => c.isAvailable && !prevAvailableCardIds.has(c.cardId),
         );
-        if (newCardAppeared && this.stage === 'inGame' && this.section !== 'cards') {
+        if (newCardAppeared && (this.stage === 'inGame' || this.stage === 'downloading') && this.section !== 'cards') {
           this.hasNewCards = true;
         }
       }
@@ -2739,14 +2763,32 @@ export class AppState {
         dirty = true;
       }
 
-      if (this.catalog.storyState === 'None') {
-        this.leaveRole('waitingStory');
-      } else if (this.catalog.storyState === 'Preparing') {
-        this.leaveRole('preparing');
+      this.isAdmin = this.catalog.isAdmin;
+
+      const currentStoryKey = this.catalog.storyState === 'Ready'
+        ? publicCacheKey(this.catalog)
+        : null;
+      const storySwitched =
+        this.lastStoryKey !== null &&
+        currentStoryKey !== null &&
+        currentStoryKey !== this.lastStoryKey;
+      this.lastStoryKey = currentStoryKey;
+
+      let holdForClaim = false;
+      if (this.catalog.storyState === 'None' || this.catalog.storyState === 'Preparing') {
+        this.openedKey = null;
+        this.invalidateBothCacheLayers();
+        this.leaveRole();
+      } else if (storySwitched) {
+        // 规格第 4 节 15 行：换本（包标识或代次变化）作废两层缓存，清空角色，回到 opened 并预取新公开层。
+        this.openedKey = null;
+        this.invalidateBothCacheLayers();
+        this.leaveRole();
       } else if (incoming.sessionStarted !== undefined && this.claiming && this.stage === 'pickRole') {
         // The outstanding POST owns its success/error feedback. Never promote a stale poll.
         // 认领时可能已读到新席的题目环节，但这里不能把它挂到旧席。
         // 未应用的响应也不能留下 ETag，否则新席只会拿到 304，永久缺失该环节。
+        holdForClaim = true;
         if (tableBatch) api.clearEtags();
       } else if (wait && seatKey && incomingRole) {
         this.waitForSeats(incomingRole, seatKey);
@@ -2754,55 +2796,46 @@ export class AppState {
         const role = incoming.roles.find(r => r.roleId === takenOverRole);
         this.clearSeatState();
         this.setReleasedNotice((role ? '「' + role.displayName + '」' : '原座位') + '已被其他平板接管，请重新选角。', takenOverRole);
-      } else if ((this.stage === 'waitingSeats' || this.stage === 'inGame') && !incomingRole && this.myRoleId) {
+      } else if ((this.waitingForSeats || this.stage === 'inGame' || this.stage === 'downloading') && !incomingRole && this.myRoleId) {
         const role = this.myRoleId;
         const index = this.catalog.roles.findIndex(r => r.roleId === role);
         this.clearSeatState();
         if (index >= 0) this.setReleasedNotice('已退回选角界面 · ' + (index + 1) + (incoming.claimedRoles.has(role)
           ? ' 号座已被认领' : ' 号座现可重新认领'), role);
-      } else if (
-        (this.stage === 'waitingStory' || this.stage === 'preparing') &&
-        !this.catalog.mine
-      ) {
-        // sH：主持人一开本，平板先在本地停留「开本揭晓」（光点炸散 → 剧本名浮现 → 去选角色），
-        // 两步都留在前端，用户点「去选角色」才进入选角，避免真机上揭晓动画一闪而过。
-      } else if (
-        this.stage === 'waitingStory' ||
-        this.stage === 'preparing' ||
-        this.stage === 'waitingSeats' ||
+      } else if (incomingRole && (
+        !this.myRoleId ||
+        this.waitingForSeats ||
         previousTitle !== this.catalog.storyTitle ||
-        (this.stage === 'inGame' && !!incoming.mine && incoming.mine !== this.myRoleId) ||
+        (!!incoming.mine && incoming.mine !== this.myRoleId) ||
         genChanged ||
         this.bookReloadPending ||
-        // 主机记得这台平板已有角色，就进场，不留在选角页。
-        (this.stage === 'pickRole' && Boolean(this.catalog.mine) && !this.claiming) ||
         this.readerSnapshotRestored ||
         (!sameLiveGame && wasOffline && this.confirmedReaderBook !== null)
-      ) {
+      )) {
         this.bookReloadPending = true;
         const loaded = await this.loadBook(api);
         if (token !== this.connectToken || transport !== this.transportToken || api !== this.api) return;
         this.bookReloadPending = false;
         if (loaded) {
           this.clearWaitingSeats();
-          this.stage = 'inGame';
+          this.recomputeStage();
         } else {
-          this.leaveRole('pickRole');
+          this.leaveRole();
         }
         dirty = true;
       } else if (
-        this.stage === 'inGame' &&
-        (this.catalog.mine == null
-          ? !this.catalog.claimedRoles.has(this.myRoleId ?? '')
-          : this.catalog.mine !== this.myRoleId)
+        this.myRoleId &&
+        !this.claiming &&
+        this.catalog.mine !== this.myRoleId
       ) {
-        this.leaveRole('pickRole');
+        this.leaveRole();
       }
 
       if (token !== this.connectToken || transport !== this.transportToken || api !== this.api) return;
-      this.isAdmin = this.catalog.isAdmin;
+      if (!holdForClaim) this.recomputeStage();
+      const inSession = this.stage === 'inGame' || this.stage === 'downloading';
 
-      if (this.stage === 'inGame') {
+      if (inSession) {
         if (!tableBatch || this.myRoleId !== incomingRole ||
             this._sessionId !== (incoming.sessionId || null) ||
             this._generation !== incoming.generation) {
@@ -2825,35 +2858,6 @@ export class AppState {
         dirty = true;
       }
       if (token !== this.connectToken || transport !== this.transportToken || api !== this.api) return;
-
-      if (this.catalog.storyState === 'Ready' && (this.catalog.packageId || this.catalog.storyId || this.catalog.storyTitle)) {
-        const prevActive = this.activeStorySnapshot;
-        const sameStory = Boolean(
-          prevActive &&
-            ((this.catalog.packageId && prevActive.packageId === this.catalog.packageId) ||
-              (this.catalog.storyId && prevActive.storyId === this.catalog.storyId) ||
-              (this.catalog.storyTitle && prevActive.storyTitle === this.catalog.storyTitle)),
-        );
-        this.activeStorySnapshot = {
-          packageId: this.catalog.packageId ?? (sameStory ? prevActive?.packageId ?? null : null),
-          storyId: this.catalog.storyId ?? (sameStory ? prevActive?.storyId ?? null : null),
-          storyTitle: this.catalog.storyTitle,
-          sessionId: this.catalog.sessionId || null,
-          phaseId: this.catalog.phaseId || this.ui.phaseId || (sameStory ? prevActive?.phaseId ?? null : null),
-          generation: this.catalog.generation,
-          instanceId: this.catalog.taskIdentity?.instanceId ?? null,
-        };
-        this.lastReconcileAttemptKey = null;
-      } else if (this.catalog.storyState === 'None') {
-        const endedSessionId =
-          typeof catJson.endedSessionId === 'string' && catJson.endedSessionId.length > 0
-            ? catJson.endedSessionId
-            : null;
-        if (endedSessionId && this.activeStorySnapshot?.sessionId === endedSessionId) {
-          this.activeStorySnapshot = null;
-          this.lastReconcileAttemptKey = null;
-        }
-      }
 
       this.linkFailure = null;
       this.reconnectAttempt = 0;
@@ -2882,13 +2886,14 @@ export class AppState {
           }
         }
       }
-      if (this.stage === 'inGame') {
+      if (inSession) {
         if (previousProgress && previousProgress === this.readingProgress) {
           void this.flushReadingProgress(previousProgress);
         }
         const previousCacheEpoch = this.readerCacheEpoch;
         await this.syncReaderCache(api, !sameLiveGame && (wasOffline || this.readerSnapshotRestored));
         if (previousCacheEpoch !== this.readerCacheEpoch) dirty = true;
+        this.recomputeStage();
       }
       if (token !== this.connectToken || transport !== this.transportToken || api !== this.api) return;
       this.readerSnapshotRestored = false;
@@ -2897,7 +2902,13 @@ export class AppState {
         // 断线时可能取消了在途下载，重连恢复后重新允许自动续传未下完的资源。
         this.autoDownloadEpoch = -1;
       }
-      if (this.stage === 'inGame' && !this.downloadDisabled && this.readerCacheAvailable && !this.readerCache.complete &&
+      if (inSession && this.myRoleId && this.catalog.storyState === 'Ready') {
+        this.roleLayerKey = roleCacheKey(this.catalog, this.myRoleId);
+      }
+      if ((this.stage === 'opened' || this.stage === 'pickRole') && this.catalog.storyState === 'Ready') {
+        void this.prefetchPublicLayer(api);
+      }
+      if (inSession && !this.downloadDisabled && this.readerCacheAvailable && !this.readerCache.complete &&
           !this.readerCache.busy &&
           (this.autoDownloadEpoch !== this.readerCacheEpoch || Date.now() - this.lastAutoDownloadAttemptAt >= 15000)) {
         this.autoDownloadEpoch = this.readerCacheEpoch;
@@ -3138,13 +3149,13 @@ export class AppState {
 
   /** sH 开本揭晓后的第二步：由用户点「去选角色」进入选角。 */
   enterRolePick(): void {
-    if (this.stage !== 'waitingStory' && this.stage !== 'preparing') return;
-    this.leaveRole('pickRole');
+    if (this.stage !== 'opened' && this.stage !== 'waitingStory') return;
+    this.openedKey = storyOpenKey(this.catalog);
+    this.leaveRole();
     this.notify();
   }
 
-  private leaveRole(next: Stage): void {
-    if (this.stage === 'connect') return;
+  private leaveRole(): void {
     this._readerAuthorizationPending = false;
     this.resetReaderAuthorization(true);
     this.myRoleId = null;
@@ -3157,7 +3168,7 @@ export class AppState {
     this.pendingFocusMessage = null;
     this.resetCardViews();
     this.ui = waitingTableUi();
-    this.stage = next;
+    this.recomputeStage();
   }
 
   private async loadBook(api: TabletApi): Promise<boolean> {
@@ -3261,7 +3272,14 @@ export class AppState {
             return '没选上，请再点一次';
           }
           if (api !== this.api) return null;
-          this.stage = 'inGame';
+          if (this.catalog.mine !== roleId) {
+            this.catalog = {
+              ...this.catalog,
+              mine: roleId,
+              claimedRoles: new Set([...this.catalog.claimedRoles, roleId]),
+            };
+          }
+          this.recomputeStage();
           this.notify();
           // 局中换席无需等待下一轮自动刷新。未完成的旧轮询只能排队，不能替新席解锁。
           if (this.catalog.sessionStarted === true && !this.ui.phaseId) await this.refreshAfterTransition();
@@ -3284,7 +3302,7 @@ export class AppState {
       void this.bindReaderNotes();
       this.openedPages = 1;
       this.page = 1;
-      this.stage = 'inGame';
+      this.recomputeStage();
       this.notify();
       return null;
     } finally {
@@ -3755,21 +3773,6 @@ export class AppState {
       const response = await api.post('/tablet/administration', body);
       const data = JSON.parse(await response.text()) as Record<string, unknown>;
       const ok = data.ok === true;
-      if (ok && action === 'open' && packageId) {
-        this.activeStorySnapshot = {
-          packageId,
-          storyId: null,
-          storyTitle: '',
-          sessionId: null,
-          phaseId: null,
-          generation: this.catalog.generation,
-          instanceId: this.catalog.taskIdentity?.instanceId ?? null,
-        };
-        this.lastReconcileAttemptKey = null;
-      } else if (ok && action === 'end') {
-        this.activeStorySnapshot = null;
-        this.lastReconcileAttemptKey = null;
-      }
       if (api === this.api && (ok || data.code === 'STALE_SESSION' || data.code === 'STALE_CONTEXT')) {
         if (changing) await this.refreshAfterTransition();
         else await this.refreshNow();
@@ -3797,58 +3800,6 @@ export class AppState {
       await this.refreshNow();
     }
     return result;
-  }
-
-  /**
-   * 断线重连时以平板当前激活剧本与阶段为准向后端发起对齐，
-   * 防止 PC 重启或残留旧状态反向覆盖平板。
-   */
-  private async reconcileActiveStory(
-    api: TabletApi,
-    active: ActiveStorySnapshot,
-  ): Promise<
-    | {
-        outcome: 'aligned';
-        packageId: string | null;
-        storyId: string | null;
-        sessionId: string | null;
-        phaseId: string | null;
-      }
-    | { outcome: 'not_found' }
-    | { outcome: 'transient_error' }
-  > {
-    if (this.reconcilingActiveStory) return { outcome: 'transient_error' };
-    this.reconcilingActiveStory = true;
-    try {
-      const response = await api.post('/tablet/reconcile', {
-        packageId: active.packageId,
-        storyId: active.storyId,
-        sessionId: active.sessionId,
-        phaseId: active.phaseId,
-        storyState: 'Ready',
-        operationId: `reconcile-${newRandomHex32()}`,
-      });
-      const data = JSON.parse(await response.text()) as Record<string, unknown>;
-      if (data.ok === true) {
-        const strOrNull = (value: unknown): string | null =>
-          typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
-        return {
-          outcome: 'aligned',
-          packageId: strOrNull(data.packageId),
-          storyId: strOrNull(data.storyId),
-          sessionId: strOrNull(data.sessionId),
-          phaseId: strOrNull(data.phaseId),
-        };
-      }
-      if (response.status === 404 || data.code === 'NOT_FOUND') {
-        return { outcome: 'not_found' };
-      }
-      return { outcome: 'transient_error' };
-    } catch {
-      return { outcome: 'transient_error' };
-    } finally {
-      this.reconcilingActiveStory = false;
-    }
   }
 
   setViewingTruthInHandbook(value: boolean): void {
@@ -4004,6 +3955,7 @@ export class AppState {
     this.talkReads.replace();
     void this.api?.post('/tablet/release').catch(() => {});
     if (this.myRoleId) this.catalog.claimedRoles.delete(this.myRoleId);
+    if (this.catalog.mine !== null) this.catalog = { ...this.catalog, mine: null };
     this.clearSeatState();
     this.notify();
   }
@@ -4061,7 +4013,8 @@ export class AppState {
     this.hostSpeaking = false;
     this.hostPaused = false;
     this.ui = waitingTableUi();
-    this.stage = 'pickRole';
+    this.openedKey = storyOpenKey(this.catalog);
+    this.recomputeStage();
   }
 
   select(s: Section): void {
@@ -4455,7 +4408,7 @@ export class AppState {
 
   // A cached book is not authority to unseal. Match the live catalog and the book snapshot.
   private roundAccess(): { identity: ReadingProgressIdentity; binding: string; ends: Map<string, number> } | null {
-    if (!this.api || !this.online || this.stage !== 'inGame' || !this.myRoleId) return null;
+    if (!this.api || !this.online || (this.stage !== 'inGame' && this.stage !== 'downloading') || !this.myRoleId) return null;
     const map = this.confirmedReaderBook?.roundUnseal;
     if (!isRecord(map) || typeof map.binding !== 'string' || !map.binding ||
         !Array.isArray(map.rounds) || !map.rounds.length || map.rounds.length > 2) return null;
@@ -4695,8 +4648,10 @@ export class AppState {
       this.confirmedReaderBook = j;
       await this.syncReaderCache(api, false);
       if (api !== this.api) return;
-      if (this.stage === 'inGame' && !this.downloadDisabled && !this.readerCache.complete) {
-        void this.prepareReaderCache();
+      if (this.stage === 'inGame' || this.stage === 'downloading') {
+        if (!this.downloadDisabled && !this.readerCache.complete) {
+          void this.prepareReaderCache();
+        }
       }
       this.notify();
     } catch {
@@ -4726,7 +4681,7 @@ export class AppState {
       this.consecutiveControlFailures = 0;
       this.reconnectAttempt = 0;
       this.clearRetryTimer();
-      if (wasOffline && this.api && this.stage === 'inGame') {
+      if (wasOffline && this.api && (this.stage === 'inGame' || this.stage === 'downloading')) {
         void this.sharedBoard.syncFromServer().then(() => this.sharedBoard.flushPendingOps());
       }
     } else {
@@ -4877,7 +4832,7 @@ export class AppState {
   }
 
   private async flushQueuedCardViews(api: TabletApi): Promise<void> {
-    if (this.queuedCardViewIntents.size === 0 || this.stage !== 'inGame') return;
+    if (this.queuedCardViewIntents.size === 0 || (this.stage !== 'inGame' && this.stage !== 'downloading')) return;
     const workers: Promise<void>[] = [];
     for (const cardId of Array.from(this.queuedCardViewIntents.keys())) {
       const w = this.ensureCardViewWorker(api, cardId);
@@ -5259,7 +5214,7 @@ export class AppState {
   private async syncReaderCache(client: TabletApi, forceRefresh: boolean): Promise<void> {
     const roleBook = this.confirmedReaderBook;
     const catJson = this.confirmedReaderCatalog;
-    if (!roleBook || !catJson || this.api !== client || this.stage !== 'inGame') return;
+    if (!roleBook || !catJson || this.api !== client || (this.stage !== 'inGame' && this.stage !== 'downloading')) return;
     const cat = parseCatalog(catJson);
     const authority = this.readerScope(client, cat, roleBook);
     if (
@@ -5273,17 +5228,17 @@ export class AppState {
     }
     if (this.downloadPreferenceIdentity !== authority.authorityIdentity) {
       const disabled = await getPref(`localdm.downloadDisabled.${authority.authorityIdentity}`);
-      if (this.api !== client || this.stage !== 'inGame') return;
+      if (this.api !== client || (this.stage !== 'inGame' && this.stage !== 'downloading')) return;
       this.downloadPreferenceIdentity = authority.authorityIdentity;
       this.downloadDisabled = disabled === 'true';
-      this.downloadSkipped = this.downloadDisabled;
+      if (this.downloadDisabled) this.downloadSkipped = true;
     }
     // 新电脑：先取清单。清单是「这台平板该有哪些文件、每份文件什么版本」的唯一来源，
     // 有清单就不再逐个 HEAD 问大小，也不用地址、局、代次、随机号拼键。
     const task = captureTaskIdentity(this);
     if (!task) return;
     const manifest = await this.fetchReaderManifest(client, catJson.readerManifestSupported === true);
-    if (!isTaskIdentityCurrent(this, task) || this.stage !== 'inGame') return;
+    if (!isTaskIdentityCurrent(this, task) || (this.stage !== 'inGame' && this.stage !== 'downloading')) return;
     if (manifest === 'denied') {
       this.resetReaderAuthorization(true);
       this.bookReloadPending = true;
@@ -5429,7 +5384,7 @@ export class AppState {
       epoch === this.readerCacheEpoch &&
       this.myRoleId === authority.role &&
       this._sessionId === authority.session &&
-      this.stage === 'inGame';
+      (this.stage === 'inGame' || this.stage === 'downloading');
     this.checkingReaderCache = true;
     try {
       await this.readerCache.activate(scope, paths, { versions });
@@ -5457,6 +5412,7 @@ export class AppState {
     }
     // 已经存完的同一本不必再进下载页。
     if (this.readerCache.complete || paths.size === 0) this.downloadSkipped = true;
+    this.recomputeStage();
   }
 
   private async restoreReaderSnapshot(client: TabletApi, token: number): Promise<void> {
@@ -5523,10 +5479,10 @@ export class AppState {
       this.page = Math.min(Math.max(1, Number(saved.page ?? 1)), Math.max(1, this.rolePageCount));
       this.isAdmin = false;
       this.section = 'book';
-      this.stage = 'inGame';
       this.online = false;
       this.readerSnapshotRestored = true;
       this.downloadSkipped = true;
+      this.recomputeStage();
       void this.bindReaderNotes();
       this.notify();
     } catch {
@@ -5708,6 +5664,7 @@ export class AppState {
   async clearReaderCache(): Promise<void> {
     this.downloadDisabled = true;
     this.downloadSkipped = true;
+    this.recomputeStage();
     if (this.readerCacheIdentity) await setPref(`localdm.downloadDisabled.${this.readerCacheIdentity}`, 'true');
     const epoch = this.readerCacheEpoch;
     await this.readerCache.clear();

@@ -1,14 +1,32 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type ViewStyle,
+} from 'react-native';
 import { ActionPressable } from './ActionPressable';
-import { GlassSurface } from './GlassSurface';
 import { toggleButtonA11y } from './webAria';
 import type { ClueCard, Role } from '../data/models';
+import { useAppState } from '../data/AppStateContext';
+import { seatImageSource } from '../data/pageImages';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT } from '../theme/tokens';
 import { SPACE, alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
 import { playSfx } from '../utils/sfx';
+import { Avatar, Capsule, IconButton } from '../v2/kit';
+import { mix, resolveV2Colors } from '../v2/theme';
+
+export interface CardMoreMenuItem {
+  key: string;
+  testID?: string;
+  label: string;
+  active?: boolean;
+  onPress: () => void;
+}
 
 export interface CardActionBarProps {
   card: ClueCard;
@@ -19,7 +37,20 @@ export interface CardActionBarProps {
   relatedOpen: boolean;
   shareOpen?: boolean;
   onShareOpenChange?: (open: boolean) => void;
+  moreOpen?: boolean;
+  onMoreOpenChange?: (open: boolean) => void;
+  moreItems?: readonly CardMoreMenuItem[];
   onBarHeightChange?: (height: number) => void;
+  onPrev?: () => void;
+  canPrev?: boolean;
+  prevTestID?: string;
+  onNext?: () => void;
+  canNext?: boolean;
+  nextTestID?: string;
+  onFlip?: () => void;
+  flipLabel?: string;
+  flipDisabled?: boolean;
+  flipTestID?: string;
   onToggleSeen: () => void;
   seenTestID?: string;
   onAskHost: () => void;
@@ -27,23 +58,35 @@ export interface CardActionBarProps {
   onToggleRelated: () => void;
 }
 
-const ACCENT_GOLD = '#edd19a';
-const INK_GREEN_PANEL = 'rgba(20, 29, 25, 0.96)';
-
 /**
- * 卡片大图底部操作栏：保留「标为已看过」，并列「问主持人」「给某某看」「相关记录」。
- * 所有动作均不抢占卡面手势（点击翻面、420ms 长按翻面、双指缩放、点空白关闭）。
+ * 卡片大图底部单颗胶囊操作栏（补稿第 1、2 节）：
+ * 顺序：上一张（图标） · 翻面（图标） · 标为已看过（文字，已看过高亮） · 问主持人（文字） · 给某某看（文字） · 更多（图标） · 下一张（图标）
+ * - 「给某某看」在胶囊正上方弹出单行角色浮层（小头像 + 名字，横向滚动，无标题），发出后在胶囊位置显示 2 秒轻提示「已私聊给 某某」。
+ * - 「更多」向上弹出竖排文字菜单（.mo 样式）：相关记录、并排/去线索页、收藏/取消收藏、旋转。
  */
 export function CardActionBar({
   card,
   seen,
   isRecalled,
   otherRoles,
-  relatedCount,
+  relatedCount: _relatedCount,
   relatedOpen,
   shareOpen: controlledShareOpen,
   onShareOpenChange,
+  moreOpen: controlledMoreOpen,
+  onMoreOpenChange,
+  moreItems,
   onBarHeightChange,
+  onPrev,
+  canPrev = false,
+  prevTestID = 'clue-zoom-prev',
+  onNext,
+  canNext = false,
+  nextTestID = 'clue-zoom-next',
+  onFlip,
+  flipLabel = '翻面',
+  flipDisabled = false,
+  flipTestID = 'clue-zoom-flip',
   onToggleSeen,
   seenTestID = 'viewer-seen-btn',
   onAskHost,
@@ -51,15 +94,21 @@ export function CardActionBar({
   onToggleRelated,
 }: CardActionBarProps) {
   const palette = useTheme();
+  const v2 = resolveV2Colors(palette.isDark, palette);
+  const app = useAppState();
   const [uncontrolledShareOpen, setUncontrolledShareOpen] = useState(false);
+  const [uncontrolledMoreOpen, setUncontrolledMoreOpen] = useState(false);
   const shareOpen = controlledShareOpen ?? uncontrolledShareOpen;
+  const moreOpen = controlledMoreOpen ?? uncontrolledMoreOpen;
   const setShareOpen = (next: boolean | ((prev: boolean) => boolean)) => {
     const resolved = typeof next === 'function' ? next(shareOpen) : next;
-    if (onShareOpenChange) {
-      onShareOpenChange(resolved);
-    } else {
-      setUncontrolledShareOpen(resolved);
-    }
+    if (onShareOpenChange) onShareOpenChange(resolved);
+    else setUncontrolledShareOpen(resolved);
+  };
+  const setMoreOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === 'function' ? next(moreOpen) : next;
+    if (onMoreOpenChange) onMoreOpenChange(resolved);
+    else setUncontrolledMoreOpen(resolved);
   };
   const [sharingRoleId, setSharingRoleId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ text: string; isError?: boolean } | null>(null);
@@ -70,6 +119,7 @@ export function CardActionBar({
 
   useEffect(() => {
     setUncontrolledShareOpen(false);
+    setUncontrolledMoreOpen(false);
     setSharingRoleId(null);
     setFeedback(null);
     if (timerRef.current) {
@@ -92,17 +142,26 @@ export function CardActionBar({
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
       if (mountedRef.current) setFeedback(null);
-    }, 3200);
+    }, 2000);
   };
 
-  const accent = palette.isDark ? ACCENT_GOLD : palette.brass;
-  const panelBg = palette.isDark ? INK_GREEN_PANEL : palette.panel;
-  const panelBorder = designAlpha(accent, palette.isDark ? 0.28 : 0.35);
+  const accent = v2.acc;
+  const panelBg = mix(v2.pop, 0.94);
+  const panelBorder = v2.hair;
+  const errorInk = palette.isDark ? '#f0a08c' : palette.warn;
 
-  const relatedLabel = useMemo(
-    () => (relatedCount > 0 ? `相关记录 ${relatedCount}` : '相关记录'),
-    [relatedCount],
-  );
+  const resolvedMoreItems: readonly CardMoreMenuItem[] =
+    moreItems && moreItems.length > 0
+      ? moreItems
+      : [
+          {
+            key: 'related',
+            testID: 'card-action-related',
+            label: '相关记录',
+            active: relatedOpen,
+            onPress: onToggleRelated,
+          },
+        ];
 
   const handleSelectRole = async (role: Role) => {
     if (sharingRoleId) return;
@@ -122,35 +181,21 @@ export function CardActionBar({
     if (!mountedRef.current || activeCardIdRef.current !== requestCardId) return;
     setShareOpen(false);
     if (res) {
-      showFeedback(res.message, !res.ok);
+      showFeedback(res.ok ? `已私聊给 ${role.displayName}` : res.message, !res.ok);
     }
   };
 
+  const popoverShadow =
+    Platform.OS === 'web'
+      ? ({
+          boxShadow: palette.isDark
+            ? `0 16px 40px -12px ${designAlpha(APP_COLORS.black, 0.72)}, inset 0 0 0 0.5px rgba(255,255,255,0.2)`
+            : '0 12px 32px -12px rgba(36, 24, 21, 0.22), inset 0 0 0 0.5px rgba(90,50,30,0.16)',
+        } as unknown as ViewStyle)
+      : null;
+
   return (
     <View pointerEvents="box-none" style={styles.wrap}>
-      {feedback ? (
-        <View
-          testID="card-action-feedback"
-          accessibilityRole="status"
-          style={[
-            styles.feedbackPill,
-            {
-              backgroundColor: panelBg,
-              borderColor: feedback.isError ? designAlpha(palette.warn, 0.55) : panelBorder,
-            },
-          ]}
-        >
-          <Text
-            style={[
-              styles.feedbackText,
-              { color: feedback.isError ? palette.warn : accent, fontFamily: FONT.serif },
-            ]}
-          >
-            {feedback.text}
-          </Text>
-        </View>
-      ) : null}
-
       {shareOpen ? (
         <View
           testID="card-share-role-popover"
@@ -160,24 +205,24 @@ export function CardActionBar({
               backgroundColor: panelBg,
               borderColor: panelBorder,
             },
-            Platform.OS === 'web'
-              ? ({
-                  boxShadow: `0 16px 36px -12px ${designAlpha(APP_COLORS.black, 0.72)}`,
-                } as unknown as ViewStyle)
-              : null,
+            popoverShadow,
           ]}
         >
-          <Text style={[styles.popoverTitle, { color: palette.ink2, fontFamily: FONT.serif }]}>
-            私聊发给哪位角色
-          </Text>
           {otherRoles.length === 0 ? (
-            <Text style={[styles.popoverEmpty, { color: palette.ink3, fontFamily: FONT.serif }]}>
+            <Text style={[styles.popoverEmpty, { color: v2.ink3, fontFamily: FONT.serif }]}>
               本局暂无其他角色
             </Text>
           ) : (
-            <View style={styles.roleChips}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.roleChips}
+              keyboardShouldPersistTaps="handled"
+            >
               {otherRoles.map((role) => {
                 const busy = sharingRoleId === role.roleId;
+                const avatarSrc =
+                  role.seatImage && app?.api ? seatImageSource(app.api, role.seatImage) ?? null : null;
                 return (
                   <ActionPressable
                     key={role.roleId}
@@ -188,141 +233,217 @@ export function CardActionBar({
                     onPress={() => void handleSelectRole(role)}
                     style={[
                       styles.roleChip,
-                      {
-                        backgroundColor: designAlpha(accent, busy ? 0.24 : 0.12),
-                        borderColor: designAlpha(accent, 0.36),
-                      },
+                      busy && { opacity: 0.6 },
                     ]}
                   >
+                    <Avatar source={avatarSrc} name={role.displayName} size={26} decorative />
                     <Text
                       style={[
                         styles.roleChipText,
-                        { color: palette.ink, fontFamily: FONT.serif },
+                        { color: v2.ink, fontFamily: FONT.serif },
                       ]}
                       numberOfLines={1}
                     >
-                      {busy ? '发送中…' : role.displayName}
+                      {role.displayName}
                     </Text>
                   </ActionPressable>
                 );
               })}
-            </View>
+            </ScrollView>
           )}
+        </View>
+      ) : null}
+
+      {moreOpen ? (
+        <View
+          testID="card-more-menu"
+          style={[
+            styles.moreMenu,
+            {
+              backgroundColor: panelBg,
+              borderColor: panelBorder,
+            },
+            popoverShadow,
+          ]}
+        >
+          {resolvedMoreItems.map((item) => (
+            <ActionPressable
+              key={item.key}
+              testID={item.testID ?? `card-more-${item.key}`}
+              accessibilityRole="button"
+              accessibilityLabel={item.label}
+              onPress={() => {
+                playSfx('tap');
+                setMoreOpen(false);
+                item.onPress();
+              }}
+              style={styles.moreMenuItem}
+            >
+              <Text
+                style={[
+                  styles.moreMenuText,
+                  { color: item.active ? accent : v2.ink, fontFamily: FONT.serif },
+                ]}
+              >
+                {item.label}
+              </Text>
+            </ActionPressable>
+          ))}
         </View>
       ) : null}
 
       <View
         testID="card-action-bar-row"
-        style={styles.barRow}
         onLayout={(e) => {
           const h = Math.ceil(e.nativeEvent.layout.height);
           if (h > 0) onBarHeightChange?.(h);
         }}
       >
-        <ActionPressable
-          testID={seenTestID}
-          {...toggleButtonA11y(seen)}
-          accessibilityLabel={seen ? '取消已看过' : '标为已看过'}
-          hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-          onPress={() => {
-            playSfx('tap');
-            onToggleSeen();
-          }}
-        >
-          {seen ? (
-            <View style={[styles.actionBtn, styles.seenBtnActive, { backgroundColor: palette.brass }]}>
-              <Text style={[styles.actionText, { color: palette.on, fontFamily: FONT.sans }]}>
-                取消已看过
-              </Text>
-            </View>
-          ) : (
-            <GlassSurface borderRadius={20} style={styles.actionBtn}>
-              <Text style={[styles.actionText, { color: palette.ink, fontFamily: FONT.sans }]}>
-                标为已看过
-              </Text>
-            </GlassSurface>
-          )}
-        </ActionPressable>
-
-        <ActionPressable
-          testID="card-action-ask-host"
-          accessibilityRole="button"
-          accessibilityLabel={isRecalled ? '已收回，无法问主持人' : '问主持人'}
-          accessibilityState={{ disabled: isRecalled }}
-          disabled={isRecalled}
-          hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-          onPress={() => {
-            playSfx('tap');
-            setShareOpen(false);
-            onAskHost();
-          }}
-          style={isRecalled ? styles.disabledBtn : undefined}
-        >
-          <GlassSurface borderRadius={20} style={styles.actionBtn}>
-            <Text style={[styles.actionText, { color: accent, fontFamily: FONT.serif }]}>
-              问主持人
-            </Text>
-          </GlassSurface>
-        </ActionPressable>
-
-        <ActionPressable
-          testID="card-action-share-role"
-          {...toggleButtonA11y(shareOpen, { disabled: isRecalled })}
-          accessibilityLabel={isRecalled ? '已收回，无法给某某看' : '给某某看'}
-          disabled={isRecalled}
-          hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-          onPress={() => {
-            playSfx('tap');
-            setShareOpen((prev) => !prev);
-          }}
-          style={isRecalled ? styles.disabledBtn : undefined}
-        >
-          <GlassSurface
-            borderRadius={20}
+        {feedback ? (
+          <View
+            testID="card-action-feedback"
+            accessibilityRole="status"
+            accessibilityLiveRegion="polite"
             style={[
-              styles.actionBtn,
-              shareOpen && { backgroundColor: designAlpha(accent, 0.2) },
+              styles.feedbackPill,
+              {
+                backgroundColor: panelBg,
+                borderColor: feedback.isError ? designAlpha(errorInk, 0.5) : panelBorder,
+              },
+              popoverShadow,
             ]}
           >
             <Text
               style={[
-                styles.actionText,
-                { color: shareOpen ? accent : palette.ink, fontFamily: FONT.serif },
+                styles.feedbackText,
+                { color: feedback.isError ? errorInk : v2.ink, fontFamily: FONT.serif },
               ]}
             >
-              给某某看
+              {feedback.text}
             </Text>
-          </GlassSurface>
-        </ActionPressable>
+          </View>
+        ) : (
+          <Capsule style={styles.capsule}>
+            {onPrev ? (
+              <IconButton
+                testID={prevTestID}
+                icon="prv"
+                label="上一张"
+                size={21}
+                disabled={!canPrev}
+                onPress={onPrev}
+              />
+            ) : null}
 
-        <ActionPressable
-          testID="card-action-related"
-          {...toggleButtonA11y(relatedOpen)}
-          accessibilityLabel="相关记录"
-          hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-          onPress={() => {
-            playSfx('tap');
-            setShareOpen(false);
-            onToggleRelated();
-          }}
-        >
-          <GlassSurface
-            borderRadius={20}
-            style={[
-              styles.actionBtn,
-              relatedOpen && { backgroundColor: designAlpha(accent, 0.2) },
-            ]}
-          >
-            <Text
+            {onFlip ? (
+              <IconButton
+                testID={flipTestID}
+                icon="flip"
+                label={flipLabel}
+                size={21}
+                disabled={flipDisabled}
+                onPress={onFlip}
+              />
+            ) : null}
+
+            <ActionPressable
+              testID={seenTestID}
+              {...toggleButtonA11y(seen)}
+              accessibilityLabel={seen ? '取消已看过' : '标为已看过'}
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+              onPress={() => {
+                playSfx('tap');
+                setShareOpen(false);
+                setMoreOpen(false);
+                onToggleSeen();
+              }}
               style={[
-                styles.actionText,
-                { color: relatedOpen ? accent : palette.ink, fontFamily: FONT.serif },
+                styles.capTextBtn,
+                seen && { backgroundColor: designAlpha(accent, 0.18) },
               ]}
             >
-              {relatedLabel}
-            </Text>
-          </GlassSurface>
-        </ActionPressable>
+              <Text
+                style={[
+                  styles.capText,
+                  { color: seen ? accent : v2.ink, fontFamily: FONT.serif },
+                ]}
+              >
+                {seen ? '取消已看过' : '标为已看过'}
+              </Text>
+            </ActionPressable>
+
+            <ActionPressable
+              testID="card-action-ask-host"
+              accessibilityRole="button"
+              accessibilityLabel={isRecalled ? '已收回，无法问主持人' : '问主持人'}
+              accessibilityState={{ disabled: isRecalled }}
+              disabled={isRecalled}
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+              onPress={() => {
+                playSfx('tap');
+                setShareOpen(false);
+                setMoreOpen(false);
+                onAskHost();
+              }}
+              style={[styles.capTextBtn, isRecalled && styles.disabledBtn]}
+            >
+              <Text style={[styles.capText, { color: v2.ink, fontFamily: FONT.serif }]}>
+                问主持人
+              </Text>
+            </ActionPressable>
+
+            <ActionPressable
+              testID="card-action-share-role"
+              {...toggleButtonA11y(shareOpen, { disabled: isRecalled })}
+              accessibilityLabel={isRecalled ? '已收回，无法给某某看' : '给某某看'}
+              disabled={isRecalled}
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+              onPress={() => {
+                playSfx('tap');
+                setMoreOpen(false);
+                setShareOpen((prev) => !prev);
+              }}
+              style={[
+                styles.capTextBtn,
+                shareOpen && { backgroundColor: designAlpha(accent, 0.18) },
+                isRecalled && styles.disabledBtn,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.capText,
+                  { color: shareOpen ? accent : v2.ink, fontFamily: FONT.serif },
+                ]}
+              >
+                给某某看
+              </Text>
+            </ActionPressable>
+
+            <IconButton
+              testID="card-action-more"
+              icon="more"
+              label="更多"
+              size={21}
+              on={moreOpen || relatedOpen}
+              onPress={() => {
+                playSfx('tap');
+                setShareOpen(false);
+                setMoreOpen((prev) => !prev);
+              }}
+            />
+
+            {onNext ? (
+              <IconButton
+                testID={nextTestID}
+                icon="nxt"
+                label="下一张"
+                size={21}
+                disabled={!canNext}
+                onPress={onNext}
+              />
+            ) : null}
+          </Capsule>
+        )}
       </View>
     </View>
   );
@@ -334,25 +455,22 @@ const styles = StyleSheet.create({
     gap: SPACE[2],
     maxWidth: '100%',
   },
-  barRow: {
+  capsule: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACE[2],
+    gap: 2,
+    paddingHorizontal: 8,
+    maxWidth: '100%',
   },
-  actionBtn: {
+  capTextBtn: {
     height: 40,
-    paddingHorizontal: SPACE[4],
+    paddingHorizontal: 14,
     borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  seenBtnActive: {
-    paddingHorizontal: SPACE[4],
-  },
-  actionText: {
-    fontSize: 14,
+  capText: {
+    fontSize: 16,
     fontWeight: '600',
     letterSpacing: 0.4,
   },
@@ -360,50 +478,67 @@ const styles = StyleSheet.create({
     opacity: 0.42,
   },
   rolePopover: {
-    paddingHorizontal: SPACE[4],
-    paddingVertical: SPACE[3],
-    borderRadius: 16,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 28,
     borderWidth: StyleSheet.hairlineWidth,
-    minWidth: 220,
-    maxWidth: 420,
-    gap: SPACE[2],
+    maxWidth: 720,
     alignItems: 'center',
   },
-  popoverTitle: {
-    fontSize: 13,
-    fontWeight: '600',
-    letterSpacing: 0.6,
-  },
   popoverEmpty: {
-    fontSize: 13,
-    paddingVertical: SPACE[1],
+    fontSize: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
   },
   roleChips: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: SPACE[2],
+    flexWrap: 'nowrap',
+    alignItems: 'center',
+    gap: 4,
   },
   roleChip: {
-    paddingHorizontal: SPACE[3],
-    paddingVertical: SPACE[2],
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    minHeight: 36,
-    justifyContent: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    height: 40,
+    paddingHorizontal: 12,
+    borderRadius: 20,
+    flexShrink: 0,
   },
   roleChipText: {
-    fontSize: 14,
-    fontWeight: '500',
+    fontSize: 15,
+    fontWeight: '600',
   },
-  feedbackPill: {
-    paddingHorizontal: SPACE[4],
-    paddingVertical: SPACE[2],
+  moreMenu: {
+    minWidth: 164,
+    paddingVertical: 6,
+    paddingHorizontal: 8,
     borderRadius: 18,
     borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'stretch',
+  },
+  moreMenuItem: {
+    height: 44,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    justifyContent: 'center',
+  },
+  moreMenuText: {
+    fontSize: 16,
+    fontWeight: '600',
+    letterSpacing: 0.4,
+  },
+  feedbackPill: {
+    height: 48,
+    paddingHorizontal: 26,
+    borderRadius: 24,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   feedbackText: {
-    fontSize: 13,
-    fontWeight: '500',
+    fontSize: 17,
+    fontWeight: '600',
+    letterSpacing: 0.4,
   },
 });

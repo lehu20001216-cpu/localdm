@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { SONG, useV2 } from '../../../v2/theme';
 import { COMING_SOON_GAMES, getRegisteredGames } from '../registry';
 import { getMinigamePalette } from '../shared/palette';
 import type { GameId, MinigameThemeMode } from '../types';
@@ -19,35 +20,17 @@ export function MiniGameLobby({
   onClose,
 }: MiniGameLobbyProps) {
   const p = getMinigamePalette(theme);
+  const { c } = useV2();
   const { width: viewportWidth } = useWindowDimensions();
   const isTwoColumn = viewportWidth >= 600;
   const [noticesOpen, setNoticesOpen] = useState(false);
   const playableGames = getRegisteredGames();
 
   return (
-    <View testID="minigame-lobby" style={[styles.root, { backgroundColor: p.bg }]}>
+    <View testID="minigame-lobby" style={[styles.root, { backgroundColor: c.bg }]}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
-        <View style={styles.hero}>
-          <View style={styles.heroText}>
-            <Text style={[styles.title, { color: p.ink }]}>小游戏角</Text>
-            <Text style={[styles.subtitle, { color: p.inkMuted }]}>
-              候场或等待他人思考时可随时放松；主局进度与连接保持在线，重要动态会第一时间提醒。
-            </Text>
-          </View>
-          <Pressable
-            testID="minigame-lobby-notices-btn"
-            accessibilityRole="button"
-            accessibilityLabel="关于与第三方声明"
-            onPress={() => setNoticesOpen(true)}
-            style={[styles.secondaryBtn, { backgroundColor: p.surfaceElevated, borderColor: p.cardBorder }]}
-          >
-            <Text style={[styles.secondaryBtnText, { color: p.inkMuted }]}>关于 / 第三方声明</Text>
-          </Pressable>
-        </View>
-
         {playableGames.length > 0 ? (
           <View style={styles.section}>
-            <Text style={[styles.sectionTitle, { color: p.ink }]}>当前可用</Text>
             <View style={styles.grid}>
               {playableGames.map((game) => {
                 const tripped = isGameTripped(game.meta.id);
@@ -64,43 +47,32 @@ export function MiniGameLobby({
                       styles.card,
                       isTwoColumn ? styles.cardTwoCol : styles.cardSingleCol,
                       {
-                        backgroundColor: p.surface,
-                        borderColor: tripped ? p.danger : p.cardBorder,
+                        backgroundColor: c.pop,
+                        borderColor: tripped ? p.danger : c.hair,
                         opacity: tripped ? 0.68 : 1,
                       },
                     ]}
                   >
                     <View style={styles.cardHeader}>
-                      <Text style={[styles.cardTitle, { color: p.ink }]}>{game.meta.title}</Text>
+                      <Text style={[styles.cardTitle, { color: c.ink, fontFamily: SONG }]}>{game.meta.title}</Text>
                       {game.meta.badge ? (
-                        <View style={[styles.badge, { backgroundColor: p.accentSoft }]}>
-                          <Text style={[styles.badgeText, { color: p.accent }]}>{game.meta.badge}</Text>
+                        <View style={[styles.badge, { backgroundColor: c.soft }]}>
+                          <Text style={[styles.badgeText, { color: c.acc }]}>{game.meta.badge}</Text>
                         </View>
                       ) : null}
                     </View>
-                    <Text style={[styles.cardSubtitle, { color: p.inkMuted }]}>
-                      {tripped ? '本局内连续异常已自动停用，请稍后重试或返回主局。' : game.meta.subtitle}
-                    </Text>
-                    <Text style={[styles.cardCta, { color: tripped ? p.danger : p.accent }]}>
-                      {tripped ? '已熔断禁用' : game.meta.devOnly ? '进入演练' : '开始游玩'}
+                    <Text style={[styles.cardCta, { color: tripped ? p.danger : c.acc, fontFamily: SONG }]}>
+                      {tripped ? '已熔断禁用' : game.meta.devOnly ? '演练' : '开始'}
                     </Text>
                   </Pressable>
                 );
               })}
             </View>
           </View>
-        ) : (
-          <View style={[styles.emptyBox, { backgroundColor: p.surface, borderColor: p.cardBorder }]}>
-            <Text style={[styles.emptyTitle, { color: p.ink }]}>经典小游戏即将上线</Text>
-            <Text style={[styles.emptyDesc, { color: p.inkMuted }]}>
-              扫雷、数独、消消乐与蜘蛛纸牌正在陆续接入中，敬请期待。
-            </Text>
-          </View>
-        )}
+        ) : null}
 
         {COMING_SOON_GAMES.length > 0 ? (
           <View style={styles.section}>
-            <Text style={[styles.sectionTitle, { color: p.inkMuted }]}>即将上线（敬请期待）</Text>
             <View style={styles.grid}>
               {COMING_SOON_GAMES.map((meta) => (
                 <View
@@ -110,19 +82,15 @@ export function MiniGameLobby({
                     styles.card,
                     isTwoColumn ? styles.cardTwoCol : styles.cardSingleCol,
                     {
-                      backgroundColor: p.surface,
-                      borderColor: p.cardBorder,
-                      opacity: 0.72,
+                      backgroundColor: c.pop,
+                      borderColor: c.hair,
+                      opacity: 0.6,
                     },
                   ]}
                 >
                   <View style={styles.cardHeader}>
-                    <Text style={[styles.cardTitle, { color: p.ink }]}>{meta.title}</Text>
-                    <View style={[styles.badge, { backgroundColor: p.badgeBg }]}>
-                      <Text style={[styles.badgeText, { color: p.badgeInk }]}>敬请期待</Text>
-                    </View>
+                    <Text style={[styles.cardTitle, { color: c.ink, fontFamily: SONG }]}>{meta.title}</Text>
                   </View>
-                  <Text style={[styles.cardSubtitle, { color: p.inkSubtle }]}>{meta.subtitle}</Text>
                 </View>
               ))}
             </View>
@@ -131,13 +99,13 @@ export function MiniGameLobby({
 
         <View style={styles.footer}>
           <Pressable
-            testID="minigame-lobby-close-btn"
+            testID="minigame-lobby-notices-btn"
             accessibilityRole="button"
-            accessibilityLabel="收起小游戏角"
-            onPress={onClose}
-            style={[styles.secondaryBtn, { backgroundColor: p.surfaceElevated, borderColor: p.cardBorder }]}
+            accessibilityLabel="关于与第三方声明"
+            onPress={() => setNoticesOpen(true)}
+            style={styles.textFooterBtn}
           >
-            <Text style={[styles.secondaryBtnText, { color: p.ink }]}>收起小游戏角</Text>
+            <Text style={[styles.secondaryBtnText, { color: c.ink3, fontFamily: SONG }]}>第三方声明</Text>
           </Pressable>
         </View>
       </ScrollView>
@@ -266,5 +234,10 @@ const styles = StyleSheet.create({
   footer: {
     alignItems: 'flex-start',
     paddingTop: 4,
+  },
+  textFooterBtn: {
+    minHeight: 40,
+    paddingHorizontal: 8,
+    justifyContent: 'center',
   },
 });

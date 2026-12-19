@@ -22,7 +22,9 @@ import {
   type SharedBoardToolMode,
 } from '../components/SharedBoardCanvas';
 import { Frame } from '../v2/Frame';
-import { Avatar, V2Pressable } from '../v2/kit';
+import { ExtraIconButton } from '../v2-pages/icons';
+import { Avatar, IconButton, V2Pressable } from '../v2/kit';
+import { V2_LAYERS } from '../v2/layers';
 import { SONG, fade, mix, useV2 } from '../v2/theme';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
@@ -150,6 +152,29 @@ function BoardScreenContent({
       if (undoToastTimerRef.current) clearTimeout(undoToastTimerRef.current);
     };
   }, [app, app.sharedBoard, app.online]);
+
+  // Web keyboard undo/redo shortcut
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'z') {
+        ev.preventDefault();
+        if (subTab === 'shared') {
+          if (ev.shiftKey) app.sharedBoard.redo();
+          else app.sharedBoard.undo();
+        } else {
+          if (ev.shiftKey) app.personalBoard.redo();
+          else app.personalBoard.undo();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [app.personalBoard, app.sharedBoard, subTab]);
 
   const showToast = useCallback((msg: string, ms = 3000) => {
     setUndoToast(msg);
@@ -386,54 +411,225 @@ function BoardScreenContent({
 
   const viewers = app.sharedBoard.viewers;
   const pendingCount = app.sharedBoard.pendingCount;
+  const hasClipItem = app.appClipboard.hasItem(app.boardIsolationScope);
 
-  return (
-    <Frame {...frame} section="board">
-      <View style={[styles.container, { paddingTop: dt + 56, paddingBottom: db + 76 }]}>
-        {/* Top centered「共享 / 我的」toggle */}
+  const sharedTools =
+    subTab === 'shared' ? (
+      <>
+        <ExtraIconButton
+          testID="shared-tool-pen"
+          icon="pen"
+          label="笔"
+          on={toolMode === 'pen'}
+          onPress={() => {
+            setMoreOpen(false);
+            setToolMode(toolMode === 'pen' ? 'scroll' : 'pen');
+          }}
+        />
+        <ExtraIconButton
+          testID="shared-tool-text"
+          icon="textBox"
+          label="文字"
+          onPress={() => {
+            setMoreOpen(false);
+            setTextModalOpen(true);
+          }}
+        />
+        <IconButton
+          testID="shared-tool-lasso"
+          icon="lasso"
+          label="整理"
+          on={toolMode === 'lasso'}
+          onPress={() => {
+            setMoreOpen(false);
+            if (toolMode === 'lasso') {
+              setLassoSelection(null);
+              setToolMode('scroll');
+            } else {
+              setToolMode('lasso');
+            }
+          }}
+        />
+        <IconButton
+          testID="shared-tool-more"
+          icon="more"
+          label="更多"
+          on={moreOpen}
+          onPress={() => setMoreOpen((v) => !v)}
+        />
+      </>
+    ) : undefined;
+
+  const boardOverlay = (
+    <>
+      {/* Top-centered「共享 / 我的」toggle aligned with frame banner */}
+      <View
+        style={[styles.subTabBar, { top: 14 + dt }]}
+        testID="board-subtab-bar"
+        pointerEvents="box-none"
+        accessibilityRole="tablist"
+        accessibilityLabel="黑板视图切换"
+      >
+        <V2Pressable
+          testID="board-subtab-shared"
+          accessibilityRole="tab"
+          accessibilityState={{ selected: subTab === 'shared' }}
+          onPress={() => {
+            setMoreOpen(false);
+            setSubTab('shared');
+          }}
+          style={styles.subTabBtn}
+        >
+          <Text
+            style={[
+              styles.subTabText,
+              subTab === 'shared' ? { color: c.ink, fontWeight: '600' } : { color: c.ink3 },
+            ]}
+          >
+            共享
+          </Text>
+          {subTab === 'shared' ? <View style={[styles.subTabLine, { backgroundColor: c.ink }]} /> : null}
+        </V2Pressable>
+
+        <V2Pressable
+          testID="board-subtab-mine"
+          accessibilityRole="tab"
+          accessibilityState={{ selected: subTab === 'mine' }}
+          onPress={() => {
+            setMoreOpen(false);
+            setSubTab('mine');
+          }}
+          style={styles.subTabBtn}
+        >
+          <Text
+            style={[
+              styles.subTabText,
+              subTab === 'mine' ? { color: c.ink, fontWeight: '600' } : { color: c.ink3 },
+            ]}
+          >
+            我的
+          </Text>
+          {subTab === 'mine' ? <View style={[styles.subTabLine, { backgroundColor: c.ink }]} /> : null}
+        </V2Pressable>
+      </View>
+
+      {/* Shared board more menu dropdown (houses secondary & fallback controls) */}
+      {subTab === 'shared' && moreOpen ? (
         <View
-          style={styles.subTabBar}
-          testID="board-subtab-bar"
-          accessibilityRole="tablist"
-          accessibilityLabel="黑板视图切换"
+          testID="shared-more-menu"
+          style={[
+            styles.moreMenu,
+            themed.moreMenu,
+            { top: 72 + dt, right: 64 },
+          ]}
         >
           <V2Pressable
-            testID="board-subtab-shared"
-            accessibilityRole="tab"
-            accessibilityState={{ selected: subTab === 'shared' }}
-            onPress={() => setSubTab('shared')}
-            style={styles.subTabBtn}
+            testID="shared-tool-scroll"
+            onPress={() => {
+              setToolMode('scroll');
+              setMoreOpen(false);
+            }}
+            style={[styles.moreItem, toolMode === 'scroll' && themed.toolBtnActive]}
           >
-            <Text
-              style={[
-                styles.subTabText,
-                subTab === 'shared' ? { color: c.ink, fontWeight: '600' } : { color: c.ink2 },
-              ]}
-            >
-              共享
+            <Text style={[styles.toolText, themed.toolText, toolMode === 'scroll' && themed.toolTextActive]}>
+              移动画布
             </Text>
-            {subTab === 'shared' ? <View style={[styles.subTabLine, { backgroundColor: c.acc }]} /> : null}
           </V2Pressable>
-
           <V2Pressable
-            testID="board-subtab-mine"
-            accessibilityRole="tab"
-            accessibilityState={{ selected: subTab === 'mine' }}
-            onPress={() => setSubTab('mine')}
-            style={styles.subTabBtn}
+            testID="shared-tool-eraser"
+            onPress={() => {
+              setToolMode(toolMode === 'eraser' ? 'scroll' : 'eraser');
+              setMoreOpen(false);
+            }}
+            style={[styles.moreItem, toolMode === 'eraser' && themed.toolBtnActive]}
           >
-            <Text
-              style={[
-                styles.subTabText,
-                subTab === 'mine' ? { color: c.ink, fontWeight: '600' } : { color: c.ink2 },
-              ]}
-            >
-              我的
+            <Text style={[styles.toolText, themed.toolText, toolMode === 'eraser' && themed.toolTextActive]}>
+              橡皮
             </Text>
-            {subTab === 'mine' ? <View style={[styles.subTabLine, { backgroundColor: c.acc }]} /> : null}
+          </V2Pressable>
+          <V2Pressable
+            testID="shared-tool-card"
+            onPress={() => {
+              setMoreOpen(false);
+              setCardPickerOpen(true);
+            }}
+            style={styles.moreItem}
+          >
+            <Text style={[styles.toolText, themed.toolText]}>贴线索卡</Text>
+          </V2Pressable>
+          {hasClipItem ? (
+            <V2Pressable
+              testID="shared-tool-paste"
+              onPress={() => {
+                setMoreOpen(false);
+                handlePasteAt();
+              }}
+              style={styles.moreItem}
+            >
+              <Text style={[styles.toolText, { color: c.acc }]}>粘贴</Text>
+            </V2Pressable>
+          ) : null}
+          <V2Pressable
+            testID="shared-tool-undo"
+            disabled={!app.sharedBoard.canUndo}
+            onPress={() => {
+              app.sharedBoard.undo();
+              setMoreOpen(false);
+            }}
+            style={[styles.moreItem, !app.sharedBoard.canUndo && styles.toolBtnDisabled]}
+          >
+            <Text style={[styles.toolText, themed.toolText]}>撤销</Text>
+          </V2Pressable>
+          <V2Pressable
+            testID="shared-tool-redo"
+            disabled={!app.sharedBoard.canRedo}
+            onPress={() => {
+              app.sharedBoard.redo();
+              setMoreOpen(false);
+            }}
+            style={[styles.moreItem, !app.sharedBoard.canRedo && styles.toolBtnDisabled]}
+          >
+            <Text style={[styles.toolText, themed.toolText]}>重做</Text>
+          </V2Pressable>
+          {!nativeBoardActive ? (
+            <>
+              <V2Pressable
+                testID="shared-tool-zoom-out"
+                onPress={() => setZoomScale((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))}
+                style={styles.moreItem}
+              >
+                <Text style={[styles.toolText, themed.toolText]}>缩小画布</Text>
+              </V2Pressable>
+              <V2Pressable
+                testID="shared-tool-zoom-in"
+                onPress={() => setZoomScale((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
+                style={styles.moreItem}
+              >
+                <Text style={[styles.toolText, themed.toolText]}>放大画布</Text>
+              </V2Pressable>
+            </>
+          ) : null}
+          <View style={[styles.moreDivider, { backgroundColor: c.hair }]} />
+          <V2Pressable
+            testID="shared-clear-mine-btn"
+            onPress={handleClearMine}
+            style={styles.moreItem}
+          >
+            <Text style={[styles.moreDangerText, themed.moreDangerText]}>清空我的内容</Text>
           </V2Pressable>
         </View>
+      ) : null}
+    </>
+  );
 
+  return (
+    <Frame {...frame} section="board" tools={sharedTools} overlay={boardOverlay}>
+      <View
+        style={[
+          styles.container,
+          subTab === 'mine' ? { paddingTop: dt + 64, paddingBottom: db + 64 } : null,
+        ]}
+      >
         {subTab === 'mine' ? (
           <View testID="board-mine-container" style={styles.mineWrap}>
             <PersonalBoardPanel
@@ -500,6 +696,7 @@ function BoardScreenContent({
               toolMode={toolMode}
               penColor={penColor}
               zoomScale={zoomScale}
+              onZoomScaleChange={setZoomScale}
               allowFingerDrawing={toolMode === 'pen'}
               showToolPicker={subTab === 'shared' && toolMode !== 'lasso'}
               canUndo={app.sharedBoard.canUndo}
@@ -519,6 +716,7 @@ function BoardScreenContent({
               onOpenCard={(cardId) => app.jumpToCard(cardId)}
               onJumpToSource={handleSharedJumpToSource}
               onSelectLasso={(rect: BoardRect) => setLassoSelection(app.sharedBoard.selectInRect(rect))}
+              onSelectLassoExact={setLassoSelection}
               onMoveLasso={(dx, dy) => {
                 if (!lassoSelection) return;
                 app.sharedBoard.moveLassoSelection(lassoSelection, dx, dy);
@@ -544,10 +742,10 @@ function BoardScreenContent({
               }}
             />
 
-            {/* Top-left online viewer avatars + offline sync badge */}
-            <View pointerEvents="box-none" style={styles.topLeftOverlay}>
+            {/* Top-left bare online viewer avatars + offline sync badge */}
+            <View pointerEvents="box-none" style={[styles.topLeftOverlay, { top: 76 + dt }]}>
               {viewers.length > 0 ? (
-                <View testID="shared-board-viewers" style={[styles.viewersPill, themed.viewersPill]}>
+                <View testID="shared-board-viewers" style={styles.viewersRow}>
                   {viewers.map((v) => {
                     const roleInfo = roleMap.get(v.roleId);
                     const name = roleInfo?.displayName ?? v.roleId;
@@ -556,18 +754,22 @@ function BoardScreenContent({
                       <View
                         key={v.roleId}
                         testID={`shared-board-viewer-${v.roleId}`}
+                        accessibilityLabel={v.writing ? `${name}正在写` : `${name}在看`}
                         style={[
                           styles.viewerAvatarWrap,
-                          v.writing ? themed.viewerWritingRing : null,
+                          v.writing
+                            ? {
+                                borderColor: c.acc,
+                                borderWidth: 1.5,
+                                padding: 1.5,
+                              }
+                            : null,
                         ]}
                       >
-                        <Avatar source={face} name={name} size={26} decorative />
+                        <Avatar source={face} name={name} size={34} decorative />
                       </View>
                     );
                   })}
-                  <Text style={[styles.viewersLabel, themed.viewersLabel]}>
-                    {viewers.length} 人在看
-                  </Text>
                 </View>
               ) : null}
 
@@ -584,121 +786,9 @@ function BoardScreenContent({
               ) : null}
             </View>
 
-            {/* Top-right glass capsule tools */}
-            <View
-              testID="shared-board-toolbar"
-              style={[
-                styles.toolbar,
-                themed.toolbar,
-                Platform.OS === 'web'
-                  ? ({ backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)' } as object)
-                  : null,
-              ]}
-            >
-              <V2Pressable
-                testID="shared-tool-scroll"
-                onPress={() => setToolMode('scroll')}
-                style={[styles.toolBtn, toolMode === 'scroll' && themed.toolBtnActive]}
-              >
-                <Text style={[styles.toolText, themed.toolText, toolMode === 'scroll' && [styles.toolTextActive, themed.toolTextActive]]}>移动</Text>
-              </V2Pressable>
-              <V2Pressable
-                testID="shared-tool-pen"
-                onPress={() => setToolMode(toolMode === 'pen' ? 'scroll' : 'pen')}
-                style={[styles.toolBtn, toolMode === 'pen' && themed.toolBtnActive]}
-              >
-                <Text style={[styles.toolText, themed.toolText, toolMode === 'pen' && [styles.toolTextActive, themed.toolTextActive]]}>笔</Text>
-              </V2Pressable>
-              <V2Pressable
-                testID="shared-tool-eraser"
-                onPress={() => setToolMode(toolMode === 'eraser' ? 'scroll' : 'eraser')}
-                style={[styles.toolBtn, toolMode === 'eraser' && themed.toolBtnActive]}
-              >
-                <Text style={[styles.toolText, themed.toolText, toolMode === 'eraser' && [styles.toolTextActive, themed.toolTextActive]]}>擦</Text>
-              </V2Pressable>
-              <V2Pressable
-                testID="shared-tool-text"
-                onPress={() => setTextModalOpen(true)}
-                style={styles.toolBtn}
-              >
-                <Text style={[styles.toolText, themed.toolText]}>文字</Text>
-              </V2Pressable>
-              <V2Pressable
-                testID="shared-tool-lasso"
-                onPress={() => {
-                  if (toolMode === 'lasso') {
-                    setLassoSelection(null);
-                    setToolMode('scroll');
-                  } else {
-                    setToolMode('lasso');
-                  }
-                }}
-                style={[styles.toolBtn, toolMode === 'lasso' && themed.toolBtnActive]}
-              >
-                <Text style={[styles.toolText, themed.toolText, toolMode === 'lasso' && [styles.toolTextActive, themed.toolTextActive]]}>整理</Text>
-              </V2Pressable>
-              <V2Pressable
-                testID="shared-tool-card"
-                onPress={() => setCardPickerOpen(true)}
-                style={styles.toolBtn}
-              >
-                <Text style={[styles.toolText, themed.toolText]}>贴卡</Text>
-              </V2Pressable>
-              {app.appClipboard.hasItem(app.boardIsolationScope) ? (
-                <V2Pressable
-                  testID="shared-tool-paste"
-                  onPress={() => handlePasteAt()}
-                  style={styles.toolBtn}
-                >
-                  <Text style={[styles.toolText, { color: c.acc }]}>粘贴</Text>
-                </V2Pressable>
-              ) : null}
-              <V2Pressable
-                testID="shared-tool-undo"
-                disabled={!app.sharedBoard.canUndo}
-                onPress={() => app.sharedBoard.undo()}
-                style={[styles.toolBtn, !app.sharedBoard.canUndo && styles.toolBtnDisabled]}
-              >
-                <Text style={[styles.toolText, themed.toolText]}>撤销</Text>
-              </V2Pressable>
-              <V2Pressable
-                testID="shared-tool-redo"
-                disabled={!app.sharedBoard.canRedo}
-                onPress={() => app.sharedBoard.redo()}
-                style={[styles.toolBtn, !app.sharedBoard.canRedo && styles.toolBtnDisabled]}
-              >
-                <Text style={[styles.toolText, themed.toolText]}>重做</Text>
-              </V2Pressable>
-              {!nativeBoardActive ? (
-                <>
-                  <V2Pressable
-                    testID="shared-tool-zoom-out"
-                    onPress={() => setZoomScale((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))}
-                    style={styles.toolBtn}
-                  >
-                    <Text style={[styles.toolText, themed.toolText]}>缩小</Text>
-                  </V2Pressable>
-                  <V2Pressable
-                    testID="shared-tool-zoom-in"
-                    onPress={() => setZoomScale((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
-                    style={styles.toolBtn}
-                  >
-                    <Text style={[styles.toolText, themed.toolText]}>放大</Text>
-                  </V2Pressable>
-                </>
-              ) : null}
-              <V2Pressable
-                testID="shared-tool-more"
-                onPress={() => setMoreOpen((v) => !v)}
-                style={styles.toolBtn}
-              >
-                <Text style={[styles.toolText, themed.toolText]}>更多</Text>
-              </V2Pressable>
-            </View>
-
             {/* Pen color strip when pen active */}
             {toolMode === 'pen' ? (
-              <View testID="shared-pen-colors" style={[styles.colorStrip, themed.colorStrip]}>
+              <View testID="shared-pen-colors" style={[styles.colorStrip, themed.colorStrip, { top: 74 + dt, right: 26 }]}>
                 {penColors.map((hex, index) => (
                   <Pressable
                     key={`${index}-${hex}`}
@@ -713,22 +803,9 @@ function BoardScreenContent({
               </View>
             ) : null}
 
-            {/* More menu dropdown */}
-            {moreOpen ? (
-              <View testID="shared-more-menu" style={[styles.moreMenu, themed.moreMenu]}>
-                <V2Pressable
-                  testID="shared-clear-mine-btn"
-                  onPress={handleClearMine}
-                  style={styles.moreItem}
-                >
-                  <Text style={[styles.moreDangerText, themed.moreDangerText]}>清空我的内容</Text>
-                </V2Pressable>
-              </View>
-            ) : null}
-
             {/* 3-second bottom undo toast */}
             {undoToast ? (
-              <View testID="shared-board-toast" style={[styles.toast, themed.toast]}>
+              <View testID="shared-board-toast" style={[styles.toast, themed.toast, { bottom: 82 + db }]}>
                 <Text style={[styles.toastText, themed.toastText]}>{undoToast}</Text>
                 {undoToast === '已清空我的内容' && app.sharedBoard.canUndo ? (
                   <V2Pressable
@@ -857,28 +934,31 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   subTabBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: 50,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 28,
-    paddingVertical: 6,
-    zIndex: 30,
+    gap: 30,
+    zIndex: V2_LAYERS.frameChrome + 1,
   },
   subTabBtn: {
     alignItems: 'center',
-    paddingHorizontal: 8,
+    paddingHorizontal: 4,
     paddingVertical: 4,
     gap: 4,
   },
   subTabText: {
-    fontSize: 15,
+    fontSize: 20,
     fontFamily: SONG,
     letterSpacing: 1,
   },
   subTabLine: {
-    width: 24,
-    height: 2,
-    borderRadius: 999,
+    width: '100%',
+    height: 1.5,
+    borderRadius: 1,
   },
   sharedWrap: {
     flex: 1,
@@ -889,26 +969,27 @@ const styles = StyleSheet.create({
   },
   topLeftOverlay: {
     position: 'absolute',
-    top: 12,
-    left: 16,
+    top: 76,
+    left: 30,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     zIndex: 25,
   },
-  viewersPill: {
+  viewersRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    borderWidth: 1,
+    gap: 8,
   },
   viewerAvatarWrap: {
     borderRadius: 999,
     borderWidth: 1.5,
     borderColor: 'transparent',
+  },
+  moreDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginVertical: 4,
+    marginHorizontal: 8,
   },
   viewersLabel: {
     fontSize: 12,

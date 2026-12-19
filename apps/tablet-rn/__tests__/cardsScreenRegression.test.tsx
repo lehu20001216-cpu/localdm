@@ -31,6 +31,7 @@ let mockCapturedGlassProps: Array<{
 const mockScrollToCalls: Array<{ y?: number; x?: number; animated?: boolean }> = [];
 const mockGestureHandlers: Array<{
   kind: string;
+  taps?: number;
   onStart?: (e?: any) => void;
   onTouchesDown?: (e:any) => void;
   onUpdate?: (e: any) => void;
@@ -263,6 +264,7 @@ jest.mock('react-native-gesture-handler', () => {
         if (m === 'onTouchesDown' || m === 'onStart' || m === 'onUpdate' || m === 'onEnd' || m === 'onFinalize') {
           obj[m] = fn;
         }
+        if (m === 'numberOfTaps') obj.taps = fn;
         return obj;
       };
     }
@@ -664,7 +666,7 @@ describe('线索页与看图器回归（FocusLayer / FullscreenCardViewer / 分�
       const disabledBars = container.querySelectorAll('[data-pointer-events="none"][data-animated-view="1"]');
       expect(disabledBars.length).toBeGreaterThanOrEqual(2);
 
-      const tap = [...mockGestureHandlers].reverse().find((g) => g.kind === 'Tap')!;
+      const tap = [...mockGestureHandlers].reverse().find((g) => g.kind === 'Tap' && !g.taps)!;
       await act(async () => {
         tap.onEnd?.({ x: 10, y: 10 }, true); // 放大状态下点击先复位缩放，不误关
       });

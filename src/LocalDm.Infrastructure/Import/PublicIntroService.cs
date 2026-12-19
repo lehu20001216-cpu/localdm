@@ -265,6 +265,100 @@ public static class PublicIntroService
         }
     }
 
+    public const int DefaultSourceThumbnailMaxDimension = 760;
+
+    /// <summary>
+    /// 仅检查白名单原件缩略图是否已在磁盘缓存中存在，不读取原文件也不触发渲染。
+    /// </summary>
+    public static string? TryGetExistingSourceThumbnailUrl(
+        ScriptPackage package,
+        string fileId,
+        int pageNumber,
+        int maxDimension = DefaultSourceThumbnailMaxDimension,
+        string? cacheDirectory = null)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        if (string.IsNullOrWhiteSpace(fileId) || pageNumber < 1 || !IsAllowedSource(package, fileId, pageNumber))
+        {
+            return null;
+        }
+
+        var file = package.SourceFiles.FirstOrDefault(f => string.Equals(f.FileId, fileId, StringComparison.Ordinal));
+        if (file is null || pageNumber > file.PageCount || string.IsNullOrWhiteSpace(file.ContentHash))
+        {
+            return null;
+        }
+
+        return SourceThumbnailCache.TryGetExistingUrl(file.ContentHash, pageNumber, maxDimension, cacheDirectory);
+    }
+
+    /// <summary>
+    /// 按已记录的公开简介/角色介绍出处白名单获取或生成缩略图，返回虚拟主机不可变 URL。
+    /// </summary>
+    public static string? TryGetOrCreateSourceThumbnailUrl(
+        ScriptPackage package,
+        string fileId,
+        int pageNumber,
+        int maxDimension = DefaultSourceThumbnailMaxDimension,
+        string? cacheDirectory = null)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        if (string.IsNullOrWhiteSpace(fileId) || pageNumber < 1 || !IsAllowedSource(package, fileId, pageNumber))
+        {
+            return null;
+        }
+
+        var file = package.SourceFiles.FirstOrDefault(f => string.Equals(f.FileId, fileId, StringComparison.Ordinal));
+        if (file is null || pageNumber > file.PageCount || string.IsNullOrWhiteSpace(file.ContentHash))
+        {
+            return null;
+        }
+
+        return SourceThumbnailCache.GetOrCreateUrl(
+            file.ContentHash,
+            pageNumber,
+            maxDimension,
+            () => RenderSourceThumbnailJpegBytes(file, pageNumber, maxDimension),
+            cacheDirectory);
+    }
+
+    /// <summary>
+    /// 导入完成后预生成剧本包全部白名单原件缩略图（幂等：已缓存的自动跳过）。
+    /// </summary>
+    public static int PrewarmSourceThumbnails(
+        ScriptPackage package,
+        int maxDimension = DefaultSourceThumbnailMaxDimension,
+        string? cacheDirectory = null)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        var seen = new HashSet<(string FileId, int PageNumber)>();
+        var generated = 0;
+
+        void TryWarm(IEnumerable<PublicSourceRef>? sources)
+        {
+            if (sources is null) return;
+            foreach (var source in sources)
+            {
+                if (!seen.Add((source.FileId, source.PageNumber))) continue;
+                if (TryGetExistingSourceThumbnailUrl(package, source.FileId, source.PageNumber, maxDimension, cacheDirectory) is not null)
+                    continue;
+                if (TryGetOrCreateSourceThumbnailUrl(package, source.FileId, source.PageNumber, maxDimension, cacheDirectory) is not null)
+                    generated++;
+            }
+        }
+
+        TryWarm(package.PublicSynopsis?.Sources);
+        if (package.Tablet?.PublicRoleIntroductions is { } intros)
+        {
+            foreach (var intro in intros.Values)
+            {
+                TryWarm(intro.Sources);
+            }
+        }
+
+        return generated;
+    }
+
     /// <summary>
     /// 按已记录的公开简介/角色介绍出处白名单渲染原件缩略图（data URL）。
     /// 不允许请求未在 PublicSynopsis.Sources 或 PublicRoleIntroductions[*].Sources 中登记的任意页。
@@ -273,7 +367,7 @@ public static class PublicIntroService
         ScriptPackage package,
         string fileId,
         int pageNumber,
-        int maxDimension = 760)
+        int maxDimension = DefaultSourceThumbnailMaxDimension)
     {
         ArgumentNullException.ThrowIfNull(package);
         if (string.IsNullOrWhiteSpace(fileId) || pageNumber < 1)
@@ -289,6 +383,17 @@ public static class PublicIntroService
 
         var file = package.SourceFiles.FirstOrDefault(f => string.Equals(f.FileId, fileId, StringComparison.Ordinal));
         if (file is null || pageNumber > file.PageCount || !File.Exists(file.PrivatePath))
+        {
+            return null;
+        }
+
+        var jpegBytes = RenderSourceThumbnailJpegBytes(file, pageNumber, maxDimension);
+        return jpegBytes is null ? null : "data:image/jpeg;base64," + Convert.ToBase64String(jpegBytes);
+    }
+
+    private static byte[]? RenderSourceThumbnailJpegBytes(SourceFile file, int pageNumber, int maxDimension)
+    {
+        if (pageNumber < 1 || pageNumber > file.PageCount || !File.Exists(file.PrivatePath))
         {
             return null;
         }
@@ -320,8 +425,7 @@ public static class PublicIntroService
                 return null;
             }
 
-            var jpegBytes = EncodeThumbnailJpeg(pageBytes, maxDimension);
-            return "data:image/jpeg;base64," + Convert.ToBase64String(jpegBytes);
+            return EncodeThumbnailJpeg(pageBytes, maxDimension);
         }
         catch (Exception)
         {

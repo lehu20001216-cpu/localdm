@@ -98,12 +98,14 @@ describe('对话只读请求的实际传输取消', () => {
       app.stage = 'pickRole';
       app.catalog = {...app.catalog, storyTitle: 'A'};
       await app.poll();
+      app.enterRolePick();
       const claiming = app.claim('r1');
       await bookLoading;
       await app.poll();
       expect(app.stage).toBe('pickRole');
       release();
       expect(await claiming).toBeNull();
+      app.skipDownload();
       await app.poll();
       await app.poll();
       expect(app.stage).toBe('inGame');

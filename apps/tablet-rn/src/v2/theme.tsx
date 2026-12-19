@@ -43,6 +43,7 @@ const NIGHT = {
   paperNightRead: '#22160c', paperNightReadInk: '#d9c5b2',
   pen: V2_PEN_NIGHT as { readonly ink: string; readonly brass: string; readonly red: string },
   modelClaude: '#d96b5a',
+  toggleOn: '#5f9e6e',
   coverPalettes: V2_COVER_PALETTES,
 };
 export type V2Colors = typeof NIGHT;
@@ -58,6 +59,7 @@ const DAY: V2Colors = {
   paperNightRead: '#22160c', paperNightReadInk: '#d9c5b2',
   pen: V2_PEN,
   modelClaude: '#c25646',
+  toggleOn: '#3f7a4f',
   coverPalettes: V2_COVER_PALETTES,
 };
 
@@ -133,6 +135,15 @@ export function V2Provider({ dark, glass, reduced, palette, children }: V2Appear
     if (Platform.OS !== 'web' || typeof document === 'undefined' || !document.documentElement) return;
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
     document.documentElement.style.setProperty('--localdm-focus-ring', value.c.acc);
+    const styleId = 'localdm-v2-focus-style';
+    if (!document.getElementById(styleId) && document.head) {
+      const styleEl = document.createElement('style');
+      styleEl.id = styleId;
+      styleEl.textContent =
+        'button:focus:not(:focus-visible),[role="button"]:focus:not(:focus-visible),[role="tab"]:focus:not(:focus-visible){outline:none!important;}' +
+        'button:focus-visible,[role="button"]:focus-visible,[role="tab"]:focus-visible{outline:2px solid var(--localdm-focus-ring,#edd19a)!important;outline-offset:-2px;}';
+      document.head.appendChild(styleEl);
+    }
   }, [dark, value.c.acc]);
   return <Appearance.Provider value={value}>{children}</Appearance.Provider>;
 }

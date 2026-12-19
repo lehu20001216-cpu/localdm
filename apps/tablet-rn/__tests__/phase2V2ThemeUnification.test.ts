@@ -73,7 +73,8 @@ describe('Phase 2 V2 视觉母版统一与日夜双主题守卫', () => {
     const sheet = readSrc('components/CardRelatedRecordsSheet.tsx');
     expect(sheet).toContain('resolveV2Colors');
     expect(sheet).not.toMatch(/rgba\(\s*18\s*,\s*26\s*,\s*22/i);
-    expect(sheet).toMatch(/noteDraft\.trim\(\)\.length\s*>\s*0\s*\?\s*v2\.on\s*:\s*v2\.ink3/);
+    // 补稿 12-19：「记下」改为文字按钮，可用时用强调色
+    expect(sheet).toMatch(/noteDraft\.trim\(\)\.length\s*>\s*0\s*\?\s*accent\s*:\s*v2\.ink3/);
 
     const viewer = readSrc('components/FullscreenCardViewer.tsx');
     expect(viewer).toContain('resolveV2Colors');

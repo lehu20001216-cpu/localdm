@@ -8,6 +8,7 @@ import {
   readLocalLastPlayed,
   readPersistedSelection,
   recordLocalLastPlayed,
+  shelfCoverUrl as resolveDetailCoverUrl,
   sortShelfRows,
   writePersistedSelection,
 } from './shelf-layout'
@@ -25,44 +26,20 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/primitive
 import bootLogoUrl from './assets/paletale.ico?url'
 import type { PcIntroRoleReview, PcIntroSource, PcLibraryIntroReview, PcLibraryPreview, PcLibraryRow } from './webview2-adapter'
 import type { WebView2Adapter } from './webview2-adapter'
-import type { PcActionRequest, PcSessionState, PcTabletState, PcTabletSyncState } from './pc-shell-contract'
+import type { PcActionRequest } from './pc-shell-contract'
 import { usePendingActions } from './usePendingActions'
+import {
+  getCachedSourceThumbnailUrl,
+  getIntroReviewSnapshot,
+  setCachedIntroReview,
+  useCachedSourcePreview,
+} from './useSourceThumbnails'
+import { BgmTracklistTab, ErrataOverlay, ImportInventoryTab } from './DetailSupplementalTabs'
 import './generated/v2-pc.css'
+import './styles/v2-detail-signed.css'
 
 type Run = (request: PcActionRequest) => Promise<boolean>
-type DrawerView = 'ov' | 'roles' | 'flow' | 'source' | 'bgm' | 'inventory'
-
-const INVENTORY_GROUP_ORDER = [
-  'Pending',
-  'Unused',
-  'Excluded',
-  'CoverCandidate',
-  'RolePoster',
-  'Errata',
-  'BgmTracklist',
-  'BgmUsage',
-  'ReferenceLink',
-  'Audio',
-  'Handbook',
-  'Role',
-  'ClueCard',
-] as const
-
-const INVENTORY_GROUP_LABELS: Record<string, string> = {
-  Pending: '待定用途',
-  Unused: '未用到',
-  Excluded: '被排除',
-  CoverCandidate: '封面候选',
-  RolePoster: '角色海报',
-  Errata: '勘误',
-  BgmTracklist: 'BGM 歌单',
-  BgmUsage: 'BGM 用法',
-  ReferenceLink: '参考链接',
-  Audio: '音频',
-  Handbook: '手册',
-  Role: '角色本',
-  ClueCard: '线索卡',
-}
+type DrawerView = 'ov' | 'roles' | 'flow' | 'bgm' | 'inventory' | 'source'
 
 const cnDigits = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
 function cnNumber(value: number): string {
@@ -103,48 +80,14 @@ export function ProductionLibrary({
   run,
   lastSelectedPackageId,
   lightTheme,
-  tablet,
-  session,
   resetDetailNonce,
 }: {
   adapter: WebView2Adapter
   run: Run
   lastSelectedPackageId?: string | null
   lightTheme?: boolean
-  tablet?: PcTabletState | null
-  session?: PcSessionState | null
   resetDetailNonce?: number
 }) {
-  const passiveLocked = Boolean(
-    tablet && (tablet.storyControlMode === 'tablet-primary' || (tablet.storyControlMode !== 'pc-local' && tablet.running)),
-  )
-  const effectiveSyncState: PcTabletSyncState = (() => {
-    if (tablet?.syncState) return tablet.syncState
-    if (session?.hasSession) {
-      return session.state === 'Lobby' || session.state === 'Preparing' ? 'preparing' : 'synced'
-    }
-    const onlineCount = tablet?.devices?.filter(d => d.online).length ?? 0
-    return onlineCount > 0 ? 'waiting-story' : 'waiting-tablet'
-  })()
-  const syncedStoryTitle = (tablet?.syncedStoryTitle ?? session?.title ?? '').trim()
-  const syncedPhaseTitle = (tablet?.syncedPhaseTitle ?? session?.phaseTitle ?? '').trim()
-  const passiveSyncMessage = (() => {
-    if (!passiveLocked) return null
-    switch (effectiveSyncState) {
-      case 'synced':
-        return syncedStoryTitle
-          ? `已同步平板剧本：${syncedStoryTitle}${syncedPhaseTitle ? ` · ${syncedPhaseTitle}` : ''}`
-          : '已同步平板当前剧本'
-      case 'preparing':
-        return syncedStoryTitle
-          ? `平板已选剧本，正在准备中：${syncedStoryTitle}`
-          : '平板已选剧本，正在准备中'
-      case 'waiting-story':
-        return '平板已连接，等待平板端选择并开启剧本'
-      default:
-        return '等待平板连接，由平板端发起选本与开局'
-    }
-  })()
   // null 表示还没收到有效目录；只有宿主成功返回 [] 才是空书架。
   const [catalog, setRows] = useState<readonly PcLibraryRow[] | null>(null)
   const rows = catalog ?? NO_ROWS
@@ -160,7 +103,7 @@ export function ProductionLibrary({
   const [arrivalComplete, setArrivalComplete] = useState(false)
   const [arrivalSettled, setArrivalSettled] = useState(false)
   const [previewCache, setPreviewCache] = useState<Record<string, PcLibraryPreview>>({})
-  const [introReviewCache, setIntroReviewCache] = useState<Record<string, PcLibraryIntroReview>>({})
+  const [introReviewCache, setIntroReviewCache] = useState<Record<string, PcLibraryIntroReview>>(() => getIntroReviewSnapshot())
   const [localLastPlayed, setLocalLastPlayed] = useState<Record<string, number>>(() => readLocalLastPlayed())
   const [error, setError] = useState('')
   const [loadingCatalog, setLoadingCatalog] = useState(false)
@@ -178,6 +121,7 @@ export function ProductionLibrary({
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [view, setView] = useState<DrawerView>('ov')
   const [coverOpen, setCoverOpen] = useState(false)
+  const [errataOpen, setErrataOpen] = useState(false)
   const [coverHost, setCoverHost] = useState<HTMLDivElement | null>(null)
   const [roleId, setRoleId] = useState<string | null>(null)
   const [flowIndex, setFlowIndex] = useState(0)
@@ -391,7 +335,10 @@ export function ProductionLibrary({
     loadPreviewForRow(selected)
     const loadIntroReview = (attempt = 0) => {
       void adapter.getIntroReview(selected.key)
-        .then(review => { if (live) setIntroReviewCache(prev => ({ ...prev, [key]: review })) })
+        .then(review => {
+          setCachedIntroReview(key, review)
+          if (live) setIntroReviewCache(prev => ({ ...prev, [key]: review }))
+        })
         .catch((err: unknown) => {
           if (!live) return
           const message = err instanceof Error ? err.message : ''
@@ -434,6 +381,7 @@ export function ProductionLibrary({
       setSelected({ ...row })
       setView('ov')
       setCoverOpen(false)
+      setErrataOpen(false)
       setRoleId(null)
       setFlowIndex(0)
       writePersistedSelection(row)
@@ -464,6 +412,7 @@ export function ProductionLibrary({
     setSourceChip(null)
     setView('ov')
     setCoverOpen(false)
+    setErrataOpen(false)
     setRoleId(null)
   }, [])
 
@@ -473,6 +422,7 @@ export function ProductionLibrary({
     shouldFocusRoleDetailRef.current = false
     setView(next)
     setCoverOpen(false)
+    setErrataOpen(false)
     if (next !== 'roles') setRoleId(null)
     if (bd1Ref.current) bd1Ref.current.scrollTop = 0
     playUiSound('tap')
@@ -482,6 +432,7 @@ export function ProductionLibrary({
     if (!selected) throw new Error('no-selection')
     const key = libraryRowKey(selected.key)
     const updated = await adapter.confirmIntro({ package: selected.key, kind, roleId: targetRoleId, text, clearImage })
+    setCachedIntroReview(key, updated)
     setIntroReviewCache(prev => ({ ...prev, [key]: updated }))
     void adapter.previewLibrary(selected.key).then(refreshed => {
       setPreviewCache(prev => ({ ...prev, [key]: refreshed }))
@@ -500,23 +451,7 @@ export function ProductionLibrary({
     sourceTrigger.current = null
   }, [])
 
-  const previewSource = useCallback(async (source: PcIntroSource): Promise<string | null> => {
-    if (!selected || !drawerOpen) return null
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const result = await adapter.previewSourceThumbnail(selected.key, source.fileId, source.pageNumber)
-        return result.dataUrl
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : ''
-        if ((message === 'context-changed' || message === 'selection-superseded') && attempt < 2) {
-          await new Promise(resolve => window.setTimeout(resolve, 40))
-          continue
-        }
-        throw err
-      }
-    }
-    return null
-  }, [adapter, selected, drawerOpen])
+  const previewSource = useCachedSourcePreview(adapter, selected, selectedKey, drawerOpen)
 
   const roleList = useMemo(() => {
     if (introReview) return introReview.roles.map((role, index) => ({ id: role.roleId, name: role.displayName, sub: statusLabel(role.status), review: role as PcIntroRoleReview, index }))
@@ -674,18 +609,15 @@ export function ProductionLibrary({
       fireLocked('library.start', () => run({ command: 'library.resume', payload: row.key }))
       return
     }
-    if (passiveLocked) {
-      return
-    }
     fireLocked('library.start', () => {
       setLocalLastPlayed(recordLocalLastPlayed(row.key.packageId))
       return run({ command: 'library.open', payload: row.key })
     })
   }
 
-  function renderCover(row: PcLibraryRow) {
+  function renderCover(row: PcLibraryRow, allowDetailCover = false) {
     const key = libraryRowKey(row.key)
-    const url = shelfCoverUrl(row.coverUrl)
+    const url = allowDetailCover ? resolveDetailCoverUrl(row.coverUrl) : shelfCoverUrl(row.coverUrl)
     const accent = row.accentColor && /^#[a-f0-9]{6}$/i.test(row.accentColor) ? row.accentColor : null
     if (url && !failedCovers[key]) {
       return (
@@ -828,36 +760,6 @@ export function ProductionLibrary({
       data-testid="production-library"
     >
       <div className="bd" aria-hidden="true" />
-      {passiveSyncMessage && (
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="pc-passive-sync-banner"
-          data-sync-state={effectiveSyncState}
-          style={{
-            position: 'absolute',
-            top: 16,
-            left: '50%',
-            // 深色底：提示永远不直接压在封面图上
-            background: 'color-mix(in srgb, var(--v2-mask-solid) 62%, transparent)',
-            transform: 'translateX(-50%)',
-            zIndex: 12,
-            maxWidth: 'calc(100% - 48px)',
-            padding: '4px 14px',
-            borderRadius: 999,
-            fontSize: 12,
-            lineHeight: 1.4,
-            textAlign: 'center',
-            opacity: 0.9,
-            pointerEvents: 'none',
-            whiteSpace: 'nowrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-          }}
-        >
-          <span>{passiveSyncMessage}</span>
-        </div>
-      )}
       {(error || previewError || (previewFailed && loadingPreview)) && (
         <div role={error || previewError ? 'alert' : 'status'} className="v2-lib-error">
           <span>{error || previewError || '正在重新读取预览…'}</span>
@@ -1018,16 +920,15 @@ export function ProductionLibrary({
                 </button>
                 <button
                   type="button"
-                  className={`cta${selected.canStart && passiveLocked ? ' cta-passive' : ''}`}
+                  className="cta"
                   id="gocta"
                   data-testid="shelf-detail-cta"
-                  aria-label={selected.canStart ? (passiveLocked ? '平板主控，由平板端选本开局' : '开局') : '继续准备'}
-                  title={selected.canStart && passiveLocked ? '由平板端选本开局，PC 端自动跟随同步' : undefined}
-                  disabled={startPending || (passiveLocked && selected.canStart)}
+                  aria-label={selected.canStart ? '开局' : '继续准备'}
+                  disabled={startPending}
                   aria-busy={startPending || undefined}
                   onClick={() => startOrContinue(selected)}
                 >
-                  {selected.canStart ? (passiveLocked ? '平板主控' : '开局') : '继续'}
+                  {selected.canStart ? '开局' : '继续'}
                 </button>
               </div>
             )}
@@ -1108,7 +1009,7 @@ export function ProductionLibrary({
                 onValueChange={next => { if (next) changeView(next as DrawerView) }}
               >
                 <div className="dt-aside">
-                  <div className="cover">{renderCover(selected)}</div>
+                  <div className="cover">{renderCover(selected, true)}</div>
                   <h2 className="nm0" data-testid="shelf-detail-title" title={selected.title}>{selected.title}</h2>
                   <p className="fa" data-testid="shelf-detail-meta">{drawerSubtitle}</p>
                   {selected.canStart && (
@@ -1204,16 +1105,17 @@ export function ProductionLibrary({
                       testId="synopsis"
                     />
                     {preview?.errataDocuments && preview.errataDocuments.length > 0 && (
-                      <section className="v2-errata-box" data-testid="errata-section">
-                        <h3>官方勘误</h3>
-                        <p className="v2-errata-note">与手册冲突时以勘误为准</p>
-                        {preview.errataDocuments.map(doc => (
-                          <article key={doc.relativePath} className="v2-errata-doc" data-testid="errata-doc">
-                            <h4>{doc.title}</h4>
-                            <pre className="v2-errata-text">{doc.plainText}</pre>
-                          </article>
-                        ))}
-                      </section>
+                      <div className="sta">
+                        <button
+                          type="button"
+                          className="tx"
+                          data-testid="errata-trigger"
+                          aria-expanded={errataOpen}
+                          onClick={() => setErrataOpen(true)}
+                        >
+                          官方勘误
+                        </button>
+                      </div>
                     )}
                     {roleList.length > 0 && (
                       <div className="six">
@@ -1336,34 +1238,7 @@ export function ProductionLibrary({
                     aria-hidden={view !== 'bgm'}
                     inert={view !== 'bgm'}
                   >
-                    {!preview?.bgmSummary || preview.bgmSummary.tracks.length === 0 ? (
-                      <p className="gd-empty" data-testid="bgm-empty">未登记官方歌单</p>
-                    ) : (
-                      <div className="v2-bgm-list" data-testid="bgm-track-list">
-                        <ol className="v2-inventory-rows">
-                          {preview.bgmSummary.tracks.map(track => (
-                            <li key={track.order} className="v2-inventory-row" data-testid={`bgm-track-${track.order}`}>
-                              <div className="v2-inventory-row-main">
-                                <span className="v2-inventory-name">
-                                  {track.order}. {track.title}{track.artist ? ` - ${track.artist}` : ''}
-                                </span>
-                                <span className="v2-inventory-tag">
-                                  {!track.matchedAudioPath ? '未匹配音频' : track.isUnused ? '未用到' : '已排程'}
-                                </span>
-                              </div>
-                              <div className="v2-inventory-path">
-                                {track.matchedAudioPath ? `匹配音频：${track.matchedAudioPath}` : '未匹配到音频文件'}
-                              </div>
-                              {track.usedInPhases.length > 0 && (
-                                <div className="v2-inventory-reason">
-                                  使用环节：{track.usedInPhases.join('、')}
-                                </div>
-                              )}
-                            </li>
-                          ))}
-                        </ol>
-                      </div>
-                    )}
+                    <BgmTracklistTab bgmSummary={preview?.bgmSummary} />
                   </TabsContent>
 
                   <TabsContent
@@ -1376,70 +1251,7 @@ export function ProductionLibrary({
                     aria-hidden={view !== 'inventory'}
                     inert={view !== 'inventory'}
                   >
-                    {!preview?.importInventory ? (
-                      <p className="gd-empty v2-inventory-empty" data-testid="inventory-legacy-empty">旧版导入，无清单</p>
-                    ) : (
-                      <div className="v2-inventory-list">
-                        {(() => {
-                          const byDisposition = new Map<string, (typeof preview.importInventory.entries)[number][]>()
-                          for (const entry of preview.importInventory.entries) {
-                            const key = entry.isUnused ? 'Unused' : entry.disposition
-                            const bucket = byDisposition.get(key)
-                            if (bucket) bucket.push(entry)
-                            else byDisposition.set(key, [entry])
-                          }
-                          const orderedKeys = [
-                            ...INVENTORY_GROUP_ORDER.filter(k => byDisposition.has(k)),
-                            ...[...byDisposition.keys()].filter(k => !(INVENTORY_GROUP_ORDER as readonly string[]).includes(k)),
-                          ]
-                          return orderedKeys.map(disposition => {
-                            const items = byDisposition.get(disposition) ?? []
-                            const toneClass = disposition === 'Pending'
-                              ? 'is-pending'
-                              : disposition === 'Unused'
-                                ? 'is-unused'
-                                : disposition === 'Excluded'
-                                  ? 'is-excluded'
-                                  : 'is-normal'
-                            const groupLabel = INVENTORY_GROUP_LABELS[disposition] ?? items[0]?.dispositionLabel ?? disposition
-                            return (
-                              <section
-                                key={disposition}
-                                className={`v2-inventory-group ${toneClass}`}
-                                data-testid={`inventory-group-${disposition}`}
-                              >
-                                <header className="v2-inventory-group-head">
-                                  <span className="v2-inventory-dot" aria-hidden="true" />
-                                  <h3 data-testid="inventory-group-title">{groupLabel}</h3>
-                                </header>
-                                <ul className="v2-inventory-rows">
-                                  {items.map(entry => (
-                                    <li key={entry.relativePath} className="v2-inventory-row">
-                                      <div className="v2-inventory-row-main">
-                                        <span className="v2-inventory-name" title={entry.relativePath}>{entry.fileName}</span>
-                                        <span className="v2-inventory-tag">{entry.isUnused ? '未用到' : entry.dispositionLabel}</span>
-                                      </div>
-                                      {entry.relativePath !== entry.fileName && (
-                                        <div className="v2-inventory-path">{entry.relativePath}</div>
-                                      )}
-                                      {entry.assignedRoleId && (
-                                        <div className="v2-inventory-reason">指定角色：{entry.assignedRoleId}</div>
-                                      )}
-                                      {entry.reason && (
-                                        <div className="v2-inventory-reason">{entry.reason}</div>
-                                      )}
-                                      {entry.duplicateSources && entry.duplicateSources.length > 0 && (
-                                        <div className="v2-inventory-dup">重复来源：{entry.duplicateSources.join('、')}</div>
-                                      )}
-                                    </li>
-                                  ))}
-                                </ul>
-                              </section>
-                            )
-                          })
-                        })()}
-                      </div>
-                    )}
+                    <ImportInventoryTab key={selectedKey} importInventory={preview?.importInventory} />
                   </TabsContent>
 
                   <div
@@ -1454,6 +1266,7 @@ export function ProductionLibrary({
                     {drawerOpen && (view === 'source' || sourceChip) && (
                       <SourcePages
                         key={selectedKey}
+                        packageKey={selectedKey}
                         pages={pages}
                         onPreview={previewSource}
                         viewportEl={viewportRef.current}
@@ -1465,19 +1278,26 @@ export function ProductionLibrary({
                   </div>
                 </div>
 
-                {!coverOpen && view !== 'source' && view !== 'flow' && (
+                {!coverOpen && view !== 'source' && view !== 'flow' && view !== 'bgm' && view !== 'inventory' && (
                   <button
                     type="button"
-                    className={`cta go1${selected.canStart && passiveLocked ? ' cta-passive' : ''}`}
-                    title={selected.canStart && passiveLocked ? '由平板端选本开局，PC 端自动跟随同步' : undefined}
-                    disabled={startPending || (passiveLocked && selected.canStart)}
+                    className="cta go1"
+                    disabled={startPending}
                     aria-busy={startPending || undefined}
                     onClick={() => startOrContinue(selected)}
                   >
-                    {selected.canStart ? (passiveLocked ? '平板主控' : '开局') : '继续'}
+                    {selected.canStart ? '开局' : '继续'}
                   </button>
                 )}
               </Tabs>
+              {preview?.errataDocuments && preview.errataDocuments.length > 0 && (
+                <ErrataOverlay
+                  open={errataOpen}
+                  onOpenChange={setErrataOpen}
+                  documents={preview.errataDocuments}
+                  container={viewportRef.current}
+                />
+              )}
             </div>
         </div>
       )}
@@ -1682,6 +1502,7 @@ function sourcePageKey(page: SourcePageEntry) {
 }
 
 function SourcePages({
+  packageKey,
   pages,
   onPreview,
   viewportEl,
@@ -1689,6 +1510,7 @@ function SourcePages({
   initial,
   onReturn,
 }: {
+  packageKey?: string
   pages: SourcePageEntry[]
   onPreview: (source: PcIntroSource) => Promise<string | null>
   viewportEl: HTMLDivElement | null
@@ -1696,7 +1518,14 @@ function SourcePages({
   onReturn: () => void
   closeLightboxRef?: MutableRefObject<(() => void) | null>
 }) {
-  const [images, setImages] = useState<Map<string, string | null>>(new Map())
+  const [images, setImages] = useState<Map<string, string | null>>(() => {
+    const initialMap = new Map<string, string | null>()
+    for (const page of pages) {
+      const cached = getCachedSourceThumbnailUrl(packageKey, page.source)
+      if (cached) initialMap.set(sourcePageKey(page), cached)
+    }
+    return initialMap
+  })
   const [selectedIndex, setSelectedIndex] = useState<number | null>(() => {
     if (!initial) return null
     const index = pages.findIndex(page => sourcePageKey(page) === sourcePageKey(initial))
@@ -1718,9 +1547,15 @@ function SourcePages({
     // Limit requests sent across the bridge. Don't hold the opened page hostage to a slow thumbnail.
     let live = true
     let active = 0
-    const queue = initial ? [] : pages.filter(page => !isCatalogClue(page) || typeof IntersectionObserver === 'undefined')
-    const requested = new Set<string>()
-    setImages(new Map())
+    const seeded = new Map<string, string | null>()
+    for (const page of pages) {
+      const cached = getCachedSourceThumbnailUrl(packageKey, page.source)
+      if (cached) seeded.set(sourcePageKey(page), cached)
+    }
+    const queue = initial ? [] : pages.filter(page =>
+      !seeded.has(sourcePageKey(page)) && (!isCatalogClue(page) || typeof IntersectionObserver === 'undefined'))
+    const requested = new Set<string>(seeded.keys())
+    setImages(seeded)
     function pump() {
       while (live && active < 2 && queue.length) {
         const page = queue.shift()!
@@ -1762,6 +1597,7 @@ function SourcePages({
     })
     const clueThumbs = new Map<Element, SourcePageEntry>()
     if (visibleClues) for (const clue of pages.filter(isCatalogClue)) {
+      if (requested.has(sourcePageKey(clue))) continue
       const thumb = thumbsRef.current.get(sourcePageKey(clue))
       if (!thumb) continue
       clueThumbs.set(thumb, clue)
@@ -1770,7 +1606,7 @@ function SourcePages({
     // A strict-mode mount that immediately goes away must not send requests.
     queueMicrotask(pump)
     return () => { live = false; visibleClues?.disconnect(); loadFirst.current = null }
-  }, [pages, onPreview, initial])
+  }, [packageKey, pages, onPreview, initial])
 
   useEffect(() => {
     if (visibleSource) loadFirst.current?.(visibleSource, false)

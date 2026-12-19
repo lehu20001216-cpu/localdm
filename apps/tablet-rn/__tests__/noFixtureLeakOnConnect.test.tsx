@@ -405,6 +405,7 @@ describe('禁止在连接失败或未同步时泄漏演示剧本《雨停之前�
     });
 
     await app.connect('192.168.1.101:5188');
+    app.skipDownload();
     expect(app.stage).toBe('inGame');
     expect(app.catalog.storyTitle).toBe('请将我深埋');
     expect(app.messages.length).toBe(1);
@@ -476,6 +477,7 @@ describe('禁止在连接失败或未同步时泄漏演示剧本《雨停之前�
     });
 
     await app.connect('192.168.1.101:5188');
+    app.skipDownload();
     expect(app.stage).toBe('inGame');
     expect(app.catalog.storyTitle).toBe('请将我深埋');
     expect(app.book.storyTitle).toBe('请将我深埋');

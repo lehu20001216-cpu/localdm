@@ -151,6 +151,7 @@ describe('平板数据层性能与防重渲染回归测试', () => {
     const state = new AppState();
     state.api = new TabletApi('http://pc:5188/', 'device-perf-0001', server.handle, 'secret-0123456789abcdef0123456789abcdef');
     state.stage = 'waitingStory';
+    state.skipDownload();
     await state.poll();
     await new Promise((r) => setTimeout(r, 20));
     expect(state.stage).toBe('inGame');

@@ -392,7 +392,7 @@ afterEach(() => {
 });
 
 describe('Fix 1: Android Back disconnect confirmation dialog & typed modal contracts', () => {
-  test.each<Stage>(['waitingStory', 'preparing', 'pickRole', 'waitingSeats'])(
+  test.each<Stage>(['lobby', 'waitingStory', 'opened', 'pickRole'])(
     'Android Back in %s opens confirmation dialog, second Back / stay dismisses, leave calls disconnect',
     stage => {
       mockApp = makeBaseApp({ stage });
@@ -404,9 +404,9 @@ describe('Fix 1: Android Back disconnect confirmation dialog & typed modal contr
       });
       expect(mockApp.disconnect).not.toHaveBeenCalled();
       expect(container.querySelector('[data-testid="disconnect-confirm-modal"]')).not.toBeNull();
-      expect(container.textContent).toContain('断开当前连接？');
-      expect(container.textContent).toContain('继续等待');
-      expect(container.textContent).toContain('断开连接');
+      expect(container.textContent).toContain('断开主持电脑？');
+      expect(container.textContent).toContain('取消');
+      expect(container.textContent).toContain('断开');
 
       // Second Back dismisses dialog (higher priority) without disconnecting
       act(() => {

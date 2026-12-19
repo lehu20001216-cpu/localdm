@@ -380,7 +380,8 @@ describe('V2 容器接线与不变量验证', () => {
 
   test('RolePickScreen 正确映射 seatArtImageKey 且缺失时不兜底角色页，并接入 V2 设置与座位弹窗', withDom(async (container, root) => {
     mockApp = makeApp({
-      stage: 'waitingSeats',
+      stage: 'pickRole',
+      waitingForSeats: true,
       myRoleId: 'r1',
       ownsOrFree: () => true,
     });

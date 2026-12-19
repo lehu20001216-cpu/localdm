@@ -554,6 +554,9 @@ public sealed partial class PackageTabletContent : ITabletContent
     // shortcut: TabletSpikeState 的授权逻辑和 PC 平板面板的授权栏因此不再触发，先留着不拆；确定不再要按角色发卡时整块删掉。
     public bool RequiresCardGrant(string cardId) => false;
 
+    internal bool CardRequiresGrantInManifest(string cardId) =>
+        _manifest.Cards.TryGetValue(cardId, out var card) && card.RequiresGrant;
+
     public string? GetCardRecipientRoleId(string cardId) =>
         _manifest.Cards.TryGetValue(cardId, out var card) ? card.RecipientRoleId : null;
 

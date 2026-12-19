@@ -1201,6 +1201,11 @@ export function StoryCoverArt({
   void publicCover;
 
   if (hasImage && source) {
+    const recyclingKey =
+      typeof source === 'object' && source !== null
+        ? ('cacheKey' in source && typeof source.cacheKey === 'string' && source.cacheKey) ||
+          ('uri' in source && typeof source.uri === 'string' ? source.uri : undefined)
+        : undefined;
     return (
       <View testID={publicCover ? 'story-public-cover-image' : undefined} style={[styles.coverArtBox, { borderRadius: radius }]}>
         <Image
@@ -1209,7 +1214,8 @@ export function StoryCoverArt({
           accessibilityLabel={`剧本《${title}》封面`}
           contentFit="cover"
           transition={0}
-          cachePolicy={publicCover ? 'none' : 'memory-disk'}
+          cachePolicy="memory-disk"
+          recyclingKey={recyclingKey}
           onError={() => setFailed(source)}
           style={StyleSheet.absoluteFill}
         />

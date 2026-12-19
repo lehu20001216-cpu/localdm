@@ -24,8 +24,8 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AbstractClueFace } from './AbstractClueFace';
 import { AppIcon } from './AppIcon';
-import { CardActionBar } from './CardActionBar';
-import { CardRelatedRecordsSheet } from './CardRelatedRecordsSheet';
+import { CardActionBar, type CardMoreMenuItem } from './CardActionBar';
+import { CardRelatedRecordsSheet, getRelatedDrawerWidth } from './CardRelatedRecordsSheet';
 import { ClueSeenMark } from './ClueSeenMark';
 import { GlassSurface } from './GlassSurface';
 import { WebDialogContainer } from './WebDialogContainer';
@@ -47,7 +47,7 @@ import { SPACE, alpha as designAlpha } from '../theme/design';
 import { timing } from '../theme/designEasing';
 import { APP_MOTION } from '../theme/appMotion';
 import { APP_COLORS } from '../theme/appColors';
-import { mix, resolveV2Colors } from '../v2/theme';
+import { mix, resolveV2Colors, V2Provider } from '../v2/theme';
 
 export interface FullscreenCardViewerProps {
   card?: ClueCard;
@@ -110,7 +110,9 @@ export function FullscreenCardViewer({
   const [peekSingleBack, setPeekSingleBack] = useState(false);
   const [relatedOpen, setRelatedOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
-  const [actionBarHeight, setActionBarHeight] = useState(40);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [rotateDeg, setRotateDeg] = useState(0);
+  const [actionBarHeight, setActionBarHeight] = useState(48);
   const [, setNotesRev] = useState(0);
   const peekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -163,6 +165,7 @@ export function FullscreenCardViewer({
   const ty = useSharedValue(0);
   const savedTx = useSharedValue(0);
   const savedTy = useSharedValue(0);
+  const rotateSV = useSharedValue(0);
   const zoomedSV = useSharedValue(false);
   const hit = useSharedValue({ l: 0, t: 0, w: 0, h: 0 });
   const presentation = useSharedValue(0);
@@ -191,11 +194,40 @@ export function FullscreenCardViewer({
     setPeekSingleBack(false);
     setRelatedOpen(false);
     setShareOpen(false);
+    setMoreOpen(false);
+    setRotateDeg(0);
+    rotateSV.value = 0;
     if (peekTimerRef.current) {
       clearTimeout(peekTimerRef.current);
       peekTimerRef.current = null;
     }
-  }, [activeCard?.cardId, scale, savedScale, tx, ty, savedTx, savedTy]);
+  }, [activeCard?.cardId, scale, savedScale, tx, ty, savedTx, savedTy, rotateSV]);
+
+  useEffect(() => {
+    rotateSV.value = withTiming(rotateDeg, { duration: 220 });
+  }, [rotateDeg, rotateSV]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      const next = Math.min(4, Math.max(1, scale.value + (e.deltaY < 0 ? 0.25 : -0.25)));
+      scale.value = next;
+      savedScale.value = next;
+      const nextDisabled = next > 1.05;
+      zoomedSV.value = nextDisabled;
+      setBarsDisabled(nextDisabled);
+      if (next <= 1.02) {
+        tx.value = 0;
+        ty.value = 0;
+        savedTx.value = 0;
+        savedTy.value = 0;
+      }
+    };
+    window.addEventListener('wheel', onWheel, { passive: false });
+    return () => window.removeEventListener('wheel', onWheel);
+  }, [scale, savedScale, tx, ty, savedTx, savedTy, zoomedSV]);
 
   useEffect(() => {
     if (!hasMultiple || typeof prefetchCardImages !== 'function') return;
@@ -227,9 +259,10 @@ export function FullscreenCardViewer({
   };
 
   useAndroidBack(90, true, () => {
-    if (relatedOpen || shareOpen) {
+    if (relatedOpen || shareOpen || moreOpen) {
       setRelatedOpen(false);
       setShareOpen(false);
+      setMoreOpen(false);
       return true;
     }
     closeViewer();
@@ -286,7 +319,7 @@ export function FullscreenCardViewer({
   const closeViewerRef = useRef(closeViewer);
   closeViewerRef.current = closeViewer;
   const overlayOpenRef = useRef(false);
-  overlayOpenRef.current = relatedOpen || shareOpen;
+  overlayOpenRef.current = relatedOpen || shareOpen || moreOpen;
   const callStepTo = useRef((target: number) => {
     if (target === activeIdxRef.current) return;
     settle(target);
@@ -296,6 +329,7 @@ export function FullscreenCardViewer({
     if (overlayOpenRef.current) {
       setRelatedOpen(false);
       setShareOpen(false);
+      setMoreOpen(false);
       return;
     }
     triggerFlipRef.current();
@@ -304,6 +338,7 @@ export function FullscreenCardViewer({
     if (overlayOpenRef.current) {
       setRelatedOpen(false);
       setShareOpen(false);
+      setMoreOpen(false);
       return;
     }
     closeViewerRef.current();
@@ -421,7 +456,37 @@ export function FullscreenCardViewer({
         }
       });
 
-    return Gesture.Simultaneous(pinch, pan, Gesture.Exclusive(longPress, tap));
+    const doubleTap = Gesture.Tap()
+      .numberOfTaps(2)
+      .maxDuration(300)
+      .maxDistance(16)
+      .onEnd((event, success) => {
+        if (!success) return;
+        const h = hit.value;
+        if (event.x >= h.l && event.x <= h.l + h.w && event.y >= h.t && event.y <= h.t + h.h) {
+          if (scale.value > 1.05) {
+            savedScale.value = 1;
+            savedTx.value = 0;
+            savedTy.value = 0;
+            scale.value = withTiming(1, APP_MOTION.revealSettle);
+            tx.value = withTiming(0, APP_MOTION.revealSettle);
+            ty.value = withTiming(0, APP_MOTION.revealSettle);
+            if (zoomedSV.value) {
+              zoomedSV.value = false;
+              runOnJS(setBarsDisabled)(false);
+            }
+          } else {
+            savedScale.value = 2;
+            scale.value = withTiming(2, APP_MOTION.revealSettle);
+            if (!zoomedSV.value) {
+              zoomedSV.value = true;
+              runOnJS(setBarsDisabled)(true);
+            }
+          }
+        }
+      });
+
+    return Gesture.Simultaneous(pinch, pan, Gesture.Exclusive(longPress, doubleTap, tap));
   }, [
     dragAxis,
     hasMultiple,
@@ -443,7 +508,12 @@ export function FullscreenCardViewer({
   ]);
 
   const imgStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: tx.value }, { translateY: ty.value }, { scale: scale.value }],
+    transform: [
+      { translateX: tx.value },
+      { translateY: ty.value },
+      { scale: scale.value },
+      { rotate: `${rotateSV.value}deg` },
+    ],
   }));
 
   // 卡片排在一条长带上，只移动长带：换卡时各张原地不动
@@ -532,6 +602,34 @@ export function FullscreenCardViewer({
       ? '看正面'
       : '翻面';
 
+  const moreMenuItems: CardMoreMenuItem[] = [
+    {
+      key: 'related',
+      testID: 'card-action-related',
+      label: '相关记录',
+      active: relatedOpen,
+      onPress: () => {
+        setShareOpen(false);
+        setMoreOpen(false);
+        setRelatedOpen((prev) => !prev);
+      },
+    },
+  ];
+  if (onJumpToCard) {
+    moreMenuItems.push({
+      key: 'toGroup',
+      testID: 'viewer-jump-to-card',
+      label: '去线索页',
+      onPress: () => onJumpToCard(activeCard.cardId),
+    });
+  }
+  moreMenuItems.push({
+    key: 'rotate',
+    testID: 'viewer-rotate',
+    label: '旋转',
+    onPress: () => setRotateDeg((deg) => (deg + 90) % 360),
+  });
+
   return (
     <Modal supportedOrientations={MODAL_ORIENTATIONS}
       visible
@@ -540,6 +638,7 @@ export function FullscreenCardViewer({
       statusBarTranslucent
       onRequestClose={closeViewer}
     >
+      <V2Provider dark={palette.isDark} glass={app.glassStyle ?? 'regular'} reduced={false}>
       <GestureHandlerRootView style={styles.modalRoot}>
         <WebDialogContainer
           visible
@@ -647,75 +746,25 @@ export function FullscreenCardViewer({
             pointerEvents={barsDisabled ? 'none' : 'box-none'}
             style={[styles.topBar, { top: topOffset }, closeStyle]}
           >
-            <View style={styles.topLeft}>
-              <GlassSurface borderRadius={20} style={styles.titlePill}>
-                <Text style={[styles.titleText, { color: palette.ink, fontFamily: FONT.sans }]} numberOfLines={1}>
-                  {activeCardLabel}　编号 {activeCard.sourceOrder}{isRecalled ? ' · 已收回' : ''}
-                </Text>
-              </GlassSurface>
-            </View>
-
-            {hasMultiple ? (
-              <GlassSurface borderRadius={20} style={styles.pagerPill}>
-                <ActionPressable
-                  hitSlop={hitArea(32)}
-                  accessibilityRole="button"
-                  accessibilityLabel="上一张"
-                  disabled={!canPrev}
-                  onPress={() => stepCard(-1)}
-                  style={[styles.pagerBtn, !canPrev && styles.pagerBtnDisabled]}
-                >
-                  <AppIcon name="chevLeft" size={16} color={palette.ink} />
-                </ActionPressable>
-                <Text style={[styles.pagerText, { color: palette.ink }]}>
-                  {activeIdx + 1} / {gallery.length}
-                </Text>
-                <ActionPressable
-                  hitSlop={hitArea(32)}
-                  accessibilityRole="button"
-                  accessibilityLabel="下一张"
-                  disabled={!canNext}
-                  onPress={() => stepCard(1)}
-                  style={[styles.pagerBtn, !canNext && styles.pagerBtnDisabled]}
-                >
-                  <AppIcon name="chevRight" size={16} color={palette.ink} />
-                </ActionPressable>
-              </GlassSurface>
-            ) : null}
-
-            <View style={styles.topRight}>
-              {onJumpToCard ? (
-                <ActionPressable
-                  hitSlop={hitArea(40)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`去线索页 ${activeCardLabel}`}
-                  onPress={() => onJumpToCard(activeCard.cardId)}
-                >
-                  <GlassSurface borderRadius={20} style={styles.viewerCloseGlass}>
-                    <AppIcon name="cards" size={17} color={palette.ink} />
-                  </GlassSurface>
-                </ActionPressable>
-              ) : null}
+            <View style={styles.topCenter}>
+              <Text style={[styles.titleText, { color: v2.ink2, fontFamily: FONT.serif }]} numberOfLines={1}>
+                {activeCardLabel}　编号 {activeCard.sourceOrder}　{activeIdx + 1} / {gallery.length}
+                {isRecalled ? '　已收回' : ''}
+              </Text>
             </View>
           </Animated.View>
 
           <Animated.View
             pointerEvents={barsDisabled ? 'none' : 'box-none'}
-            style={[styles.bottomBar, { bottom: bottomOffset }, closeStyle]}
+            style={[
+              styles.bottomBar,
+              {
+                bottom: bottomOffset,
+                right: relatedOpen ? getRelatedDrawerWidth(winW) + SPACE[4] : SPACE[4],
+              },
+              closeStyle,
+            ]}
           >
-            {relatedOpen ? (
-              <View style={styles.relatedSheetWrap}>
-                <CardRelatedRecordsSheet
-                  cardTitle={`${activeCardLabel}　编号 ${activeCard.sourceOrder}`}
-                  messages={relatedMessages}
-                  notes={relatedNotes}
-                  onJumpToChannel={handleJumpToChannel}
-                  onAddNote={handleAddCardNote}
-                  onClose={() => setRelatedOpen(false)}
-                />
-              </View>
-            ) : null}
-
             <CardActionBar
               card={latestCard ?? activeCard}
               seen={activeSeen}
@@ -726,8 +775,24 @@ export function FullscreenCardViewer({
               shareOpen={shareOpen}
               onShareOpenChange={(next) => {
                 setShareOpen(next);
-                if (next) setRelatedOpen(false);
+                if (next) {
+                  setRelatedOpen(false);
+                  setMoreOpen(false);
+                }
               }}
+              moreOpen={moreOpen}
+              onMoreOpenChange={(next) => {
+                setMoreOpen(next);
+                if (next) setShareOpen(false);
+              }}
+              moreItems={moreMenuItems}
+              onPrev={hasMultiple ? () => stepCard(-1) : undefined}
+              canPrev={canPrev}
+              onNext={hasMultiple ? () => stepCard(1) : undefined}
+              canNext={canNext}
+              onFlip={triggerFlip}
+              flipLabel={flipAccessibilityLabel}
+              flipDisabled={isRecalled}
               onBarHeightChange={(h) => setActionBarHeight((prev) => (prev === h ? prev : h))}
               onToggleSeen={() => {
                 void app.toggleCardSeen(activeCard.cardId);
@@ -736,13 +801,33 @@ export function FullscreenCardViewer({
               onShareToRole={handleShareToRole}
               onToggleRelated={() => {
                 setShareOpen(false);
+                setMoreOpen(false);
                 setRelatedOpen((prev) => !prev);
               }}
             />
           </Animated.View>
+          {relatedOpen ? (
+            <View style={[StyleSheet.absoluteFill, styles.relatedDrawerOverlay]} pointerEvents="box-none">
+              <ActionPressable
+                accessibilityRole="button"
+                accessibilityLabel="关闭相关记录"
+                onPress={() => setRelatedOpen(false)}
+                style={StyleSheet.absoluteFill}
+              />
+              <CardRelatedRecordsSheet
+                cardTitle={`${activeCardLabel}　编号 ${activeCard.sourceOrder}`}
+                messages={relatedMessages}
+                notes={relatedNotes}
+                onJumpToChannel={handleJumpToChannel}
+                onAddNote={handleAddCardNote}
+                onClose={() => setRelatedOpen(false)}
+              />
+            </View>
+          ) : null}
         </Animated.View>
         </WebDialogContainer>
       </GestureHandlerRootView>
+      </V2Provider>
     </Modal>
   );
 }
@@ -908,9 +993,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     maxWidth: 260,
   },
+  topCenter: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   titleText: {
-    fontSize: 14,
+    fontSize: 20,
     fontWeight: '500',
+  },
+  relatedDrawerOverlay: {
+    zIndex: 62,
   },
   pagerPill: {
     height: 40,

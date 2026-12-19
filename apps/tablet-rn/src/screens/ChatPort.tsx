@@ -202,7 +202,10 @@ function useConversation(chrome: Chrome, available: readonly ClueCard[], source:
   const onPressMeAvatar = useCallback(() => open('me'), [open]);
   const onPressHostAvatar = useCallback(() => open('host'), [open]);
   const handleLongPressMessageText = useCallback(
-    (msg: Exclude<ChatMessage, { kind: 'flow' }>) => {
+    (
+      msg: Exclude<ChatMessage, { kind: 'flow' }>,
+      anchorRect?: { x: number; y: number; width: number; height: number } | null,
+    ) => {
       const text = msg.text.trim();
       if (!text) return;
       const speakerName =
@@ -222,6 +225,7 @@ function useConversation(chrome: Chrome, available: readonly ClueCard[], source:
         text,
         roleId,
         cardId,
+        anchorRect: anchorRect ?? null,
       });
     },
     [app.myRole?.displayName, channel],

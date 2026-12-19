@@ -7,8 +7,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import { AndroidLiquidGlass } from '../components/AndroidLiquidGlass';
 import { useAndroidBack } from '../components/androidSystemUi';
-import { CardActionBar } from '../components/CardActionBar';
-import { CardRelatedRecordsSheet } from '../components/CardRelatedRecordsSheet';
+import { CardActionBar, type CardMoreMenuItem } from '../components/CardActionBar';
+import { CardRelatedRecordsSheet, getRelatedDrawerWidth } from '../components/CardRelatedRecordsSheet';
 import { WebDialogContainer } from '../components/WebDialogContainer';
 import { WEB_NON_FOCUSABLE_PROPS, toggleButtonA11y } from '../components/webAria';
 import type { CardRelatedMessage } from '../data/appState';
@@ -160,6 +160,8 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
   const [zoomLevel, setZoomLevel] = useState(ZOOM_MIN);
   const [relatedOpen, setRelatedOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [rotateDeg, setRotateDeg] = useState(0);
   const targetZoomRef = useRef(ZOOM_MIN);
   const isRecalled = Boolean(clue && cardActions?.isRecalled(clue.id));
   const boxFor = useCallback((item: V2Clue) => {
@@ -181,6 +183,7 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
   const saved = useSharedValue({ s: 1, x: 0, y: 0 });
   const tx = useSharedValue(0);
   const ty = useSharedValue(0);
+  const rotateSV = useSharedValue(0);
   const last = album.length - 1;
   const closing = useRef(false);
   const suppressTapUntil = useRef(0);
@@ -190,10 +193,17 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
     setPeek(false);
     setRelatedOpen(false);
     setShareOpen(false);
+    setMoreOpen(false);
+    setRotateDeg(0);
+    rotateSV.value = 0;
     targetZoomRef.current = ZOOM_MIN;
     setZoomLevel(ZOOM_MIN);
     scale.value = 1; tx.value = 0; ty.value = 0;
-  }, [clue?.id, scale, tx, ty, setPeek]);
+  }, [clue?.id, scale, tx, ty, rotateSV, setPeek]);
+
+  useEffect(() => {
+    rotateSV.value = reduced ? rotateDeg : withTiming(rotateDeg, { duration: 220 });
+  }, [rotateDeg, rotateSV, reduced]);
 
   const syncZoomFromGesture = useCallback((next: number) => {
     const clamped = clampZoom(next);
@@ -226,9 +236,10 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
   };
   const flip = () => {
     if (Date.now() < suppressTapUntil.current) return;
-    if (relatedOpen || shareOpen) {
+    if (relatedOpen || shareOpen || moreOpen) {
       setRelatedOpen(false);
       setShareOpen(false);
+      setMoreOpen(false);
       return;
     }
     if (!clue || isRecalled) return;
@@ -239,17 +250,26 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
     onStep(target);
   };
   const dismissOverlaysOrClose = () => {
-    if (relatedOpen || shareOpen) {
+    if (relatedOpen || shareOpen || moreOpen) {
       setRelatedOpen(false);
       setShareOpen(false);
+      setMoreOpen(false);
       return;
     }
     close();
   };
-  const latest = useRef({ close: dismissOverlaysOrClose, flip, go, zoomIn, zoomOut, resetZoom, index });
-  latest.current = { close: dismissOverlaysOrClose, flip, go, zoomIn, zoomOut, resetZoom, index };
+  const toggleDoubleTapZoom = useCallback(() => {
+    if (targetZoomRef.current > 1.05) {
+      applyZoom(ZOOM_MIN);
+    } else {
+      applyZoom(2);
+    }
+  }, [applyZoom]);
+  const latest = useRef({ close: dismissOverlaysOrClose, flip, go, zoomIn, zoomOut, resetZoom, applyZoom, index });
+  latest.current = { close: dismissOverlaysOrClose, flip, go, zoomIn, zoomOut, resetZoom, applyZoom, index };
   const callClose = useCallback(() => latest.current.close(), []);
   const callFlip = useCallback(() => latest.current.flip(), []);
+  const callDoubleTapZoom = useCallback(() => toggleDoubleTapZoom(), [toggleDoubleTapZoom]);
   // 手势松手时位置已经在滑了；点按钮换张则由 position 跟过去
   const callGo = useCallback((target: number) => { settle(target); latest.current.go(target); }, [settle]);
   useAndroidBack(85, true, () => { dismissOverlaysOrClose(); return true; });
@@ -278,8 +298,18 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
         latest.current.go(latest.current.index + 1);
       }
     };
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.25 : -0.25;
+      latest.current.applyZoom(targetZoomRef.current + delta);
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('wheel', onWheel);
+    };
   }, []);
 
   const bw = box.w; const bh = box.h;
@@ -347,14 +377,20 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
         if (!ok && axis.value === 2) ty.value = withSpring(0);
         axis.value = 0;
       });
+    const doubleTap = Gesture.Tap().numberOfTaps(2).maxDuration(300).maxDistance(16).onEnd((e, ok) => {
+      if (!ok) return;
+      if (Math.abs(e.x - w / 2) <= bw / 2 && Math.abs(e.y - cy) <= bh / 2) {
+        runOnJS(callDoubleTapZoom)();
+      }
+    });
     const tap = Gesture.Tap().maxDuration(260).maxDistance(7).onEnd((e, ok) => {
       if (!ok) return;
       if (scale.value > 1.02) { home(); return; }
       if (Math.abs(e.x - w / 2) <= bw / 2 && Math.abs(e.y - cy) <= bh / 2) runOnJS(callFlip)();
       else runOnJS(callClose)();
     });
-    return Gesture.Simultaneous(pinch, pan, tap);
-  }, [axis, bh, bw, callClose, callFlip, callGo, cy, index, last, multi, pinchActive, position, saved, scale, slot, start, syncZoomFromGesture, tx, ty, w]);
+    return Gesture.Simultaneous(pinch, pan, Gesture.Exclusive(doubleTap, tap));
+  }, [axis, bh, bw, callClose, callDoubleTapZoom, callFlip, callGo, cy, index, last, multi, pinchActive, position, saved, scale, slot, start, syncZoomFromGesture, tx, ty, w]);
 
   const fx = from ? from.x + from.w / 2 - w / 2 : 0;
   const fy = from ? from.y + from.h / 2 - cy : 22;
@@ -387,8 +423,59 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
     [clue, cardActions, cardActions?.notesRevision],
   );
   const relatedCount = relatedMessages.length + relatedNotes.length;
+  const moreMenuItems: CardMoreMenuItem[] = [];
+  if (clue && cardActions) {
+    moreMenuItems.push({
+      key: 'related',
+      testID: 'card-action-related',
+      label: '相关记录',
+      active: relatedOpen,
+      onPress: () => {
+        setShareOpen(false);
+        setMoreOpen(false);
+        setRelatedOpen((prev) => !prev);
+      },
+    });
+  }
+  if (onToGroup) {
+    moreMenuItems.push({
+      key: 'toGroup',
+      testID: 'clue-zoom-to-group',
+      label: '去线索页',
+      onPress: () => {
+        setMoreOpen(false);
+        onToGroup();
+      },
+    });
+  } else if (onCompare) {
+    moreMenuItems.push({
+      key: 'compare',
+      testID: 'clue-zoom-compare',
+      label: '并排',
+      onPress: () => {
+        setMoreOpen(false);
+        onCompare();
+      },
+    });
+  }
+  if (clue && p.onToggleBookmark) {
+    moreMenuItems.push({
+      key: 'bookmark',
+      testID: 'cards-focus-bookmark-btn',
+      label: bookmarkLabel(clue),
+      active: Boolean(clue.bookmarked),
+      onPress: () => p.onToggleBookmark?.(clue.id),
+    });
+  }
+  moreMenuItems.push({
+    key: 'rotate',
+    testID: 'clue-zoom-rotate',
+    label: '旋转',
+    onPress: () => setRotateDeg((deg) => (deg + 90) % 360),
+  });
   if (!clue) return null;
   const activeCardLabel = p.groupName(clue.group);
+  const barRightOffset = relatedOpen && cardActions && resolvedCard ? getRelatedDrawerWidth(w) : 0;
   return (
     <WebDialogContainer
       visible
@@ -406,7 +493,7 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
             const b = boxFor(item);
             const itemRecalled = cardActions?.isRecalled(item.id) ?? false;
             return (
-              <ZoomSlot key={item.id} i={i} position={position} slot={slot} scale={scale} tx={tx} ty={ty}
+              <ZoomSlot key={item.id} i={i} position={position} slot={slot} scale={scale} tx={tx} ty={ty} rotate={rotateSV}
                 style={{ left: (w - b.w) / 2, top: cy - b.h / 2, width: b.w, height: b.h }}>
                 {itemRecalled ? (
                   <View
@@ -442,25 +529,9 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
           {clue.seen && !clue.fresh && <Text testID={`focus-seen-mark-${clue.id}`}>　已看</Text>}
         </Text>
       </Animated.View>
-      <Animated.View testID="clue-zoom-bar" pointerEvents="box-none" style={[styles.bar, { bottom: 20 + db }, barOpacity]}>
+      <Animated.View testID="clue-zoom-bar" pointerEvents="box-none" style={[styles.bar, { bottom: 24 + db, right: barRightOffset }, barOpacity]}>
         {cardActions && resolvedCard ? (
           <View pointerEvents={zoomLevel > 1.05 ? 'none' : 'box-none'} style={styles.actionsStack}>
-            {relatedOpen ? (
-              <View style={styles.relatedSheetWrap}>
-                <CardRelatedRecordsSheet
-                  cardTitle={`${activeCardLabel}　编号 ${clue.order}`}
-                  messages={relatedMessages}
-                  notes={relatedNotes}
-                  onJumpToChannel={(channel, sequence) => {
-                    setRelatedOpen(false);
-                    p.onClose();
-                    cardActions.onJumpToChannel(channel, sequence);
-                  }}
-                  onAddNote={(text) => cardActions.onAddCardNote(clue.id, text)}
-                  onClose={() => setRelatedOpen(false)}
-                />
-              </View>
-            ) : null}
             <CardActionBar
               card={resolvedCard}
               seen={clue.seen}
@@ -472,11 +543,31 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
               shareOpen={shareOpen}
               onShareOpenChange={(next) => {
                 setShareOpen(next);
-                if (next) setRelatedOpen(false);
+                if (next) {
+                  setRelatedOpen(false);
+                  setMoreOpen(false);
+                }
               }}
+              moreOpen={moreOpen}
+              onMoreOpenChange={(next) => {
+                setMoreOpen(next);
+                if (next) setShareOpen(false);
+              }}
+              moreItems={moreMenuItems}
+              onPrev={() => go(index - 1)}
+              canPrev={index > 0}
+              prevTestID="clue-zoom-prev"
+              onFlip={() => { if (!isRecalled) { setPeek(false); p.onFlip(clue.id); } }}
+              flipLabel={flipLabel(clue)}
+              flipDisabled={isRecalled}
+              flipTestID="clue-zoom-flip"
+              onNext={() => go(index + 1)}
+              canNext={index < last}
+              nextTestID="clue-zoom-next"
               onToggleSeen={() => p.onToggleSeen(clue.id)}
               onAskHost={() => {
                 setShareOpen(false);
+                setMoreOpen(false);
                 setRelatedOpen(false);
                 p.onClose();
                 cardActions.onAskHost(clue.id);
@@ -484,46 +575,86 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
               onShareToRole={(role) => cardActions.onShareToRole(resolvedCard, role)}
               onToggleRelated={() => {
                 setShareOpen(false);
+                setMoreOpen(false);
                 setRelatedOpen((prev) => !prev);
               }}
             />
           </View>
-        ) : null}
-        <Capsule style={styles.zoomBarCapsule}>
-          <IconButton testID="clue-zoom-prev" icon="prv" label="上一张" disabled={index === 0} onPress={() => go(index - 1)} />
-          <IconButton testID="clue-zoom-flip" icon="flip" label={flipLabel(clue)} disabled={isRecalled} onPress={() => { if (!isRecalled) { setPeek(false); p.onFlip(clue.id); } }} />
-          {!cardActions && (
-            <TextButton testID="cards-focus-seen-btn" text={seenLabel(clue)} on={clue.seen} {...toggleButtonA11y(clue.seen)}
-              onPress={() => p.onToggleSeen(clue.id)} style={{ paddingHorizontal: 14 }} />
-          )}
-          {p.onToggleBookmark && (
-            <IconButton testID="cards-focus-bookmark-btn" icon={clue.bookmarked ? 'starFill' : 'star'} label={bookmarkLabel(clue)}
-              on={!!clue.bookmarked} accessibilityState={{ selected: !!clue.bookmarked }}
-              onPress={() => p.onToggleBookmark?.(clue.id)} />
-          )}
-          {onToGroup ? <IconButton icon="fan" label="去线索页" onPress={onToGroup} />
-            : onCompare && <IconButton icon="cols" label="并排" onPress={onCompare} />}
-          <IconButton testID="clue-zoom-out" icon="zoomOut" label="缩小" disabled={zoomLevel <= ZOOM_MIN} onPress={zoomOut} />
-          <IconButton testID="clue-zoom-reset" icon="re" label="重置缩放" disabled={zoomLevel <= ZOOM_MIN} onPress={resetZoom} />
-          <IconButton testID="clue-zoom-in" icon="zoomIn" label="放大" disabled={zoomLevel >= ZOOM_MAX} onPress={zoomIn} />
-          <IconButton testID="clue-zoom-next" icon="nxt" label="下一张" disabled={index === last} onPress={() => go(index + 1)} />
-          <IconButton testID="clue-zoom-close" icon="x" label="关闭" onPress={close} />
-        </Capsule>
+        ) : (
+          <View pointerEvents={zoomLevel > 1.05 ? 'none' : 'box-none'} style={styles.actionsStack}>
+            {moreOpen ? (
+              <View testID="card-more-menu" style={[styles.fallbackMoreMenu, { backgroundColor: c.pop, borderColor: c.hair }]}>
+                {moreMenuItems.map((item) => (
+                  <Pressable
+                    key={item.key}
+                    testID={item.testID ?? `card-more-${item.key}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={item.label}
+                    onPress={() => {
+                      setMoreOpen(false);
+                      item.onPress();
+                    }}
+                    style={styles.fallbackMoreItem}
+                  >
+                    <Text style={{ fontFamily: SONG, fontSize: 16, fontWeight: '600', color: item.active ? c.acc : c.ink }}>
+                      {item.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+            <Capsule style={styles.zoomBarCapsule}>
+              <IconButton testID="clue-zoom-prev" icon="prv" label="上一张" disabled={index === 0} onPress={() => go(index - 1)} />
+              <IconButton testID="clue-zoom-flip" icon="flip" label={flipLabel(clue)} disabled={isRecalled} onPress={() => { if (!isRecalled) { setPeek(false); p.onFlip(clue.id); } }} />
+              <TextButton testID="cards-focus-seen-btn" text={seenLabel(clue)} on={clue.seen} {...toggleButtonA11y(clue.seen)}
+                onPress={() => p.onToggleSeen(clue.id)} style={{ paddingHorizontal: 14 }} />
+              <IconButton testID="card-action-more" icon="more" label="更多" on={moreOpen} onPress={() => setMoreOpen((prev) => !prev)} />
+              <IconButton testID="clue-zoom-next" icon="nxt" label="下一张" disabled={index === last} onPress={() => go(index + 1)} />
+            </Capsule>
+          </View>
+        )}
       </Animated.View>
+      {relatedOpen && cardActions && resolvedCard ? (
+        <View style={[StyleSheet.absoluteFill, styles.relatedDrawerOverlay]} pointerEvents="box-none">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="关闭相关记录"
+            onPress={() => setRelatedOpen(false)}
+            style={StyleSheet.absoluteFill}
+          />
+          <CardRelatedRecordsSheet
+            cardTitle={`${activeCardLabel}　编号 ${clue.order}`}
+            messages={relatedMessages}
+            notes={relatedNotes}
+            onJumpToChannel={(channel, sequence) => {
+              setRelatedOpen(false);
+              p.onClose();
+              cardActions.onJumpToChannel(channel, sequence);
+            }}
+            onAddNote={(text) => cardActions.onAddCardNote(clue.id, text)}
+            onClose={() => setRelatedOpen(false)}
+          />
+        </View>
+      ) : null}
     </WebDialogContainer>
   );
 }
 
-function ZoomSlot({ i, position, slot, scale, tx, ty, style, children }: {
+function ZoomSlot({ i, position, slot, scale, tx, ty, rotate, style, children }: {
   i: number; position: SharedValue<number>; slot: number; scale: SharedValue<number>; tx: SharedValue<number>; ty: SharedValue<number>;
-  style: ViewStyle; children: React.ReactNode;
+  rotate: SharedValue<number>; style: ViewStyle; children: React.ReactNode;
 }) {
   const move = useAnimatedStyle(() => {
     const d = i - position.value;
     const center = Math.max(0, 1 - Math.abs(d));
     return {
       opacity: interpolate(Math.abs(d), [0.75, 1], [1, 0], Extrapolation.CLAMP),
-      transform: [{ translateX: d * slot + tx.value * center }, { translateY: ty.value * center }, { scale: 1 + (scale.value - 1) * center }],
+      transform: [
+        { translateX: d * slot + tx.value * center },
+        { translateY: ty.value * center },
+        { scale: 1 + (scale.value - 1) * center },
+        { rotate: `${rotate.value * center}deg` },
+      ],
     };
   });
   return <Animated.View style={[styles.slot, style, move]}>{children}</Animated.View>;
@@ -762,7 +893,20 @@ const styles = StyleSheet.create({
   title: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
   bar: { position: 'absolute', left: 0, right: 0, alignItems: 'center', paddingHorizontal: 12, gap: 8 },
   actionsStack: { width: '100%', alignItems: 'center', gap: 8 },
-  relatedSheetWrap: { width: '100%', maxWidth: 460, alignItems: 'center' },
+  relatedDrawerOverlay: { zIndex: 62 },
+  fallbackMoreMenu: {
+    minWidth: 164,
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  fallbackMoreItem: {
+    height: 44,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    justifyContent: 'center',
+  },
   recalledCard: {
     borderRadius: 16,
     borderWidth: 1,

@@ -42,6 +42,9 @@ describe('认领角色与长按逐页拆封', () => {
     state.stage = 'pickRole';
     const poll = () => (state as unknown as { poll: () => Promise<void> }).poll();
     await poll();
+    // 开本后先显示「打开了」，点「选角」才进选角
+    expect(state.stage).toBe('opened');
+    state.enterRolePick();
     expect(state.stage).toBe('pickRole');
 
     const claiming = state.claim('r1');
@@ -178,8 +181,8 @@ describe('认领角色与长按逐页拆封', () => {
     state.api = new TabletApi('http://pc:5188/', 'dev', handler);
     state.stage = 'waitingStory';
     await state.poll();
-    // sH：开本后先在本地停留「开本揭晓」，点「去选角色」才进入选角
-    expect(state.stage).toBe('waitingStory');
+    // 开本后先显示「打开了」，点「选角」才进入选角
+    expect(state.stage).toBe('opened');
     state.enterRolePick();
     expect(state.stage).toBe('pickRole');
 

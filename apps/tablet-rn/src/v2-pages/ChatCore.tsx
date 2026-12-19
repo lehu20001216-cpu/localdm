@@ -191,7 +191,10 @@ export interface ChatCoreProps {
   onJumpToClues?: (id?: string) => void;
   onViewerChange?: (open: boolean) => void;
   cardActions?: ClueZoomCardActions;
-  onLongPressMessageText?: (msg: Exclude<ChatMessage, { kind: 'flow' }>) => void;
+  onLongPressMessageText?: (
+    msg: Exclude<ChatMessage, { kind: 'flow' }>,
+    anchorRect?: { x: number; y: number; width: number; height: number } | null,
+  ) => void;
   focusMessageId?: string | null;
   onFocusMessageHandled?: () => void;
   avatarPicker?: AvatarPickerModalProps | null;
@@ -1430,7 +1433,10 @@ const MessageItem = React.memo(function MessageItem({
   onOpenClues: (clues: readonly V2Clue[], index: number, node: CardNode | null) => void;
   onOpenSingleClueId: (id: string) => void;
   onOpenGallery: (clues: readonly V2Clue[]) => void;
-  onLongPressMessageText?: (msg: Exclude<ChatMessage, { kind: 'flow' }>) => void;
+  onLongPressMessageText?: (
+    msg: Exclude<ChatMessage, { kind: 'flow' }>,
+    anchorRect?: { x: number; y: number; width: number; height: number } | null,
+  ) => void;
 }) {
   const { c, tall } = useV2();
 
@@ -1644,7 +1650,22 @@ const MessageItem = React.memo(function MessageItem({
                   <Pressable
                     testID={`chat-msg-text-body-${msg.id}`}
                     delayLongPress={380}
-                    onLongPress={() => onLongPressMessageText(msg)}
+                    onLongPress={(event) => {
+                      const target = event?.currentTarget as unknown as {
+                        getBoundingClientRect?: () => { left: number; top: number; width: number; height: number };
+                        measureInWindow?: (cb: (x: number, y: number, w: number, h: number) => void) => void;
+                      } | undefined;
+                      if (typeof target?.getBoundingClientRect === 'function') {
+                        const r = target.getBoundingClientRect();
+                        onLongPressMessageText(msg, { x: r.left, y: r.top, width: r.width, height: r.height });
+                      } else if (typeof target?.measureInWindow === 'function') {
+                        target.measureInWindow((x, y, width, height) => {
+                          onLongPressMessageText(msg, { x, y, width, height });
+                        });
+                      } else {
+                        onLongPressMessageText(msg, null);
+                      }
+                    }}
                   >
                     {textContent}
                   </Pressable>
@@ -1841,7 +1862,22 @@ const MessageItem = React.memo(function MessageItem({
             <Pressable
               testID={`chat-msg-text-body-${msg.id}`}
               delayLongPress={380}
-              onLongPress={() => onLongPressMessageText(msg)}
+              onLongPress={(event) => {
+                const target = event?.currentTarget as unknown as {
+                  getBoundingClientRect?: () => { left: number; top: number; width: number; height: number };
+                  measureInWindow?: (cb: (x: number, y: number, w: number, h: number) => void) => void;
+                } | undefined;
+                if (typeof target?.getBoundingClientRect === 'function') {
+                  const r = target.getBoundingClientRect();
+                  onLongPressMessageText(msg, { x: r.left, y: r.top, width: r.width, height: r.height });
+                } else if (typeof target?.measureInWindow === 'function') {
+                  target.measureInWindow((x, y, width, height) => {
+                    onLongPressMessageText(msg, { x, y, width, height });
+                  });
+                } else {
+                  onLongPressMessageText(msg, null);
+                }
+              }}
               style={bubbleStyle}
             >
               {bubbleText}

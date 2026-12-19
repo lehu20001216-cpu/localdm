@@ -36,6 +36,7 @@ function table() {
       return answer({},404);
     });
     await s.poll();
+    if (!host.mine) s.enterRolePick();
     return s;
   };
   return {open,host,calls,claims,setDevices:(next:unknown[])=>{devices=next;}};
@@ -116,12 +117,15 @@ test('单人等待不读取材料，重开仍等；本机连点只加载一次�
   const {open,calls,host} = table();
   let s = await open();
   expect(await s.claim('r2')).toBeNull();
-  expect(s.stage).toBe('waitingSeats');
+  expect(s.stage).toBe('pickRole');
+  expect(s.waitingForSeats).toBe(true);
   await s.poll();
   s.dispose();
   s = await open();
-  expect(s.stage).toBe('waitingSeats');
-  expect(calls.filter(p=>/book|manifest|page|cards|handbook|truth/.test(p))).toEqual([]);
+  expect(s.stage).toBe('pickRole');
+  expect(s.waitingForSeats).toBe(true);
+  // 规格第 1/4 节：开本即预取公开层（public-manifest），但等待人齐期间不得读取角色本/私有清单/卡图等受保护材料。
+  expect(calls.filter(p=>/book|\/reader\/manifest$|page|cards|handbook|truth/.test(p))).toEqual([]);
   await Promise.all([s.continueFromSeats(),s.continueFromSeats()]);
   expect(calls.filter(p=>p.endsWith('/book'))).toHaveLength(1);
   expect(s.stage).toBe('inGame');
@@ -130,14 +134,16 @@ test('单人等待不读取材料，重开仍等；本机连点只加载一次�
   expect(s.stage).toBe('inGame');
   host.sessionId='new';
   await s.poll();
-  expect(s.stage).toBe('waitingSeats');
+  expect(s.stage).toBe('pickRole');
+  expect(s.waitingForSeats).toBe(true);
   await s.continueFromSeats();
   host.mine='';host.epoch++;
   await s.poll();
   expect(s.stage).toBe('pickRole');
   expect(s.releasedSeatNotice).toBeTruthy();
   await s.claim('r2');
-  expect(s.stage).toBe('waitingSeats');
+  expect(s.stage).toBe('pickRole');
+  expect(s.waitingForSeats).toBe(true);
   s.dispose();
 });
 test('等待时断线保留本人座位，电脑开局和开局后认领都直接进场',async()=>{
@@ -147,7 +153,8 @@ test('等待时断线保留本人座位，电脑开局和开局后认领都直�
   host.offline=true;
   await s.poll();
   expect(s.myRoleId).toBe('r2');
-  expect(s.stage).toBe('waitingSeats');
+  expect(s.stage).toBe('pickRole');
+  expect(s.waitingForSeats).toBe(true);
   host.offline=false; host.started=true;
   await s.poll();
   expect(s.stage).toBe('inGame');
@@ -163,10 +170,12 @@ test('最后一人触发入席光，离座撤消，人齐后无需点按',async(
   const {open,host}=table();
   const s=await open();await s.claim('r1');
   host.full=true;await s.poll();
-  expect(s.stage).toBe('waitingSeats');
+  expect(s.stage).toBe('pickRole');
+  expect(s.waitingForSeats).toBe(true);
   host.full=false;await s.poll();
   await new Promise(resolve=>setTimeout(resolve,1100));
-  expect(s.stage).toBe('waitingSeats');
+  expect(s.stage).toBe('pickRole');
+  expect(s.waitingForSeats).toBe(true);
   host.full=true;await s.poll();
   await new Promise(resolve=>setTimeout(resolve,1100));
   expect(s.stage).toBe('inGame');
@@ -184,7 +193,8 @@ test('冲突和失败不会进入等待，重复提交只发送一条',async()=>
   host.result=200;host.offline=false;
   await Promise.all([s.claim('r2'),s.claim('r2')]);
   expect(calls.filter(p=>p.endsWith('/claim'))).toHaveLength(3);
-  expect(s.stage).toBe('waitingSeats');
+  expect(s.stage).toBe('pickRole');
+  expect(s.waitingForSeats).toBe(true);
   s.dispose();
 });
 
@@ -196,7 +206,8 @@ test('按住只发送开始和结束通知，通知失败不占座也不影响�
   expect(calls.filter(p=>p.endsWith('/seat-hold'))).toHaveLength(2);
   expect(s.myRoleId).toBeNull();
   expect(await s.claim('r1')).toBeNull();
-  expect(s.stage).toBe('waitingSeats');
+  expect(s.stage).toBe('pickRole');
+  expect(s.waitingForSeats).toBe(true);
   expect(s.readerCacheCanPrepare).toBe(false);
   s.dispose();
 });
@@ -208,12 +219,14 @@ test('换角色或同一角色被重新分配时，不能沿用旧的先往后�
   expect(s.stage).toBe('inGame');
   host.mine='r2';host.epoch++;
   await s.poll();
-  expect(s.stage).toBe('waitingSeats');
+  expect(s.stage).toBe('pickRole');
+  expect(s.waitingForSeats).toBe(true);
   expect(s.myRoleId).toBe('r2');
   await s.continueFromSeats();
   expect(s.stage).toBe('inGame');
   host.epoch++;
   await s.poll();
-  expect(s.stage).toBe('waitingSeats');
+  expect(s.stage).toBe('pickRole');
+  expect(s.waitingForSeats).toBe(true);
   s.dispose();
 });

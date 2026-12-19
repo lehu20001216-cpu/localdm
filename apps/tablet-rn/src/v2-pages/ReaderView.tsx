@@ -2585,6 +2585,12 @@ export function ReaderView(p: ReaderViewProps) {
               visible
               pageNum={activeItem.pageNum}
               busy={p.readerCapture.busy}
+              pageRect={{
+                left: Math.max(0, Math.round((readerPaneWidth - pw) / 2)),
+                top: stageLayout.stageTop + Math.max(0, Math.floor((stageLayout.availableHeight - ph) / 2)),
+                width: pw,
+                height: ph,
+              }}
               onCancel={() => setCaptureActive(false)}
               onAction={(action, cropRect) => {
                 setCaptureActive(false);
@@ -2594,11 +2600,58 @@ export function ReaderView(p: ReaderViewProps) {
           )}
         </View>
 
-        {stageUnsealVisible && p.stageUnseal && (
+        {!hideChrome && hasPersonalBoard && personalBoardMounted && p.personalBoard && (
+          <Animated.View
+            testID="reader-personal-board-container"
+            pointerEvents={personalBoardOpen ? 'auto' : 'none'}
+            style={[
+              {
+                position: 'absolute',
+                top: 0,
+                bottom: 0,
+                right: 0,
+                width: personalBoardWidth,
+                zIndex: 10,
+              },
+              personalBoardAnimStyle,
+            ]}
+          >
+            <PersonalBoardPanel
+              embeddedInReader
+              entries={p.personalBoard.entries}
+              strokes={p.personalBoard.strokes}
+              currentPageNum={activeItem && !activeItem.isCover && !isPageSealed(activeItem) ? activeItem.pageNum : null}
+              canUndo={p.personalBoard.canUndo}
+              canRedo={p.personalBoard.canRedo}
+              hasClipboardItem={p.personalBoard.hasClipboardItem}
+              allowFingerDrawing={p.personalBoard.allowFingerDrawing}
+              showToolPicker={p.personalBoard.showToolPicker}
+              onAddTextBox={p.personalBoard.onAddTextBox}
+              onCommitStroke={p.personalBoard.onCommitStroke}
+              onSyncNativeStrokes={p.personalBoard.onSyncNativeStrokes}
+              onEraseAt={p.personalBoard.onEraseAt}
+              onMoveEntry={p.personalBoard.onMoveEntry}
+              onUpdateEntryText={p.personalBoard.onUpdateEntryText}
+              onDeleteEntry={p.personalBoard.onDeleteEntry}
+              onUndo={p.personalBoard.onUndo}
+              onRedo={p.personalBoard.onRedo}
+              onClearBoard={p.personalBoard.onClearBoard}
+              onPasteFromClipboard={p.personalBoard.onPasteFromClipboard}
+              onJumpToSource={p.personalBoard.onJumpToSource}
+              onClose={() => setPersonalBoardVisible(false)}
+            />
+          </Animated.View>
+        )}
+
+        {stageUnsealVisible && p.stageUnseal && !(splitLandscape && personalBoardOpen && p.stageUnseal.completed) && (
           <View
             testID="reader-stage-unseal-row"
             pointerEvents="box-none"
-            style={[styles.stageUnsealRow, { bottom: READER_STAGE_UNSEAL_BOTTOM_OFFSET + db }]}
+            style={[
+              styles.stageUnsealRow,
+              { bottom: READER_STAGE_UNSEAL_BOTTOM_OFFSET + db },
+              splitLandscape && personalBoardOpen ? { right: personalBoardWidth } : null,
+            ]}
           >
             {!p.stageUnseal.completed ? (
               <V2Pressable
@@ -2662,18 +2715,27 @@ export function ReaderView(p: ReaderViewProps) {
                 </Text>
               </Rise>
             )}
-            <PageDots
-              testID="reader-page-dots"
-              total={dotTotal}
-              current={p.currentIndex}
-              sealedFrom={sealedFromDot}
-              maxIndex={maxReachableIdx}
-              label={`页码，左右滑动翻页，当前 ${formatLabel(activeItem)}`}
-              onSelectIndex={idx => {
-                if (idx <= maxReachableIdx) p.onChangeIndex(idx);
-              }}
-              onStep={delta => stepPage(delta)}
-            />
+            {splitLandscape && personalBoardOpen && activeItem ? (
+              <Text
+                testID="reader-split-page-number"
+                style={{ fontFamily: SONG, fontWeight: '500', fontSize: 15, color: c.ink3 }}
+              >
+                {activeItem.isCover ? '封面' : `${activeItem.pageNum}`}
+              </Text>
+            ) : (
+              <PageDots
+                testID="reader-page-dots"
+                total={dotTotal}
+                current={p.currentIndex}
+                sealedFrom={sealedFromDot}
+                maxIndex={maxReachableIdx}
+                label={`页码，左右滑动翻页，当前 ${formatLabel(activeItem)}`}
+                onSelectIndex={idx => {
+                  if (idx <= maxReachableIdx) p.onChangeIndex(idx);
+                }}
+                onStep={delta => stepPage(delta)}
+              />
+            )}
           </View>
         )}
 
@@ -2719,47 +2781,6 @@ export function ReaderView(p: ReaderViewProps) {
       {!hideChrome && renderJumpGrid()}
       {!hideChrome && !hasPersonalBoard && renderNotesDrawer()}
       {!hideChrome && renderZoomOverlay()}
-      {!hideChrome && hasPersonalBoard && personalBoardMounted && p.personalBoard && (
-        <Animated.View
-          testID="reader-personal-board-container"
-          pointerEvents={personalBoardOpen ? 'auto' : 'none'}
-          style={[
-            {
-              position: 'absolute',
-              top: 0,
-              bottom: 0,
-              right: 0,
-              width: personalBoardWidth,
-              zIndex: 55,
-            },
-            personalBoardAnimStyle,
-          ]}
-        >
-          <PersonalBoardPanel
-            entries={p.personalBoard.entries}
-            strokes={p.personalBoard.strokes}
-            currentPageNum={activeItem && !activeItem.isCover && !isPageSealed(activeItem) ? activeItem.pageNum : null}
-            canUndo={p.personalBoard.canUndo}
-            canRedo={p.personalBoard.canRedo}
-            hasClipboardItem={p.personalBoard.hasClipboardItem}
-            allowFingerDrawing={p.personalBoard.allowFingerDrawing}
-            showToolPicker={p.personalBoard.showToolPicker}
-            onAddTextBox={p.personalBoard.onAddTextBox}
-            onCommitStroke={p.personalBoard.onCommitStroke}
-            onSyncNativeStrokes={p.personalBoard.onSyncNativeStrokes}
-            onEraseAt={p.personalBoard.onEraseAt}
-            onMoveEntry={p.personalBoard.onMoveEntry}
-            onUpdateEntryText={p.personalBoard.onUpdateEntryText}
-            onDeleteEntry={p.personalBoard.onDeleteEntry}
-            onUndo={p.personalBoard.onUndo}
-            onRedo={p.personalBoard.onRedo}
-            onClearBoard={p.personalBoard.onClearBoard}
-            onPasteFromClipboard={p.personalBoard.onPasteFromClipboard}
-            onJumpToSource={p.personalBoard.onJumpToSource}
-            onClose={() => setPersonalBoardVisible(false)}
-          />
-        </Animated.View>
-      )}
 
       <PenToolbar
         visible={penToolbarVisible}

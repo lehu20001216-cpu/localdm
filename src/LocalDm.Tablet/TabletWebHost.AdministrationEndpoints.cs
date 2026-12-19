@@ -16,15 +16,29 @@ public static partial class TabletWebHost
 
     private sealed record AdminTakeoverRequest(string? Pin);
 
-    private sealed record ReconcileRequest(
-        string? PackageId,
-        string? StoryId,
-        string? SessionId,
-        string? PhaseId,
-        string? StoryState,
-        string? OperationId);
-
     private const int PublicCoverMaxBytes = 4 * 1024 * 1024;
+
+    private const string ImmutableCoverCacheControl = "public, max-age=31536000, immutable";
+
+    private static bool IsHex64(string? value) =>
+        value is { Length: 64 } && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    private static string WaitingPublicCoverHash(TabletCoverPackageKey waitingPackage, ITabletAdministration? administration)
+    {
+        var binding = administration?.WaitingPublicCoverBinding(waitingPackage);
+        if (IsHex64(binding))
+            return binding!;
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes($"{waitingPackage.PackageId}:{waitingPackage.Version}:{waitingPackage.Identity}")));
+    }
+
+    private static string? WaitingPublicCoverUrl(int generation, TabletCoverPackageKey waitingPackage, ITabletAdministration? administration)
+    {
+        if (administration?.HasWaitingPublicCover(waitingPackage) != true)
+            return null;
+        var hash = WaitingPublicCoverHash(waitingPackage, administration);
+        return $"/tablet/public-cover/{generation}?h={hash}";
+    }
 
     private static bool IsCoverLobby(ITabletContent content) =>
         content.StoryState == TabletStoryState.None &&
@@ -164,32 +178,45 @@ public static partial class TabletWebHost
 
             var query = context.Request.Query;
             TabletCoverPackageKey? waitingKey = null;
-            string? lobbyId = null, binding = null;
+            string? lobbyId = null, binding = null, waitingHash = null;
+            var isImmutable = false;
             if (query.Count == 0)
             {
                 waitingKey = WaitingCoverKey(content, snapshot);
                 if (waitingKey is null) return Results.NotFound();
             }
+            else if (query.Count == 1 && query.TryGetValue("h", out var hashes) && hashes.Count == 1 && IsHex64(hashes[0]))
+            {
+                waitingKey = WaitingCoverKey(content, snapshot);
+                if (waitingKey is null) return Results.NotFound();
+                waitingHash = hashes[0];
+                isImmutable = true;
+            }
             else
             {
                 if (query.Count != 2 || !IsCoverLobby(content) ||
                     !query.TryGetValue("packageId", out var ids) || ids.Count != 1 || ids[0] is not { Length: > 0 and <= 256 } id ||
-                    !query.TryGetValue("binding", out var bindings) || bindings.Count != 1 || bindings[0] is not { Length: 64 } token ||
-                    !token.All(value => value is >= '0' and <= '9' or >= 'a' and <= 'f'))
+                    !query.TryGetValue("binding", out var bindings) || bindings.Count != 1 || !IsHex64(bindings[0]))
                     return Results.NotFound();
                 lobbyId = id;
-                binding = token;
+                binding = bindings[0];
+                isImmutable = true;
             }
 
             var cover = await admin.ReadPublicCoverAsync(waitingKey, lobbyId, binding, context.RequestAborted);
             if (cover is not { Jpeg.Length: > 0 and <= PublicCoverMaxBytes } ||
-                (waitingKey is null && cover.Binding != binding) || !cover.StillApproved() ||
+                (waitingKey is null && cover.Binding != binding) ||
+                (waitingKey is not null && waitingHash is not null &&
+                    waitingHash != WaitingPublicCoverHash(waitingKey, admin)) ||
+                !cover.StillApproved() ||
                 identity != state.CaptureCurrentTaskIdentity(key) || !ReferenceEquals(snapshot, switching?.Snapshot) ||
                 (waitingKey is null && !IsCoverLobby(content)))
                 return Results.NotFound();
 
-            if (TryReturnNotModified(context, $"\"cover:{cover.Binding}\"", "no-store"))
+            var cacheControl = isImmutable ? ImmutableCoverCacheControl : "no-store";
+            if (TryReturnNotModified(context, $"\"cover:{cover.Binding}\"", cacheControl))
                 return Results.StatusCode(StatusCodes.Status304NotModified);
+            context.Response.Headers.CacheControl = cacheControl;
             return Results.Bytes(cover.Jpeg, "image/jpeg");
         });
 
@@ -256,85 +283,6 @@ public static partial class TabletWebHost
                 }
             }
             return Results.Json(new { ok = result.Ok, code = result.Code, message = result.Message }, statusCode: result.HttpStatus);
-        });
-
-        app.MapPost("/tablet/reconcile", async (ITabletAdministration admin, TabletSpikeState state, TabletEventStream events, TabletImagePipeline imagePipeline, HttpContext context) =>
-        {
-            var key = TabletSessions.KeyFor(context);
-            if (key is null)
-                return Results.Json(new { ok = false, code = "NO_SESSION_KEY", message = "请先加入本局。" }, UiJson, statusCode: 401);
-            if (key.StartsWith("app-", StringComparison.Ordinal) &&
-                string.IsNullOrWhiteSpace(context.Request.Headers[TabletSessions.SecretHeader].ToString()))
-                return Results.Json(new { ok = false, code = "INVALID_DEVICE", message = "设备凭据无效。" }, UiJson, statusCode: 403);
-            if (!state.IsAdmin(key))
-                return Results.Json(new { ok = false, code = "NOT_ADMIN", message = "只有管理员可以对齐对局状态。" }, UiJson, statusCode: 403);
-
-            ReconcileRequest? request;
-            try { request = await context.Request.ReadFromJsonAsync<ReconcileRequest>(UiJson, context.RequestAborted); }
-            catch { request = null; }
-
-            if (request is null ||
-                string.IsNullOrWhiteSpace(request.OperationId) ||
-                (string.IsNullOrWhiteSpace(request.PackageId) && string.IsNullOrWhiteSpace(request.StoryId)))
-            {
-                return Results.Json(new { ok = false, code = "INVALID_REQUEST", message = "重连对齐参数不完整。" }, UiJson, statusCode: 400);
-            }
-
-            state.TouchDevice(key);
-            var operationId = request.OperationId.Trim();
-            if (state.TryGetReconcileResult(operationId, out var cachedResult))
-            {
-                return Results.Json(new
-                {
-                    ok = cachedResult.Ok,
-                    code = cachedResult.Code,
-                    message = cachedResult.Message,
-                    aligned = cachedResult.Aligned,
-                    packageId = cachedResult.PackageId,
-                    storyId = cachedResult.StoryId,
-                    sessionId = cachedResult.SessionId,
-                    phaseId = cachedResult.PhaseId,
-                    storyState = cachedResult.StoryState,
-                }, UiJson, statusCode: cachedResult.HttpStatus);
-            }
-
-            var reconcileRequest = new TabletReconcileRequest(
-                request.PackageId?.Trim(),
-                request.StoryId?.Trim(),
-                request.SessionId?.Trim(),
-                request.PhaseId?.Trim(),
-                request.StoryState?.Trim(),
-                operationId);
-            var result = await admin.ReconcileAsync(
-                reconcileRequest,
-                () => state.IsAdmin(key),
-                context.RequestAborted);
-
-            if (result.Ok)
-            {
-                state.RecordReconcileResult(operationId, result);
-                events.PublishEvent("state");
-                if (string.Equals(result.Code, "RECONCILED", StringComparison.Ordinal))
-                {
-                    imagePipeline.EnqueuePrewarm(
-                        state.Content,
-                        state.ContentGeneration,
-                        includeAllAvailableWhenFilterEmpty: true);
-                }
-            }
-
-            return Results.Json(new
-            {
-                ok = result.Ok,
-                code = result.Code,
-                message = result.Message,
-                aligned = result.Aligned,
-                packageId = result.PackageId,
-                storyId = result.StoryId,
-                sessionId = result.SessionId,
-                phaseId = result.PhaseId,
-                storyState = result.StoryState,
-            }, UiJson, statusCode: result.HttpStatus);
         });
     }
 }

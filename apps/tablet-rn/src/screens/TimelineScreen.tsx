@@ -7,6 +7,7 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 import {
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -32,6 +33,7 @@ import {
   type TimelineLane,
   type TimelineTick,
 } from '../data/personalTimelineStore';
+import { CardRelatedRecordsSheet } from '../components/CardRelatedRecordsSheet';
 import { Frame } from '../v2/Frame';
 import { FadeMask } from '../v2/FadeMask';
 import { Avatar, Icon, IconButton, V2Pressable } from '../v2/kit';
@@ -116,6 +118,7 @@ function TimelineScreenContent({
   // Interactive UI states covering all 14 mockup states
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [selectedEventLaneId, setSelectedEventLaneId] = useState<string | null>(null);
+  const [eventMenuExpanded, setEventMenuExpanded] = useState(false);
   const [mountEventId, setMountEventId] = useState<string | null>(null);
   const [spanEventId, setSpanEventId] = useState<string | null>(null);
   const [moveEventState, setMoveEventState] = useState<{ eventId: string; fromLaneId: string } | null>(null);
@@ -124,6 +127,8 @@ function TimelineScreenContent({
   const [tickDraft, setTickDraft] = useState('');
   const [draggingTickId, setDraggingTickId] = useState<string | null>(null);
   const [laneMenuId, setLaneMenuId] = useState<string | null>(null);
+  const [roleNotesLane, setRoleNotesLane] = useState<TimelineLane | null>(null);
+  const [, setNotesRev] = useState(0);
   const [pasteMenuCell, setPasteMenuCell] = useState<{ laneId: string; tickId: string } | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [customRoleName, setCustomRoleName] = useState('');
@@ -141,6 +146,12 @@ function TimelineScreenContent({
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pinchStartDistRef = useRef<number | null>(null);
 
+  useEffect(() => {
+    const notes = app.readerNotes;
+    if (!notes || typeof notes.subscribe !== 'function') return;
+    return notes.subscribe(() => setNotesRev((n) => n + 1));
+  }, [app.readerNotes]);
+
   useEffect(() => () => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
   }, []);
@@ -154,12 +165,14 @@ function TimelineScreenContent({
   const clearPopovers = useCallback(() => {
     setSelectedEventId(null);
     setSelectedEventLaneId(null);
+    setEventMenuExpanded(false);
     setMountEventId(null);
     setSpanEventId(null);
     setMoveEventState(null);
     setEditingTickId(null);
     setDraggingTickId(null);
     setLaneMenuId(null);
+    setRoleNotesLane(null);
     setPasteMenuCell(null);
     setAddOpen(false);
     setMoreOpen(false);
@@ -760,7 +773,7 @@ function TimelineScreenContent({
 
   const overlay = (
     <>
-      {/* 加一个人弹层 */}
+      {/* 加一个人弹层：单行横排（头像 + 手写风输入） */}
       {addOpen && (
         <View
           testID="timeline-add-popover"
@@ -768,7 +781,7 @@ function TimelineScreenContent({
             styles.popover,
             {
               top: 76 + dt,
-              right: 26,
+              right: 64,
               backgroundColor: popoverSurface,
               borderColor: c.hair,
             },
@@ -806,15 +819,17 @@ function TimelineScreenContent({
                 onSubmitEditing={handleAddCustomRole}
                 style={[styles.customRoleInput, { color: c.ink }]}
               />
-              <V2Pressable
-                testID="timeline-custom-name-submit"
-                accessibilityRole="button"
-                accessibilityLabel="加入自定义角色"
-                onPress={handleAddCustomRole}
-                style={[styles.customRoleBtn, { borderColor: c.acc }]}
-              >
-                <Text style={[styles.customRoleBtnText, { color: c.acc }]}>加入</Text>
-              </V2Pressable>
+              {customRoleName.trim().length > 0 ? (
+                <V2Pressable
+                  testID="timeline-custom-name-submit"
+                  accessibilityRole="button"
+                  accessibilityLabel="加入自定义角色"
+                  onPress={handleAddCustomRole}
+                  style={[styles.customRoleBtn, { borderColor: c.acc }]}
+                >
+                  <Text style={[styles.customRoleBtnText, { color: c.acc }]}>加入</Text>
+                </V2Pressable>
+              ) : null}
             </View>
           </View>
         </View>
@@ -828,7 +843,7 @@ function TimelineScreenContent({
             styles.moreMenu,
             {
               top: 76 + dt,
-              right: 26,
+              right: 64,
               backgroundColor: popoverSurface,
               borderColor: c.hair,
             },
@@ -887,26 +902,6 @@ function TimelineScreenContent({
             <Text style={[styles.moreItemText, { color: dangerInk }]}>清空时间线</Text>
           </V2Pressable>
         </View>
-      )}
-
-      {/* 缩小看全局时的快捷恢复胶囊 */}
-      {zoomedOut && (
-        <V2Pressable
-          testID="timeline-zoom-reset"
-          accessibilityRole="button"
-          accessibilityLabel="恢复原大"
-          onPress={() => setZoomedOut(false)}
-          style={[
-            styles.zoomResetPill,
-            {
-              bottom: 78 + db,
-              backgroundColor: bannerSurface,
-              borderColor: c.hair,
-            },
-          ]}
-        >
-          <Text style={[styles.zoomResetText, { color: c.acc }]}>全局预览 · 点此恢复原大</Text>
-        </V2Pressable>
       )}
 
       {/* 底部 3 秒「撤销」Toast（删列 / 移出泳道 / 清空）或提示 Toast */}
@@ -1031,13 +1026,11 @@ function TimelineScreenContent({
                   >
                     <V2Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={lane.isSelf ? '我' : `${lane.name}，点击可移出`}
+                      accessibilityLabel={lane.isSelf ? '我，点击记笔记' : `${lane.name}，点击打开菜单`}
                       onPress={() => {
-                        if (lane.isSelf) return;
                         setLaneMenuId((prev) => (prev === lane.id ? null : lane.id));
                       }}
                       onLongPress={() => {
-                        if (lane.isSelf) return;
                         setLaneMenuId(lane.id);
                       }}
                       style={[
@@ -1068,11 +1061,12 @@ function TimelineScreenContent({
                       </Text>
                     </V2Pressable>
 
-                    {menuOpen && !lane.isSelf && (
+                    {menuOpen && (
                       <View
                         testID="timeline-lane-menu"
                         style={[
                           styles.editMenu,
+                          styles.laneMenuWide,
                           {
                             left: 26,
                             top: Math.max(0, laneLineOffset - 46),
@@ -1082,14 +1076,37 @@ function TimelineScreenContent({
                         ]}
                       >
                         <V2Pressable
-                          testID="timeline-lane-hide-btn"
+                          testID="timeline-lane-notes-btn"
                           accessibilityRole="button"
-                          accessibilityLabel={`移出${lane.name}`}
-                          onPress={() => handleHideLane(lane.id)}
-                          style={styles.editMenuBtn}
+                          accessibilityLabel={`关于${lane.name}的笔记`}
+                          onPress={() => {
+                            setLaneMenuId(null);
+                            setRoleNotesLane(lane);
+                          }}
+                          style={[styles.editMenuBtn, styles.editMenuBtnNoWrap]}
                         >
-                          <Text style={[styles.editMenuText, { color: dangerInk }]}>移出</Text>
+                          <Text numberOfLines={1} style={[styles.editMenuText, { color: c.ink }]}>
+                            关于 TA 的笔记
+                          </Text>
                         </V2Pressable>
+                        {!lane.isSelf && (
+                          <V2Pressable
+                            testID="timeline-lane-hide-btn"
+                            accessibilityRole="button"
+                            accessibilityLabel={`移出${lane.name}`}
+                            onPress={() => handleHideLane(lane.id)}
+                            style={[
+                              styles.editMenuBtn,
+                              styles.editMenuBtnNoWrap,
+                              styles.editMenuBorder,
+                              { borderLeftColor: c.hair },
+                            ]}
+                          >
+                            <Text numberOfLines={1} style={[styles.editMenuText, { color: dangerInk }]}>
+                              移出
+                            </Text>
+                          </V2Pressable>
+                        )}
                       </View>
                     )}
                   </View>
@@ -1317,26 +1334,27 @@ function TimelineScreenContent({
                     );
                   })}
 
-                  {/* 末尾新增时间点按钮 */}
+                  {/* 轴末端空隙点击追加新时间点（移除常驻 + 时间 文字按钮） */}
                   {!isEmpty && (
-                    <V2Pressable
+                    <Pressable
                       testID="timeline-tick-append"
                       accessibilityRole="button"
-                      accessibilityLabel="追加一个时间点"
+                      accessibilityLabel="点击时间轴末尾追加时间点"
                       onPress={() => {
                         const created = timeline.insertTick({ label: '' });
                         setEditingTickId(created.id);
                         setTickDraft('');
                       }}
                       style={[
-                        styles.appendTickBtn,
-                        { left: displayTicks.length * tickW + 8, top: 4 },
+                        styles.axisGapHit,
+                        {
+                          left: displayTicks.length * tickW - 10,
+                          top: 0,
+                          width: 110,
+                          height: axisHeaderH,
+                        },
                       ]}
-                    >
-                      <Text style={[styles.tickLabelText, { color: c.ink3, fontSize: Math.max(11, Math.round(18 * scale)) }]}>
-                        + 时间
-                      </Text>
-                    </V2Pressable>
+                    />
                   )}
 
                   {/* 空态引导文案 */}
@@ -1908,7 +1926,7 @@ function TimelineScreenContent({
                                 </View>
                               )}
 
-                              {/* 选中/长按事件操作菜单 */}
+                              {/* 选中/长按事件操作菜单：主排照稿精简为 复制 / 挂到别人 / 删除，其余收进「更多」 */}
                               {selectedEventId === ev.id &&
                                 selectedEventLaneId === row.lane.id &&
                                 !mountEventId &&
@@ -1925,74 +1943,107 @@ function TimelineScreenContent({
                                       },
                                     ]}
                                   >
-                                    {ev.kind !== 'card' && (
-                                      <V2Pressable
-                                        testID="timeline-ev-edit"
-                                        onPress={() => {
-                                          setSelectedEventId(null);
-                                          setInlineEditor({
-                                            mode: 'edit',
-                                            eventId: ev.id,
-                                            laneId: row.lane.id,
-                                            tickId: ev.startTickId,
-                                            place: ev.place,
-                                            text: ev.text,
-                                          });
-                                        }}
-                                        style={styles.editMenuBtn}
-                                      >
-                                        <Text style={[styles.editMenuText, { color: c.ink }]}>编辑</Text>
-                                      </V2Pressable>
+                                    {eventMenuExpanded ? (
+                                      <>
+                                        {ev.kind !== 'card' && (
+                                          <V2Pressable
+                                            testID="timeline-ev-edit"
+                                            onPress={() => {
+                                              setSelectedEventId(null);
+                                              setEventMenuExpanded(false);
+                                              setInlineEditor({
+                                                mode: 'edit',
+                                                eventId: ev.id,
+                                                laneId: row.lane.id,
+                                                tickId: ev.startTickId,
+                                                place: ev.place,
+                                                text: ev.text,
+                                              });
+                                            }}
+                                            style={styles.editMenuBtn}
+                                          >
+                                            <Text style={[styles.editMenuText, { color: c.ink }]}>编辑</Text>
+                                          </V2Pressable>
+                                        )}
+                                        <V2Pressable
+                                          testID="timeline-ev-span"
+                                          onPress={() => {
+                                            setSelectedEventId(null);
+                                            setEventMenuExpanded(false);
+                                            setSpanEventId(ev.id);
+                                          }}
+                                          style={[
+                                            styles.editMenuBtn,
+                                            ev.kind !== 'card' && styles.editMenuBorder,
+                                            ev.kind !== 'card' && { borderLeftColor: c.hair },
+                                          ]}
+                                        >
+                                          <Text style={[styles.editMenuText, { color: c.ink }]}>拉长</Text>
+                                        </V2Pressable>
+                                        <V2Pressable
+                                          testID="timeline-ev-move"
+                                          onPress={() => {
+                                            setSelectedEventId(null);
+                                            setEventMenuExpanded(false);
+                                            setMoveEventState({ eventId: ev.id, fromLaneId: row.lane.id });
+                                          }}
+                                          style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
+                                        >
+                                          <Text style={[styles.editMenuText, { color: c.ink }]}>移动</Text>
+                                        </V2Pressable>
+                                        <V2Pressable
+                                          testID="timeline-ev-back"
+                                          onPress={() => setEventMenuExpanded(false)}
+                                          style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
+                                        >
+                                          <Text style={[styles.editMenuText, { color: c.ink3 }]}>返回</Text>
+                                        </V2Pressable>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <V2Pressable
+                                          testID="timeline-ev-copy"
+                                          onPress={() => {
+                                            setEventMenuExpanded(false);
+                                            handleCopyEvent(ev);
+                                          }}
+                                          style={styles.editMenuBtn}
+                                        >
+                                          <Text style={[styles.editMenuText, { color: c.ink }]}>复制</Text>
+                                        </V2Pressable>
+                                        <V2Pressable
+                                          testID="timeline-ev-mount"
+                                          onPress={() => {
+                                            setEventMenuExpanded(false);
+                                            setMountEventId(ev.id);
+                                          }}
+                                          style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
+                                        >
+                                          <Text style={[styles.editMenuText, { color: c.ink }]}>挂到别人</Text>
+                                        </V2Pressable>
+                                        <V2Pressable
+                                          testID="timeline-ev-delete"
+                                          onPress={() => {
+                                            // 删单个事件：直接删进命令栈，不弹底部 Toast
+                                            timeline.deleteEvent(ev.id);
+                                            setSelectedEventId(null);
+                                            setEventMenuExpanded(false);
+                                          }}
+                                          style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
+                                        >
+                                          <Text style={[styles.editMenuText, { color: dangerInk }]}>删除</Text>
+                                        </V2Pressable>
+                                        <V2Pressable
+                                          testID="timeline-ev-more"
+                                          accessibilityRole="button"
+                                          accessibilityLabel="更多事件操作"
+                                          onPress={() => setEventMenuExpanded(true)}
+                                          style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
+                                        >
+                                          <Text style={[styles.editMenuText, { color: c.ink3 }]}>更多</Text>
+                                        </V2Pressable>
+                                      </>
                                     )}
-                                    <V2Pressable
-                                      testID="timeline-ev-copy"
-                                      onPress={() => handleCopyEvent(ev)}
-                                      style={[
-                                        styles.editMenuBtn,
-                                        ev.kind !== 'card' && styles.editMenuBorder,
-                                        ev.kind !== 'card' && { borderLeftColor: c.hair },
-                                      ]}
-                                    >
-                                      <Text style={[styles.editMenuText, { color: c.ink }]}>复制</Text>
-                                    </V2Pressable>
-                                    <V2Pressable
-                                      testID="timeline-ev-mount"
-                                      onPress={() => setMountEventId(ev.id)}
-                                      style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
-                                    >
-                                      <Text style={[styles.editMenuText, { color: c.ink }]}>挂到别人</Text>
-                                    </V2Pressable>
-                                    <V2Pressable
-                                      testID="timeline-ev-span"
-                                      onPress={() => {
-                                        setSelectedEventId(null);
-                                        setSpanEventId(ev.id);
-                                      }}
-                                      style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
-                                    >
-                                      <Text style={[styles.editMenuText, { color: c.ink }]}>拉长</Text>
-                                    </V2Pressable>
-                                    <V2Pressable
-                                      testID="timeline-ev-move"
-                                      onPress={() => {
-                                        setSelectedEventId(null);
-                                        setMoveEventState({ eventId: ev.id, fromLaneId: row.lane.id });
-                                      }}
-                                      style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
-                                    >
-                                      <Text style={[styles.editMenuText, { color: c.ink }]}>移动</Text>
-                                    </V2Pressable>
-                                    <V2Pressable
-                                      testID="timeline-ev-delete"
-                                      onPress={() => {
-                                        // 删单个事件：直接删进命令栈，不弹底部 Toast
-                                        timeline.deleteEvent(ev.id);
-                                        setSelectedEventId(null);
-                                      }}
-                                      style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
-                                    >
-                                      <Text style={[styles.editMenuText, { color: dangerInk }]}>删除</Text>
-                                    </V2Pressable>
                                   </View>
                                 )}
 
@@ -2186,7 +2237,9 @@ function TimelineScreenContent({
                           styles.editMenu,
                           {
                             left: Math.max(8, cropBoxRect.left + cropBoxRect.width / 2 - 72),
-                            top: Math.max(4, cropBoxRect.top - 48),
+                            top: cropBoxRect.top <= axisHeaderH + 46
+                              ? cropBoxRect.top + 8
+                              : cropBoxRect.top - 52,
                             backgroundColor: editMenuSurface,
                             borderColor: c.hair,
                           },
@@ -2234,6 +2287,45 @@ function TimelineScreenContent({
       </View>
 
       <RoleSeatModal {...seatModal} />
+      {roleNotesLane && (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          statusBarTranslucent
+          onRequestClose={() => setRoleNotesLane(null)}
+        >
+          <View
+            testID="timeline-role-notes-overlay"
+            pointerEvents="box-none"
+            style={[StyleSheet.absoluteFill, { zIndex: V2_LAYERS.modal + 10 }]}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="关闭人物笔记"
+              onPress={() => setRoleNotesLane(null)}
+              style={StyleSheet.absoluteFill}
+            />
+            <CardRelatedRecordsSheet
+              title={`关于 ${roleNotesLane.name} 的笔记`}
+              showMessagesSection={false}
+              notesSectionTitle="笔记"
+              messages={[]}
+              notes={app.readerNotes?.entriesForRole?.(roleNotesLane.roleId ?? roleNotesLane.id) ?? []}
+              onJumpToChannel={() => {}}
+              onAddNote={(text) => {
+                const targetRoleId = roleNotesLane.roleId ?? roleNotesLane.id;
+                const entry = app.readerNotes?.addRoleNote?.(targetRoleId, text, {
+                  phaseTitle: app.ui?.phaseTitle ?? null,
+                  speakerName: roleNotesLane.name,
+                });
+                return Boolean(entry);
+              }}
+              onClose={() => setRoleNotesLane(null)}
+            />
+          </View>
+        </Modal>
+      )}
       <ReadingSettingsModal {...controls.settings} />
     </Frame>
   );
@@ -2260,11 +2352,13 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
   },
   namesCol: {
-    zIndex: 5,
+    zIndex: 40,
+    overflow: 'visible',
   },
   laneNameCell: {
     position: 'relative',
     justifyContent: 'flex-start',
+    overflow: 'visible',
   },
   laneNameBtn: {
     position: 'absolute',
@@ -2478,6 +2572,14 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
   },
+  laneMenuWide: {
+    zIndex: 60,
+    flexWrap: 'nowrap',
+    ...(Platform.OS === 'web' ? ({ width: 'max-content' } as object) : null),
+  },
+  editMenuBtnNoWrap: {
+    flexShrink: 0,
+  },
   editMenuBtn: {
     paddingHorizontal: 13,
     paddingVertical: 9,
@@ -2493,14 +2595,13 @@ const styles = StyleSheet.create({
     position: 'absolute',
     zIndex: V2_LAYERS.frameChrome + 10,
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
     alignItems: 'center',
-    gap: 16,
+    gap: 18,
     paddingHorizontal: 18,
     paddingVertical: 14,
     borderRadius: 22,
     borderWidth: StyleSheet.hairlineWidth,
-    maxWidth: 520,
   },
   mountPopover: {
     position: 'absolute',

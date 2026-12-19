@@ -426,39 +426,22 @@ describe('PC UI 无障碍修复回归测试', () => {
         clueSources: [],
         roles: [{ roleId: 'r1', displayName: '林医生', description: '值班医生', status: 'confirmed' as const, imageUrl: null, sources: [] }],
       }),
-      previewSourceThumbnail: async () => ({ dataUrl: 'data:image/png;base64,iVBORw0KGgo=' }),
+      previewSourceThumbnail: async () => ({ url: 'https://thumbs.paletale.local/aabbccdd-p1-s760.jpg' }),
       selectLibrary: async () => ({ accepted: true, command: 'library.select' }),
       command: async (req: { command: string }) => ({ accepted: true, command: req.command }),
     } as unknown as WebView2Adapter
-
-    const tablet: PcShellSnapshot['tablet'] = {
-      running: true,
-      storyControlMode: 'tablet-primary',
-      summary: '1 / 5',
-      status: '已开',
-      error: null,
-      localUrl: 'http://10.0.12.8:5189/',
-      joinedRoles: [],
-      addresses: ['http://10.0.12.8:5189/'],
-      selectedAddress: 'http://10.0.12.8:5189/',
-      roles: [],
-      grantStatus: '',
-      devices: [],
-      seats: [],
-    }
 
     render(
       <ProductionLibrary
         adapter={adapter}
         run={async () => true}
-        tablet={tablet}
       />,
     )
 
-    // passiveLocked 状态下，#gocta 可见文案为「平板主控」，可访问名称以「平板主控」开头
+    // #gocta 可见文案为「开局」，可访问名称与可见文案一致
     const ctaBtn = await screen.findByTestId('shelf-detail-cta')
-    expect(ctaBtn).toHaveTextContent('平板主控')
-    expect(ctaBtn).toHaveAccessibleName('平板主控，由平板端选本开局')
+    expect(ctaBtn).toHaveTextContent('开局')
+    expect(ctaBtn).toHaveAccessibleName('开局')
 
     // 打开剧本详情抽屉并切换「原件」按钮，两种状态下可访问名称均包含可见文案「原件」
     fireEvent.click(screen.getByTestId('shelf-detail-source'))

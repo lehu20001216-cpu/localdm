@@ -19,6 +19,7 @@ import { WaitingView, type WaitingReadiness, type WaitingViewMode } from '../v2-
 import { V2_LAYERS } from '../v2/layers';
 import { publicCoverRoute } from '../data/publicStoryCover';
 import { usePublicStoryCovers } from './usePublicStoryCovers';
+import { formatDevicePeers } from '../utils/deviceLabels';
 import { useTabletControls } from './useTabletControls';
 import { V2Screen } from './V2Screen';
 
@@ -33,7 +34,7 @@ export function WaitingScreen() {
   const reducedMotion = useAppReducedMotion();
   const [tip, setTip] = useState('');
   const { storyTitle, storyState, generation, sessionId, roles, cards, publicCoverUrl } = app.catalog;
-  const opened = app.online && storyState === 'Ready' && !!storyTitle.trim() && roles.length > 0;
+  const opened = app.online && (app.stage === 'opened' || (storyState === 'Ready' && !!storyTitle.trim() && roles.length > 0));
   // 服务器批量交付目录。未到的分类只能显示待准备，不能按秒表点亮或提前去选角。
   const readiness: WaitingReadiness = {
     role: app.online && roles.length > 0,
@@ -41,7 +42,7 @@ export function WaitingScreen() {
     handbook: app.online && app.handbookPageCount > 0,
     truth: app.online && app.truthPageCount > 0,
   };
-  const preparing = app.stage === 'preparing' && app.online && !opened;
+  const preparing = storyState === 'Preparing' && app.online && !opened;
   const mode: WaitingViewMode = !app.online ? 'reconnecting' : opened ? 'opened'
     : preparing && Object.values(readiness).every(Boolean) ? 'ready' : 'waiting';
 
@@ -51,13 +52,10 @@ export function WaitingScreen() {
     'waiting:' + JSON.stringify([app.catalog.taskIdentity?.instanceId, sessionId, storyTitle]), [{route}]);
   const cover = route ? covers.get(route) ?? null : null;
 
-  const visible = controls.devices.slice(0, 6);
-  const own = controls.devices.find(d => d.isSelf);
-  if (own && !visible.includes(own)) visible[visible.length - 1] = own;
-  const peers = visible.map(d => ({
-    id: d.id, isSelf: d.isSelf,
-    label: d.name.replace(/^\d+号\s*·\s*/, '') + (d.online ? '' : ' · 离线'),
-  }));
+  const allPeers = formatDevicePeers(controls.devices);
+  const peers = allPeers.slice(0, 6);
+  const own = allPeers.find(d => d.isSelf);
+  if (own && !peers.includes(own)) peers[peers.length - 1] = own;
 
   const sweep = preparing ? designRuleFor('t1Sweep') : null;
   const scene = timing('common.settle1200');

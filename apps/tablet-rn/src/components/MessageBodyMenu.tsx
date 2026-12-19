@@ -6,17 +6,25 @@ import {
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
   type ViewStyle,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionPressable } from './ActionPressable';
 import { WebDialogContainer } from './WebDialogContainer';
 import { useAndroidBack } from './androidSystemUi';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT } from '../theme/tokens';
-import { SPACE } from '../theme/design';
 import { MODAL_ORIENTATIONS } from '../utils/modalOrientations';
 import { playSfx } from '../utils/sfx';
 import { mix, resolveV2Colors } from '../v2/theme';
+
+export interface MessageAnchorRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 export interface MessageBodyMenuTarget {
   id: string;
@@ -25,6 +33,7 @@ export interface MessageBodyMenuTarget {
   text: string;
   roleId?: string | null;
   cardId?: string | null;
+  anchorRect?: MessageAnchorRect | null;
 }
 
 export interface MessageBodyMenuProps {
@@ -35,9 +44,14 @@ export interface MessageBodyMenuProps {
   onClose: () => void;
 }
 
+const MENU_EST_WIDTH = 216;
+const MENU_EST_HEIGHT = 42;
+const MENU_GAP = 10;
+
 /**
- * 消息气泡正文长按菜单：「追问 · 回复 · 记下」
- * 无确认弹窗，沿用第二版深墨绿/暖金纸张双主题令牌与宋体质感。
+ * 消息气泡正文长按菜单（补稿第 4 节）：
+ * 对照黑板时间线稿事件菜单样式，深色单行胶囊「追问 · 回复 · 记下」。
+ * 默认出现在气泡上方，不压住正文首行；靠屏幕上沿时自动改到气泡下方。
  */
 export function MessageBodyMenu({
   target,
@@ -48,6 +62,8 @@ export function MessageBodyMenu({
 }: MessageBodyMenuProps) {
   const palette = useTheme();
   const v2 = resolveV2Colors(palette.isDark, palette);
+  const { width: winW, height: winH } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const visible = target !== null;
 
   useAndroidBack(95, visible, () => {
@@ -57,16 +73,37 @@ export function MessageBodyMenu({
 
   if (!target) return null;
 
-  const accent = v2.acc;
-  const pillBg = mix(v2.pop, 0.96);
-  const borderColor = mix(accent, palette.isDark ? 0.34 : 0.42);
-  const dividerColor = v2.hair;
-  const backdropBg = `rgba(${v2.veil}, ${palette.isDark ? 0.52 : 0.36})`;
-  const cleanPreview = target.text.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
-  const excerpt =
-    cleanPreview.length > 56
-      ? `${cleanPreview.slice(0, 56)}…`
-      : cleanPreview;
+  const menuBg = palette.isDark ? 'rgba(58, 58, 60, 0.96)' : mix(v2.pop, 0.97);
+  const borderColor = palette.isDark ? 'rgba(255, 255, 255, 0.16)' : v2.hair;
+  const dividerColor = palette.isDark ? 'rgba(255, 255, 255, 0.18)' : v2.hair;
+  const textColor = palette.isDark ? '#FFFFFF' : v2.ink;
+
+  const anchor = target.anchorRect;
+  let placedBelow = false;
+  let posStyle: ViewStyle | null = null;
+  if (anchor && Number.isFinite(anchor.x) && Number.isFinite(anchor.y)) {
+    const topSafe = Math.max(16, insets.top + 12);
+    const bottomSafe = Math.max(16, insets.bottom + 12);
+    const aboveTop = anchor.y - MENU_EST_HEIGHT - MENU_GAP;
+    if (aboveTop < topSafe) {
+      placedBelow = true;
+      const belowTop = Math.min(
+        winH - MENU_EST_HEIGHT - bottomSafe,
+        anchor.y + anchor.height + MENU_GAP,
+      );
+      const left = Math.max(
+        12,
+        Math.min(winW - MENU_EST_WIDTH - 12, anchor.x + anchor.width / 2 - MENU_EST_WIDTH / 2),
+      );
+      posStyle = { position: 'absolute', top: Math.max(topSafe, belowTop), left };
+    } else {
+      const left = Math.max(
+        12,
+        Math.min(winW - MENU_EST_WIDTH - 12, anchor.x + anchor.width / 2 - MENU_EST_WIDTH / 2),
+      );
+      posStyle = { position: 'absolute', top: aboveTop, left };
+    }
+  }
 
   return (
     <Modal supportedOrientations={MODAL_ORIENTATIONS}
@@ -80,43 +117,39 @@ export function MessageBodyMenu({
         visible
         onClose={onClose}
         accessibilityLabel="消息操作菜单"
-        style={styles.root}
+        style={[styles.root, !posStyle && styles.centered]}
       >
         <Pressable
           testID="message-body-menu-backdrop"
           accessibilityRole="button"
           accessibilityLabel="关闭消息操作菜单"
           onPress={onClose}
-          style={[styles.backdrop, { backgroundColor: backdropBg }]}
+          style={styles.backdrop}
         />
 
         <View
           testID="message-body-menu"
           style={[
-            styles.card,
-            {
-              backgroundColor: pillBg,
-              borderColor,
-            },
-            Platform.OS === 'web'
-              ? ({
-                  boxShadow: palette.isDark
-                    ? '0 18px 46px -14px rgba(0, 0, 0, 0.78)'
-                    : '0 18px 42px -16px rgba(36, 24, 21, 0.24)',
-                } as unknown as ViewStyle)
-              : null,
+            styles.menuWrap,
+            posStyle,
           ]}
         >
-          <View style={styles.previewWrap}>
-            <Text style={[styles.speakerText, { color: accent, fontFamily: FONT.serif }]} numberOfLines={1}>
-              {target.speakerName}
-            </Text>
-            <Text style={[styles.excerptText, { color: v2.ink2, fontFamily: FONT.serif }]} numberOfLines={2}>
-              {excerpt}
-            </Text>
-          </View>
-
-          <View style={[styles.actionsRow, { borderTopColor: dividerColor }]}>
+          <View
+            style={[
+              styles.menuPill,
+              {
+                backgroundColor: menuBg,
+                borderColor,
+              },
+              Platform.OS === 'web'
+                ? ({
+                    boxShadow: palette.isDark
+                      ? '0 8px 30px rgba(0, 0, 0, 0.5)'
+                      : '0 8px 26px rgba(36, 24, 21, 0.2)',
+                  } as unknown as ViewStyle)
+                : null,
+            ]}
+          >
             <ActionPressable
               testID="message-menu-followup"
               accessibilityRole="button"
@@ -127,7 +160,7 @@ export function MessageBodyMenu({
               }}
               style={styles.actionItem}
             >
-              <Text style={[styles.actionLabel, { color: accent, fontFamily: FONT.serif }]}>
+              <Text style={[styles.actionLabel, { color: textColor, fontFamily: FONT.sans }]}>
                 追问
               </Text>
             </ActionPressable>
@@ -144,7 +177,7 @@ export function MessageBodyMenu({
               }}
               style={styles.actionItem}
             >
-              <Text style={[styles.actionLabel, { color: v2.ink, fontFamily: FONT.serif }]}>
+              <Text style={[styles.actionLabel, { color: textColor, fontFamily: FONT.sans }]}>
                 回复
               </Text>
             </ActionPressable>
@@ -161,11 +194,23 @@ export function MessageBodyMenu({
               }}
               style={styles.actionItem}
             >
-              <Text style={[styles.actionLabel, { color: v2.ink, fontFamily: FONT.serif }]}>
+              <Text style={[styles.actionLabel, { color: textColor, fontFamily: FONT.sans }]}>
                 记下
               </Text>
             </ActionPressable>
           </View>
+
+          {posStyle ? (
+            <View
+              pointerEvents="none"
+              style={[
+                styles.pointer,
+                placedBelow
+                  ? [styles.pointerUp, { borderBottomColor: menuBg }]
+                  : [styles.pointerDown, { borderTopColor: menuBg }],
+              ]}
+            />
+          ) : null}
         </View>
       </WebDialogContainer>
     </Modal>
@@ -175,9 +220,10 @@ export function MessageBodyMenu({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+  },
+  centered: {
     alignItems: 'center',
     justifyContent: 'center',
-    padding: SPACE[5],
   },
   backdrop: {
     position: 'absolute',
@@ -185,46 +231,47 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
+    backgroundColor: 'transparent',
   },
-  card: {
-    width: '100%',
-    maxWidth: 340,
-    borderRadius: 18,
+  menuWrap: {
+    alignItems: 'center',
+  },
+  menuPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 10,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
   },
-  previewWrap: {
-    paddingHorizontal: SPACE[4],
-    paddingVertical: SPACE[3],
-    gap: 4,
-  },
-  speakerText: {
-    fontSize: 13,
-    fontWeight: '600',
-    letterSpacing: 0.5,
-  },
-  excerptText: {
-    fontSize: 14,
-    lineHeight: 20,
-  },
-  actionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
   actionItem: {
-    flex: 1,
-    height: 46,
+    minWidth: 68,
+    height: 40,
+    paddingHorizontal: 15,
     alignItems: 'center',
     justifyContent: 'center',
   },
   actionLabel: {
-    fontSize: 16,
-    fontWeight: '600',
-    letterSpacing: 0.8,
+    fontSize: 15,
+    fontWeight: '500',
   },
   verticalSep: {
     width: StyleSheet.hairlineWidth,
-    height: 22,
+    height: 20,
+  },
+  pointer: {
+    width: 0,
+    height: 0,
+    borderLeftWidth: 7,
+    borderRightWidth: 7,
+    borderLeftColor: 'transparent',
+    borderRightColor: 'transparent',
+  },
+  pointerDown: {
+    borderTopWidth: 7,
+  },
+  pointerUp: {
+    position: 'absolute',
+    top: -7,
+    borderBottomWidth: 7,
   },
 });

@@ -579,7 +579,7 @@ export function LobbyView(p: LobbyViewProps) {
                   pointerEvents="none"
                   style={[styles.pickLabel, { fontSize: Math.round(17 * s), color: c.ink2 }]}
                 >
-                  {p.hasAdmin === false ? '请在电脑端授予平板管理员权限后选本' : '等管理员选剧本'}
+                  {p.hasAdmin === false ? '请在电脑上选剧本' : '等管理员选剧本'}
                 </Text>
                 {p.onRequestTakeover ? (
                   <V2Pressable
@@ -661,7 +661,7 @@ export function LobbyView(p: LobbyViewProps) {
                   pointerEvents="none"
                   style={[styles.pickLabel, { fontSize: Math.round(17 * s), color: c.ink2 }]}
                 >
-                  {p.hasAdmin === false ? '请在电脑端授予平板管理员权限后选本' : '等管理员选剧本'}
+                  {p.hasAdmin === false ? '请在电脑上选剧本' : '等管理员选剧本'}
                 </Text>
                 {p.onRequestTakeover ? (
                   <V2Pressable

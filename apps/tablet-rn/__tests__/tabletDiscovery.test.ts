@@ -37,7 +37,7 @@ test('启动时探测上次保存的地址且 hostId 匹配，确认在线后才
   const discover = jest.fn(async () => null);
   try {
     await app.autoConnect(discover);
-    expect(app.stage).toBe('waitingStory');
+    expect(app.stage).toBe('lobby');
     expect(app.online).toBe(true);
     expect(app.isAdmin).toBe(true);
     expect(await TabletApi.savedHostId()).toBe('host-a');

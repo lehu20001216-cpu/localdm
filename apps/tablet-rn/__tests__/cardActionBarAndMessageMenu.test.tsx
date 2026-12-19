@@ -28,6 +28,7 @@ const mockScrollToEndSpy = jest.fn();
 const gestureHandlers: Array<{
   kind: string;
   minDurationMs?: number;
+  numberOfTaps?: number;
   onStart?: (...args: any[]) => void;
   onUpdate?: (...args: any[]) => void;
   onEnd?: (...args: any[]) => void;
@@ -165,6 +166,10 @@ jest.mock('react-native-gesture-handler', () => {
         return chain;
       },
       maxDuration: () => chain,
+      numberOfTaps: (n: number) => {
+        rec.numberOfTaps = n;
+        return chain;
+      },
       maxDistance: () => chain,
       maxPointers: () => chain,
       minDistance: () => chain,
@@ -277,6 +282,7 @@ jest.mock('react-native', () => {
   const React = require('react');
   return {
     Platform: { OS: 'ios' },
+    PanResponder: { create: () => ({ panHandlers: {} }) },
     AccessibilityInfo: {
       isReduceMotionEnabled: jest.fn(async () => false),
       isReduceTransparencyEnabled: jest.fn(async () => false),
@@ -865,7 +871,7 @@ describe('卡片大图操作栏（FullscreenCardViewer + CardActionBar + 相关�
       });
       expect(onFlip).toHaveBeenCalledTimes(1);
 
-      const tap = [...gestureHandlers].reverse().find((g) => g.kind === 'Tap');
+      const tap = [...gestureHandlers].reverse().find((g) => g.kind === 'Tap' && g.numberOfTaps !== 2);
       await act(async () => {
         tap?.onEnd?.({ x: 590, y: 410 }, true);
       });
@@ -886,9 +892,15 @@ describe('卡片大图操作栏（FullscreenCardViewer + CardActionBar + 相关�
         roleId: 'role-a',
       });
       expect(mockApp.api.whisper).not.toHaveBeenCalled();
-      expect(container.querySelector('[data-testid="card-action-feedback"]')?.textContent).toContain('已通过私聊发给 顾先生');
+      expect(container.querySelector('[data-testid="card-action-feedback"]')?.textContent).toBe('已私聊给 顾先生');
 
-      // 相关记录：列出公聊 + 私聊附卡消息 + 挂在卡上的笔记，支持新增笔记与跳对话
+      // 2 秒轻提示消失后，从「更多」菜单打开「相关记录」
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 2100));
+      });
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="card-action-more"]')!.click();
+      });
       const relatedBtn = container.querySelector<HTMLButtonElement>('[data-testid="card-action-related"]')!;
       await act(async () => relatedBtn.click());
       expect(container.querySelector('[data-testid="card-related-records-sheet"]')).not.toBeNull();
@@ -927,9 +939,12 @@ describe('卡片大图操作栏（FullscreenCardViewer + CardActionBar + 相关�
       await act(async () => {
         root.render(<FullscreenCardViewer card={CARDS[0]} onFlip={onFlip} onClose={onClose} />);
       });
-      const tap = [...gestureHandlers].reverse().find((g) => g.kind === 'Tap');
+      const tap = [...gestureHandlers].reverse().find((g) => g.kind === 'Tap' && g.numberOfTaps !== 2);
 
-      // 展开「相关记录」，点空白区域 -> 仅收起浮层，不关闭大图
+      // 展开「相关记录」（从更多菜单进入），点空白区域 -> 仅收起浮层，不关闭大图
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="card-action-more"]')!.click();
+      });
       const relatedBtn = container.querySelector<HTMLButtonElement>('[data-testid="card-action-related"]')!;
       await act(async () => relatedBtn.click());
       expect(container.querySelector('[data-testid="card-related-records-sheet"]')).not.toBeNull();
@@ -969,10 +984,10 @@ describe('卡片大图操作栏（FullscreenCardViewer + CardActionBar + 相关�
       expect(container.querySelector('[data-testid="viewer-recalled-state"]')?.textContent).toContain('已收回');
       expect(container.querySelector<HTMLButtonElement>('[data-testid="card-action-ask-host"]')?.disabled).toBe(true);
       expect(container.querySelector<HTMLButtonElement>('[data-testid="card-action-share-role"]')?.disabled).toBe(true);
-      expect(container.querySelector<HTMLButtonElement>('[data-testid="card-action-related"]')?.disabled).toBe(false);
+      expect(container.querySelector<HTMLButtonElement>('[data-testid="card-action-more"]')?.disabled).toBe(false);
 
       // 点击卡面与 420ms 长按均不得翻面或上报服务端
-      const tap = [...gestureHandlers].reverse().find((g) => g.kind === 'Tap');
+      const tap = [...gestureHandlers].reverse().find((g) => g.kind === 'Tap' && g.numberOfTaps !== 2);
       const longPress = [...gestureHandlers].reverse().find((g) => g.kind === 'LongPress');
       await act(async () => {
         tap?.onEnd?.({ x: 590, y: 410 }, true);
@@ -1290,13 +1305,16 @@ describe('V2 真实入口接入（ClueZoom + ChatCore）与边界稳健性', () 
       };
       await renderZoom();
 
-      // 操作栏完整展示（含兼容的 cards-focus-seen-btn）
+      // 操作栏完整展示（含兼容的 cards-focus-seen-btn，相关记录收进更多菜单）
       expect(container.querySelector('[data-testid="cards-focus-seen-btn"]')).not.toBeNull();
       expect(container.querySelector('[data-testid="card-action-ask-host"]')).not.toBeNull();
       expect(container.querySelector('[data-testid="card-action-share-role"]')).not.toBeNull();
-      expect(container.querySelector('[data-testid="card-action-related"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="card-action-more"]')).not.toBeNull();
 
-      // 点相关记录展开并跳转
+      // 从更多菜单点相关记录展开并跳转
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="card-action-more"]')!.click();
+      });
       await act(async () => {
         container.querySelector<HTMLButtonElement>('[data-testid="card-action-related"]')!.click();
       });
@@ -1435,19 +1453,21 @@ describe('V2 真实入口接入（ClueZoom + ChatCore）与边界稳健性', () 
       });
       await act(async () => {
         root.render(
-          <CardActionBar
-            card={cardA}
-            seen={false}
-            isRecalled={false}
-            otherRoles={[peerRole]}
-            relatedCount={0}
-            relatedOpen={false}
-            shareOpen
-            onToggleSeen={jest.fn()}
-            onAskHost={jest.fn()}
-            onShareToRole={throwingShare}
-            onToggleRelated={jest.fn()}
-          />,
+          <V2Provider dark glass="regular" reduced>
+            <CardActionBar
+              card={cardA}
+              seen={false}
+              isRecalled={false}
+              otherRoles={[peerRole]}
+              relatedCount={0}
+              relatedOpen={false}
+              shareOpen
+              onToggleSeen={jest.fn()}
+              onAskHost={jest.fn()}
+              onShareToRole={throwingShare}
+              onToggleRelated={jest.fn()}
+            />
+          </V2Provider>,
         );
       });
       const shareBtnSel = `[data-testid="card-share-role-${peerRole.roleId}"]`;
@@ -1455,7 +1475,6 @@ describe('V2 真实入口接入（ClueZoom + ChatCore）与边界稳健性', () 
         container.querySelector<HTMLButtonElement>(shareBtnSel)!.click();
       });
       expect(container.querySelector('[data-testid="card-action-feedback"]')?.textContent).toContain('发送失败');
-      expect(container.querySelector<HTMLButtonElement>(shareBtnSel)?.disabled).toBe(false);
 
       // 2）切卡守卫：cardA 请求进行中切到 cardB，cardA 返回后不弹串卡提示
       let resolveShare!: (v: { ok: boolean; message: string }) => void;
@@ -1465,19 +1484,21 @@ describe('V2 真实入口接入（ClueZoom + ChatCore）与边界稳健性', () 
       const renderCard = async (card: ClueCard) => {
         await act(async () => {
           root.render(
-            <CardActionBar
-              card={card}
-              seen={false}
-              isRecalled={false}
-              otherRoles={[peerRole]}
-              relatedCount={0}
-              relatedOpen={false}
-              shareOpen
-              onToggleSeen={jest.fn()}
-              onAskHost={jest.fn()}
-              onShareToRole={slowShare}
-              onToggleRelated={jest.fn()}
-            />,
+            <V2Provider dark glass="regular" reduced>
+              <CardActionBar
+                card={card}
+                seen={false}
+                isRecalled={false}
+                otherRoles={[peerRole]}
+                relatedCount={0}
+                relatedOpen={false}
+                shareOpen
+                onToggleSeen={jest.fn()}
+                onAskHost={jest.fn()}
+                onShareToRole={slowShare}
+                onToggleRelated={jest.fn()}
+              />
+            </V2Provider>,
           );
         });
       };
@@ -1876,11 +1897,14 @@ describe('V2 真实入口接入（ClueZoom + ChatCore）与边界稳健性', () 
         );
       });
 
-      const getTap = () => [...gestureHandlers].reverse().find((g) => g.kind === 'Tap');
+      const getTap = () => [...gestureHandlers].reverse().find((g) => g.kind === 'Tap' && g.numberOfTaps !== 2);
       // 1180x820 画布中心 (590, 382) 位于卡片区域内
       const cardCenter = { x: 590, y: 382 };
 
       // 打开「相关记录」浮层后点卡面：只关浮层，不翻面、不关大图
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="card-action-more"]')!.click();
+      });
       await act(async () => {
         container.querySelector<HTMLButtonElement>('[data-testid="card-action-related"]')!.click();
       });
@@ -2001,9 +2025,6 @@ describe('V2 真实入口接入（ClueZoom + ChatCore）与边界稳健性', () 
         root.render(<LiveClueZoomHarness />);
       });
 
-      const relatedBtn = () => container.querySelector<HTMLButtonElement>('[data-testid="card-action-related"]')!;
-      expect(relatedBtn().textContent).toBe('相关记录');
-
       // 在大图里点击「给某某看」并选择顾先生
       await act(async () => {
         container.querySelector<HTMLButtonElement>('[data-testid="card-action-share-role"]')!.click();
@@ -2012,10 +2033,16 @@ describe('V2 真实入口接入（ClueZoom + ChatCore）与边界稳健性', () 
         container.querySelector<HTMLButtonElement>('[data-testid="card-share-role-role-b"]')!.click();
       });
 
-      // 不关闭大图，「相关记录」按钮计数立刻刷新为 1，展开后立刻看到刚发出的私聊记录
-      expect(relatedBtn().textContent).toContain('1');
+      // 显示 2 秒轻提示「已私聊给 顾先生」，消失后从「更多」展开「相关记录」立刻看到刚发出的私聊记录
+      expect(container.querySelector('[data-testid="card-action-feedback"]')?.textContent).toBe('已私聊给 顾先生');
       await act(async () => {
-        relatedBtn().click();
+        await new Promise((r) => setTimeout(r, 2100));
+      });
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="card-action-more"]')!.click();
+      });
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="card-action-related"]')!.click();
       });
       expect(container.querySelector('[data-testid="card-related-records-sheet"]')?.textContent).toContain(
         '我给 顾先生 看了线索「书房字条」',
@@ -2128,13 +2155,15 @@ describe('V2 真实入口接入（ClueZoom + ChatCore）与边界稳健性', () 
       expect(container.querySelector('[data-testid="viewer-recalled-state"]')?.textContent).toContain('已收回');
       expect(container.querySelector<HTMLButtonElement>('[data-testid="card-action-ask-host"]')?.disabled).toBe(true);
       expect(container.querySelector<HTMLButtonElement>('[data-testid="card-action-share-role"]')?.disabled).toBe(true);
-      // resolveCard 返回 undefined，使 ClueZoom 分组名+编号兜底与相关记录标题保持完整
+      // 从更多菜单打开相关记录（抽屉顶部只写「相关记录」，不写副标题与数量）
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="card-action-more"]')!.click();
+      });
       await act(async () => {
         container.querySelector<HTMLButtonElement>('[data-testid="card-action-related"]')!.click();
       });
       const relatedText = container.querySelector('[data-testid="card-related-records-sheet"]')?.textContent ?? '';
-      expect(relatedText).toContain('书房组');
-      expect(relatedText).toContain('编号 1');
+      expect(relatedText).toContain('相关记录');
       expect(relatedText).toContain('我问过这张书房字条');
 
       // FullscreenCardViewer 在已加载目录被清空时同样判定为已收回

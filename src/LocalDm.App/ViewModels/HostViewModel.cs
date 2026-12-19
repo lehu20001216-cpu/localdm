@@ -1627,6 +1627,14 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     var result = await recovery.RecoverAsync(package, options.SessionId, CancellationToken.None);
                     if (!result.Recovered || result.Session is null)
                     {
+                        // 剧本改动或重建后旧局作废，直接开新局，不弹旧存档提示（用户 11-21 定）。
+                        if (result.ErrorCode == DomainErrorCode.PACKAGE_MISMATCH && _store is SessionStore stale)
+                        {
+                            LocalDm.Core.Diagnostics.RunLog.Write("App", "剧本文件已改动，旧局作废并开新局");
+                            await stale.DeleteSessionAsync(options.SessionId, CancellationToken.None);
+                            await LoadSessionCoreAsync(package, options with { IncrementWhisperGeneration = false });
+                            return;
+                        }
                         Status = result.PublicReason ?? "无法恢复这一局。";
                         return;
                     }

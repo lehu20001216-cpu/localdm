@@ -130,31 +130,8 @@ public sealed class LibraryViewModel : ObservableObject
     public TabletJoinViewModel? Tablet
     {
         get => _tablet;
-        set
-        {
-            if (ReferenceEquals(_tablet, value)) return;
-            if (_tablet is not null) _tablet.PropertyChanged -= OnTabletPropertyChanged;
-            _tablet = value;
-            if (_tablet is not null) _tablet.PropertyChanged += OnTabletPropertyChanged;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(IsTabletPrimaryControlLocked));
-            OnPropertyChanged(nameof(CanOpen));
-            OpenCommand.RaiseCanExecuteChanged();
-        }
+        set => SetProperty(ref _tablet, value);
     }
-
-    private void OnTabletPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
-    {
-        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(TabletJoinViewModel.IsRunning))
-        {
-            OnPropertyChanged(nameof(IsTabletPrimaryControlLocked));
-            OnPropertyChanged(nameof(CanOpen));
-            OpenCommand.RaiseCanExecuteChanged();
-        }
-    }
-
-    /// <summary>平板服务运行时由平板端主控开本，PC 端仅被动跟随。</summary>
-    public bool IsTabletPrimaryControlLocked => _tablet is { IsRunning: true };
 
     internal PublicCover? PublicCoverFor(ScriptPackage? package)
     {
@@ -176,7 +153,7 @@ public sealed class LibraryViewModel : ObservableObject
         }
     }
 
-    public bool CanOpen => !IsTabletPrimaryControlLocked && _selected?.CanStart == true;
+    public bool CanOpen => _selected?.CanStart == true;
 
     public bool HasPackages
     {
@@ -436,12 +413,6 @@ public sealed class LibraryViewModel : ObservableObject
 
     private Task OpenSelectedAsync()
     {
-        if (IsTabletPrimaryControlLocked)
-        {
-            Status = "当前处于平板主控模式，请在平板端选本开局。";
-            return Task.CompletedTask;
-        }
-
         if (_selected is { CanStart: true, Package: { } package })
         {
             PackageOpened?.Invoke(this, package);

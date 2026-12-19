@@ -333,10 +333,10 @@ export function applyParitySceneQuery(
 
     case 't1s3': {
       if (settled) app.applyDownloadShowcase('done');
-      app.stage = 'preparing';
+      app.stage = 'waitingStory';
       app.api = null;
       app.serverAddress = '192.168.1.20:5188';
-      app.catalog = { ...app.catalog, storyTitle: '雨停之前' };
+      app.catalog = { ...app.catalog, storyState: 'Preparing', storyTitle: '雨停之前' };
       break;
     }
 

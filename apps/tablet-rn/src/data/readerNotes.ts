@@ -1541,6 +1541,27 @@ export class ReaderNotes {
     return this.prependEntry(entry);
   }
 
+  addRoleNote(
+    roleId: string,
+    text: string,
+    options?: { phaseTitle?: string | null; speakerName?: string | null },
+  ): NotebookEntry | null {
+    const trimmedRoleId = roleId.trim();
+    const trimmedText = text.trim();
+    if (!this.isBound || trimmedRoleId.length === 0 || trimmedText.length === 0) return null;
+    const entry: NotebookEntry = {
+      id: `${Date.now()}-${++nextEntrySeq}`,
+      page: 0,
+      text: trimmedText,
+      speakerName: options?.speakerName?.trim() || null,
+      createdAt: this.formatNoteTimestamp(),
+      phaseTitle: options?.phaseTitle ?? null,
+      sourceChannel: null,
+      roleId: trimmedRoleId,
+    };
+    return this.prependEntry(entry);
+  }
+
   addMessageNote(options: AddMessageNoteOptions): NotebookEntry | null {
     const trimmedQuote = options.quote.trim();
     const trimmedText = (options.text ?? '').trim();

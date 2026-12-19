@@ -236,7 +236,7 @@ export function useMinigameBridge(
       (prev.stage !== 'pickRole' && currentSnapshot.stage === 'pickRole') ||
       (prev.storyState !== 'Ready' &&
         currentSnapshot.storyState === 'Ready' &&
-        (currentSnapshot.stage === 'waitingStory' || currentSnapshot.stage === 'preparing'))
+        (currentSnapshot.stage === 'waitingStory' || currentSnapshot.stage === 'opened' || currentSnapshot.stage === 'lobby'))
     ) {
       emitRef.current({
         id: nextEventId('roleSelect'),

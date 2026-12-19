@@ -258,7 +258,7 @@ test.each([true, false])('大厅的公开预览、设备气泡及管理员按钮
     if (isAdmin) {
       expect(holdBtn?.getAttribute('aria-label')).toBe('按住选定，开始选角');
     } else {
-      expect(container.textContent).toContain('请在电脑端授予平板管理员权限后选本');
+      expect(container.textContent).toContain('请在电脑上选剧本');
     }
 
     const devicesBtn = container.querySelector('[data-testid="lobby-devices-btn"]') as HTMLButtonElement | null;

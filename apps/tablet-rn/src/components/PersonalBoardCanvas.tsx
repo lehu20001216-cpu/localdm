@@ -25,6 +25,7 @@ import {
 } from '../data/personalBoardStore';
 import { V2Pressable } from '../v2/kit';
 import { SONG, mix, useV2 } from '../v2/theme';
+import { BoardSlateSurface } from './BoardSlateSurface';
 
 export type BoardToolMode = 'scroll' | 'pen' | 'eraser';
 
@@ -384,7 +385,8 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
     const isEditingSticker = Boolean(editingEntry && (editingEntry.kind === 'capture' || editingEntry.imageDataUri));
 
     return (
-      <View testID="personal-board-canvas-native" style={[styles.slateRoot, { backgroundColor: c.bg }]}>
+      <View testID="personal-board-canvas-native" style={[styles.slateRoot, { backgroundColor: dark ? '#141d19' : c.bg }]}>
+        <BoardSlateSurface testID="personal-board-slate-bg-native" />
         <NativeView
           style={StyleSheet.absoluteFill}
           instanceId="personal"
@@ -577,11 +579,12 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
     <ScrollView
       testID="personal-board-canvas"
       scrollEnabled={props.toolMode === 'scroll'}
-      style={[styles.slateRoot, { backgroundColor: c.bg }]}
+      style={[styles.slateRoot, { backgroundColor: dark ? '#141d19' : c.bg }]}
       contentContainerStyle={styles.canvasScrollContent}
       showsVerticalScrollIndicator={false}
     >
       <View style={styles.canvasWorld}>
+        <BoardSlateSurface testID="personal-board-slate-bg" width={CANVAS_W} height={CANVAS_H} />
         <Pressable
           testID="personal-board-blank-surface"
           delayLongPress={LONG_PRESS_DRAG_MS}
@@ -594,14 +597,6 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
             });
           }}
           style={StyleSheet.absoluteFill}
-        />
-        {/* Subtle blackboard chalk-grain / Xuan-paper surface tint */}
-        <View
-          pointerEvents="none"
-          style={[
-            styles.slateTexture,
-            { backgroundColor: dark ? mix(c.pop, 0.45) : mix(c.paper, 0.45) },
-          ]}
         />
 
         {/* Elements layer (stickers + text boxes) */}

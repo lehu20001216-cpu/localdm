@@ -115,6 +115,14 @@ public sealed record BgmOcrArtifact
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? EditedText { get; init; }
 
+    /// <summary>实际产生结果的本机 OCR 引擎标识（如 windows-media-ocr、rapidocr）。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OcrEngine { get; init; }
+
+    /// <summary>本机 OCR 失败或无结果时的原因说明；成功时为 null。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OcrError { get; init; }
+
     /// <summary>生效文字（优先采用人工改正后的文字）。</summary>
     [JsonIgnore]
     public string EffectiveText => !string.IsNullOrWhiteSpace(EditedText) ? EditedText! : RawOcrText;

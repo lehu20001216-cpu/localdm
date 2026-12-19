@@ -29,8 +29,8 @@ export function RolePickScreen() {
   const mounted = useRef(false);
   const { roles, claimedRoles, devices, sessionId, generation } = app.catalog;
   const { api, online, releasedSeatNotice, releasedRoleId } = app;
-  const waiting = app.stage === 'waitingSeats';
-  const admitted = waiting || app.stage === 'inGame';
+  const waiting = app.stage === 'pickRole' && app.waitingForSeats;
+  const admitted = waiting || app.stage === 'inGame' || app.stage === 'downloading';
   const selected = roles.find(r => r.roleId === (admitted ? app.myRoleId : picked ?? releasedRoleId))
     ?? roles.find(r => app.ownsOrFree(r.roleId)) ?? roles[0];
   const selectedId = selected?.roleId ?? null;

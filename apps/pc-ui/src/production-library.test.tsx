@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ProductionShell, bookToneIndex } from './ProductionShell'
+import { clearSourceThumbnailCache } from './useSourceThumbnails'
 import { WebView2Adapter } from './webview2-adapter'
 import { resolveShelfGridMove, sortShelfRows } from './shelf-layout'
 import type { PcConfirmIntroInput, PcEnvelope, PcLibraryIntroReview, PcLibraryRow, PcTransport } from './webview2-adapter'
@@ -91,6 +92,7 @@ function getShelfBooks() {
 }
 
 beforeEach(() => {
+  clearSourceThumbnailCache()
   window.localStorage.clear()
   window.sessionStorage.clear()
 })
@@ -607,7 +609,7 @@ describe('PC 端剧本库 3D 书架', () => {
           } else if (msg.command === 'library.intro-review') {
             receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: review })
           } else if (msg.command === 'library.preview-source') {
-            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: { dataUrl: 'data:image/png;base64,AA==' } })
+            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: { url: 'https://thumbs.paletale.local/0123abcd-p1-s760.jpg' } })
           } else {
             receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: { accepted: true, command: msg.command } })
           }
@@ -737,7 +739,7 @@ describe('PC 端剧本库 3D 书架', () => {
           } else if (msg.command === 'library.intro-review') {
             receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: review })
           } else if (msg.command === 'library.preview-source') {
-            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: { dataUrl: 'data:image/png;base64,AA==' } })
+            receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: { url: 'https://thumbs.paletale.local/0123abcd-p1-s760.jpg' } })
           } else {
             receive({ version: 1, requestId: msg.requestId, epoch: msg.epoch, revision: msg.revision, ok: true, data: { accepted: true, command: msg.command } })
           }

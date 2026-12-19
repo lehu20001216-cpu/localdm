@@ -46,7 +46,11 @@ public sealed record PcLibraryPreview(PcPackageKey Key, string Title, int Player
     [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcErrataDocument>? ErrataDocuments = null,
     [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcBgmSummary? BgmSummary = null);
 
-public sealed record PcIntroSource(string FileId, string FileName, int PageNumber);
+public sealed record PcIntroSource(
+    string FileId,
+    string FileName,
+    int PageNumber,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ThumbnailUrl = null);
 public sealed record PcIntroRoleReview(string RoleId, string DisplayName, string? Description,
     string Status, string? ImageUrl, IReadOnlyList<PcIntroSource> Sources);
 public sealed record PcLibraryIntroReview(PcPackageKey Key, string? SynopsisText, string SynopsisStatus,
@@ -54,7 +58,7 @@ public sealed record PcLibraryIntroReview(PcPackageKey Key, string? SynopsisText
 {
     public IReadOnlyList<PcIntroSource> ClueSources { get; init; } = [];
 }
-public sealed record PcSourceThumbnail(string DataUrl);
+public sealed record PcSourceThumbnail(string Url);
 
 /// <summary>Only explicitly public metadata crosses the PC presentation boundary.
 /// Images remain unavailable until a separately authorized asset resolver exists.
@@ -297,7 +301,11 @@ public static class LibraryPreviewProjection
             ? "missing"
             : syn.IsConfirmed ? "confirmed" : "pending";
         var synSources = (syn?.Sources ?? [])
-            .Select(s => new PcIntroSource(s.FileId, string.IsNullOrWhiteSpace(s.FileName) ? s.FileId : s.FileName, s.PageNumber))
+            .Select(s => new PcIntroSource(
+                s.FileId,
+                string.IsNullOrWhiteSpace(s.FileName) ? s.FileId : s.FileName,
+                s.PageNumber,
+                PublicIntroService.TryGetExistingSourceThumbnailUrl(package, s.FileId, s.PageNumber)))
             .ToArray();
 
         var assetsDir = string.IsNullOrWhiteSpace(row.FilePath) ? null : TabletMaterials.AssetsDirectory(row.FilePath);
@@ -316,7 +324,11 @@ public static class LibraryPreviewProjection
                 ? PublicIntroService.TryRenderRoleImageDataUrl(package, role.RoleId, assetsDir, 360)
                 : null;
             var sources = (entry?.Sources ?? [])
-                .Select(s => new PcIntroSource(s.FileId, string.IsNullOrWhiteSpace(s.FileName) ? s.FileId : s.FileName, s.PageNumber))
+                .Select(s => new PcIntroSource(
+                    s.FileId,
+                    string.IsNullOrWhiteSpace(s.FileName) ? s.FileId : s.FileName,
+                    s.PageNumber,
+                    PublicIntroService.TryGetExistingSourceThumbnailUrl(package, s.FileId, s.PageNumber)))
                 .ToArray();
             return new PcIntroRoleReview(role.RoleId, role.RoleId, desc, status, imageUrl, sources);
         }).ToArray();
@@ -326,7 +338,7 @@ public static class LibraryPreviewProjection
             syn?.Text,
             synStatus,
             synSources,
-            roles) { ClueSources = LibraryClueSources.For(row).Sources };
+            roles) { ClueSources = LibraryClueSources.For(row).BuildSourcesWithCurrentCache() };
     }
 
     public static PcLibraryIntroReview? FindIntroReview(IReadOnlyList<LibraryPackageRow> rows, PcPackageKey key)
@@ -344,8 +356,8 @@ public static class LibraryPreviewProjection
         var match = MatchSingle(rows, key);
         if (match is null) return null;
         var url = LibraryClueSources.IsClue(fileId)
-            ? LibraryClueSources.For(match).TryRender(match, fileId, pageNumber)
-            : PublicIntroService.TryRenderSourceThumbnailDataUrl(match.Package, fileId, pageNumber);
+            ? LibraryClueSources.For(match).TryGetOrCreateUrl(match, fileId, pageNumber)
+            : PublicIntroService.TryGetOrCreateSourceThumbnailUrl(match.Package, fileId, pageNumber);
         return url is null ? null : new PcSourceThumbnail(url);
     }
 

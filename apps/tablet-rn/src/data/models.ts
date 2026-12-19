@@ -506,7 +506,14 @@ export interface AdminActionContext {
   correctionId?: string | null;
 }
 
-export type Stage = 'connect' | 'waitingStory' | 'preparing' | 'pickRole' | 'waitingSeats' | 'inGame';
+export type Stage =
+  | 'connect'
+  | 'lobby'
+  | 'waitingStory'
+  | 'opened'
+  | 'pickRole'
+  | 'downloading'
+  | 'inGame';
 export type Section = 'book' | 'cards' | 'manual' | 'talk' | 'whisper' | 'board' | 'timeline';
 export type NightMode = 'off' | 'dim' | 'invert';
 export type ThemeModePref = 'dark' | 'light' | 'system';

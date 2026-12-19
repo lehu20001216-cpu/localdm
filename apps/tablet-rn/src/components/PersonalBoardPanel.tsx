@@ -22,6 +22,7 @@ export interface PersonalBoardPanelProps {
   hasClipboardItem: boolean;
   allowFingerDrawing?: boolean;
   showToolPicker?: boolean;
+  embeddedInReader?: boolean;
   onAddTextBox: (text: string, pageNum: number) => void;
   onCommitStroke: (points: BoardStrokePoint[], color: string) => void;
   onSyncNativeStrokes?: (strokes: BoardStroke[]) => void;
@@ -76,7 +77,7 @@ function buildPageGroups(
   for (const pg of sortedPages) {
     groups.push({
       key: `page-${pg}`,
-      title: `角色本 第 ${pg} 页`,
+      title: `角色本 ${pg}`,
       pageNum: pg,
       items: byPage.get(pg) ?? [],
     });
@@ -124,166 +125,21 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
     setComposerOpen(false);
   };
 
+  const topBarOffset = props.embeddedInReader ? dt + 64 : dt;
+  const bottomBarOffset = props.embeddedInReader ? 72 + db : 16 + db;
+
   return (
     <View
       testID="personal-board-panel"
       style={[
         styles.root,
         {
-          paddingTop: dt,
-          backgroundColor: c.bg,
+          backgroundColor: dark ? '#141d19' : c.bg,
           borderLeftColor: c.hair,
         },
       ]}
     >
-      {/* Top control bar */}
-      <View
-        testID="personal-board-header"
-        style={[
-          styles.header,
-          {
-            backgroundColor: mix(c.pop, 0.94),
-            borderBottomColor: c.hair,
-          },
-          Platform.OS === 'web'
-            ? ({ backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)' } as object)
-            : null,
-        ]}
-      >
-        <View style={styles.headerLeft}>
-          <V2Pressable
-            testID="personal-board-page-only-toggle"
-            accessibilityRole="switch"
-            accessibilityLabel="只看本页"
-            accessibilityState={{ checked: onlyCurrentPage }}
-            onPress={() => setOnlyCurrentPage((prev) => !prev)}
-            style={styles.switchRow}
-          >
-            <View
-              style={[
-                styles.switchTrack,
-                { backgroundColor: onlyCurrentPage ? c.acc : c.soft, borderColor: c.hair },
-              ]}
-            >
-              <View
-                style={[
-                  styles.switchThumb,
-                  {
-                    backgroundColor: onlyCurrentPage ? c.on : c.ink2,
-                    transform: [{ translateX: onlyCurrentPage ? 16 : 0 }],
-                  },
-                ]}
-              />
-            </View>
-            <Text style={[styles.switchLabel, { color: onlyCurrentPage ? c.acc : c.ink2 }]}>
-              本页
-            </Text>
-          </V2Pressable>
-
-          <ExtraIconButton
-            testID="personal-board-view-toggle"
-            icon="list"
-            label={viewMode === 'list' ? '切回画布' : '按页列表'}
-            on={viewMode === 'list'}
-            size={38}
-            iconSize={19}
-            onPress={() => setViewMode((m) => (m === 'canvas' ? 'list' : 'canvas'))}
-          />
-        </View>
-
-        <View style={styles.headerRight}>
-          <ExtraIconButton
-            testID="personal-board-add-text-btn"
-            icon="textBox"
-            label="新建文字框"
-            on={composerOpen}
-            size={36}
-            iconSize={18}
-            onPress={() => setComposerOpen((prev) => !prev)}
-          />
-          {props.hasClipboardItem && (
-            <V2Pressable
-              testID="personal-board-paste-btn"
-              accessibilityRole="button"
-              accessibilityLabel="粘贴到个人黑板"
-              onPress={() => props.onPasteFromClipboard()}
-              style={[styles.pillBtn, { borderColor: c.acc, backgroundColor: mix(c.acc, 0.14) }]}
-            >
-              <Text style={{ fontFamily: SONG, fontSize: 13, fontWeight: '600', color: c.acc }}>粘贴</Text>
-            </V2Pressable>
-          )}
-          <ExtraIconButton
-            testID="personal-board-undo-btn"
-            icon="undo"
-            label="撤销"
-            size={36}
-            iconSize={18}
-            disabled={!props.canUndo}
-            accessibilityState={{ disabled: !props.canUndo }}
-            onPress={props.onUndo}
-          />
-          <ExtraIconButton
-            testID="personal-board-redo-btn"
-            icon="redo"
-            label="重做"
-            size={36}
-            iconSize={18}
-            disabled={!props.canRedo}
-            accessibilityState={{ disabled: !props.canRedo }}
-            onPress={props.onRedo}
-          />
-          <IconButton
-            testID="personal-board-close-btn"
-            icon="x"
-            label="收起个人黑板"
-            size={18}
-            onPress={props.onClose}
-          />
-        </View>
-      </View>
-
-      {/* Inline quick text box composer */}
-      {composerOpen && (
-        <View
-          testID="personal-board-text-composer"
-          style={[styles.composerBar, { backgroundColor: mix(c.pop, 0.94), borderBottomColor: c.hair }]}
-        >
-          <TextInput
-            testID="personal-board-text-draft"
-            accessibilityLabel="输入黑板文字"
-            placeholder={props.currentPageNum ? `写下关于第 ${props.currentPageNum} 页的推理…` : '写下推理文字…'}
-            placeholderTextColor={c.ink3}
-            value={draftText}
-            onChangeText={setDraftText}
-            multiline
-            style={[styles.composerInput, { color: c.ink, borderColor: c.hair, backgroundColor: mix(c.bg, 0.78) }]}
-          />
-          <V2Pressable
-            testID="personal-board-text-submit"
-            accessibilityRole="button"
-            accessibilityLabel="贴上文字框"
-            disabled={!draftText.trim()}
-            onPress={handleSaveDraft}
-            style={[
-              styles.composerSubmit,
-              { backgroundColor: draftText.trim() ? c.acc : c.soft },
-            ]}
-          >
-            <Text
-              style={{
-                fontFamily: SONG,
-                fontSize: 14,
-                fontWeight: '700',
-                color: draftText.trim() ? c.on : c.ink3,
-              }}
-            >
-              贴上
-            </Text>
-          </V2Pressable>
-        </View>
-      )}
-
-      {/* Main content: Canvas vs Page List */}
+      {/* Main content rendered underneath floating controls so slate fills panel cleanly */}
       {viewMode === 'canvas' ? (
         <View style={styles.body}>
           <PersonalBoardCanvas
@@ -319,10 +175,13 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
             style={[
               styles.bottomToolbar,
               {
-                bottom: 16 + db,
-                backgroundColor: mix(c.pop, 0.94),
+                bottom: bottomBarOffset,
+                backgroundColor: mix(c.pop, 0.9),
                 borderColor: c.hair,
               },
+              Platform.OS === 'web'
+                ? ({ backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)' } as object)
+                : null,
             ]}
           >
             {nativeActive ? (
@@ -405,8 +264,8 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
       ) : (
         <ScrollView
           testID="personal-board-page-list"
-          style={[styles.listRoot, { backgroundColor: c.bg }]}
-          contentContainerStyle={[styles.listContent, { paddingBottom: 32 + db }]}
+          style={[styles.listRoot, { backgroundColor: dark ? '#141d19' : c.bg }]}
+          contentContainerStyle={[styles.listContent, { paddingTop: topBarOffset + 66, paddingBottom: 88 + db }]}
           showsVerticalScrollIndicator={false}
         >
           {pageGroups.length === 0 ? (
@@ -420,7 +279,7 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
           ) : (
             pageGroups.map((group) => (
               <View key={group.key} testID={`personal-board-group-${group.key}`} style={styles.groupBlock}>
-                <Text style={[styles.groupTitle, { color: c.acc }]}>{group.title}</Text>
+                <Text style={[styles.groupTitle, { color: c.ink3 }]}>{group.title}</Text>
                 {group.items.map((entry) => {
                   const isCapture = entry.kind === 'capture' || Boolean(entry.imageDataUri);
                   return (
@@ -479,6 +338,185 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
           )}
         </ScrollView>
       )}
+
+      {/* Floating top control bar: matches design `.sw` (green toggle) + circular list button, no heavy divider */}
+      <View
+        testID="personal-board-header"
+        pointerEvents="box-none"
+        style={[
+          styles.header,
+          {
+            top: topBarOffset + (props.embeddedInReader ? 12 : 10),
+          },
+        ]}
+      >
+        <View style={styles.headerLeft}>
+          <V2Pressable
+            testID="personal-board-page-only-toggle"
+            accessibilityRole="switch"
+            accessibilityLabel="只看本页"
+            accessibilityState={{ checked: onlyCurrentPage }}
+            onPress={() => setOnlyCurrentPage((prev) => !prev)}
+            style={styles.switchRow}
+          >
+            <View
+              style={[
+                styles.switchTrack,
+                {
+                  backgroundColor: onlyCurrentPage ? c.toggleOn : 'rgba(255,255,255,0.18)',
+                  borderColor: onlyCurrentPage ? c.toggleOn : c.hair,
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.switchThumb,
+                  {
+                    backgroundColor: '#ffffff',
+                    transform: [{ translateX: onlyCurrentPage ? 16 : 0 }],
+                  },
+                ]}
+              />
+            </View>
+            <Text style={[styles.switchLabel, { color: onlyCurrentPage ? c.ink : c.ink2 }]}>
+              本页
+            </Text>
+          </V2Pressable>
+
+          <View
+            style={[
+              styles.listTogglePill,
+              {
+                backgroundColor: viewMode === 'list' ? mix(c.acc, 0.16) : mix(c.pop, 0.55),
+                borderColor: c.hair,
+              },
+              Platform.OS === 'web'
+                ? ({ backdropFilter: 'blur(20px)', WebkitBackdropFilter: 'blur(20px)' } as object)
+                : null,
+            ]}
+          >
+            <ExtraIconButton
+              testID="personal-board-view-toggle"
+              icon="list"
+              label={viewMode === 'list' ? '切回画布' : '按页列表'}
+              on={viewMode === 'list'}
+              size={38}
+              iconSize={19}
+              onPress={() => setViewMode((m) => (m === 'canvas' ? 'list' : 'canvas'))}
+            />
+          </View>
+        </View>
+
+        <View
+          style={[
+            styles.headerRight,
+            !props.embeddedInReader ? { marginRight: 44 } : null,
+            {
+              backgroundColor: mix(c.pop, 0.55),
+              borderColor: c.hair,
+            },
+            Platform.OS === 'web'
+              ? ({ backdropFilter: 'blur(20px)', WebkitBackdropFilter: 'blur(20px)' } as object)
+              : null,
+          ]}
+        >
+          <ExtraIconButton
+            testID="personal-board-add-text-btn"
+            icon="textBox"
+            label="新建文字框"
+            on={composerOpen}
+            size={36}
+            iconSize={18}
+            onPress={() => setComposerOpen((prev) => !prev)}
+          />
+          {props.hasClipboardItem && (
+            <V2Pressable
+              testID="personal-board-paste-btn"
+              accessibilityRole="button"
+              accessibilityLabel="粘贴到个人黑板"
+              onPress={() => props.onPasteFromClipboard()}
+              style={[styles.pillBtn, { borderColor: c.acc, backgroundColor: mix(c.acc, 0.14) }]}
+            >
+              <Text style={{ fontFamily: SONG, fontSize: 13, fontWeight: '600', color: c.acc }}>粘贴</Text>
+            </V2Pressable>
+          )}
+          <ExtraIconButton
+            testID="personal-board-undo-btn"
+            icon="undo"
+            label="撤销"
+            size={36}
+            iconSize={18}
+            disabled={!props.canUndo}
+            accessibilityState={{ disabled: !props.canUndo }}
+            onPress={props.onUndo}
+          />
+          <ExtraIconButton
+            testID="personal-board-redo-btn"
+            icon="redo"
+            label="重做"
+            size={36}
+            iconSize={18}
+            disabled={!props.canRedo}
+            accessibilityState={{ disabled: !props.canRedo }}
+            onPress={props.onRedo}
+          />
+          <IconButton
+            testID="personal-board-close-btn"
+            icon="x"
+            label="收起个人黑板"
+            size={18}
+            onPress={props.onClose}
+          />
+        </View>
+      </View>
+
+      {/* Inline quick text box composer */}
+      {composerOpen && (
+        <View
+          testID="personal-board-text-composer"
+          style={[
+            styles.composerBar,
+            {
+              top: topBarOffset + 62,
+              backgroundColor: mix(c.pop, 0.94),
+              borderColor: c.hair,
+            },
+          ]}
+        >
+          <TextInput
+            testID="personal-board-text-draft"
+            accessibilityLabel="输入黑板文字"
+            placeholder={props.currentPageNum ? `写下关于第 ${props.currentPageNum} 页的推理…` : '写下推理文字…'}
+            placeholderTextColor={c.ink3}
+            value={draftText}
+            onChangeText={setDraftText}
+            multiline
+            style={[styles.composerInput, { color: c.ink, borderColor: c.hair, backgroundColor: mix(c.bg, 0.78) }]}
+          />
+          <V2Pressable
+            testID="personal-board-text-submit"
+            accessibilityRole="button"
+            accessibilityLabel="贴上文字框"
+            disabled={!draftText.trim()}
+            onPress={handleSaveDraft}
+            style={[
+              styles.composerSubmit,
+              { backgroundColor: draftText.trim() ? c.acc : c.soft },
+            ]}
+          >
+            <Text
+              style={{
+                fontFamily: SONG,
+                fontSize: 14,
+                fontWeight: '700',
+                color: draftText.trim() ? c.on : c.ink3,
+              }}
+            >
+              贴上
+            </Text>
+          </V2Pressable>
+        </View>
+      )}
     </View>
   );
 }
@@ -486,26 +524,37 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+    position: 'relative',
     borderLeftWidth: StyleSheet.hairlineWidth,
   },
   header: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    zIndex: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 22,
     gap: 8,
   },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 12,
+  },
+  listTogglePill: {
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   switchRow: {
     flexDirection: 'row',
@@ -539,12 +588,17 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   composerBar: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    zIndex: 15,
     flexDirection: 'row',
     alignItems: 'flex-end',
     gap: 10,
     paddingHorizontal: 14,
     paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   composerInput: {
     flex: 1,

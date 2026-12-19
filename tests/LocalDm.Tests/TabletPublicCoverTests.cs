@@ -62,10 +62,12 @@ public sealed class TabletPublicCoverTests
             using var response = await client.GetAsync(url, ct);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal("image/jpeg", response.Content.Headers.ContentType?.MediaType);
-            Assert.True(response.Headers.CacheControl?.NoStore);
+            Assert.Equal("public, max-age=31536000, immutable", response.Headers.CacheControl?.ToString());
             Assert.Equal(Jpeg, await response.Content.ReadAsByteArrayAsync(ct));
             client.DefaultRequestHeaders.IfNoneMatch.Add(response.Headers.ETag!);
-            Assert.Equal(HttpStatusCode.NotModified, (await client.GetAsync(url, ct)).StatusCode);
+            using var notModified = await client.GetAsync(url, ct);
+            Assert.Equal(HttpStatusCode.NotModified, notModified.StatusCode);
+            Assert.Equal("public, max-age=31536000, immutable", notModified.Headers.CacheControl?.ToString());
             admin.Approved = false;
             Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(url, ct)).StatusCode);
             admin.Approved = true;
@@ -79,19 +81,36 @@ public sealed class TabletPublicCoverTests
             var state = app.Services.GetRequiredService<TabletSpikeState>();
             content.BeginSessionTransition();
             await content.SetPreparingAsync(state, "测试包", Waiting);
-            var currentUrl = $"/tablet/public-cover/{state.ContentGeneration}";
+            var currentPath = $"/tablet/public-cover/{state.ContentGeneration}";
+            var currentUrl = $"{currentPath}?h={admin.Binding}";
             using (var catalog = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct)))
                 Assert.Equal(currentUrl, catalog.RootElement.GetProperty("publicCoverUrl").GetString());
-            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(currentUrl, ct)).StatusCode);
+            using (var waitingResp = await client.GetAsync(currentUrl, ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, waitingResp.StatusCode);
+                Assert.Equal("public, max-age=31536000, immutable", waitingResp.Headers.CacheControl?.ToString());
+            }
+            using (var legacyWaitingResp = await client.GetAsync(currentPath, ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, legacyWaitingResp.StatusCode);
+                Assert.True(legacyWaitingResp.Headers.CacheControl?.NoStore);
+            }
             Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(url, ct)).StatusCode);
+            var oldWaitingUrl = currentUrl;
+            admin.Binding = new string('c', 64);
+            var updatedWaitingUrl = $"{currentPath}?h={admin.Binding}";
+            using (var catalog = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct)))
+                Assert.Equal(updatedWaitingUrl, catalog.RootElement.GetProperty("publicCoverUrl").GetString());
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(oldWaitingUrl, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(updatedWaitingUrl, ct)).StatusCode);
             admin.WaitingApproved = false;
-            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(currentUrl, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(updatedWaitingUrl, ct)).StatusCode);
             using (var catalog = JsonDocument.Parse(await client.GetStringAsync("/tablet/catalog", ct)))
                 Assert.Equal(JsonValueKind.Null, catalog.RootElement.GetProperty("publicCoverUrl").ValueKind);
 
             admin.WaitingApproved = true;
             admin.BeforeReturn = () => content.SetPreparing("另一版本", Waiting with { Version = "3" });
-            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(currentUrl, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(updatedWaitingUrl, ct)).StatusCode);
         }
         finally
         {
@@ -117,6 +136,7 @@ public sealed class TabletPublicCoverTests
             Task.FromResult<IReadOnlyList<TabletPackageOption>>(
                 [new("lobby", "测试包", 4) { PublicCoverBinding = Approved ? Binding : null }, new("bare", "无封面", 4)]);
         public bool HasWaitingPublicCover(TabletCoverPackageKey package) => WaitingApproved && package == Waiting;
+        public string? WaitingPublicCoverBinding(TabletCoverPackageKey package) => WaitingApproved && package == Waiting ? Binding : null;
         public Task<TabletApprovedCover?> ReadPublicCoverAsync(TabletCoverPackageKey? waitingPackage,
             string? lobbyPackageId, string? lobbyBinding, CancellationToken cancellationToken)
         {

@@ -898,9 +898,11 @@ export function SpiderGame({
                             borderColor,
                             borderWidth,
                             zIndex: isDraggingCard ? 50 + cardIndex : cardIndex + 1,
-                            transform: isDraggingCard
-                              ? [{ translateX: dragSession.dx }, { translateY: dragSession.dy }]
-                              : undefined,
+                            // 始终给数组：iOS 新架构下 transform 从数组变 undefined 会被当 null 处理而崩溃
+                            transform: [
+                              { translateX: isDraggingCard ? dragSession.dx : 0 },
+                              { translateY: isDraggingCard ? dragSession.dy : 0 },
+                            ],
                           },
                         ]}
                       >

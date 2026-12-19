@@ -223,9 +223,9 @@ describe('RootRouter 剧本就绪与缓存跳页行为', () => {
 
   test('LobbyScreen 选定剧本等待时，主机 storyState 变为 Ready 后自动离开 LobbyScreen 进入 WaitingScreen', withDom(async (container, root) => {
     mockApp = makeBaseApp({
-      stage: 'waitingStory',
+      stage: 'lobby',
       online: true,
-      catalog: { storyState: 'Loading', storyTitle: '年轮', roles: [] },
+      catalog: { storyState: 'Preparing', storyTitle: '年轮', roles: [] },
     });
 
     await act(async () => {
@@ -234,7 +234,7 @@ describe('RootRouter 剧本就绪与缓存跳页行为', () => {
     expect(container.textContent).toContain('LobbyScreen');
 
     mockApp = makeBaseApp({
-      stage: 'waitingStory',
+      stage: 'opened',
       online: true,
       catalog: { storyState: 'Ready', storyTitle: '年轮', roles: [{ roleId: 'r1', displayName: '姚波' }] },
     });
@@ -244,7 +244,7 @@ describe('RootRouter 剧本就绪与缓存跳页行为', () => {
     expect(container.querySelector('[data-testid="waiting-go-pick-role"]')).not.toBeNull();
   }));
 
-  test('认领后 readerCacheAvailable 延迟到达时保持上一画面不闪出 Shell，到达后直进 DownloadScreen，超时 4 秒兜底进 Shell', withDom(async (container, root) => {
+  test('RootRouter 按 routeFor 推导的 stage 直接渲染 RolePickScreen / DownloadScreen / Shell（无 4 秒等待计时）', withDom(async (container, root) => {
     mockApp = makeBaseApp({ stage: 'pickRole', readerCacheAvailable: false });
 
     await act(async () => {
@@ -252,27 +252,15 @@ describe('RootRouter 剧本就绪与缓存跳页行为', () => {
     });
     expect(container.textContent).toContain('RolePickScreen');
 
-    mockApp = makeBaseApp({ stage: 'inGame', readerCacheAvailable: false });
-    await act(async () => {
-      root.render(<RootRouter forceCameraUnavailable={false} />);
-    });
-    expect(container.textContent).toContain('RolePickScreen');
-    expect(container.textContent).not.toContain('Shell');
-
-    mockApp = makeBaseApp({ stage: 'inGame', readerCacheAvailable: true });
+    mockApp = makeBaseApp({ stage: 'downloading', readerCacheAvailable: true });
     await act(async () => {
       root.render(<RootRouter forceCameraUnavailable={false} />);
     });
     expect(container.textContent).toContain('DownloadScreen');
 
-    mockApp = makeBaseApp({ stage: 'inGame', readerCacheAvailable: false });
+    mockApp = makeBaseApp({ stage: 'inGame', readerCacheAvailable: true, downloadSkipped: true });
     await act(async () => {
       root.render(<RootRouter forceCameraUnavailable={false} />);
-    });
-    expect(container.textContent).toContain('RolePickScreen');
-
-    await act(async () => {
-      jest.advanceTimersByTime(4000);
     });
     expect(container.textContent).toContain('Shell');
   }));

@@ -181,6 +181,7 @@ function makeDeferred<T>() {
 async function connectFake(pc: FakePc): Promise<AppState> {
   const state = new AppState();
   state.loadFixtures();
+  state.skipDownload();
   state.api = new TabletApi('http://pc:5188/', 'device-0123456789abcdef', pc.handle, 'secret-0123456789abcdef0123456789abcdef');
   state.stage = 'waitingStory';
   await state.poll();
@@ -430,6 +431,8 @@ describe('轮询容错与加载不卡死', () => {
       expect(pc.progressReads).toHaveLength(0);
       pc.generation++;
       pc.progressPage = 3;
+      // 规格第 4 节 15 行：代次变化先作废旧角色并回到 opened，下一轮同步新代次。
+      await state.poll();
       await state.poll();
       expect(state.page).toBe(3);
       delayed.resolve(jsonRes({
@@ -710,6 +713,8 @@ describe('轮询容错与加载不卡死', () => {
     pc.phaseTitle = '新阶段';
     pc.messages = [];
     pc.say('新局第一条');
+    // 规格第 4 节 15 行：换本/换代次先作废旧角色并回到 opened，下一轮同步新代次。
+    await state.poll();
     await state.poll();
     expect(state.catalog.storyTitle).toBe('新目录');
     expect(state.messages.map(m => m.text)).toEqual(['新局第一条']);
@@ -753,10 +758,10 @@ describe('轮询容错与加载不卡死', () => {
     expect(state.stage).toBe('waitingStory');
     expect(state.online).toBe(true);
 
-    // 设计稿 sH：开本后平板本地停留揭晓（光点炸散 → 剧本名浮现 → 去选角色）
+    // 规格：开本后先显示「打开了」，点「选角」才进入选角
     pc.storyState = 'Ready';
     await state.poll();
-    expect(state.stage).toBe('waitingStory');
+    expect(state.stage).toBe('opened');
     expect(state.catalog.storyState).toBe('Ready');
     expect(state.catalog.storyTitle.length).toBeGreaterThan(0);
 
@@ -793,6 +798,8 @@ describe('轮询容错与加载不卡死', () => {
     pc.mine = null;
     pc.messages = [];
     await state.poll();
+    expect(state.stage).toBe('opened');
+    state.enterRolePick();
     expect(state.stage).toBe('pickRole');
     expect(state.messages).toHaveLength(0);
     expect(state.scratchpadPageCount).toBe(1);
@@ -813,6 +820,7 @@ describe('轮询容错与加载不卡死', () => {
     newPc.mine = 'role-2';
     state.setTestTransport({ fetchFn: newPc.handle });
     await state.connect('new-pc:5188');
+    state.skipDownload();
     expect(state.stage).toBe('inGame');
     expect(state.myRoleId).toBe('role-2');
     expect(state.catalog.storyTitle).toBe('新剧本');
@@ -921,6 +929,7 @@ describe('Host replay and HTTP recovery', () => {
       },
     });
     await app.connect('synthetic.invalid:5188');
+    app.skipDownload();
     await flush();
     expect(app.isSseConnected).toBe(true);
     expect(app.stage).toBe('inGame');
