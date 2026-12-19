@@ -1,0 +1,353 @@
+/* ===== 2026-12-19 签字补充：BGM、导入清单、官方勘误阅读层、连接平板防火墙提示与接管码 ===== */
+/* 源：.local/design/第二版/新页/电脑.css 末尾，只做作用域前缀适配。 */
+
+/* BGM 歌单 (.bg1) */
+#dm-v2 .bg1,
+.v2-pc-viewport .bg1 {
+  list-style: none;
+  max-width: 1120px;
+  margin: 0;
+  padding: 0 0 60px;
+}
+#dm-v2 .bg1 li,
+.v2-pc-viewport .bg1 li {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  column-gap: 22px;
+  align-items: baseline;
+  padding: 15px 0;
+  border-bottom: 1px solid var(--hair);
+}
+#dm-v2 .bg1 em,
+.v2-pc-viewport .bg1 em {
+  font: 500 15px var(--song);
+  color: var(--ink3);
+  text-align: right;
+  font-style: normal;
+}
+#dm-v2 .bg1 b,
+.v2-pc-viewport .bg1 b {
+  font: 600 22px var(--song);
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#dm-v2 .bg1 span,
+.v2-pc-viewport .bg1 span {
+  grid-column: 2;
+  font: 500 16px var(--song);
+  color: var(--ink3);
+  margin-top: 4px;
+}
+#dm-v2 .bg1 i,
+.v2-pc-viewport .bg1 i {
+  grid-column: 3;
+  grid-row: 1 / 3;
+  align-self: center;
+  font: 500 18px var(--song);
+  color: var(--ink2);
+  font-style: normal;
+  text-align: right;
+  white-space: nowrap;
+}
+#dm-v2 .bg1 .x b,
+.v2-pc-viewport .bg1 .x b {
+  color: var(--ink3);
+}
+#dm-v2 .bg1 i.w,
+.v2-pc-viewport .bg1 i.w {
+  color: var(--acc);
+}
+#dm-v2 .bg1 i.u,
+.v2-pc-viewport .bg1 i.u {
+  color: var(--ink3);
+}
+
+/* 导入清单 (.iv / .iv1 / .f0) */
+#dm-v2 .fl1.iv,
+.v2-pc-viewport .fl1.iv {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 60px;
+  height: 100%;
+}
+#dm-v2 .iv ol,
+.v2-pc-viewport .iv ol {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 60px;
+  height: 100%;
+  max-height: 600px;
+  overflow: auto;
+  scrollbar-width: none;
+}
+#dm-v2 .iv li,
+.v2-pc-viewport .iv li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 44px;
+  font: 500 20px var(--song);
+  color: var(--ink3);
+  white-space: nowrap;
+}
+#dm-v2 .iv li button,
+.v2-pc-viewport .iv li button {
+  all: unset;
+  font: inherit;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  height: 100%;
+  cursor: pointer;
+}
+#dm-v2 .iv li:hover,
+.v2-pc-viewport .iv li:hover {
+  color: var(--ink);
+}
+#dm-v2 .iv li.n,
+.v2-pc-viewport .iv li.n {
+  color: var(--acc);
+  font-weight: 700;
+  font-size: 26px;
+}
+#dm-v2 .iv li.w::after,
+.v2-pc-viewport .iv li.w::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--acc);
+  flex: none;
+}
+#dm-v2 .iv1,
+.v2-pc-viewport .iv1 {
+  height: 100%;
+  padding-bottom: 60px;
+  overflow: auto;
+  scrollbar-width: none;
+}
+#dm-v2 .iv1 .f0,
+.v2-pc-viewport .iv1 .f0 {
+  padding: 13px 0;
+  border-bottom: 1px solid var(--hair);
+}
+#dm-v2 .iv1 b,
+.v2-pc-viewport .iv1 b {
+  font: 500 20px var(--song);
+  color: var(--ink);
+}
+#dm-v2 .iv1 small,
+.v2-pc-viewport .iv1 small {
+  font: 500 15px var(--song);
+  color: var(--ink3);
+  margin-left: 14px;
+}
+#dm-v2 .iv1 em,
+.v2-pc-viewport .iv1 em {
+  font: 500 15px var(--song);
+  color: var(--ink3);
+  margin-left: 14px;
+  font-style: normal;
+  cursor: help;
+}
+#dm-v2 .iv1 em:hover,
+.v2-pc-viewport .iv1 em:hover {
+  color: var(--ink);
+}
+#dm-v2 .iv1 p,
+.v2-pc-viewport .iv1 p {
+  font: 500 16px/1.6 var(--song);
+  color: var(--ink2);
+  margin: 6px 0 0;
+}
+
+/* 居中空态 (.emp) */
+#dm-v2 .emp,
+.v2-pc-viewport .emp {
+  font: 500 22px var(--song);
+  color: var(--ink2);
+  padding-top: 140px;
+  text-align: center;
+  margin: 0;
+}
+
+/* 官方勘误阅读层 (.er0) */
+#dm-v2 .lb.er0,
+.v2-pc-viewport .lb.er0 {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: rgba(var(--veil), .93);
+  backdrop-filter: blur(24px);
+  display: grid;
+  place-items: center;
+}
+#dm-v2 .er0 > .sb,
+.v2-pc-viewport .er0 > .sb {
+  width: min(820px, calc(100% - 120px));
+  max-height: 760px;
+  overflow: auto;
+  scrollbar-width: none;
+  padding: 10px 20px 60px;
+  text-align: left;
+}
+#dm-v2 .er0 h2,
+.v2-pc-viewport .er0 h2 {
+  font: 600 40px var(--song);
+  color: var(--ink);
+  margin: 0 0 8px;
+}
+#dm-v2 .er0 .s0,
+.v2-pc-viewport .er0 .s0 {
+  font: 500 18px var(--song);
+  color: var(--ink3);
+  margin: 0 0 30px;
+}
+#dm-v2 .er0 h3,
+.v2-pc-viewport .er0 h3 {
+  font: 600 24px var(--song);
+  color: var(--ink);
+  margin: 26px 0 12px;
+}
+#dm-v2 .er0 p,
+.v2-pc-viewport .er0 p {
+  font: 500 20px/1.9 var(--song);
+  color: var(--ink);
+  white-space: pre-line;
+  margin: 0;
+}
+#dm-v2 .er0 > .ib,
+.v2-pc-viewport .er0 > .ib {
+  position: absolute;
+  right: 40px;
+  top: 80px;
+}
+
+/* 概览简介：保证不因高度限制而被截断，支持纵向完整展示与滚动 */
+#dm-v2 .dt-pane[data-pane="ov"] .syn,
+.v2-pc-viewport .dt-pane[data-pane="ov"] .syn {
+  max-height: none;
+  overflow: visible;
+  white-space: pre-line;
+}
+
+/* 详情页 BGM 与导入清单标签隐藏右下角开局按钮（与稿子 detail() 一致） */
+#dm-v2 .dt-pane[data-pane="bgm"],
+#dm-v2 .dt-pane[data-pane="inventory"] {
+  height: 100%;
+}
+
+/* 连接平板弹层：接管码 (.pin0)、网络页防火墙一行 (.fw0)、单行不换行提示 (.tip.fwt) */
+.fy-qr-dialog.pane {
+  flex-direction: column;
+}
+.fy-qr-dialog.pane .fy-qr-dialog-body {
+  width: 100%;
+  flex: 1 1 auto;
+}
+.fy-qr-dialog.is-seats .fy-pair-slots {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 12px;
+  margin-top: 12px;
+  overflow: visible;
+}
+.fy-qr-dialog.is-seats .fy-pair-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 10px 6px;
+  gap: 6px;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+}
+.fy-qr-dialog.is-seats .fy-pair-slot .fy-pair-av {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  font: 600 20px/1 var(--song);
+  color: var(--on);
+}
+.fy-qr-dialog.is-seats .fy-pair-slot .fy-pair-nm {
+  align-items: center;
+}
+.fy-qr-dialog.is-seats .fy-pair-slot .fy-pair-nm small {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 120px;
+}
+.fy-qr-dialog .pin0 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px 18px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--hair);
+}
+.fy-qr-dialog .pin0 b {
+  font: 600 34px/1.1 var(--song);
+  color: var(--acc);
+  letter-spacing: .08em;
+}
+.fy-qr-dialog .pin0 small {
+  font: 500 15px var(--song);
+  color: var(--ink3);
+}
+.fy-qr-dialog .pin0 .tx {
+  height: 34px;
+  font: 500 16px/1 var(--song);
+  color: var(--ink2);
+  white-space: nowrap;
+}
+.fy-qr-dialog .pin0 .tx:hover {
+  color: var(--ink);
+}
+.fy-qr-dialog .fw0 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  margin-top: 20px;
+  font: 500 16px var(--song);
+  color: var(--ink2);
+}
+.fy-qr-dialog .fw0 b {
+  font-weight: 500;
+  margin-right: 4px;
+}
+.fy-qr-dialog .fw0 b.w {
+  color: var(--acc);
+}
+.fy-qr-dialog .tip.fwt {
+  white-space: nowrap;
+  color: var(--acc);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  width: 100%;
+  margin: 18px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--hair);
+  font: 500 16px var(--song);
+}
+.fy-qr-dialog .tip.fwt .tx {
+  height: 32px;
+  font: 500 15px/1 var(--song);
+  color: var(--ink2);
+  white-space: nowrap;
+}
+.fy-qr-dialog .tip.fwt .tx.on {
+  color: var(--acc);
+  font-weight: 700;
+}
