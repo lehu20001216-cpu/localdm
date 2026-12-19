@@ -35,6 +35,7 @@ import {
 } from '../data/personalTimelineStore';
 import { CardRelatedRecordsSheet } from '../components/CardRelatedRecordsSheet';
 import { Frame } from '../v2/Frame';
+import { FadeMask } from '../v2/FadeMask';
 import { Avatar, Icon, IconButton, V2Pressable } from '../v2/kit';
 import { V2_LAYERS } from '../v2/layers';
 import { SONG, mix, useV2 } from '../v2/theme';
@@ -146,13 +147,6 @@ function TimelineScreenContent({
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pinchStartDistRef = useRef<number | null>(null);
-  const hScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
-
-  const scrollToEndHorizontal = useCallback(() => {
-    setTimeout(() => {
-      hScrollRef.current?.scrollToEnd?.({ animated: true });
-    }, 60);
-  }, []);
 
   useEffect(() => {
     const notes = app.readerNotes;
@@ -348,7 +342,7 @@ function TimelineScreenContent({
   const totalRowsH = rows.reduce((sum, r) => sum + r.height, 0);
   const contentWidth = Math.max(
     w - nameColW,
-    displayTicks.length * tickW + Math.max(180, tickW),
+    displayTicks.length * tickW + Math.round(120 * scale),
   );
 
   // Roles available to add in「加一个人」popover
@@ -1084,8 +1078,6 @@ function TimelineScreenContent({
           style={styles.flex1}
           contentContainerStyle={{ flexGrow: 1, minHeight: axisHeaderH + totalRowsH + 60 }}
           keyboardShouldPersistTaps="handled"
-          nestedScrollEnabled
-          directionalLockEnabled
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.splitRow}>
@@ -1200,14 +1192,18 @@ function TimelineScreenContent({
               })}
             </View>
 
-            {/* 右侧横向滚动（不用 MaskedView 包裹，避免原生端拦截手势导致横/竖向无法滑动） */}
-            <View style={styles.flex1}>
+            {/* 右侧横向滚动 + 两头渐隐 */}
+            <FadeMask
+              style={styles.flex1}
+              fades={
+                zoomedOut || cropActive
+                  ? []
+                  : [{ axis: 'x', stops: [[0, 0], [0.04, 1], [0.92, 1], [1, 0]] }]
+              }
+            >
               <ScrollView
-                ref={hScrollRef}
                 testID="timeline-horizontal-scroll"
                 horizontal
-                nestedScrollEnabled
-                directionalLockEnabled
                 keyboardShouldPersistTaps="handled"
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={{
@@ -1452,46 +1448,29 @@ function TimelineScreenContent({
                     );
                   })}
 
-                  {/* 轴末端追加新时间点（不设数量上限，点击后自动横滚露出新格） */}
+                  {/* 轴末端空隙点击追加新时间点（移除常驻 + 时间 文字按钮） */}
                   {!isEmpty && (
-                    <V2Pressable
+                    <Pressable
                       testID="timeline-tick-append"
                       accessibilityRole="button"
-                      accessibilityLabel="追加时间点"
+                      accessibilityLabel="点击时间轴末尾追加时间点"
                       onPress={() => {
                         commitActiveEdits();
                         clearPopovers();
                         const created = timeline.insertTick({ label: '' });
                         setEditingTickId(created.id);
                         setTickDraft('');
-                        scrollToEndHorizontal();
                       }}
                       style={[
-                        styles.tickLabelBtn,
+                        styles.axisGapHit,
                         {
-                          left: displayTicks.length * tickW + colPad - 6,
-                          top: 4,
-                          borderWidth: 1,
-                          borderStyle: 'dashed',
-                          borderColor: mix(c.ink, dark ? 0.28 : 0.24),
-                          backgroundColor: mix(c.ink, dark ? 0.03 : 0.025),
+                          left: displayTicks.length * tickW - 10,
+                          top: 0,
+                          width: 110,
+                          height: axisHeaderH,
                         },
                       ]}
-                    >
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.tickLabelText,
-                          {
-                            fontSize: Math.max(11, Math.round(18 * scale)),
-                            color: c.ink3,
-                            fontWeight: '500',
-                          },
-                        ]}
-                      >
-                        + 写时间
-                      </Text>
-                    </V2Pressable>
+                    />
                   )}
 
                   {/* 空态引导文案 */}
@@ -2435,7 +2414,7 @@ function TimelineScreenContent({
                   )}
                 </View>
               </ScrollView>
-            </View>
+            </FadeMask>
           </View>
           {/* 舞台下方空白区：铺满剩余屏幕高度，点击保存并退出编辑态/收起浮层 */}
           <Pressable

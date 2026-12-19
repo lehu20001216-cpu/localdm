@@ -666,12 +666,8 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
     expect(onCaptureAction).toHaveBeenCalledWith('ask-host', expect.any(Object), 2);
     expect(container.querySelector('[data-testid="reader-capture-overlay"]')).toBeNull();
 
-    // 2. 跨页模式下点个人黑板 -> 自动收成单页 ('orig')
-    await act(async () => {
-      (container.querySelector('[data-testid="reader-notes-btn"]') as HTMLButtonElement).click();
-    });
-    expect(onChangeLayout).toHaveBeenCalledWith('orig');
-    expect(onChangeOpen).toHaveBeenCalledWith(true);
+    // 2. 12-19 用户定：读本顶栏不再有个人黑板入口（「我的」只在黑板页里用）
+    expect(container.querySelector('[data-testid="reader-notes-btn"]')).toBeNull();
 
     // 3. 渲染个人黑板已打开（横屏 50/50 并排）
     await act(async () => {
@@ -864,140 +860,6 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
       expect(container.querySelector('[data-testid="fs-margin-top"]')).toBeNull();
       expect(container.querySelector('[data-testid="fs-margin-bottom"]')).toBeNull();
     }
-  }));
-
-  test('ReaderPort useSyncExternalStore revision 快照：连续 2 次移动条目、编辑第 2 个文本框、连续 2 次撤销均实时触发 DOM 更新', withDom(async (container, root) => {
-    mockWin = { width: 1180, height: 820 };
-    mockPlatformOS = 'web';
-    mockNativeBoardAvailable = false;
-
-    const notes = new ReaderNotes();
-    await notes.bind('sess-rev-1', 'role-a', 'dev-1', 1);
-    const personalBoard = new PersonalBoardStore(notes);
-    await personalBoard.bind('sess-rev-1', 'role-a', 1);
-    const appClipboard = new AppClipboard();
-    const e1 = personalBoard.addTextBox({ text: '第一条线索', page: 2, x: 40, y: 60 })!;
-    const e2 = personalBoard.addTextBox({ text: '第二条线索', page: 2, x: 100, y: 200 })!;
-
-    mockApp = {
-      sessionId: 'sess-rev-1',
-      serverAddress: 'http://127.0.0.1:4310',
-      boardIsolationScope: 'http://127.0.0.1:4310|sess-rev-1|role-a',
-      pencilSessionKey: 'sess-rev-1',
-      pencilRoleKey: 'role-a',
-      online: true,
-      connectionHealth: 'good',
-      isAdmin: false,
-      networkImageVersion: 'v1',
-      taskIdentityEpoch: 1,
-      readerAuthorizationPending: false,
-      myRoleId: 'role-a',
-      myRole: { roleId: 'role-a', displayName: '林医生', seatImage: null },
-      catalog: { storyTitle: '测试剧本', mine: 'role-a', roles: [{ roleId: 'role-a', displayName: '林医生', seatImage: null }] },
-      ui: { phaseIndex: 1, phaseTitle: '第一幕' },
-      handbookPageCount: 0,
-      truthPageCount: 0,
-      truthUnlocked: false,
-      hasNewCards: false,
-      unreadTalk: false,
-      unreadWhisper: false,
-      personalBoardOpen: true,
-      pencilToolPickerVisible: false,
-      fingerWriting: false,
-      readerNotes: notes,
-      personalBoard,
-      appClipboard,
-      sharedBoardQueue: new SharedBoardPendingQueue(),
-      readerCache: { dataUri: () => null, fileUrl: () => null },
-      api: null,
-      pageAvailable: () => true,
-      setPersonalBoardOpen: jest.fn(),
-      setPencilToolPickerVisible: jest.fn(),
-      setFingerWriting: jest.fn(),
-      setViewingTruthInHandbook: jest.fn(),
-      select: jest.fn(),
-      refreshNow: jest.fn(async () => {}),
-      release: jest.fn(async () => {}),
-      setReleasedNotice: jest.fn(),
-    };
-
-    const binding = {
-      pageKind: 'role' as const,
-      stage: <div data-testid="mock-stage" />,
-      displayPage: 2,
-      pageCount: 4,
-      cover: null,
-      hasCover: true,
-      onNavigate: jest.fn(),
-      onUnseal: jest.fn(),
-      jumpOpen: false,
-      onJump: jest.fn(),
-      penOpen: false,
-      onPen: jest.fn(),
-      onSpread: jest.fn(),
-      tip: null,
-      dismiss: jest.fn(),
-    };
-
-    await act(async () => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <ReaderPort
-            pages={binding}
-            openPdf={jest.fn()}
-            pdf={{
-              visible: false,
-              stage: 'pick',
-              totalPages: 4,
-              openedPages: 4,
-              progress: 0,
-              error: null,
-              onExportAll: jest.fn(),
-              onShare: jest.fn(),
-              onRetry: jest.fn(),
-              onClose: jest.fn(),
-            }}
-            justReconnected={false}
-            onDevices={jest.fn()}
-          />
-        </V2Provider>,
-      );
-    });
-
-    // 连续 2 次 moveEntry：条目数未变，但 DOM 坐标实时更新
-    await act(async () => {
-      personalBoard.moveEntry(e1.id, 180, 220);
-    });
-    let card1Style = JSON.parse(container.querySelector(`[data-testid="board-item-${e1.id}"]`)!.getAttribute('data-style')!);
-    expect(card1Style.left).toBe(180);
-    expect(card1Style.top).toBe(220);
-
-    await act(async () => {
-      personalBoard.moveEntry(e1.id, 310, 350);
-    });
-    card1Style = JSON.parse(container.querySelector(`[data-testid="board-item-${e1.id}"]`)!.getAttribute('data-style')!);
-    expect(card1Style.left).toBe(310);
-    expect(card1Style.top).toBe(350);
-
-    // 编辑第 2 个文本框（原快照仅看 entries[0] 会漏掉），DOM 必须实时更新
-    await act(async () => {
-      personalBoard.updateEntryText(e2.id, '第二条线索-已修正');
-    });
-    expect(container.querySelector(`[data-testid="board-item-${e2.id}"]`)!.textContent).toContain('第二条线索-已修正');
-
-    // 连续 2 次撤销：先撤销文本编辑，再撤销第二次移动
-    await act(async () => {
-      (container.querySelector('[data-testid="personal-board-undo-btn"]') as HTMLButtonElement).click();
-    });
-    expect(container.querySelector(`[data-testid="board-item-${e2.id}"]`)!.textContent).toContain('第二条线索');
-    expect(container.querySelector(`[data-testid="board-item-${e2.id}"]`)!.textContent).not.toContain('已修正');
-
-    await act(async () => {
-      (container.querySelector('[data-testid="personal-board-undo-btn"]') as HTMLButtonElement).click();
-    });
-    card1Style = JSON.parse(container.querySelector(`[data-testid="board-item-${e1.id}"]`)!.getAttribute('data-style')!);
-    expect(card1Style.left).toBe(180);
-    expect(card1Style.top).toBe(220);
   }));
 
   test('跨页模式下经 personalBoardOpen 外部打开自动收单页并关闭恢复；「记笔记」进入个人黑板撤销栈；iOS 截取透传原图 base64', withDom(async (container, root) => {

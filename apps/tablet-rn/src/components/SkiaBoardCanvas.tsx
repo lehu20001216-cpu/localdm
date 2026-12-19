@@ -1048,7 +1048,8 @@ export function SkiaBoardCanvas({
           {toolMode !== 'scroll' ? (
             <View
               testID="shared-board-draw-overlay"
-              style={[StyleSheet.absoluteFill, { zIndex: 15 }]}
+              // 文字模式压到元素下面：点框上的按钮不会穿透成新建文本框，点空白仍落到这里。
+              style={[StyleSheet.absoluteFill, { zIndex: toolMode === 'text' ? -1 : 15 }]}
               {...drawResponder.panHandlers}
             />
           ) : null}

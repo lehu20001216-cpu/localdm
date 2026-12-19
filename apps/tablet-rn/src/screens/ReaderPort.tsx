@@ -465,7 +465,7 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
       onRemoveNote={handleRemoveNote}
       onToggleBookmark={handleToggleBookmark}
       personalBoard={personalBoard && appClipboard ? {
-        open: Boolean(app.personalBoardOpen),
+        open: false,
         onChangeOpen: (open) => app.setPersonalBoardOpen?.(open),
         entries: notes.entries,
         strokes: personalBoard.strokes,

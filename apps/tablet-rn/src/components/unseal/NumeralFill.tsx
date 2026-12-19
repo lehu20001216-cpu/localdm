@@ -74,10 +74,13 @@ export function NumeralFill({ page, width, height, source, progress, reveal, nig
   );
   return <View style={StyleSheet.absoluteFill} pointerEvents="none">
     {source ? <Animated.View style={[StyleSheet.absoluteFill, imageStyle]}>{blurred}</Animated.View> : null}
-    {source ? <Animated.View style={[StyleSheet.absoluteFill, clearStyle]}>{clear}</Animated.View> : null}
-    {source && nightTintColor ? (
-      <View testID="numeral-night-tint" pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: nightTintColor }]} />
-    ) : null}
+    {/* 夜读色只随清晰图淡入：叠在模糊盖面上会把未拆封页压成一片淡黑 */}
+    {source ? <Animated.View style={[StyleSheet.absoluteFill, clearStyle]}>
+      {clear}
+      {nightTintColor ? (
+        <View testID="numeral-night-tint" pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: nightTintColor }]} />
+      ) : null}
+    </Animated.View> : null}
     <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: APP_COLORS.nightDeep }, veilStyle]} />
     <Animated.View style={[StyleSheet.absoluteFill, numberStyle]}>
       <Canvas style={StyleSheet.absoluteFill}>

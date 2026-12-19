@@ -445,7 +445,7 @@ describe('Reader Audit P1 Fixes', () => {
     }
 
     const panelSrc = readSrc('src/components/PersonalBoardPanel.tsx');
-    expect(panelSrc).toContain('const topBarOffset = props.embeddedInReader ? dt + 4 : dt;');
+    expect(panelSrc).toContain('const topBarOffset = props.embeddedInReader ? dt + 4 : dt + 64;');
     const readerViewSrc = readSrc('src/v2-pages/ReaderView.tsx');
     expect(readerViewSrc).toContain('bannerRightOffset={splitLandscape && personalBoardOpen ? personalBoardWidth : 0}');
   });

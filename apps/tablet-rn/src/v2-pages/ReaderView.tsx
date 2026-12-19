@@ -2591,15 +2591,8 @@ export function ReaderView(p: ReaderViewProps) {
                 onPress={() => setCaptureActive(prev => !prev)}
               />
             )}
-            {hasPersonalBoard ? (
-              <ExtraIconButton
-                testID="reader-notes-btn"
-                icon="board"
-                label="个人黑板"
-                on={personalBoardOpen}
-                onPress={() => setPersonalBoardVisible(!personalBoardOpen)}
-              />
-            ) : (
+            {/* 12-19 用户定：读本不再分屏开个人黑板，「我的」只在黑板页里用 */}
+            {hasPersonalBoard ? null : (
               canMarkActivePage && (p.onAddNote || p.noteEntries !== undefined) && (
                 <ExtraIconButton
                   testID="reader-notes-btn"

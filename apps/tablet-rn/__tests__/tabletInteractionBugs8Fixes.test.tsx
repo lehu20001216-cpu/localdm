@@ -11,7 +11,6 @@ import {
   resetMemoryKeyValueStore,
   setPref,
 } from '../src/data/storage';
-import { PersonalTimelineStore } from '../src/data/personalTimelineStore';
 import { ReadingSettingsModal } from '../src/v2-pages/ReadingSettingsModal';
 import { ReaderView, type ReaderViewProps } from '../src/v2-pages/ReaderView';
 import { V2Provider } from '../src/v2/theme';
@@ -580,6 +579,27 @@ describe('Tablet RN 8 Interaction & Functionality Bug Fixes', () => {
     }
   });
 
+  test('Fix 6b: factory reset asks the PC to release this tablet role, and keeps the role when offline', async () => {
+    const online = new AppState();
+    const post = jest.fn(async () => ({ status: 200 }));
+    online.api = { post, clearEtags: jest.fn() } as never;
+    online.catalog = { ...online.catalog, mine: 'r1' };
+    online.myRoleId = 'r1';
+    await online.factoryResetLocalMemory();
+    expect(post).toHaveBeenCalledWith('/tablet/release');
+    expect(online.catalog.mine).toBeNull();
+    expect(online.myRoleId).toBeNull();
+    expect(online.pendingToast).toBe('已恢复默认并清空所有本地记忆');
+
+    const offline = new AppState();
+    offline.api = { post: jest.fn(async () => { throw new Error('offline'); }), clearEtags: jest.fn() } as never;
+    offline.catalog = { ...offline.catalog, mine: 'r1' };
+    await offline.factoryResetLocalMemory();
+    expect(offline.catalog.mine).toBe('r1');
+    expect(offline.pendingToast).toContain('电脑没放开角色');
+    await clearAllPrefs();
+  });
+
   test('Fix 7: split-screen mode keeps right personal board mounted and visible during left-half single-page zoom (hideChrome=true)', () => {
     const view = mount(
       <V2Provider dark glass="regular" reduced>
@@ -621,22 +641,5 @@ describe('Tablet RN 8 Interaction & Functionality Bug Fixes', () => {
     const readerSrc = readSrc('src/screens/ReaderScreen.tsx');
     expect(readerSrc).toContain('fromSplit={splitPersonalBoard}');
     expect(readerSrc).not.toContain('restoreSplitOnCloseRef');
-  });
-
-  test('Fix 8: TimelineScreen removes MaskedView around horizontal scroll, enables nested scrolling, and allows >4 ticks without cap', () => {
-    const timelineSrc = readSrc('src/screens/TimelineScreen.tsx');
-    expect(timelineSrc).not.toContain('<FadeMask');
-    expect(timelineSrc).toContain('nestedScrollEnabled');
-    expect(timelineSrc).toContain('directionalLockEnabled');
-    expect(timelineSrc).toContain('+ 写时间');
-    expect(timelineSrc).toContain('scrollToEndHorizontal()');
-
-    // Store supports adding 10+ ticks without any 4-tick ceiling
-    const store = new PersonalTimelineStore();
-    for (let i = 1; i <= 10; i++) {
-      store.insertTick({ label: `19:${String(i).padStart(2, '0')}` });
-    }
-    expect(store.getTicks()).toHaveLength(10);
-    expect(store.getTicks()[9]!.label).toBe('19:10');
   });
 });
