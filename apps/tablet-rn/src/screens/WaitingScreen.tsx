@@ -19,6 +19,7 @@ import { WaitingView, type WaitingReadiness, type WaitingViewMode } from '../v2-
 import { V2_LAYERS } from '../v2/layers';
 import { publicCoverRoute } from '../data/publicStoryCover';
 import { usePublicStoryCovers } from './usePublicStoryCovers';
+import { formatDevicePeers } from '../utils/deviceLabels';
 import { useTabletControls } from './useTabletControls';
 import { V2Screen } from './V2Screen';
 
@@ -51,13 +52,10 @@ export function WaitingScreen() {
     'waiting:' + JSON.stringify([app.catalog.taskIdentity?.instanceId, sessionId, storyTitle]), [{route}]);
   const cover = route ? covers.get(route) ?? null : null;
 
-  const visible = controls.devices.slice(0, 6);
-  const own = controls.devices.find(d => d.isSelf);
-  if (own && !visible.includes(own)) visible[visible.length - 1] = own;
-  const peers = visible.map(d => ({
-    id: d.id, isSelf: d.isSelf,
-    label: d.name.replace(/^\d+号\s*·\s*/, '') + (d.online ? '' : ' · 离线'),
-  }));
+  const allPeers = formatDevicePeers(controls.devices);
+  const peers = allPeers.slice(0, 6);
+  const own = allPeers.find(d => d.isSelf);
+  if (own && !peers.includes(own)) peers[peers.length - 1] = own;
 
   const sweep = preparing ? designRuleFor('t1Sweep') : null;
   const scene = timing('common.settle1200');
