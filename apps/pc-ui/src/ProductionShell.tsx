@@ -8301,7 +8301,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                     ) : pairAddress ? (
                       <div className="fy-qr-card">
                         <div className="fy-qr-frame" style={{ color: 'var(--v2-day-ink)' }}>
-                          <QrCodeSvg value={pairAddress} className="fy-qr-img" />
+                          <QrCodeSvg value={pairAddress} className="fy-qr-img" quietZone={0} />
                         </div>
                       </div>
                     ) : (
