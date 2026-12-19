@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Icon, IconButton, V2Pressable } from '../../../v2/kit';
+import { Icon, IconButton, V2Pressable } from '../../../v2/primitives';
 import { SONG, mix, useV2 } from '../../../v2/theme';
 import { formatElapsedTime } from '../host/timer';
 import type { MinigameThemeMode } from '../types';
