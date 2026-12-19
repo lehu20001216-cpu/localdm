@@ -78,7 +78,8 @@ public static class PublicIntroService
                     imageAssetId = asset.AssetId;
                     seatFrame = extracted.SeatFrame is { } frame &&
                         frame.TryPixels(asset.PixelWidth ?? 0, asset.PixelHeight ?? 0, out _)
-                        ? frame : null;
+                        ? frame
+                        : (art is not null ? DetectDefaultSeatFrame(art, asset) : null);
                 }
             }
 
@@ -473,7 +474,13 @@ public static class PublicIntroService
             return null;
         }
 
-        var cacheKey = new RolePortraitCacheKey(fullPath, asset.ContentHash, maxDimension);
+        // 优先使用与平板一致的方形头像裁框（SeatFrame），其次使用插画框（SeatArtFrame），否则退回整页缩略图。
+        var cropKey = intro.SeatFrame is { } sf
+            ? $"{asset.ContentHash}:sf:{sf.X:F4},{sf.Y:F4},{sf.Size:F4}"
+            : intro.SeatArtFrame is { } af && af.Matches(asset)
+                ? $"{asset.ContentHash}:af:{af.X:F4},{af.Y:F4},{af.Width:F4},{af.Height:F4}"
+                : asset.ContentHash;
+        var cacheKey = new RolePortraitCacheKey(fullPath, cropKey, maxDimension);
         if (!File.Exists(fullPath))
         {
             cache.Invalidate(cacheKey);
@@ -497,7 +504,35 @@ public static class PublicIntroService
             return null;
         }
 
-        return cache.GetOrAdd(cacheKey, bytes, encodeThumbnailJpeg);
+        byte[] sourceForThumb = bytes;
+        if (intro.SeatFrame is { } seatFrame)
+        {
+            try
+            {
+                if (SeatThumbnail(bytes, seatFrame) is { Length: > 0 } cropped)
+                {
+                    sourceForThumb = cropped;
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+            }
+        }
+        else if (intro.SeatArtFrame is { } artFrame && artFrame.Matches(asset))
+        {
+            try
+            {
+                if (SeatThumbnail(bytes, artFrame) is { Length: > 0 } cropped)
+                {
+                    sourceForThumb = cropped;
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+            }
+        }
+
+        return cache.GetOrAdd(cacheKey, sourceForThumb, encodeThumbnailJpeg);
     }
 
     private static bool IsAllowedSource(ScriptPackage package, string fileId, int pageNumber)
@@ -667,6 +702,131 @@ public static class PublicIntroService
         {
             return null; // 可选增强失败时原介绍与头像仍然保留。
         }
+    }
+
+    /// <summary>
+    /// 按设计稿取图深.py 的同一规则，从检测到的插画框中裁出人物中心正方形头像框。
+    /// 坐标遵循 <see cref="SeatFrame"/> 约定：X 按宽归一化，Y 按高归一化，Size 按短边归一化。
+    /// </summary>
+    public static SeatFrame? DetectDefaultSeatFrame(SeatArtFrame art, TabletAsset asset, double centerX = 0.5)
+    {
+        if (asset.PixelWidth is not { } w || asset.PixelHeight is not { } h || w < 48 || h < 48)
+        {
+            return null;
+        }
+
+        if (!art.TryPixels(w, h, out var box) || box.Width < 48 || box.Height < 48)
+        {
+            return null;
+        }
+
+        var sidePx = Math.Min(Math.Min(box.Width, box.Height), (int)Math.Round(box.Height * 0.8));
+        if (sidePx < 48)
+        {
+            return null;
+        }
+
+        var cx = Math.Clamp(centerX, 0.0, 1.0);
+        var xPx = Math.Clamp(box.X + box.Width * cx - sidePx / 2.0, box.X, box.X + box.Width - sidePx);
+        var yPx = Math.Clamp(box.Y + box.Height * 0.12, box.Y, box.Y + box.Height - sidePx);
+        var size = sidePx / (double)Math.Min(w, h);
+        var frame = new SeatFrame(xPx / w, yPx / h, size);
+        return frame.TryPixels(w, h, out _) ? frame : null;
+    }
+
+    /// <summary>手动替换角色头像图片（PC 详情页上传后 PC 与平板共用同一张头像）。</summary>
+    public static ScriptPackage ReplaceRoleAvatar(
+        ScriptPackage package,
+        string roleId,
+        byte[] imageBytes,
+        string extension,
+        string assetsDir)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        ArgumentException.ThrowIfNullOrWhiteSpace(roleId);
+        ArgumentNullException.ThrowIfNull(imageBytes);
+        if (imageBytes.Length == 0)
+        {
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "头像图片不能为空。");
+        }
+
+        if (!package.Roles.Any(r => string.Equals(r.RoleId, roleId, StringComparison.Ordinal)))
+        {
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, $"剧本中不存在角色「{roleId}」。");
+        }
+
+        var ext = string.IsNullOrWhiteSpace(extension) ? ".png" : extension.Trim().ToLowerInvariant();
+        if (!ext.StartsWith('.'))
+        {
+            ext = "." + ext;
+        }
+
+        if (ext is not (".png" or ".jpg" or ".jpeg" or ".webp"))
+        {
+            throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "仅支持 PNG、JPG 或 WebP 图片。");
+        }
+
+        var manifest = package.Tablet ?? TabletManifest.Empty;
+        var assetRoot = TabletPathValidation.ResolveAssetRoot(assetsDir, manifest.AssetRootFingerprint);
+        var roleKey = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(roleId)))[..16];
+        var hash = Convert.ToHexStringLower(SHA256.HashData(imageBytes));
+        var assetId = $"public-role-intro-{roleKey}";
+        var relativePath = $"public-role-intros/{roleKey}-custom-{hash[..8]}{ext}";
+        var fullPath = TabletPathValidation.ResolveContainedPath(assetRoot, relativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        File.WriteAllBytes(fullPath, imageBytes);
+
+        var (pixelWidth, pixelHeight) = TabletAssetBuilder.ReadImageDimensions(imageBytes);
+        var asset = new TabletAsset
+        {
+            AssetId = assetId,
+            RelativePath = relativePath,
+            ContentHash = hash,
+            Kind = TabletAssetKind.PublicRoleIntroduction,
+            SourceFileId = $"custom-avatar-{roleKey}",
+            SourceContentHash = hash,
+            SourcePageNumber = 1,
+            PixelWidth = pixelWidth,
+            PixelHeight = pixelHeight,
+        };
+
+        var assets = new Dictionary<string, TabletAsset>(manifest.Assets, StringComparer.Ordinal)
+        {
+            [assetId] = asset,
+        };
+        var intros = manifest.PublicRoleIntroductions is not null
+            ? new Dictionary<string, TabletPublicRoleIntroduction>(manifest.PublicRoleIntroductions, StringComparer.Ordinal)
+            : new Dictionary<string, TabletPublicRoleIntroduction>(StringComparer.Ordinal);
+        intros.TryGetValue(roleId, out var existing);
+
+        SeatFrame? seatFrame = null;
+        if (pixelWidth is >= 48 && pixelHeight is >= 48)
+        {
+            var side = Math.Min(pixelWidth.Value, pixelHeight.Value);
+            var x = (pixelWidth.Value - side) / 2.0 / pixelWidth.Value;
+            var y = (pixelHeight.Value - side) / 2.0 / pixelHeight.Value;
+            seatFrame = new SeatFrame(x, y, 1.0);
+        }
+
+        intros[roleId] = new TabletPublicRoleIntroduction
+        {
+            ApprovedForSelection = true,
+            Status = PublicIntroStatus.Confirmed,
+            Description = existing?.Description ?? string.Empty,
+            ImageAssetId = assetId,
+            SeatFrame = seatFrame,
+            SeatArtFrame = null,
+            Sources = existing?.Sources,
+        };
+
+        return package with
+        {
+            Tablet = manifest with
+            {
+                Assets = assets,
+                PublicRoleIntroductions = intros,
+            },
+        };
     }
 
     public static byte[]? SeatThumbnail(byte[] bytes, ISeatCrop frame)
