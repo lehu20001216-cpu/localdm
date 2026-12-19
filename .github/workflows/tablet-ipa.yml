@@ -15,15 +15,20 @@ on:
           - release
           - dev-client
       runner:
-        description: 'GitHub macOS 构建机标签（arm64 拥堵时优先走 intel 池）'
+        description: 'GitHub macOS 构建机标签（默认 Apple Silicon macos-latest，更省时省额度）'
         required: false
-        default: 'macos-26-intel'
+        default: 'macos-latest'
         type: choice
         options:
-          - macos-26-intel
-          - macos-15-intel
           - macos-latest
           - macos-15
+          - macos-26-intel
+          - macos-15-intel
+      skip_checks:
+        description: '跳过并行的 JS 检查（仅在同 SHA 已本机或 CI 验绿、用于快速重编或排错时开启）'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -33,8 +38,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  js-checks:
+    if: ${{ !inputs.skip_checks }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/tablet-rn
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+      - working-directory: .
+        run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+      - name: ESLint 检查
+        run: npm run lint
+      - name: 运行平板单元测试（含已入库生成产物完整校验）
+        run: pnpm run test:ci
+
   ipa:
-    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     timeout-minutes: 60
     defaults:
       run:
@@ -52,16 +79,12 @@ jobs:
           path: |
             ~/Library/Caches/CocoaPods
             ~/.cocoapods
-          key: pods-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/tablet-rn/app.json', 'apps/tablet-rn/modules/**/*.podspec') }}
+          key: pods-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'apps/tablet-rn/app.json', 'apps/tablet-rn/modules/**/*.podspec') }}
           restore-keys: |
+            pods-${{ runner.os }}-${{ runner.arch }}-
             pods-${{ runner.os }}-
       - working-directory: .
         run: pnpm install --frozen-lockfile
-      - run: pnpm run typecheck
-      - name: ESLint 检查
-        run: npm run lint
-      - name: 运行平板单元测试（含已入库生成产物完整校验）
-        run: pnpm run test:ci
       - name: 生成 iOS 原生工程
         run: npx expo prebuild --platform ios --clean
       - name: 探测并择优选择 Xcode（优先 Xcode 26 解锁 iOS 26 SpeechAnalyzer）
@@ -117,6 +140,14 @@ jobs:
             exit "$RC"
           fi
           tail -40 build/xcodebuild.log
+      - name: 上传 xcodebuild 失败日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-failure-log
+          path: apps/tablet-rn/build/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 7
       - name: 打包成 ipa
         run: |
           APP=$(ls -d "build/Build/Products/${OUT_DIR}/"*.app | head -1)
