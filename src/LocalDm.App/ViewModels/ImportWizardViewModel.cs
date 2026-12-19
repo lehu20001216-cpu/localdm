@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using LocalDm.App.PcUi;
 using LocalDm.Core.Domain;
 using LocalDm.Core.Import;
 using LocalDm.Core.Tablet;
@@ -1824,6 +1825,34 @@ public sealed class ImportWizardViewModel : ObservableObject
                     LocalDm.Core.Diagnostics.RunLog.Write("Import", "导入时抽取公开简介异常：" + ex.GetType().Name);
                 }
             }
+
+            // 导入完成后立即在后台预生成原件与线索卡缩略图缓存，避免首次打开原件标签等待渲染。
+            var packageForWarm = builtPackage;
+            var packagePathForWarm = result.PackagePath;
+            var canStartForWarm = result.Build.Readiness.CanStart;
+            var readinessSummaryForWarm = canStartForWarm ? "可开局" : "待完善";
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    PublicIntroService.PrewarmSourceThumbnails(packageForWarm);
+                    var warmRow = new LibraryPackageRow(
+                        packageForWarm.PackageId,
+                        packageForWarm.Title,
+                        packageForWarm.PlayerCount,
+                        packageForWarm.Version,
+                        readinessSummaryForWarm,
+                        canStartForWarm,
+                        packageForWarm.SourceFiles.Sum(f => f.PageCount),
+                        packagePathForWarm,
+                        packageForWarm);
+                    LibraryClueSources.For(warmRow).PrewarmAll(warmRow);
+                }
+                catch (Exception ex)
+                {
+                    LocalDm.Core.Diagnostics.RunLog.Write("Import", "导入后预生成缩略图缓存异常：" + ex.GetType().Name);
+                }
+            });
 
             _built = builtPackage;
             _builtPath = result.PackagePath;
