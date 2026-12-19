@@ -1,58 +1,53 @@
-import { useEffect, useState } from 'react';
+import { useMemo } from 'react';
 import { type ImageSource } from 'expo-image';
 import type { TabletApi } from '../data/api';
-import { publicCoverRoute } from '../data/publicStoryCover';
+import { publicCoverHash, publicCoverRoute } from '../data/publicStoryCover';
 
 type CoverRequest = Readonly<{ route: string | null | undefined; packageId?: string }>;
-type CoverImage = Readonly<{ uri: string; tag: string | null }>;
-type Rendered = {
-  api: TabletApi;
-  generation: number;
-  scope: string;
-  images: ReadonlyMap<string, CoverImage>;
-};
 
-const COVER_RECHECK_MS = 10000;
+// Module-level cache isolated per TabletApi host instance so covers are reused across screens
+// without leaking images between hosts or re-creating source objects on remount.
+const coverSourceCache = new WeakMap<TabletApi, Map<string, ImageSource>>();
 
-/** Decode only current visible stories, never persist the images or reuse one after a host/scene change. */
+function hostCache(api: TabletApi): Map<string, ImageSource> {
+  let cache = coverSourceCache.get(api);
+  if (!cache) {
+    cache = new Map();
+    coverSourceCache.set(api, cache);
+  }
+  return cache;
+}
+
+/** Resolve immutable public cover URLs for expo-image with module-level cross-screen reuse. */
 export function usePublicStoryCovers(
   api: TabletApi | null, generation: number, scope: string, requests: readonly CoverRequest[],
 ): ReadonlyMap<string, ImageSource> {
-  const requestKey = JSON.stringify(requests.flatMap(({route, packageId}) => {
+  const requestKey = JSON.stringify(requests.flatMap(({ route, packageId }) => {
     const path = publicCoverRoute(route, generation, packageId);
     return path ? [{ path, packageId }] : [];
   }));
-  const [rendered, setRendered] = useState<Rendered | null>(null);
-  useEffect(() => {
-    if (!api || requestKey === '[]') {
-      setRendered(null);
-      return;
-    }
-    const controller = new AbortController();
-    const planned = JSON.parse(requestKey) as {path: string; packageId?: string}[];
-    let current = new Map<string, CoverImage>();
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const update = async () => {
-      // Current/nearby covers never start simultaneous decoding or take a background worker from the game.
-      for (const {path, packageId} of planned) {
-        const image = await api.publicStoryCover(path, generation, packageId, controller.signal, current.get(path));
-        if (controller.signal.aborted) return;
-        if (current.get(path) !== (image ?? undefined)) {
-          current = new Map(current);
-          if (image) current.set(path, image);
-          else current.delete(path);
-          setRendered({api, generation, scope, images: current});
-        }
+  return useMemo(() => {
+    void scope;
+    if (!api || requestKey === '[]') return new Map<string, ImageSource>();
+    const cache = hostCache(api);
+    const planned = JSON.parse(requestKey) as { path: string; packageId?: string }[];
+    const result = new Map<string, ImageSource>();
+    for (const { path, packageId } of planned) {
+      const hash = publicCoverHash(path);
+      const cacheKey = `${generation}:${hash ?? path}`;
+      let source = cache.get(cacheKey);
+      if (!source) {
+        const resolved = api.publicStoryCoverSource(path, generation, packageId);
+        if (!resolved) continue;
+        source = resolved;
+        cache.set(cacheKey, source);
       }
-      timer = setTimeout(() => { void update(); }, COVER_RECHECK_MS);
-    };
-    void update();
-    return () => {
-      controller.abort();
-      if (timer !== null) clearTimeout(timer);
-    };
+      result.set(path, source);
+    }
+    return result;
   }, [api, generation, scope, requestKey]);
-  // This guard happens on render, before cleanup; no frame from the previous host, book or session.
-  if (!api || rendered?.api !== api || rendered.generation !== generation || rendered.scope !== scope) return new Map();
-  return rendered.images;
+}
+
+export function clearPublicStoryCoverCacheForTest(api: TabletApi): void {
+  coverSourceCache.delete(api);
 }

@@ -1,5 +1,5 @@
 import { friction } from './friction';
-import { publicCoverRoute } from './publicStoryCover';
+import { publicCoverHash, publicCoverRoute } from './publicStoryCover';
 import { Platform } from 'react-native';
 import { getSecurePref, removeSecurePref, setSecurePref } from './storage';
 import {
@@ -756,54 +756,19 @@ export class TabletApi implements TabletSubmissionClient {
     };
   }
 
-  /** Only the joined host may serve the already approved lobby/waiting JPEG. Never send credentials in a URL. */
-  async publicStoryCover(
-    route: string, generation: number, packageId: string | undefined, signal: AbortSignal,
-    current?: Readonly<{ uri: string; tag: string | null }>,
-  ): Promise<{ uri: string; tag: string | null } | null> {
+  /** Only the joined host may serve the already approved lobby/waiting JPEG. Never send credentials in a URL on native. */
+  publicStoryCoverSource(
+    route: string, generation: number, packageId?: string,
+  ): { uri: string; headers: Record<string, string>; cacheKey?: string } | null {
     const path = publicCoverRoute(route, generation, packageId);
-    if (!path || this.closed || signal.aborted) return null;
+    if (!path || this.closed) return null;
     const url = new URL(this.resolve(path));
     const host = new URL(this.base);
     if (url.origin !== host.origin || url.pathname !== '/tablet/public-cover/' + generation ||
         !/^https?:$/.test(url.protocol) || url.username || url.password || url.hash) return null;
-    const controller = new AbortController();
-    const abort = () => controller.abort();
-    signal.addEventListener('abort', abort, { once: true });
-    this.controllers.add(controller);
-    const timer = setTimeout(abort, 6000);
-    try {
-      // Use Expo's native Fetch directly: React Native's older XHR polyfill may not honor redirect:error.
-      const native = !this.customFetch && Platform.OS !== 'web' ? (await import('expo/fetch')).fetch : null;
-      if (this.closed || controller.signal.aborted) return null;
-      const send = native ? (native as unknown as FetchLike) : this.fetchImpl;
-      const response = await send(url.href, {
-        method: 'GET', headers: { ...this.headers, ...(current?.tag ? {'If-None-Match': current.tag} : {}) },
-        signal: controller.signal, cache: 'no-store', credentials: 'omit', redirect: 'error',
-      });
-      if (this.closed || controller.signal.aborted) return null;
-      if (response.status === 304 && current?.tag) return current;
-      if (response.status !== 200 || response.headers.get('content-type')?.split(';')[0]?.trim() !== 'image/jpeg') return null;
-      const max = 4 * 1024 * 1024;
-      if (Number(response.headers.get('content-length')) > max) return null;
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (this.closed || controller.signal.aborted || bytes.byteLength < 4 || bytes.byteLength > max ||
-          bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255) return null;
-      let binary = '';
-      for (let i = 0; i < bytes.length; i += 8192) {
-        binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-      }
-      const base64 = typeof btoa === 'function' ? btoa(binary) : Buffer.from(bytes).toString('base64');
-      const uri = 'data:image/jpeg;base64,' + base64;
-      const tag = response.headers.get('etag');
-      return current?.uri === uri && current.tag === tag ? current : {uri, tag};
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', abort);
-      this.controllers.delete(controller);
-    }
+    const source = this.imageSource(path);
+    const hash = publicCoverHash(path);
+    return hash ? { ...source, cacheKey: `public-cover:${generation}:${hash}` } : source;
   }
 
   /** Web 播放器会丢请求头。只为当前已投递的私密音轨取字节，不把身份写进地址。 */
