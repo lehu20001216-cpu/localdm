@@ -3,7 +3,37 @@ import { Platform } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import * as Crypto from 'expo-crypto';
-import { getPref, removePref, setPref } from '../data/storage';
+import { getPref, registerFactoryResetHook, removePref, setPref } from '../data/storage';
+
+const wallpaperResetListeners = new Set<() => void>();
+
+/** 工厂重置时清空所有已挂载壁纸钩子状态并尝试清理本地壁纸文件。 */
+export async function resetSeatWallpaperState(): Promise<void> {
+  try {
+    await removePref('localdm.wallpaper.uri');
+  } catch {
+    // ignore
+  }
+  if (Platform.OS !== 'web') {
+    try {
+      const folder = new Directory(Paths.document, 'wallpaper');
+      if (folder.exists) folder.delete();
+    } catch {
+      // ignore native cleanup errors
+    }
+  }
+  for (const listener of wallpaperResetListeners) {
+    try {
+      listener();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+if (typeof registerFactoryResetHook === 'function') {
+  registerFactoryResetHook(() => resetSeatWallpaperState());
+}
 
 export function useSeatWallpaper() {
   const [wallpaperUri, setWallpaperUri] = useState<string | null>(null);
@@ -11,6 +41,11 @@ export function useSeatWallpaper() {
   const [wallpaperError, setWallpaperError] = useState<string | null>(null);
   const wallpaperOperation = useRef(false);
   useEffect(() => {
+    const onGlobalReset = () => {
+      setWallpaperUri(null);
+      setWallpaperError(null);
+    };
+    wallpaperResetListeners.add(onGlobalReset);
     let active = true;
     void getPref('localdm.wallpaper.uri').then((uri) => {
       if (!active || !uri) return;
@@ -27,6 +62,7 @@ export function useSeatWallpaper() {
     });
     return () => {
       active = false;
+      wallpaperResetListeners.delete(onGlobalReset);
     };
   }, []);
 

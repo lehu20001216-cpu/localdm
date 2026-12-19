@@ -102,7 +102,9 @@ import {
 } from './sharedBoardStore';
 import { readerPaging } from './readerPaging';
 import { TalkReadScope } from './talkReadScope';
-import { getPref, removePref, setPref } from './storage';
+import { getPref, removePref, setPref, clearAllPrefs, runFactoryResetHooks } from './storage';
+import { resetClueBookmarkCache } from './clueBookmarks';
+import { clearErrorLog } from './errorLog';
 import { CardInspectionQueue, inspectionKey } from './cardInspections';
 import { captureTaskIdentity, isTaskIdentityCurrent, type TabletTaskIdentity } from './taskIdentity';
 import { findLocalDm, probeIdentify, type ProbeFetch } from './discovery';
@@ -4399,6 +4401,60 @@ export class AppState {
   setFlipMode(mode: 'slide' | 'tap'): void {
     this.flipMode = mode;
     if (!this.showDemoMode) void setPref('localdm.flipMode', mode);
+    this.notify();
+  }
+
+  /**
+   * 恢复默认（清空所有本地记忆）：
+   * 1. 解绑并清空所有读本批注/笔迹/书签/草稿/个人白板/个人时间线/共享白板/剪贴板；
+   * 2. 清空所有 AsyncStorage 与内存回退键值、离线缓存、生成 PDF、壁纸、错误日志；
+   * 3. 同步重置全部阅读偏好、翻卡状态、页面位置与临时 UI 状态。
+   */
+  async factoryResetLocalMemory(): Promise<void> {
+    // 1. Unbind active stores first so no debounced writes fire after storage wipe.
+    await Promise.all([
+      this.readerNotes.bind(null, null, null, null),
+      this.personalBoard.bind(null, null, null),
+      this.personalTimeline.bind(null, null, null),
+      this.sharedBoard.bind(null, null, null),
+    ]);
+    this.appClipboard.clear();
+    this.sharedBoardQueue.clear();
+    this.resetScratchpad();
+
+    // 2. Wipe all caches, wallpaper, generated PDFs, error logs, then clear all persisted prefs last.
+    await Promise.allSettled([
+      this.clearReaderCache(),
+      clearGeneratedRolePdf(),
+      clearErrorLog(),
+      runFactoryResetHooks(),
+    ]);
+    await clearAllPrefs();
+
+    // 3. Synchronously reset all in-memory preferences, card views, bookmarks, and UI state.
+    resetClueBookmarkCache();
+    this.night = 'dim';
+    this.themePref = 'dark';
+    this.glassStyle = 'regular';
+    this.readingLayout = 'orig';
+    this.paperTone = 'orig';
+    this.flipMode = 'slide';
+    this.personalBoardOpen = false;
+    this.readerPenOpen = false;
+    this.readerJumpOpen = false;
+    this.immersive = false;
+    this.fullscreenReaderPage = null;
+    this.fullscreenCardId = null;
+    this.cardViewerOpen = false;
+    this.handbookPage = 1;
+    this.cardViews.clear();
+    this.pendingToast = '已恢复默认并清空所有本地记忆';
+
+    // 4. Re-bind clean empty stores if currently in an active session or demo.
+    if (this.stage === 'inGame' || this.stage === 'downloading' || this.showDemoMode) {
+      await this.bindReaderNotes();
+    }
+
     this.notify();
   }
 

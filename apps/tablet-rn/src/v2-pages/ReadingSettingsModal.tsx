@@ -40,6 +40,8 @@ export interface ReadingSettingsModalProps {
   onExportLeaderboard?: () => void;
   onExportData?: () => void;
   onOpenMinigames?: () => void;
+  factoryResetBusy?: boolean;
+  onFactoryReset?: () => void | Promise<void>;
   initialExpanded?: boolean;
   onClose: () => void;
 }
@@ -49,10 +51,15 @@ export function ReadingSettingsModal(p: ReadingSettingsModalProps) {
   const { c, w, h } = useV2();
   const titleId = useId();
   const [moreOpen, setMoreOpen] = useState(Boolean(p.initialExpanded));
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
 
   useEffect(() => {
     if (p.initialExpanded !== undefined) setMoreOpen(p.initialExpanded);
   }, [p.initialExpanded]);
+
+  useEffect(() => {
+    if (!p.visible) setResetConfirmOpen(false);
+  }, [p.visible]);
 
   useAndroidBack(62, p.visible, () => {
     p.onClose();
@@ -232,6 +239,59 @@ export function ReadingSettingsModal(p: ReadingSettingsModalProps) {
               textStyle={styles.optionText}
             />
           </View>
+
+          {p.onFactoryReset ? (
+            <View testID="rset-factory-reset-row" style={[styles.row, { borderTopColor: c.hair }]}>
+              <Text style={[styles.rowLabel, { color: c.ink }]}>恢复默认</Text>
+              <TextButton
+                testID="rset-factory-reset-btn"
+                disabled={p.factoryResetBusy}
+                text={p.factoryResetBusy ? '清空中...' : '恢复默认（清空所有记忆）'}
+                onPress={() => setResetConfirmOpen(true)}
+                textStyle={[styles.optionText, { color: c.acc }]}
+              />
+            </View>
+          ) : null}
+
+          {resetConfirmOpen && p.onFactoryReset ? (
+            <View
+              testID="rset-factory-reset-confirm"
+              accessibilityRole="alert"
+              style={[
+                styles.resetConfirmBox,
+                {
+                  borderColor: c.acc,
+                  backgroundColor: mix(c.pop, 0.94),
+                },
+              ]}
+            >
+              <Text style={[styles.resetConfirmTitle, { color: c.ink }]}>
+                确认恢复默认并清空所有本地记忆？
+              </Text>
+              <Text style={[styles.resetConfirmDesc, { color: c.ink2 }]}>
+                将永久清除本机所有阅读偏好、手写笔迹、批注书签、时间线、白板笔记、翻卡记录、离线缓存与自定义壁纸，恢复到首次打开时的默认状态，此操作不可撤销。
+              </Text>
+              <View style={styles.resetConfirmActions}>
+                <TextButton
+                  testID="rset-factory-reset-cancel"
+                  disabled={p.factoryResetBusy}
+                  text="取消"
+                  onPress={() => setResetConfirmOpen(false)}
+                  textStyle={styles.optionText}
+                />
+                <TextButton
+                  testID="rset-factory-reset-confirm-btn"
+                  disabled={p.factoryResetBusy}
+                  text={p.factoryResetBusy ? '正在清空...' : '确认清空'}
+                  onPress={() => {
+                    setResetConfirmOpen(false);
+                    void p.onFactoryReset?.();
+                  }}
+                  textStyle={[styles.optionText, { color: c.acc, fontWeight: '700' }]}
+                />
+              </View>
+            </View>
+          ) : null}
         </ScrollView>
       </Rise>
     </WebDialogContainer>
@@ -301,5 +361,30 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 16,
     flexShrink: 0,
+  },
+  resetConfirmBox: {
+    marginTop: 8,
+    marginBottom: 8,
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    gap: 10,
+  },
+  resetConfirmTitle: {
+    fontFamily: SONG,
+    fontWeight: '700',
+    fontSize: 17,
+  },
+  resetConfirmDesc: {
+    fontFamily: SONG,
+    fontSize: 14,
+    lineHeight: 21,
+  },
+  resetConfirmActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    gap: 20,
+    marginTop: 4,
   },
 });

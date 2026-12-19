@@ -152,6 +152,45 @@ export async function getAllPrefKeys(): Promise<readonly string[]> {
   return keys.filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length));
 }
 
+/** 清空当前座位（或整台设备）所有本地持久化键值（含 AsyncStorage 与内存回退）。 */
+export async function clearAllPrefs(): Promise<void> {
+  const prefix = seatStoragePrefix();
+  const memKeys = await memoryFallback.getAllKeys();
+  for (const k of memKeys) {
+    if (!prefix || k.startsWith(prefix)) {
+      await memoryFallback.removeItem(k);
+    }
+  }
+  try {
+    const store = getAsyncStorage();
+    if (store && store !== memoryFallback) {
+      const storeKeys = await store.getAllKeys();
+      for (const k of storeKeys) {
+        if (!prefix || k.startsWith(prefix)) {
+          await store.removeItem(k);
+        }
+      }
+    }
+  } catch {
+    // non-fatal cleanup
+  }
+}
+
+const factoryResetHooks = new Set<() => void | Promise<void>>();
+
+/** 注册在「恢复默认（清空所有本地记忆）」时同步触发的外部清理回调（例如壁纸钩子）。 */
+export function registerFactoryResetHook(hook: () => void | Promise<void>): () => void {
+  factoryResetHooks.add(hook);
+  return () => {
+    factoryResetHooks.delete(hook);
+  };
+}
+
+/** 触发所有已注册的外部清理回调。 */
+export async function runFactoryResetHooks(): Promise<void> {
+  await Promise.allSettled(Array.from(factoryResetHooks).map((fn) => fn()));
+}
+
 async function scrubLegacyPlaintextPref(key: string): Promise<void> {
   try {
     await removePref(key);

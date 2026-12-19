@@ -416,6 +416,12 @@ describe('角色本全模式手写批注与笔记联动', () => {
 
     const fsOverlay = container.querySelector('[data-testid="fullscreen-reader-overlay"]');
     expect(fsOverlay).not.toBeNull();
+    // 默认收起工具栏，仅显示右下角半透明小笔 FAB
+    expect(container.querySelector('[data-testid="fs-tools-popover"]')).toBeNull();
+    expect(container.querySelector('[data-testid="fs-fab-pen-btn"]')).not.toBeNull();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="fs-fab-pen-btn"]')!.click();
+    });
     // R-11：全屏页码分母统一为纸面总页数 totalPages（而非已拆封 maxPage）
     expect(container.querySelector('[data-testid="fs-page-indicator"]')?.textContent).toContain(`第 2 / ${mockApp.rolePageCount} 页`);
     expect(container.querySelector('[data-testid="fs-pen-btn"]')).not.toBeNull();
@@ -502,6 +508,7 @@ describe('角色本全模式手写批注与笔记联动', () => {
     const strokes = () => mockApp.readerNotes.strokesFor(2);
     await render();
     await click('reader-page-seal-2');
+    await click('fs-fab-pen-btn');
     const finger = () => button('fs-finger-btn');
     expect(finger().getAttribute('aria-label')).toBe('手指书写');
     expect(finger().getAttribute('aria-pressed')).toBe('false');
@@ -545,6 +552,7 @@ describe('角色本全模式手写批注与笔记联动', () => {
     await click('fs-close-btn');
     expect(button('fullscreen-reader-overlay')).toBeNull();
     await click('reader-page-seal-2');
+    await click('fs-fab-pen-btn');
     expect(finger().getAttribute('aria-pressed')).toBe('false');
     await write(0);
     expect(strokes()).toHaveLength(3);
@@ -569,6 +577,7 @@ describe('角色本全模式手写批注与笔记联动', () => {
     });
     await act(async () => { root.render(<ReaderScreen mode="role" />); });
     await act(async () => { button('reader-page-seal-1').click(); });
+    await act(async () => { button('fs-fab-pen-btn').click(); });
     await act(async () => { button('fs-finger-btn').click(); });
     await act(async () => {
       const { pinch } = mockFullscreenGestures;
@@ -646,8 +655,9 @@ describe('角色本全模式手写批注与笔记联动', () => {
       });
 
       expect(container.querySelector('[data-testid="fullscreen-reader-overlay"]')).not.toBeNull();
-      // R-07：全屏顶栏常驻可见关闭按钮
-      expect(container.querySelector('[data-testid="fs-close-btn"]')).not.toBeNull();
+      // 默认不弹出顶栏，仅显示右下角小笔 FAB；展开后可见关闭按钮
+      expect(container.querySelector('[data-testid="fs-tools-popover"]')).toBeNull();
+      expect(container.querySelector('[data-testid="fs-fab-pen-btn"]')).not.toBeNull();
 
       const singleTap = mockFullscreenTapHandlers[mockFullscreenTapHandlers.length - 1];
       expect(singleTap).toBeDefined();

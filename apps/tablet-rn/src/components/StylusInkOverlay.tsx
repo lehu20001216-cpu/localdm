@@ -100,7 +100,8 @@ export function StylusInkOverlay(props: StylusInkOverlayProps) {
         const first = e.allTouches?.[0] as { pointerType?: number } | undefined;
         const type = e.pointerType ?? first?.pointerType;
         const multiple = (e.numberOfTouches ?? e.allTouches?.length ?? 0) > 1;
-        if (multiple || (type !== STYLUS_POINTER_TYPE && !(allowFingerDrawing && type === TOUCH_POINTER_TYPE))) {
+        const isAllowedFinger = allowFingerDrawing && (type === TOUCH_POINTER_TYPE || type == null);
+        if (multiple || (type !== STYLUS_POINTER_TYPE && !isAllowedFinger)) {
           if (multiple) runOnJS(finish)(true, true);
           manager.fail();
           return;
@@ -109,8 +110,11 @@ export function StylusInkOverlay(props: StylusInkOverlayProps) {
       })
       .onStart((e) => {
         'worklet';
-        if (e.numberOfPointers > 1 || (e.pointerType != null && e.pointerType !== STYLUS_POINTER_TYPE &&
-            !(allowFingerDrawing && e.pointerType === TOUCH_POINTER_TYPE))) return;
+        const isAllowedPointer =
+          e.pointerType == null ||
+          e.pointerType === STYLUS_POINTER_TYPE ||
+          (allowFingerDrawing && e.pointerType === TOUCH_POINTER_TYPE);
+        if (e.numberOfPointers > 1 || !isAllowedPointer) return;
         runOnJS(start)(e.x, e.y);
       })
       .onUpdate((e) => {
