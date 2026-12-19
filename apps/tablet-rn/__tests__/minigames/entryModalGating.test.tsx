@@ -217,7 +217,7 @@ jest.mock('react-native-gesture-handler', () => ({
   Gesture: {
     Pan: () => {
       const chain: Record<string, unknown> = {};
-      for (const key of ['enabled', 'activeOffsetX', 'failOffsetY', 'onEnd']) {
+      for (const key of ['enabled', 'activeOffsetX', 'failOffsetY', 'onUpdate', 'onEnd']) {
         chain[key] = () => chain;
       }
       return chain;
@@ -234,7 +234,11 @@ jest.mock('react-native-reanimated', () => {
     default: { View: AnimatedView },
     useSharedValue: (v: number) => ({ value: v }),
     useAnimatedStyle: () => ({}),
-    withTiming: (v: number) => v,
+    withTiming: (v: number, _cfg?: unknown, cb?: (finished: boolean) => void) => {
+      cb?.(true);
+      return v;
+    },
+    withSpring: (v: number) => v,
     runOnJS: (fn: unknown) => fn,
   };
 });

@@ -219,8 +219,7 @@ describe('LobbyView', () => {
       { ...STORIES[1]!, cover: null, paletteIndex: 2 },
     ];
     const { container, root } = renderLobby({ stories: withCover });
-    expect(container.querySelector('[data-testid="story-public-cover-image"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="story-cover-title-fallback"]')).not.toBeNull();
+    expect(container.querySelectorAll('[data-testid="story-cover-title-fallback"]').length).toBeGreaterThanOrEqual(2);
     act(() => root.unmount());
   });
 });

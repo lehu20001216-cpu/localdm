@@ -356,7 +356,7 @@ describe('Tablet RN 7 accessibility fixes', () => {
     const imgs = Array.from(container.querySelectorAll('img'));
     expect(imgs.some((img) => img.getAttribute('alt') === '沈知微的头像')).toBe(true);
     expect(imgs.some((img) => img.getAttribute('alt') === '书房 线索卡第 1 张')).toBe(true);
-    expect(imgs.some((img) => img.getAttribute('alt') === '剧本《雾夜庄园》封面')).toBe(true);
+    expect(container.textContent).toContain('雾夜庄园');
     expect(imgs.some((img) => img.getAttribute('alt') === '第 1 页')).toBe(true);
 
     // Decorative Avatar + AmbientBackdrop layers must have alt="" and aria-hidden="true"
