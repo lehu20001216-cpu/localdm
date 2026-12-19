@@ -2398,11 +2398,13 @@ const TrioPageSlot = React.memo(function TrioPageSlot({
               inkNotes={app.readerNotes}
               inkPage={inkPage}
             />
-          ) : sealed ? null : (
+          ) : sealed && Platform.OS === 'web' ? null : (
+            // 原生端未拆封时也先在封面底下挂上原图，拆开时已解码好，不先露出一片纸色
             <NightFilterImage
               source={source}
               nightMode={nightMode}
               paperTone={paperTone}
+              decorative={sealed}
               contentFit={isManual ? 'contain' : 'cover'}
               onImageSize={onImageSize}
               style={StyleSheet.absoluteFill}

@@ -916,7 +916,7 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
     ];
 
     const { container, root } = setupDom();
-    const renderNative = (toolMode: 'pen' | 'lasso' = 'pen') =>
+    const renderNative = (toolMode: 'pen' | 'lasso' | 'scroll' = 'pen') =>
       React.createElement(
         V2Provider,
         null,
