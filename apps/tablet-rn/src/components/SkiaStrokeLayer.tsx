@@ -39,15 +39,15 @@ function makeStrokeSkPath(
 
 function makePolygonSkPath(polygon: readonly Vec2[], dx = 0, dy = 0, close = true) {
   if (polygon.length < 2) return null;
-  const path = Skia.Path.Make();
-  path.moveTo(polygon[0]!.x + dx, polygon[0]!.y + dy);
+  const fmt = (v: number) => (Math.round(v * 10) / 10).toString();
+  const parts: string[] = [`M ${fmt(polygon[0]!.x + dx)} ${fmt(polygon[0]!.y + dy)}`];
   for (let i = 1; i < polygon.length; i++) {
-    path.lineTo(polygon[i]!.x + dx, polygon[i]!.y + dy);
+    parts.push(`L ${fmt(polygon[i]!.x + dx)} ${fmt(polygon[i]!.y + dy)}`);
   }
   if (close && polygon.length >= 3) {
-    path.close();
+    parts.push('Z');
   }
-  return path;
+  return Skia.Path.MakeFromSVGString(parts.join(' '));
 }
 
 export function SkiaStrokeLayer({
