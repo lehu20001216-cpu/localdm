@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using LocalDm.Core.Diagnostics;
 using LocalDm.Core.Tablet;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -224,7 +225,15 @@ public static partial class TabletWebHost
                     request.InstanceId != identity.InstanceId || request.ClaimEpoch != identity.ClaimEpoch ||
                     request.TransitionEpoch != identity.TransitionEpoch)) ||
                 !state.IsAdministrativeIdentityCurrent(identity, key))
+            {
+                RunLog.Write("Tablet",
+                    $"拒绝管理操作 action={request.Action} lobby={lobby} storyState={state.StoryState} hasFull={hasFullIdentity} " +
+                    $"gen={request.ContentGeneration}/{identity.Generation} sess='{request.SessionId}'/'{identity.SessionId}' " +
+                    $"role='{request.RoleId}'/'{identity.RoleId}' inst='{request.InstanceId}'/'{identity.InstanceId}' " +
+                    $"claim={request.ClaimEpoch}/{identity.ClaimEpoch} trans={request.TransitionEpoch}/{identity.TransitionEpoch} " +
+                    $"adminCurrent={state.IsAdministrativeIdentityCurrent(identity, key)}");
                 return Results.Json(new { ok = false, code = "STALE_SESSION", message = "对局身份已变化，请重新同步。" }, statusCode: 409);
+            }
             var actionContext = new TabletActionContext(request.SessionId, request.ContentGeneration.Value,
                 request.PhaseId, request.ExpectedRevision.Value, request.OperationId);
             var result = await admin.ExecuteAsync(request.Action,

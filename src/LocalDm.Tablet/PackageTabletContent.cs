@@ -182,10 +182,13 @@ public sealed partial class PackageTabletContent : ITabletContent
     public IReadOnlyList<RoleReadingStage> ReadingStagesFor(string roleId) =>
         _readingStages.GetValueOrDefault(roleId) ?? [];
 
-    private static string ResolveCachePath(string? packagePath, string assetRoot, string sidecarSuffix, string assetFileName) =>
-        !string.IsNullOrWhiteSpace(packagePath)
-            ? packagePath + sidecarSuffix
-            : Path.Combine(assetRoot, assetFileName);
+    private static string ResolveCachePath(string? packagePath, string assetRoot, string sidecarSuffix, string assetFileName)
+    {
+        // 放到 assetRoot 子目录，避免放在 packages/ 根目录被剧本库扫描误判为损坏剧本包并隔离。
+        _ = packagePath;
+        _ = sidecarSuffix;
+        return Path.Combine(assetRoot, assetFileName);
+    }
 
     private static ClueGroupInput[] BuildClueGroupInputs(TabletManifest manifest, IReadOnlyList<string> groupKeys) =>
         groupKeys

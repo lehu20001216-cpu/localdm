@@ -303,7 +303,13 @@ public sealed class TabletAdministrationBridge : ITabletAdministration
                     context.PhaseId.Length == 0 && context.ExpectedRevision == 0;
                 if (!authorized() || (!lobby && (p is null || p.SessionId != context.SessionId ||
                     p.CurrentPhase.PhaseId != context.PhaseId || p.Revision != context.ExpectedRevision)))
+                {
+                    LocalDm.Core.Diagnostics.RunLog.Write("Tablet",
+                        $"桥接拒绝 STALE_CONTEXT action={action} lobby={lobby} auth={authorized()} " +
+                        $"projSess='{p?.SessionId}'/'{context.SessionId}' phase='{p?.CurrentPhase.PhaseId}'/'{context.PhaseId}' " +
+                        $"rev={p?.Revision}/{context.ExpectedRevision}");
                     return new TabletFlowActionResult(false, "STALE_CONTEXT", "对局状态或管理员权限已变化，请刷新后重试。", 409);
+                }
                 if (_session.Busy)
                     return new TabletFlowActionResult(false, "BUSY", "主持正在忙，请稍候。", 409);
                 if (action is "opening" or "ask-status" or "ask-rules" or "replay" or "resume-script" or "skip-one-script" or "pause-script" or "set-autonomy" or "confirm-correction" or "dismiss-correction")
@@ -322,8 +328,9 @@ public sealed class TabletAdministrationBridge : ITabletAdministration
             }, DispatcherPriority.Normal, cancellationToken);
             return await task;
         }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
+            LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"桥接执行异常 action={action} err={ex.GetType().Name}: {LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(ex.Message)}");
             return new TabletFlowActionResult(false, "FAILED", "操作未完成，请刷新后检查本局状态。", 409);
         }
         finally { _gate.Release(); }

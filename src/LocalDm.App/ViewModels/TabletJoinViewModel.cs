@@ -641,10 +641,11 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                         var (modelId, modelProvider) = _modelConfig?.Invoke() ?? (null, null);
                         var ready = await TabletMaterials.EnsureAsync(package, packagePath, _modelGateway, modelId, modelProvider);
                         var gameId = ReaderGameId(PackageTabletContent.ReaderStoryId(ready), restart: true);
+                        var assetRoot = TabletAssetRoot.Resolve(packagePath, ready.Tablet!);
                         var nextContent = await PackageTabletContent.CreateAsync(ready,
-                            TabletAssetRoot.Resolve(packagePath, ready.Tablet!), gameId, PublicIntroService.SeatThumbnail, packagePath,
-                            _modelGateway, modelId, modelProvider);
+                            assetRoot, gameId, PublicIntroService.SeatThumbnail, packagePath);
                         await ResetStateAsync(state => _content.SetKeepingSeatsAsync(state, nextContent));
+                        ScheduleBackgroundAiEnrichment(ready, assetRoot, gameId, packagePath, modelId, modelProvider, nextContent);
                         SetReady($"已保留原座位重新开局，当前剧本：《{package.Title}》。");
                         return;
                     }
@@ -685,11 +686,12 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                     var (modelId, modelProvider) = _modelConfig?.Invoke() ?? (null, null);
                     var ready = await TabletMaterials.EnsureAsync(package, packagePath, _modelGateway, modelId, modelProvider);
                     var gameId = ReaderGameId(PackageTabletContent.ReaderStoryId(ready), restart);
+                    var assetRoot = TabletAssetRoot.Resolve(packagePath, ready.Tablet!);
                     var nextContent = await PackageTabletContent.CreateAsync(ready,
-                        TabletAssetRoot.Resolve(packagePath, ready.Tablet!), gameId, PublicIntroService.SeatThumbnail, packagePath,
-                        _modelGateway, modelId, modelProvider);
+                        assetRoot, gameId, PublicIntroService.SeatThumbnail, packagePath);
                     _content.Set(nextContent);
                     SyncReadyState();
+                    ScheduleBackgroundAiEnrichment(ready, assetRoot, gameId, packagePath, modelId, modelProvider, nextContent);
                     SetReady($"平板扫码后选角色，当前剧本：《{package.Title}》。");
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -703,6 +705,42 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
             finally { _content.EndSessionTransition(); }
         }
         finally { _gate.Release(); }
+    }
+
+    private void ScheduleBackgroundAiEnrichment(
+        ScriptPackage ready,
+        string assetRoot,
+        string? gameId,
+        string packagePath,
+        string? modelId,
+        string? modelProvider,
+        PackageTabletContent initialContent)
+    {
+        var gateway = _modelGateway;
+        if (gateway is null || string.IsNullOrWhiteSpace(modelId)) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var enriched = await PackageTabletContent.CreateAsync(
+                    ready,
+                    assetRoot,
+                    gameId,
+                    PublicIntroService.SeatThumbnail,
+                    packagePath,
+                    gateway,
+                    modelId,
+                    modelProvider).ConfigureAwait(false);
+                if (_disposed) return;
+                if (!ReferenceEquals(_content.Snapshot.Inner, initialContent)) return;
+                _content.ReplaceContentInPlace(enriched, CurrentSeatState);
+                LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"后台 AI 线索分组与停读点分析完成：《{ready.Title}》");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "后台 AI 增强失败（不影响开局）：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(ex.GetType().Name));
+            }
+        });
     }
 
     private async Task ResetStateAsync(Func<TabletSpikeState?, Task> resetAction)

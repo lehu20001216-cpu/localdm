@@ -2,7 +2,7 @@ import { type ImageSource } from 'expo-image';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { runOnJS, type SharedValue, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { APP_MOTION } from '../theme/appMotion';
 import { toggleButtonA11y } from '../components/webAria';
 import { chineseNumber } from '../v2/fanLayout';
@@ -75,6 +75,7 @@ export function circularOffset(index: number, active: number, total: number): nu
 function LobbyCoverCard({
   story,
   offset,
+  dragX,
   cardW,
   cardH,
   scale,
@@ -87,6 +88,7 @@ function LobbyCoverCard({
 }: {
   story: LobbyStoryItem;
   offset: number;
+  dragX: SharedValue<number>;
   cardW: number;
   cardH: number;
   scale: number;
@@ -109,21 +111,25 @@ function LobbyCoverCard({
   const op = useSharedValue(targetOpacity);
 
   useEffect(() => {
+    tx.value = targetX;
+    sc.value = targetScale;
     if (reduced) {
-      tx.value = targetX;
-      sc.value = targetScale;
       op.value = targetOpacity;
       return;
     }
-    tx.value = withTiming(targetX, { ...MOTION.deal });
-    sc.value = withTiming(targetScale, { ...MOTION.deal });
     op.value = withTiming(targetOpacity, { ...MOTION.zoomIn });
   }, [targetX, targetScale, targetOpacity, reduced, tx, sc, op]);
 
-  const animStyle = useAnimatedStyle(() => ({
-    opacity: op.value,
-    transform: [{ translateX: tx.value }, { scale: sc.value }],
-  }));
+  const animStyle = useAnimatedStyle(() => {
+    const drag = dragX.value;
+    const step = Math.max(1, cardW * 0.86);
+    const dragRatio = Math.max(-1, Math.min(1, drag / step));
+    const effScale = Math.max(0.55, Math.min(1.02, sc.value + (offset === 0 ? -Math.abs(dragRatio) * 0.14 : Math.sign(offset) * -dragRatio * 0.1)));
+    return {
+      opacity: op.value,
+      transform: [{ translateX: tx.value + drag }, { scale: effScale }],
+    };
+  });
 
   const countLabel = story.playerCount > 0 ? `${story.title}，${story.playerCount} 人` : story.title;
 
@@ -210,19 +216,10 @@ export function LobbyView(p: LobbyViewProps) {
     p.onChangeIndex?.(normalized);
   };
 
-  const swipe = useMemo(
-    () =>
-      Gesture.Pan()
-        .enabled(!p.selected && total > 1 && !locked)
-        .activeOffsetX([-16, 16])
-        .failOffsetY([-22, 22])
-        .onEnd(e => {
-          if (Math.abs(e.translationX) < 46 * s) return;
-          runOnJS(setIndex)(e.translationX < 0 ? safeIdx + 1 : safeIdx - 1);
-        }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [p.selected, total, locked, s, safeIdx],
-  );
+  const dragX = useSharedValue(0);
+  useEffect(() => {
+    dragX.value = 0;
+  }, [safeIdx, dragX]);
 
   const onlineCount =
     p.deviceCount ?? (p.modalDevices ? p.modalDevices.filter(d => d.online).length : p.peers?.length ?? 0);
@@ -261,6 +258,42 @@ export function LobbyView(p: LobbyViewProps) {
   const maxCarouselH = Math.max(Math.round((tall ? 240 : 200) * s), stageH - dotsReserveH - portraitActionReserveH - infoReserveH);
   const carouselScale = Math.min(1, maxCarouselH / Math.max(1, baseCarouselH));
   const cardW = Math.round(baseCardW * carouselScale);
+  const swipeStep = Math.max(1, cardW * 0.86);
+  const swipe = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(!p.selected && total > 1 && !locked)
+        .activeOffsetX([-8, 8])
+        .failOffsetY([-24, 24])
+        .onUpdate(e => {
+          dragX.value = e.translationX;
+        })
+        .onEnd(e => {
+          const threshold = 46 * s;
+          const flick = Math.abs(e.velocityX) >= 420;
+          if (Math.abs(e.translationX) >= threshold || flick) {
+            const dir = Math.abs(e.translationX) >= threshold ? e.translationX : e.velocityX;
+            const nextIdx = dir < 0 ? safeIdx + 1 : safeIdx - 1;
+            const slideOut = dir < 0 ? -swipeStep : swipeStep;
+            dragX.value = reduced
+              ? 0
+              : withTiming(slideOut, { duration: 180 }, finished => {
+                  if (finished) {
+                    runOnJS(setIndex)(nextIdx);
+                  }
+                });
+            if (reduced) {
+              runOnJS(setIndex)(nextIdx);
+            }
+          } else {
+            dragX.value = reduced
+              ? 0
+              : withSpring(0, { damping: 24, stiffness: 280, mass: 0.8 });
+          }
+        }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [p.selected, total, locked, s, safeIdx, reduced, swipeStep],
+  );
   const cardH = Math.round(baseCardH * carouselScale);
   const carouselH = Math.round(baseCarouselH * carouselScale);
 
@@ -383,6 +416,7 @@ export function LobbyView(p: LobbyViewProps) {
                   key={story.id}
                   story={story}
                   offset={circularOffset(idx, safeIdx, total)}
+                  dragX={dragX}
                   cardW={cardW}
                   cardH={cardH}
                   scale={s * carouselScale}

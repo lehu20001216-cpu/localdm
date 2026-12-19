@@ -1194,7 +1194,11 @@ export function StoryCoverArt({
   const [failed, setFailed] = useState<ImageSource | null>(null);
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
   const colors = c.coverPalettes[Math.abs(paletteIndex) % c.coverPalettes.length]!;
-  const hasImage = Boolean(source && failed !== source);
+  const hasImage = false;
+  void source;
+  void failed;
+  void setFailed;
+  void publicCover;
 
   if (hasImage && source) {
     return (
