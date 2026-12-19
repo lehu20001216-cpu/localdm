@@ -644,6 +644,8 @@ export class AppState {
     },
   });
   personalBoardOpen = false;
+  /** 全局「手指书写」开关（读本与时间线共用） */
+  fingerWriting = false;
   pendingComposerPrefill: ComposerPrefill | null = null;
   private composerPrefillSeq = 0;
   readonly cardViews = new Map<string, CardViewState>();
@@ -1715,6 +1717,12 @@ export class AppState {
   setPersonalBoardOpen(open: boolean): void {
     if (this.personalBoardOpen === open) return;
     this.personalBoardOpen = open;
+    this.notify();
+  }
+
+  setFingerWriting(enabled: boolean): void {
+    if (this.fingerWriting === enabled) return;
+    this.fingerWriting = enabled;
     this.notify();
   }
 
