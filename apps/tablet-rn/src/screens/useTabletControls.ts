@@ -20,6 +20,7 @@ export function useTabletControls() {
   const [takeoverVisible, setTakeoverVisible] = useState(false);
   const exporting = useRef(false);
   const [sharing, setSharing] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const devices: DeviceItem[] = (app.catalog.devices ?? []).map(d => ({
     id: d.id, name: d.label, isAdmin: d.isAdmin, isSelf: d.isSelf, online: d.online !== false,
     avatar: { kind: 'initials', name: d.label },
@@ -62,6 +63,18 @@ export function useTabletControls() {
       ]);
     },
     sharing, onExportLeaderboard: () => void share('md'), onExportData: () => void share('json'),
+    factoryResetBusy: resetting,
+    onFactoryReset: async () => {
+      if (resetting) return;
+      setResetting(true);
+      try {
+        await app.factoryResetLocalMemory();
+        playSfx('done');
+        setVisible(false);
+      } finally {
+        setResetting(false);
+      }
+    },
     onOpenMinigames:
       MINIGAMES_INGAME_ENTRY_ENABLED && miniGames
         ? () => miniGames.openMinigames()

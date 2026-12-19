@@ -295,8 +295,8 @@ describe('Reader Audit P1 Fixes', () => {
     expect(readerSrc).not.toContain('BookTransition');
     expect(readerSrc).not.toContain('enterBookView');
     expect(readerSrc).not.toContain('__tabletBookDebug');
-    expect(readerSrc).toContain('stagePinchGesture');
-    expect(readerSrc).toContain('stageDoubleTapGesture');
+    expect(readerSrc).not.toContain('stagePinchGesture');
+    expect(readerSrc).not.toContain('stageDoubleTapGesture');
 
     const readerViewSrc = readSrc('src/v2-pages/ReaderView.tsx');
     expect(readerViewSrc).not.toContain("if (e.scale < 0.8 && p.layout !== 'two')");
@@ -369,22 +369,19 @@ describe('Reader Audit P1 Fixes', () => {
     }
   });
 
-  test('R-01 / R-06 / R-07 / R-11: ReaderScreen fullscreen split handoff, opaque dark capsule, 3s fade, close button, and totalPages denominator', () => {
+  test('R-01 / R-06 / R-07 / R-11: ReaderScreen split-screen left-half zoom, bottom-right pen FAB popover, close button, and totalPages denominator', () => {
     const readerSrc = readSrc('src/screens/ReaderScreen.tsx');
-    expect(readerSrc).toContain('restoreSplitOnCloseRef.current = true;');
-    expect(readerSrc).toContain('app.setPersonalBoardOpen?.(false);');
-    expect(readerSrc).toContain('app.setPersonalBoardOpen?.(true);');
-    expect(readerSrc).toContain('if (fromSplit && !fingerActive)');
-    expect(readerSrc).toContain('testID="fs-top-capsule"');
-    expect(readerSrc).toContain("backgroundColor: 'rgba(18, 18, 22, 0.90)'");
-    expect(readerSrc).toContain('}, 3000);');
+    expect(readerSrc).toContain('fromSplit={splitPersonalBoard}');
+    expect(readerSrc).toContain('testID="fs-fab-pen-btn"');
+    expect(readerSrc).toContain('testID="fs-tools-popover"');
+    expect(readerSrc).not.toContain('testID="fs-top-capsule"');
     expect(readerSrc).not.toContain('{fingerActive || sealed || boardOpen ? (');
     expect(readerSrc).toContain('第 {page} / {totalPages} 页');
   });
 
   test('R-03 / R-04: 单页 JS 回落全屏 & Swift 翻页均保持放大倍数不弹回', () => {
     const readerSrc = readSrc('src/screens/ReaderScreen.tsx');
-    expect(readerSrc).toMatch(/if \(scale\.value > 1\.05\) \{\s*runOnJS\(toggleControls\)\(\);\s*return;\s*\}/);
+    expect(readerSrc).toContain('if (scale.value > 1.05) {');
     expect(readerSrc).toContain('const curScale = savedScale.value > 1.05 ? savedScale.value : 1;');
 
     const swiftSrc = readSrc('modules/localdm-pencil-kit/ios/LocalDmPencilKitModule.swift');

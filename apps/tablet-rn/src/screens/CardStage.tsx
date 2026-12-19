@@ -43,7 +43,7 @@ import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import { cardImageSource, cardThumbImageSource, isCardFaceVisible } from '../data/pageImages';
 import { cardFaceAspectRatio, type ClueCard } from '../data/models';
-import { getPref, setPref } from '../data/storage';
+import { getPref, registerFactoryResetHook, setPref } from '../data/storage';
 import { useTheme } from '../theme/ThemeContext';
 import { useAppReducedMotion } from '../theme/motion';
 import { FONT, SHAPE } from '../theme/tokens';
@@ -70,6 +70,16 @@ type ViewRef = React.ComponentRef<typeof View>;
 type Rect = { x: number; y: number; w: number; h: number };
 
 let cachedCardLayout: 'grid' | 'wall' | null = null;
+
+export function resetCardLayoutCache(): void {
+  cachedCardLayout = null;
+}
+
+if (typeof registerFactoryResetHook === 'function') {
+  registerFactoryResetHook(() => {
+    resetCardLayoutCache();
+  });
+}
 
 function measureRect(node: ViewRef | null | undefined): Promise<Rect | null> {
   return new Promise((resolve) => {

@@ -2640,6 +2640,7 @@ export function ReaderView(p: ReaderViewProps) {
           testID="reader-split-left"
           style={[
             StyleSheet.absoluteFill,
+            { overflow: 'hidden' },
             splitLandscape ? { right: undefined, width: readerPaneWidth } : null,
           ]}
         >
@@ -2664,7 +2665,7 @@ export function ReaderView(p: ReaderViewProps) {
           )}
         </View>
 
-        {!hideChrome && hasPersonalBoard && personalBoardMounted && p.personalBoard && (
+        {(!hideChrome || (splitLandscape && personalBoardOpen)) && hasPersonalBoard && personalBoardMounted && p.personalBoard && (
           <Animated.View
             testID="reader-personal-board-container"
             pointerEvents={personalBoardOpen ? 'auto' : 'none'}
@@ -2713,7 +2714,10 @@ export function ReaderView(p: ReaderViewProps) {
             pointerEvents="box-none"
             style={[
               styles.stageUnsealRow,
-              { bottom: READER_STAGE_UNSEAL_BOTTOM_OFFSET + db },
+              {
+                bottom: READER_STAGE_UNSEAL_BOTTOM_OFFSET + db,
+                paddingRight: (splitLandscape && personalBoardOpen ? 16 : 24) + (splitLandscape && personalBoardOpen ? 0 : dr),
+              },
               splitLandscape && personalBoardOpen ? { right: personalBoardWidth } : null,
             ]}
           >
@@ -2727,10 +2731,14 @@ export function ReaderView(p: ReaderViewProps) {
                 onPress={p.stageUnseal.onUnsealStage}
                 style={[
                   styles.stageUnsealBtn,
-                  { boxShadow: SHADOW.toast, backgroundColor: c.acc, opacity: p.stageUnseal.busy ? 0.6 : 1 },
+                  {
+                    backgroundColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(28,26,23,0.06)',
+                    borderColor: dark ? 'rgba(255,255,255,0.2)' : 'rgba(28,26,23,0.16)',
+                    opacity: p.stageUnseal.busy ? 0.55 : 0.92,
+                  },
                 ]}
               >
-                <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 16, color: c.on }}>
+                <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 12, color: c.ink2 }}>
                   {`一键拆封本阶段（至第 ${p.stageUnseal.displayEndPage} 页）`}
                 </Text>
               </V2Pressable>
@@ -2744,7 +2752,7 @@ export function ReaderView(p: ReaderViewProps) {
                   completedBannerStyle,
                 ]}
               >
-                <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 14, color: c.ink2 }}>
+                <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 12, color: c.ink2 }}>
                   本阶段已拆完
                 </Text>
               </Animated.View>
@@ -3021,19 +3029,20 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     zIndex: 9,
-    alignItems: 'center',
+    alignItems: 'flex-end',
     justifyContent: 'center',
   },
   stageUnsealBtn: {
-    paddingVertical: 10,
-    paddingHorizontal: 20,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
     borderRadius: 999,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   stageCompletedPill: {
-    paddingVertical: 7,
-    paddingHorizontal: 16,
+    paddingVertical: 5,
+    paddingHorizontal: 12,
     borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',

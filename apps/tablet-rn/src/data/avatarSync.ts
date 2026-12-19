@@ -91,6 +91,16 @@ export async function saveStoredAvatarChoice(target: AvatarTarget, choice: Avata
   await setPref(avatarPrefKey(target), JSON.stringify(choice));
 }
 
+export function clearLocalAvatarCache(): void {
+  if (Platform.OS === 'web') return;
+  try {
+    const folder = new Directory(Paths.document, 'avatars');
+    if (folder.exists) folder.delete();
+  } catch {
+    // 清理失败不影响恢复默认流程。
+  }
+}
+
 export function deleteLocalPhotoIfUnused(
   uri: string | null | undefined,
   otherChoice?: AvatarChoice | null,
