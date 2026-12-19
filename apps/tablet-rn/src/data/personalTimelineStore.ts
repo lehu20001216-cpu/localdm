@@ -3,10 +3,164 @@ import {
   type AppClipboardItem,
   type BoardIsolationScope,
 } from './appClipboard';
+import type { BoardStroke, BoardStrokePoint } from './personalBoardStore';
 import { getPref, removePref, setPref } from './storage';
 
 const TIMELINE_STORAGE_PREFIX = 'localdm:personal-timeline:v1:';
 const MAX_COMMAND_HISTORY = 120;
+
+export const TIMELINE_NAME_COL_W = 176;
+export const TIMELINE_HEADER_H = 68;
+export const TIMELINE_DEFAULT_COL_W = 244;
+export const TIMELINE_MIN_COL_W = 120;
+export const TIMELINE_DEFAULT_ROW_H = 140;
+export const TIMELINE_MIN_ROW_H = 140;
+export const TIMELINE_AUTO_GROW_PAD = 46;
+
+export interface TimelineCellStroke extends BoardStroke {
+  /** 单格锚定：落笔时所在列的 tickId，点坐标相对该列左上角 */
+  anchorTickId: string;
+}
+
+export interface TimelineCellColGeo {
+  tickId: string;
+  left: number;
+  width: number;
+  right: number;
+  bottom: number;
+  scale: number;
+}
+
+export interface TimelineCellGeometry {
+  startTickId: string;
+  span: number;
+  cols: TimelineCellColGeo[];
+  totalWidth: number;
+}
+
+export function timelineCellKey(laneId: string, tickId: string): string {
+  return `${laneId}|${tickId}`;
+}
+
+export function cloneBoardStroke(stroke: BoardStroke): BoardStroke {
+  return {
+    ...stroke,
+    points: stroke.points.map((pt: BoardStrokePoint) => ({ ...pt })),
+  };
+}
+
+export function cloneCellStroke(stroke: TimelineCellStroke): TimelineCellStroke {
+  return {
+    ...stroke,
+    points: stroke.points.map((pt: BoardStrokePoint) => ({ ...pt })),
+  };
+}
+
+export function computeStrokesExtent(
+  strokes: readonly Pick<BoardStroke, 'width' | 'points'>[],
+): { right: number; bottom: number } {
+  let right = 0;
+  let bottom = 0;
+  for (const s of strokes) {
+    const pad = Number.isFinite(s.width) && s.width > 0 ? s.width : 2.6;
+    for (const pt of s.points) {
+      if (pt.x + pad > right) right = pt.x + pad;
+      if (pt.y + pad > bottom) bottom = pt.y + pad;
+    }
+  }
+  return { right, bottom };
+}
+
+export function fitScaleForWidth(colWidth: number, maxRight: number): number {
+  if (!(maxRight > 0)) return 1;
+  return Math.min(1, Math.max(0.1, (colWidth - 14) / maxRight));
+}
+
+export function computeCellGeometry(params: {
+  ticks: readonly TimelineTick[];
+  startTickIndex: number;
+  span: number;
+  colWidths: Readonly<Record<string, number>>;
+  strokes: readonly TimelineCellStroke[];
+  extraFirstColRight?: number;
+  extraFirstColBottom?: number;
+}): TimelineCellGeometry {
+  const { ticks, startTickIndex, colWidths, strokes, extraFirstColRight = 0, extraFirstColBottom = 0 } = params;
+  const maxSpan = Math.max(1, ticks.length - startTickIndex);
+  const clampedSpan = Math.max(1, Math.min(params.span || 1, maxSpan));
+  const startTickId = ticks[startTickIndex]?.id ?? '';
+
+  const cols: TimelineCellColGeo[] = [];
+  let left = 0;
+  for (let k = 0; k < clampedSpan; k++) {
+    const t = ticks[startTickIndex + k];
+    const tickId = t?.id ?? startTickId;
+    const width = Math.max(TIMELINE_MIN_COL_W, colWidths[tickId] || TIMELINE_DEFAULT_COL_W);
+    cols.push({ tickId, left, width, right: 0, bottom: 0, scale: 1 });
+    left += width;
+  }
+
+  for (const stroke of strokes) {
+    const anchor = stroke.anchorTickId || startTickId;
+    const col = cols.find((c) => c.tickId === anchor) ?? cols[0];
+    if (!col) continue;
+    const ext = computeStrokesExtent([stroke]);
+    if (ext.right > col.right) col.right = ext.right;
+    if (ext.bottom > col.bottom) col.bottom = ext.bottom;
+  }
+
+  if (cols[0]) {
+    if (extraFirstColRight > cols[0].right) cols[0].right = extraFirstColRight;
+    if (extraFirstColBottom > cols[0].bottom) cols[0].bottom = extraFirstColBottom;
+  }
+
+  for (const col of cols) {
+    col.scale = fitScaleForWidth(col.width, col.right);
+  }
+
+  return {
+    startTickId,
+    span: clampedSpan,
+    cols,
+    totalWidth: left,
+  };
+}
+
+export function computeAutoRowHeight(params: {
+  laneId: string;
+  ticks: readonly TimelineTick[];
+  colWidths: Readonly<Record<string, number>>;
+  rowHeights: Readonly<Record<string, number>>;
+  cellStrokes: Readonly<Record<string, TimelineCellStroke[]>>;
+  cellSpans: Readonly<Record<string, number>>;
+  getCellExtraBounds?: (laneId: string, tickId: string) => { right: number; bottom: number };
+}): number {
+  const { laneId, ticks, colWidths, rowHeights, cellStrokes, cellSpans, getCellExtraBounds } = params;
+  let height = Math.max(TIMELINE_MIN_ROW_H, rowHeights[laneId] || 0);
+  for (let i = 0; i < ticks.length; i++) {
+    const tick = ticks[i]!;
+    const key = timelineCellKey(laneId, tick.id);
+    const strokes = cellStrokes[key] ?? [];
+    const span = cellSpans[key] ?? 1;
+    const extra = getCellExtraBounds ? getCellExtraBounds(laneId, tick.id) : { right: 0, bottom: 0 };
+    if (strokes.length === 0 && extra.bottom <= 0 && span <= 1) continue;
+    const geo = computeCellGeometry({
+      ticks,
+      startTickIndex: i,
+      span,
+      colWidths,
+      strokes,
+      extraFirstColRight: extra.right,
+      extraFirstColBottom: extra.bottom,
+    });
+    for (const col of geo.cols) {
+      const needed = col.bottom * col.scale + TIMELINE_AUTO_GROW_PAD;
+      if (needed > height) height = needed;
+    }
+    i += geo.span - 1;
+  }
+  return Math.ceil(height);
+}
 
 export interface TimelineTick {
   id: string;
@@ -54,6 +208,12 @@ export interface TimelineSnapshot {
   ticks: TimelineTick[];
   lanes: TimelineLane[];
   events: TimelineEvent[];
+  cellStrokes: Record<string, TimelineCellStroke[]>;
+  tickStrokes: Record<string, BoardStroke[]>;
+  laneNameStrokes: Record<string, BoardStroke[]>;
+  cellSpans: Record<string, number>;
+  colWidths: Record<string, number>;
+  rowHeights: Record<string, number>;
 }
 
 export interface TimelineRangeSelection {
@@ -95,6 +255,12 @@ interface PersistedTimelinePayload {
   ticks: TimelineTick[];
   lanes: TimelineLane[];
   events: TimelineEvent[];
+  cellStrokes?: Record<string, TimelineCellStroke[]>;
+  tickStrokes?: Record<string, BoardStroke[]>;
+  laneNameStrokes?: Record<string, BoardStroke[]>;
+  cellSpans?: Record<string, number>;
+  colWidths?: Record<string, number>;
+  rowHeights?: Record<string, number>;
 }
 
 let timelineSeq = 0;
@@ -104,11 +270,41 @@ function nextId(prefix: string): string {
   return `${prefix}-${Date.now()}-${timelineSeq}`;
 }
 
+function cloneCellStrokesMap(
+  src: Readonly<Record<string, TimelineCellStroke[]>>,
+): Record<string, TimelineCellStroke[]> {
+  const out: Record<string, TimelineCellStroke[]> = {};
+  for (const [k, list] of Object.entries(src)) {
+    if (Array.isArray(list) && list.length > 0) {
+      out[k] = list.map(cloneCellStroke);
+    }
+  }
+  return out;
+}
+
+function cloneBoardStrokesMap(
+  src: Readonly<Record<string, BoardStroke[]>>,
+): Record<string, BoardStroke[]> {
+  const out: Record<string, BoardStroke[]> = {};
+  for (const [k, list] of Object.entries(src)) {
+    if (Array.isArray(list) && list.length > 0) {
+      out[k] = list.map(cloneBoardStroke);
+    }
+  }
+  return out;
+}
+
 function cloneSnapshot(snap: TimelineSnapshot): TimelineSnapshot {
   return {
     ticks: snap.ticks.map((t) => ({ ...t })),
     lanes: snap.lanes.map((l) => ({ ...l })),
     events: snap.events.map((e) => ({ ...e, laneIds: [...e.laneIds] })),
+    cellStrokes: cloneCellStrokesMap(snap.cellStrokes),
+    tickStrokes: cloneBoardStrokesMap(snap.tickStrokes),
+    laneNameStrokes: cloneBoardStrokesMap(snap.laneNameStrokes),
+    cellSpans: { ...snap.cellSpans },
+    colWidths: { ...snap.colWidths },
+    rowHeights: { ...snap.rowHeights },
   };
 }
 
@@ -280,6 +476,12 @@ export class PersonalTimelineStore {
   private ticks: TimelineTick[] = [];
   private lanes: TimelineLane[] = [];
   private events: TimelineEvent[] = [];
+  private cellStrokes: Record<string, TimelineCellStroke[]> = {};
+  private tickStrokes: Record<string, BoardStroke[]> = {};
+  private laneNameStrokes: Record<string, BoardStroke[]> = {};
+  private cellSpans: Record<string, number> = {};
+  private colWidths: Record<string, number> = {};
+  private rowHeights: Record<string, number> = {};
   private undoStack: TimelineCommand[] = [];
   private redoStack: TimelineCommand[] = [];
   private _revision = 0;
@@ -310,7 +512,12 @@ export class PersonalTimelineStore {
   }
 
   get isEmpty(): boolean {
-    return this.ticks.length === 0 && this.events.length === 0;
+    return (
+      this.ticks.length === 0 &&
+      this.events.length === 0 &&
+      Object.keys(this.cellStrokes).length === 0 &&
+      Object.keys(this.tickStrokes).length === 0
+    );
   }
 
   subscribe(listener: () => void): () => void {
@@ -332,7 +539,53 @@ export class PersonalTimelineStore {
       ticks: this.ticks,
       lanes: this.lanes,
       events: this.events,
+      cellStrokes: this.cellStrokes,
+      tickStrokes: this.tickStrokes,
+      laneNameStrokes: this.laneNameStrokes,
+      cellSpans: this.cellSpans,
+      colWidths: this.colWidths,
+      rowHeights: this.rowHeights,
     });
+  }
+
+  getCellStrokes(laneId: string, tickId: string): readonly TimelineCellStroke[] {
+    return this.cellStrokes[timelineCellKey(laneId, tickId)] ?? [];
+  }
+
+  getAllCellStrokes(): Readonly<Record<string, TimelineCellStroke[]>> {
+    return this.cellStrokes;
+  }
+
+  getTickStrokes(tickId: string): readonly BoardStroke[] {
+    return this.tickStrokes[tickId] ?? [];
+  }
+
+  getLaneNameStrokes(laneId: string): readonly BoardStroke[] {
+    return this.laneNameStrokes[laneId] ?? [];
+  }
+
+  getCellSpan(laneId: string, tickId: string): number {
+    return this.cellSpans[timelineCellKey(laneId, tickId)] ?? 1;
+  }
+
+  getAllCellSpans(): Readonly<Record<string, number>> {
+    return this.cellSpans;
+  }
+
+  getColWidth(tickId: string): number {
+    return Math.max(TIMELINE_MIN_COL_W, this.colWidths[tickId] || TIMELINE_DEFAULT_COL_W);
+  }
+
+  getAllColWidths(): Readonly<Record<string, number>> {
+    return this.colWidths;
+  }
+
+  getRowHeight(laneId: string): number {
+    return Math.max(TIMELINE_MIN_ROW_H, this.rowHeights[laneId] || 0);
+  }
+
+  getAllRowHeights(): Readonly<Record<string, number>> {
+    return this.rowHeights;
   }
 
   getTicks(): readonly TimelineTick[] {
@@ -393,6 +646,12 @@ export class PersonalTimelineStore {
       this.ticks = [];
       this.lanes = [];
       this.events = [];
+      this.cellStrokes = {};
+      this.tickStrokes = {};
+      this.laneNameStrokes = {};
+      this.cellSpans = {};
+      this.colWidths = {};
+      this.rowHeights = {};
       this.notify();
       return;
     }
@@ -408,6 +667,12 @@ export class PersonalTimelineStore {
             ticks: Array.isArray(parsed.ticks) ? parsed.ticks : [],
             lanes: Array.isArray(parsed.lanes) ? parsed.lanes : [],
             events: Array.isArray(parsed.events) ? parsed.events : [],
+            cellStrokes: parsed.cellStrokes && typeof parsed.cellStrokes === 'object' ? parsed.cellStrokes : {},
+            tickStrokes: parsed.tickStrokes && typeof parsed.tickStrokes === 'object' ? parsed.tickStrokes : {},
+            laneNameStrokes: parsed.laneNameStrokes && typeof parsed.laneNameStrokes === 'object' ? parsed.laneNameStrokes : {},
+            cellSpans: parsed.cellSpans && typeof parsed.cellSpans === 'object' ? parsed.cellSpans : {},
+            colWidths: parsed.colWidths && typeof parsed.colWidths === 'object' ? parsed.colWidths : {},
+            rowHeights: parsed.rowHeights && typeof parsed.rowHeights === 'object' ? parsed.rowHeights : {},
           };
         }
       }
@@ -422,10 +687,22 @@ export class PersonalTimelineStore {
       this.ticks = loaded.ticks;
       this.lanes = loaded.lanes;
       this.events = loaded.events;
+      this.cellStrokes = cloneCellStrokesMap(loaded.cellStrokes ?? {});
+      this.tickStrokes = cloneBoardStrokesMap(loaded.tickStrokes ?? {});
+      this.laneNameStrokes = cloneBoardStrokesMap(loaded.laneNameStrokes ?? {});
+      this.cellSpans = { ...(loaded.cellSpans ?? {}) };
+      this.colWidths = { ...(loaded.colWidths ?? {}) };
+      this.rowHeights = { ...(loaded.rowHeights ?? {}) };
     } else {
       this.ticks = [];
       this.lanes = [createSelfLane(this.currentRoleId)];
       this.events = [];
+      this.cellStrokes = {};
+      this.tickStrokes = {};
+      this.laneNameStrokes = {};
+      this.cellSpans = {};
+      this.colWidths = {};
+      this.rowHeights = {};
     }
     this.ensureSelfLane();
     this.notify();
@@ -438,6 +715,12 @@ export class PersonalTimelineStore {
       ticks: this.ticks,
       lanes: this.lanes,
       events: this.events,
+      cellStrokes: this.cellStrokes,
+      tickStrokes: this.tickStrokes,
+      laneNameStrokes: this.laneNameStrokes,
+      cellSpans: this.cellSpans,
+      colWidths: this.colWidths,
+      rowHeights: this.rowHeights,
     };
     void setPref(this.storageKeyFor(this.scopeKey), JSON.stringify(payload));
   }
@@ -456,14 +739,24 @@ export class PersonalTimelineStore {
     this.notify();
   }
 
+  private applySnapshot(snap: TimelineSnapshot): void {
+    const cloned = cloneSnapshot(snap);
+    this.ticks = cloned.ticks;
+    this.lanes = cloned.lanes;
+    this.events = cloned.events;
+    this.cellStrokes = cloned.cellStrokes;
+    this.tickStrokes = cloned.tickStrokes;
+    this.laneNameStrokes = cloned.laneNameStrokes;
+    this.cellSpans = cloned.cellSpans;
+    this.colWidths = cloned.colWidths;
+    this.rowHeights = cloned.rowHeights;
+  }
+
   undo(): boolean {
     const cmd = this.undoStack.pop();
     if (!cmd) return false;
     this.redoStack.push(cmd);
-    const restored = cloneSnapshot(cmd.before);
-    this.ticks = restored.ticks;
-    this.lanes = restored.lanes;
-    this.events = restored.events;
+    this.applySnapshot(cmd.before);
     this.ensureSelfLane();
     this.persist();
     this.notify();
@@ -474,10 +767,7 @@ export class PersonalTimelineStore {
     const cmd = this.redoStack.pop();
     if (!cmd) return false;
     this.undoStack.push(cmd);
-    const applied = cloneSnapshot(cmd.after);
-    this.ticks = applied.ticks;
-    this.lanes = applied.lanes;
-    this.events = applied.events;
+    this.applySnapshot(cmd.after);
     this.ensureSelfLane();
     this.persist();
     this.notify();
@@ -520,12 +810,57 @@ export class PersonalTimelineStore {
     return true;
   }
 
+  private splitCellStrokesOutsideKept(key: string, keepTickIds: readonly string[]): void {
+    const sepIdx = key.indexOf('|');
+    if (sepIdx < 0) return;
+    const laneId = key.slice(0, sepIdx);
+    const startTickId = key.slice(sepIdx + 1);
+    const existing = this.cellStrokes[key];
+    if (!existing || existing.length === 0) return;
+
+    const kept: TimelineCellStroke[] = [];
+    const movedByTick = new Map<string, TimelineCellStroke[]>();
+    for (const stroke of existing) {
+      const anchor = stroke.anchorTickId || startTickId;
+      if (anchor === startTickId || keepTickIds.includes(anchor)) {
+        kept.push(stroke);
+      } else if (this.ticks.some((t) => t.id === anchor)) {
+        const list = movedByTick.get(anchor) ?? [];
+        list.push({ ...cloneCellStroke(stroke), anchorTickId: anchor });
+        movedByTick.set(anchor, list);
+      }
+    }
+
+    if (kept.length > 0) {
+      this.cellStrokes[key] = kept;
+    } else {
+      delete this.cellStrokes[key];
+    }
+
+    for (const [targetTickId, strokes] of movedByTick.entries()) {
+      const destKey = timelineCellKey(laneId, targetTickId);
+      const prev = this.cellStrokes[destKey] ?? [];
+      this.cellStrokes[destKey] = [...prev, ...strokes];
+    }
+  }
+
+  private splitAllMergedCells(): void {
+    for (const key of Object.keys(this.cellSpans)) {
+      if ((this.cellSpans[key] ?? 1) > 1) {
+        this.splitCellStrokesOutsideKept(key, []);
+      }
+      delete this.cellSpans[key];
+    }
+  }
+
   reorderTick(tickId: string, toIndex: number): boolean {
     const fromIndex = this.ticks.findIndex((t) => t.id === tickId);
     if (fromIndex < 0) return false;
     const clamped = Math.max(0, Math.min(this.ticks.length - 1, toIndex));
     if (fromIndex === clamped) return false;
     this.commitCommand('重排时间点', () => {
+      // 重排前把合并格按单格锚定拆回各自原列，确保每笔回到原格
+      this.splitAllMergedCells();
       const next = [...this.ticks];
       const [moved] = next.splice(fromIndex, 1);
       if (moved) {
@@ -580,6 +915,37 @@ export class PersonalTimelineStore {
         });
       }
       this.events = nextEvents;
+
+      // 同步处理跨格合并与锚定笔迹
+      const delIdx = oldOrder.indexOf(tickId);
+      if (delIdx >= 0) {
+        for (const lane of this.lanes) {
+          for (let j = 0; j < delIdx; j++) {
+            const prevTickId = oldOrder[j]!;
+            const k = timelineCellKey(lane.id, prevTickId);
+            const sp = this.cellSpans[k] ?? 1;
+            if (sp > delIdx - j) {
+              const nextSp = sp - 1;
+              if (nextSp > 1) this.cellSpans[k] = nextSp;
+              else delete this.cellSpans[k];
+            }
+          }
+        }
+      }
+      for (const k of Object.keys(this.cellStrokes)) {
+        if (k.endsWith(`|${tickId}`)) {
+          delete this.cellStrokes[k];
+        } else {
+          const filtered = (this.cellStrokes[k] ?? []).filter((s) => s.anchorTickId !== tickId);
+          if (filtered.length > 0) this.cellStrokes[k] = filtered;
+          else delete this.cellStrokes[k];
+        }
+      }
+      for (const k of Object.keys(this.cellSpans)) {
+        if (k.endsWith(`|${tickId}`)) delete this.cellSpans[k];
+      }
+      delete this.tickStrokes[tickId];
+      delete this.colWidths[tickId];
     });
 
     const displayLabel = target.label || '未命名时间';
@@ -923,18 +1289,230 @@ export class PersonalTimelineStore {
    * 清空时间线：进同一条命令栈一步撤回，并弹出底部 3 秒「撤销」Toast。
    */
   clearTimeline(): TimelineMutationFeedback | null {
-    if (this.ticks.length === 0 && this.events.length === 0 && this.lanes.length <= 1) {
+    if (
+      this.ticks.length === 0 &&
+      this.events.length === 0 &&
+      this.lanes.length <= 1 &&
+      Object.keys(this.cellStrokes).length === 0 &&
+      Object.keys(this.tickStrokes).length === 0
+    ) {
       return null;
     }
     this.commitCommand('清空时间线', () => {
       this.ticks = [];
       this.events = [];
+      this.cellStrokes = {};
+      this.tickStrokes = {};
+      this.laneNameStrokes = {};
+      this.cellSpans = {};
+      this.colWidths = {};
+      this.rowHeights = {};
       this.lanes = [createSelfLane(this.currentRoleId)];
     });
     return {
       toast: '已清空时间线',
       undoableToast: true,
     };
+  }
+
+  // ---- 手写格笔迹、单格锚定、跨列与列宽/行高 ----
+
+  addCellStroke(
+    laneId: string,
+    tickId: string,
+    stroke: Omit<BoardStroke, 'id'> & { id?: string; anchorTickId?: string },
+  ): TimelineCellStroke | null {
+    if (!stroke.points.length) return null;
+    if (!this.lanes.some((l) => l.id === laneId)) return null;
+    if (!this.ticks.some((t) => t.id === tickId)) return null;
+    const anchorTickId = stroke.anchorTickId && this.ticks.some((t) => t.id === stroke.anchorTickId)
+      ? stroke.anchorTickId
+      : tickId;
+    const created: TimelineCellStroke = {
+      id: stroke.id || nextId('tls'),
+      color: stroke.color,
+      width: stroke.width,
+      highlighter: stroke.highlighter,
+      points: stroke.points.map((pt) => ({ ...pt })),
+      boundEntryId: stroke.boundEntryId ?? null,
+      authorRoleId: stroke.authorRoleId ?? this.currentRoleId,
+      anchorTickId,
+    };
+    const key = timelineCellKey(laneId, tickId);
+    this.commitCommand('书写时间线', () => {
+      const prev = this.cellStrokes[key] ?? [];
+      this.cellStrokes[key] = [...prev, created];
+    });
+    return created;
+  }
+
+  setCellStrokes(laneId: string, tickId: string, strokes: readonly TimelineCellStroke[]): void {
+    const key = timelineCellKey(laneId, tickId);
+    this.commitCommand('更新格子笔迹', () => {
+      if (strokes.length === 0) {
+        delete this.cellStrokes[key];
+      } else {
+        this.cellStrokes[key] = strokes.map(cloneCellStroke);
+      }
+    });
+  }
+
+  clearCell(laneId: string, tickId: string): TimelineMutationFeedback | null {
+    const key = timelineCellKey(laneId, tickId);
+    const hasStrokes = (this.cellStrokes[key]?.length ?? 0) > 0;
+    const hasEvents = this.events.some(
+      (e) => e.laneIds.includes(laneId) && (e.startTickId === tickId || e.endTickId === tickId),
+    );
+    if (!hasStrokes && !hasEvents) return null;
+    this.commitCommand('清空这格', () => {
+      delete this.cellStrokes[key];
+      delete this.cellSpans[key];
+      this.events = this.events
+        .map((e) => {
+          if (!e.laneIds.includes(laneId)) return e;
+          if (e.startTickId !== tickId && e.endTickId !== tickId) return e;
+          if (e.laneIds.length <= 1) return null;
+          return { ...e, laneIds: e.laneIds.filter((id) => id !== laneId), updatedAt: Date.now() };
+        })
+        .filter((e): e is TimelineEvent => e !== null);
+    });
+    return { toast: '已清空这格', undoableToast: true };
+  }
+
+  /**
+   * 单格锚定「拉长到下一格」：
+   * 仅合并显示（去掉中间竖线），把下一格的笔迹移入本格列表并保留其原 anchorTickId，坐标不变。
+   */
+  extendCellSpan(laneId: string, tickId: string): boolean {
+    const ti = this.ticks.findIndex((t) => t.id === tickId);
+    if (ti < 0) return false;
+    const key = timelineCellKey(laneId, tickId);
+    const currentSpan = this.cellSpans[key] ?? 1;
+    const nextTickIdx = ti + currentSpan;
+    if (nextTickIdx >= this.ticks.length) return false;
+
+    const nextTick = this.ticks[nextTickIdx]!;
+    const nextKey = timelineCellKey(laneId, nextTick.id);
+    const nextSpan = this.cellSpans[nextKey] ?? 1;
+
+    this.commitCommand('拉长到下一格', () => {
+      const nextStrokes = this.cellStrokes[nextKey] ?? [];
+      if (nextStrokes.length > 0) {
+        const current = this.cellStrokes[key] ?? [];
+        const carried = nextStrokes.map((s) => ({
+          ...cloneCellStroke(s),
+          anchorTickId: s.anchorTickId || nextTick.id,
+        }));
+        this.cellStrokes[key] = [...current, ...carried];
+        delete this.cellStrokes[nextKey];
+      }
+      delete this.cellSpans[nextKey];
+      this.cellSpans[key] = currentSpan + nextSpan;
+    });
+    return true;
+  }
+
+  /**
+   * 单格锚定「缩回一格」：
+   * 跨度减 1，锚在被缩出列上的笔迹按原始坐标无损归还到各自原格。
+   */
+  shrinkCellSpan(laneId: string, tickId: string): boolean {
+    const ti = this.ticks.findIndex((t) => t.id === tickId);
+    if (ti < 0) return false;
+    const key = timelineCellKey(laneId, tickId);
+    const currentSpan = this.cellSpans[key] ?? 1;
+    if (currentSpan <= 1) return false;
+
+    const nextSpan = currentSpan - 1;
+    const keptTickIds = this.ticks.slice(ti, ti + nextSpan).map((t) => t.id);
+
+    this.commitCommand('缩回一格', () => {
+      if (nextSpan > 1) {
+        this.cellSpans[key] = nextSpan;
+      } else {
+        delete this.cellSpans[key];
+      }
+      this.splitCellStrokesOutsideKept(key, keptTickIds);
+    });
+    return true;
+  }
+
+  addTickStroke(
+    tickId: string,
+    stroke: Omit<BoardStroke, 'id'> & { id?: string },
+  ): BoardStroke | null {
+    if (!stroke.points.length) return null;
+    if (!this.ticks.some((t) => t.id === tickId)) return null;
+    const created: BoardStroke = {
+      id: stroke.id || nextId('tks'),
+      color: stroke.color,
+      width: stroke.width,
+      highlighter: stroke.highlighter,
+      points: stroke.points.map((pt) => ({ ...pt })),
+      boundEntryId: null,
+      authorRoleId: stroke.authorRoleId ?? this.currentRoleId,
+    };
+    this.commitCommand('书写时间点', () => {
+      const prev = this.tickStrokes[tickId] ?? [];
+      this.tickStrokes[tickId] = [...prev, created];
+    });
+    return created;
+  }
+
+  setTickStrokes(tickId: string, strokes: readonly BoardStroke[]): void {
+    this.commitCommand('更新时间点笔迹', () => {
+      if (strokes.length === 0) delete this.tickStrokes[tickId];
+      else this.tickStrokes[tickId] = strokes.map(cloneBoardStroke);
+    });
+  }
+
+  addLaneNameStroke(
+    laneId: string,
+    stroke: Omit<BoardStroke, 'id'> & { id?: string },
+  ): BoardStroke | null {
+    if (!stroke.points.length) return null;
+    if (!this.lanes.some((l) => l.id === laneId)) return null;
+    const created: BoardStroke = {
+      id: stroke.id || nextId('lns'),
+      color: stroke.color,
+      width: stroke.width,
+      highlighter: stroke.highlighter,
+      points: stroke.points.map((pt) => ({ ...pt })),
+      boundEntryId: null,
+      authorRoleId: stroke.authorRoleId ?? this.currentRoleId,
+    };
+    this.commitCommand('书写人名', () => {
+      const prev = this.laneNameStrokes[laneId] ?? [];
+      this.laneNameStrokes[laneId] = [...prev, created];
+    });
+    return created;
+  }
+
+  setLaneNameStrokes(laneId: string, strokes: readonly BoardStroke[]): void {
+    this.commitCommand('更新人名笔迹', () => {
+      if (strokes.length === 0) delete this.laneNameStrokes[laneId];
+      else this.laneNameStrokes[laneId] = strokes.map(cloneBoardStroke);
+    });
+  }
+
+  setColWidth(tickId: string, width: number): boolean {
+    if (!this.ticks.some((t) => t.id === tickId)) return false;
+    const clamped = Math.max(TIMELINE_MIN_COL_W, Math.round(width));
+    if ((this.colWidths[tickId] || TIMELINE_DEFAULT_COL_W) === clamped) return false;
+    this.commitCommand('调整列宽', () => {
+      this.colWidths[tickId] = clamped;
+    });
+    return true;
+  }
+
+  setRowHeight(laneId: string, height: number): boolean {
+    if (!this.lanes.some((l) => l.id === laneId)) return false;
+    const clamped = Math.max(TIMELINE_MIN_ROW_H, Math.round(height));
+    if ((this.rowHeights[laneId] || TIMELINE_MIN_ROW_H) === clamped) return false;
+    this.commitCommand('调整行高', () => {
+      this.rowHeights[laneId] = clamped;
+    });
+    return true;
   }
 
   async clearPersistedForScope(scope: BoardIsolationScope): Promise<void> {

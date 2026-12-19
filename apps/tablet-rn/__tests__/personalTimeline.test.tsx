@@ -73,6 +73,10 @@ jest.mock('expo-glass-effect', () => ({
   isLiquidGlassAvailable: () => false,
 }));
 jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
+jest.mock('expo-modules-core', () => ({
+  requireOptionalNativeModule: () => null,
+  requireNativeViewManager: () => null,
+}));
 jest.mock('expo-image', () => ({
   Image: Object.assign(
     ({ testID, source }: { testID?: string; source?: any }) => {
@@ -99,6 +103,7 @@ jest.mock('react-native-svg', () => {
     Path: shape,
     Polyline: shape,
     Rect: shape,
+    G: box,
     Defs: box,
     RadialGradient: box,
     Stop: shape,
@@ -215,6 +220,9 @@ jest.mock('react-native', () => {
     Dimensions: {
       get: () => ({ width: 1366, height: 1024 }),
       addEventListener: () => ({ remove: jest.fn() }),
+    },
+    PanResponder: {
+      create: () => ({ panHandlers: {} }),
     },
     useWindowDimensions: () => ({ width: 1366, height: 1024 }),
     AccessibilityInfo: {

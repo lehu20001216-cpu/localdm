@@ -121,7 +121,8 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
   const personalBoard = app.personalBoard;
   const appClipboard = app.appClipboard;
   const native = isNativePencilKitAvailable();
-  const [fingerWriting, setFingerWriting] = useState(false);
+  const [localFingerWriting, setLocalFingerWriting] = useState(false);
+  const fingerWriting = typeof app.fingerWriting === 'boolean' ? app.fingerWriting : localFingerWriting;
   const [stageUnsealBusy, setStageUnsealBusy] = useState(false);
   const [captureBusy, setCaptureBusy] = useState(false);
   const [boardTip, setBoardTip] = useState<string | null>(null);
@@ -172,9 +173,10 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
   }, [native, app.sessionId, app.myRoleId, app.pencilSessionKey, app.pencilRoleKey, b.jumpOpen, notes]);
   const onToggleFingerWriting = useCallback(() => {
     const next = !fingerWriting;
-    setFingerWriting(next);
+    setLocalFingerWriting(next);
+    app.setFingerWriting?.(next);
     if (next && notes.tool === 'off') notes.selectTool('pen');
-  }, [fingerWriting, notes]);
+  }, [app, fingerWriting, notes]);
   const isRole = b.pageKind === 'role';
   const page = b.displayPage;
   const paging = readerPaging(app, b.pageKind);
