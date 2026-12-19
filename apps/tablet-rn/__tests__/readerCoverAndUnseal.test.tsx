@@ -386,9 +386,7 @@ describe('角色封面独立可返回与未拆封透明度/模糊还原', () => 
       );
     });
 
-    const img = container.querySelector('img');
-    expect(img).not.toBeNull();
-    expect(Number(img?.getAttribute('data-blur'))).toBe(30);
+    expect(container.querySelector('img[data-blur="30"]')).not.toBeNull();
     const divs = Array.from(container.querySelectorAll('div'));
     const veil = divs.find((d) => {
       const s = JSON.parse(d.getAttribute('data-style') || '{}');
@@ -412,11 +410,12 @@ describe('角色封面独立可返回与未拆封透明度/模糊还原', () => 
       );
     });
     // 逐帧改模糊半径会让 expo-image 反复重载整张图，造成卡顿
-    expect(Number(container.querySelector('img')?.getAttribute('data-blur'))).toBe(30);
-    const clearOpacity = () => JSON.parse(
-      container.querySelectorAll('img')[1]!.parentElement!.getAttribute('data-style')!,
+    expect(container.querySelector('img[data-blur="30"]')).not.toBeNull();
+    // 清晰图垫在底下一直可见，拆开时只淡出上面的模糊图
+    const blurOpacity = () => JSON.parse(
+      container.querySelector('img[data-blur="30"]')!.parentElement!.getAttribute('data-style')!,
     ).opacity;
-    expect(clearOpacity()).toBe(0);
+    expect(blurOpacity()).toBe(1);
     const veilHalf = Array.from(container.querySelectorAll('div')).find((d) => {
       const s = JSON.parse(d.getAttribute('data-style') || '{}');
       return s.backgroundColor === APP_COLORS.nightDeep;
