@@ -36,7 +36,7 @@ import { Frame } from '../v2/Frame';
 import { FadeMask } from '../v2/FadeMask';
 import { Avatar, Icon, IconButton, V2Pressable } from '../v2/kit';
 import { V2_LAYERS } from '../v2/layers';
-import { SONG, useV2 } from '../v2/theme';
+import { SONG, mix, useV2 } from '../v2/theme';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
 import { useSessionFrame } from './ReaderPort';
@@ -78,7 +78,13 @@ function TimelineScreenContent({
 }: TimelineScreenProps) {
   const app = useAppState();
   const { frame, seatModal, controls } = useSessionFrame(justReconnected, onDevices);
-  const { c, w, tall, dt, db } = useV2();
+  const { c, dark, w, tall, dt, db } = useV2();
+  const dangerInk = dark ? '#f0a08c' : '#a63621';
+  const popoverSurface = mix(c.pop, 0.96);
+  const bannerSurface = mix(c.pop, 0.94);
+  const editMenuSurface = mix(c.pop, 0.96);
+  const spanBarColor = mix(c.ink, 0.55);
+  const laneLineColor = mix(c.ink, dark ? 0.2 : 0.22);
 
   const timeline = app.personalTimeline;
   const clipboard = app.appClipboard;
@@ -763,8 +769,8 @@ function TimelineScreenContent({
             {
               top: 76 + dt,
               right: 26,
-              backgroundColor: 'rgba(44,48,46,0.95)',
-              borderColor: 'rgba(255,255,255,0.14)',
+              backgroundColor: popoverSurface,
+              borderColor: c.hair,
             },
           ]}
         >
@@ -789,7 +795,7 @@ function TimelineScreenContent({
             </V2Pressable>
           ))}
           <View style={styles.customRoleWrap}>
-            <View style={styles.customRoleInputRow}>
+            <View style={[styles.customRoleInputRow, { borderBottomColor: c.hair }]}>
               <Icon name="pen" size={18} color={c.ink3} />
               <TextInput
                 testID="timeline-custom-name-input"
@@ -823,8 +829,8 @@ function TimelineScreenContent({
             {
               top: 76 + dt,
               right: 26,
-              backgroundColor: 'rgba(44,48,46,0.95)',
-              borderColor: 'rgba(255,255,255,0.14)',
+              backgroundColor: popoverSurface,
+              borderColor: c.hair,
             },
           ]}
         >
@@ -878,7 +884,7 @@ function TimelineScreenContent({
             onPress={handleClearTimeline}
             style={styles.moreItem}
           >
-            <Text style={[styles.moreItemText, { color: '#ff6b5e' }]}>清空时间线</Text>
+            <Text style={[styles.moreItemText, { color: dangerInk }]}>清空时间线</Text>
           </V2Pressable>
         </View>
       )}
@@ -894,8 +900,8 @@ function TimelineScreenContent({
             styles.zoomResetPill,
             {
               bottom: 78 + db,
-              backgroundColor: 'rgba(40,46,43,0.82)',
-              borderColor: 'rgba(255,255,255,0.18)',
+              backgroundColor: bannerSurface,
+              borderColor: c.hair,
             },
           ]}
         >
@@ -911,8 +917,8 @@ function TimelineScreenContent({
             styles.undoToast,
             {
               bottom: 78 + db,
-              backgroundColor: 'rgba(40,46,43,0.88)',
-              borderColor: 'rgba(255,255,255,0.18)',
+              backgroundColor: bannerSurface,
+              borderColor: c.hair,
             },
           ]}
         >
@@ -971,7 +977,14 @@ function TimelineScreenContent({
         {(moveEventState || spanEventId || draggingTickId) && (
           <View
             testID="timeline-mode-banner"
-            style={[styles.modeBanner, { backgroundColor: 'rgba(40,46,43,0.85)' }]}
+            style={[
+              styles.modeBanner,
+              {
+                backgroundColor: bannerSurface,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: c.hair,
+              },
+            ]}
           >
             <Text style={[styles.modeBannerText, { color: c.acc }]}>
               {moveEventState
@@ -1046,7 +1059,7 @@ function TimelineScreenContent({
                           styles.laneNameText,
                           {
                             fontSize: Math.max(12, Math.round((lane.isCustom ? 24 : 19) * scale)),
-                            color: lane.isSelf ? c.acc : lane.isCustom ? '#f4f1e6' : c.ink,
+                            color: lane.isSelf ? c.acc : c.ink,
                             fontStyle: lane.isCustom ? 'italic' : 'normal',
                           },
                         ]}
@@ -1058,7 +1071,15 @@ function TimelineScreenContent({
                     {menuOpen && !lane.isSelf && (
                       <View
                         testID="timeline-lane-menu"
-                        style={[styles.editMenu, { left: 26, top: Math.max(0, laneLineOffset - 46) }]}
+                        style={[
+                          styles.editMenu,
+                          {
+                            left: 26,
+                            top: Math.max(0, laneLineOffset - 46),
+                            backgroundColor: editMenuSurface,
+                            borderColor: c.hair,
+                          },
+                        ]}
                       >
                         <V2Pressable
                           testID="timeline-lane-hide-btn"
@@ -1067,7 +1088,7 @@ function TimelineScreenContent({
                           onPress={() => handleHideLane(lane.id)}
                           style={styles.editMenuBtn}
                         >
-                          <Text style={[styles.editMenuText, { color: '#ff6b5e' }]}>移出</Text>
+                          <Text style={[styles.editMenuText, { color: dangerInk }]}>移出</Text>
                         </V2Pressable>
                       </View>
                     )}
@@ -1100,7 +1121,7 @@ function TimelineScreenContent({
                   <View
                     style={[
                       styles.axisLine,
-                      { top: axisLineY, width: contentWidth },
+                      { top: axisLineY, width: contentWidth, backgroundColor: c.hair },
                     ]}
                   />
 
@@ -1118,6 +1139,7 @@ function TimelineScreenContent({
                             left: dIdx * tickW,
                             width: Math.max(40, tickW - 10),
                             height: axisHeaderH + totalRowsH + 8,
+                            backgroundColor: mix(c.acc, 0.1),
                           },
                         ]}
                       />
@@ -1215,7 +1237,15 @@ function TimelineScreenContent({
                         {isEditing && (
                           <View
                             testID="timeline-tick-menu"
-                            style={[styles.editMenu, { left: Math.max(8, x - 48), top: axisLineY + 14 }]}
+                            style={[
+                              styles.editMenu,
+                              {
+                                left: Math.max(8, x - 48),
+                                top: axisLineY + 14,
+                                backgroundColor: editMenuSurface,
+                                borderColor: c.hair,
+                              },
+                            ]}
                           >
                             <V2Pressable
                               testID="timeline-tick-insert-before"
@@ -1227,7 +1257,7 @@ function TimelineScreenContent({
                               }}
                               style={styles.editMenuBtn}
                             >
-                              <Text style={styles.editMenuText}>前面加一格</Text>
+                              <Text style={[styles.editMenuText, { color: c.ink }]}>前面加一格</Text>
                             </V2Pressable>
                             <V2Pressable
                               testID="timeline-tick-insert-after"
@@ -1237,9 +1267,9 @@ function TimelineScreenContent({
                                 setEditingTickId(t.id);
                                 setTickDraft('');
                               }}
-                              style={[styles.editMenuBtn, styles.editMenuBorder]}
+                              style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
                             >
-                              <Text style={styles.editMenuText}>后面加一格</Text>
+                              <Text style={[styles.editMenuText, { color: c.ink }]}>后面加一格</Text>
                             </V2Pressable>
                             {idx > 0 && (
                               <V2Pressable
@@ -1249,9 +1279,9 @@ function TimelineScreenContent({
                                   timeline.reorderTick(tick.id, idx - 1);
                                   setEditingTickId(null);
                                 }}
-                                style={[styles.editMenuBtn, styles.editMenuBorder]}
+                                style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
                               >
-                                <Text style={styles.editMenuText}>左移</Text>
+                                <Text style={[styles.editMenuText, { color: c.ink }]}>左移</Text>
                               </V2Pressable>
                             )}
                             {idx < ticks.length - 1 && (
@@ -1262,22 +1292,22 @@ function TimelineScreenContent({
                                   timeline.reorderTick(tick.id, idx + 1);
                                   setEditingTickId(null);
                                 }}
-                                style={[styles.editMenuBtn, styles.editMenuBorder]}
+                                style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
                               >
-                                <Text style={styles.editMenuText}>右移</Text>
+                                <Text style={[styles.editMenuText, { color: c.ink }]}>右移</Text>
                               </V2Pressable>
                             )}
                             <V2Pressable
                               testID="timeline-tick-delete"
                               onPress={() => handleDeleteTick(tick.id)}
-                              style={[styles.editMenuBtn, styles.editMenuBorder]}
+                              style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
                             >
-                              <Text style={[styles.editMenuText, { color: '#ff6b5e' }]}>删掉</Text>
+                              <Text style={[styles.editMenuText, { color: dangerInk }]}>删掉</Text>
                             </V2Pressable>
                             <V2Pressable
                               testID="timeline-tick-done"
                               onPress={handleCloseTickEdit}
-                              style={[styles.editMenuBtn, styles.editMenuBorder]}
+                              style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
                             >
                               <Text style={[styles.editMenuText, { color: c.acc }]}>完成</Text>
                             </V2Pressable>
@@ -1332,7 +1362,7 @@ function TimelineScreenContent({
                         <View
                           style={[
                             styles.laneLine,
-                            { top: lineAbsY, width: contentWidth },
+                            { top: lineAbsY, width: contentWidth, backgroundColor: laneLineColor },
                           ]}
                         />
 
@@ -1367,14 +1397,22 @@ function TimelineScreenContent({
                             return (
                               <View
                                 testID="timeline-cell-paste-menu"
-                                style={[styles.editMenu, { left: Math.max(8, px - 24), top: Math.max(0, lineAbsY - 48) }]}
+                                style={[
+                                  styles.editMenu,
+                                  {
+                                    left: Math.max(8, px - 24),
+                                    top: Math.max(0, lineAbsY - 48),
+                                    backgroundColor: editMenuSurface,
+                                    borderColor: c.hair,
+                                  },
+                                ]}
                               >
                                 <V2Pressable
                                   testID="timeline-cell-paste-btn"
                                   onPress={handleConfirmPasteCell}
                                   style={styles.editMenuBtn}
                                 >
-                                  <Text style={styles.editMenuText}>
+                                  <Text style={[styles.editMenuText, { color: c.ink }]}>
                                     {clip.kind === 'card' ? '粘贴线索卡' : '粘贴'}
                                   </Text>
                                 </V2Pressable>
@@ -1441,7 +1479,7 @@ function TimelineScreenContent({
                                             top: lineAbsY - 1,
                                             backgroundColor: isSelected
                                               ? c.acc
-                                              : 'rgba(236,232,222,0.55)',
+                                              : spanBarColor,
                                           },
                                         ]}
                                       />
@@ -1487,7 +1525,7 @@ function TimelineScreenContent({
                                                 top: stackedDotY + 4,
                                                 backgroundColor: isSelected
                                                   ? c.acc
-                                                  : 'rgba(236,232,222,0.55)',
+                                                  : spanBarColor,
                                               },
                                             ]}
                                           />
@@ -1543,6 +1581,7 @@ function TimelineScreenContent({
                                             left: x2 + 10,
                                             width: Math.max(12, tickW - 10),
                                             top: lineAbsY - 1,
+                                            borderColor: mix(c.acc, 0.65),
                                           },
                                         ]}
                                       />
@@ -1579,7 +1618,13 @@ function TimelineScreenContent({
                                   testID="timeline-inline-editor"
                                   style={[
                                     styles.inlineEditor,
-                                    { left: x1 - 6, top: cardTop, width: cardWidth },
+                                    {
+                                      left: x1 - 6,
+                                      top: cardTop,
+                                      width: cardWidth,
+                                      backgroundColor: popoverSurface,
+                                      borderColor: mix(c.acc, 0.35),
+                                    },
                                   ]}
                                 >
                                   <TextInput
@@ -1664,7 +1709,10 @@ function TimelineScreenContent({
                                         {isRetractedCard ? (
                                           <View
                                             testID={`timeline-card-retracted-${ev.id}`}
-                                            style={[styles.clueCardPlaceholder, { borderColor: c.ink3 }]}
+                                            style={[
+                                              styles.clueCardPlaceholder,
+                                              { borderColor: c.ink3, backgroundColor: mix(c.pop, 0.85) },
+                                            ]}
                                           >
                                             <Text style={[styles.clueCardStateText, { color: c.ink3 }]}>
                                               已收回
@@ -1673,7 +1721,10 @@ function TimelineScreenContent({
                                         ) : !cardFaceVisible ? (
                                           <View
                                             testID={`timeline-card-covered-${ev.id}`}
-                                            style={[styles.clueCardPlaceholder, { borderColor: c.acc }]}
+                                            style={[
+                                              styles.clueCardPlaceholder,
+                                              { borderColor: c.acc, backgroundColor: mix(c.pop, 0.85) },
+                                            ]}
                                           >
                                             <Text style={[styles.clueCardStateText, { color: c.ink2 }]}>
                                               未翻开
@@ -1682,7 +1733,7 @@ function TimelineScreenContent({
                                         ) : (
                                           <View
                                             testID={`timeline-card-visible-${ev.id}-${cardFaceSide}`}
-                                            style={styles.clueCardThumbWrap}
+                                            style={[styles.clueCardThumbWrap, { backgroundColor: c.soft }]}
                                           >
                                             {cardThumbSource && cardThumbSource.kind === 'uri' && cardThumbSource.uri ? (
                                               <Image
@@ -1694,7 +1745,12 @@ function TimelineScreenContent({
                                                 contentFit="cover"
                                               />
                                             ) : (
-                                              <View style={[styles.clueCardPlaceholder, { borderColor: c.ink2 }]}>
+                                              <View
+                                                style={[
+                                                  styles.clueCardPlaceholder,
+                                                  { borderColor: c.ink2, backgroundColor: mix(c.pop, 0.85) },
+                                                ]}
+                                              >
                                                 <Text style={[styles.clueCardStateText, { color: c.ink }]}>
                                                   {liveCard?.displayName ?? '线索卡'}
                                                 </Text>
@@ -1861,7 +1917,12 @@ function TimelineScreenContent({
                                     testID="timeline-event-menu"
                                     style={[
                                       styles.editMenu,
-                                      { left: Math.max(8, x1 - 36), top: Math.max(0, lineAbsY - 52) },
+                                      {
+                                        left: Math.max(8, x1 - 36),
+                                        top: Math.max(0, lineAbsY - 52),
+                                        backgroundColor: editMenuSurface,
+                                        borderColor: c.hair,
+                                      },
                                     ]}
                                   >
                                     {ev.kind !== 'card' && (
@@ -1880,22 +1941,26 @@ function TimelineScreenContent({
                                         }}
                                         style={styles.editMenuBtn}
                                       >
-                                        <Text style={styles.editMenuText}>编辑</Text>
+                                        <Text style={[styles.editMenuText, { color: c.ink }]}>编辑</Text>
                                       </V2Pressable>
                                     )}
                                     <V2Pressable
                                       testID="timeline-ev-copy"
                                       onPress={() => handleCopyEvent(ev)}
-                                      style={[styles.editMenuBtn, ev.kind !== 'card' && styles.editMenuBorder]}
+                                      style={[
+                                        styles.editMenuBtn,
+                                        ev.kind !== 'card' && styles.editMenuBorder,
+                                        ev.kind !== 'card' && { borderLeftColor: c.hair },
+                                      ]}
                                     >
-                                      <Text style={styles.editMenuText}>复制</Text>
+                                      <Text style={[styles.editMenuText, { color: c.ink }]}>复制</Text>
                                     </V2Pressable>
                                     <V2Pressable
                                       testID="timeline-ev-mount"
                                       onPress={() => setMountEventId(ev.id)}
-                                      style={[styles.editMenuBtn, styles.editMenuBorder]}
+                                      style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
                                     >
-                                      <Text style={styles.editMenuText}>挂到别人</Text>
+                                      <Text style={[styles.editMenuText, { color: c.ink }]}>挂到别人</Text>
                                     </V2Pressable>
                                     <V2Pressable
                                       testID="timeline-ev-span"
@@ -1903,9 +1968,9 @@ function TimelineScreenContent({
                                         setSelectedEventId(null);
                                         setSpanEventId(ev.id);
                                       }}
-                                      style={[styles.editMenuBtn, styles.editMenuBorder]}
+                                      style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
                                     >
-                                      <Text style={styles.editMenuText}>拉长</Text>
+                                      <Text style={[styles.editMenuText, { color: c.ink }]}>拉长</Text>
                                     </V2Pressable>
                                     <V2Pressable
                                       testID="timeline-ev-move"
@@ -1913,9 +1978,9 @@ function TimelineScreenContent({
                                         setSelectedEventId(null);
                                         setMoveEventState({ eventId: ev.id, fromLaneId: row.lane.id });
                                       }}
-                                      style={[styles.editMenuBtn, styles.editMenuBorder]}
+                                      style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
                                     >
-                                      <Text style={styles.editMenuText}>移动</Text>
+                                      <Text style={[styles.editMenuText, { color: c.ink }]}>移动</Text>
                                     </V2Pressable>
                                     <V2Pressable
                                       testID="timeline-ev-delete"
@@ -1924,9 +1989,9 @@ function TimelineScreenContent({
                                         timeline.deleteEvent(ev.id);
                                         setSelectedEventId(null);
                                       }}
-                                      style={[styles.editMenuBtn, styles.editMenuBorder]}
+                                      style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
                                     >
-                                      <Text style={[styles.editMenuText, { color: '#ff6b5e' }]}>删除</Text>
+                                      <Text style={[styles.editMenuText, { color: dangerInk }]}>删除</Text>
                                     </V2Pressable>
                                   </View>
                                 )}
@@ -1940,8 +2005,8 @@ function TimelineScreenContent({
                                     {
                                       left: Math.max(8, x1 - 40),
                                       top: cardTop + 72,
-                                      backgroundColor: 'rgba(44,48,46,0.95)',
-                                      borderColor: 'rgba(255,255,255,0.14)',
+                                      backgroundColor: popoverSurface,
+                                      borderColor: c.hair,
                                     },
                                   ]}
                                 >
@@ -1973,8 +2038,8 @@ function TimelineScreenContent({
                                           ]}
                                         >
                                           {ml.isCustom ? (
-                                            <View style={styles.customInitialBadge}>
-                                              <Text style={styles.customInitialText}>
+                                            <View style={[styles.customInitialBadge, { backgroundColor: c.soft }]}>
+                                              <Text style={[styles.customInitialText, { color: c.ink }]}>
                                                 {ml.name.slice(0, 1)}
                                               </Text>
                                             </View>
@@ -2043,6 +2108,8 @@ function TimelineScreenContent({
                                       left: ex - 6,
                                       top: lineAbsY + Math.round(18 * scale),
                                       width: Math.max(160, tickW - 32),
+                                      backgroundColor: popoverSurface,
+                                      borderColor: mix(c.acc, 0.35),
                                     },
                                   ]}
                                 >
@@ -2103,13 +2170,15 @@ function TimelineScreenContent({
                             top: cropBoxRect.top,
                             width: cropBoxRect.width,
                             height: cropBoxRect.height,
+                            borderColor: c.acc,
+                            backgroundColor: mix(c.acc, 0.08),
                           },
                         ]}
                       >
-                        <View style={[styles.cropHandle, { left: -6, top: -6 }]} />
-                        <View style={[styles.cropHandle, { right: -6, top: -6 }]} />
-                        <View style={[styles.cropHandle, { left: -6, bottom: -6 }]} />
-                        <View style={[styles.cropHandle, { right: -6, bottom: -6 }]} />
+                        <View style={[styles.cropHandle, { left: -6, top: -6, backgroundColor: c.pop, borderColor: c.acc }]} />
+                        <View style={[styles.cropHandle, { right: -6, top: -6, backgroundColor: c.pop, borderColor: c.acc }]} />
+                        <View style={[styles.cropHandle, { left: -6, bottom: -6, backgroundColor: c.pop, borderColor: c.acc }]} />
+                        <View style={[styles.cropHandle, { right: -6, bottom: -6, backgroundColor: c.pop, borderColor: c.acc }]} />
                       </View>
                       <View
                         testID="timeline-crop-menu"
@@ -2118,6 +2187,8 @@ function TimelineScreenContent({
                           {
                             left: Math.max(8, cropBoxRect.left + cropBoxRect.width / 2 - 72),
                             top: Math.max(4, cropBoxRect.top - 48),
+                            backgroundColor: editMenuSurface,
+                            borderColor: c.hair,
                           },
                         ]}
                       >
@@ -2126,12 +2197,12 @@ function TimelineScreenContent({
                           onPress={() => handleCropAction('copy')}
                           style={styles.editMenuBtn}
                         >
-                          <Text style={styles.editMenuText}>复制</Text>
+                          <Text style={[styles.editMenuText, { color: c.ink }]}>复制</Text>
                         </V2Pressable>
                         <V2Pressable
                           testID="timeline-crop-share"
                           onPress={() => handleCropAction('share')}
-                          style={[styles.editMenuBtn, styles.editMenuBorder]}
+                          style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
                         >
                           <Text style={[styles.editMenuText, { color: c.acc }]}>贴到共享</Text>
                         </V2Pressable>
@@ -2212,7 +2283,6 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     height: 1,
-    backgroundColor: 'rgba(236,232,222,0.16)',
   },
   axisDot: {
     position: 'absolute',
@@ -2249,7 +2319,6 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: -4,
     borderRadius: 14,
-    backgroundColor: 'rgba(237,209,154,0.08)',
   },
   appendTickBtn: {
     position: 'absolute',
@@ -2261,7 +2330,6 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     height: 1,
-    backgroundColor: 'rgba(236,232,222,0.2)',
   },
   cellHit: {
     position: 'absolute',
@@ -2301,7 +2369,6 @@ const styles = StyleSheet.create({
     height: 0,
     borderTopWidth: 2,
     borderStyle: 'dashed',
-    borderColor: 'rgba(237,209,154,0.65)',
     zIndex: 4,
   },
   eventCard: {
@@ -2346,7 +2413,6 @@ const styles = StyleSheet.create({
     height: 76,
     borderRadius: 6,
     overflow: 'hidden',
-    backgroundColor: 'rgba(0,0,0,0.3)',
   },
   clueCardThumb: {
     width: 58,
@@ -2360,7 +2426,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 4,
-    backgroundColor: 'rgba(20,26,24,0.65)',
   },
   clueCardStateText: {
     fontFamily: SONG,
@@ -2380,9 +2445,7 @@ const styles = StyleSheet.create({
     zIndex: 14,
     padding: 8,
     borderRadius: 10,
-    backgroundColor: 'rgba(20,26,24,0.92)',
     borderWidth: 1,
-    borderColor: 'rgba(237,209,154,0.35)',
     gap: 6,
   },
   editorPlaceInput: {
@@ -2412,7 +2475,7 @@ const styles = StyleSheet.create({
     zIndex: 25,
     flexDirection: 'row',
     borderRadius: 10,
-    backgroundColor: 'rgba(58,58,60,0.96)',
+    borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
   },
   editMenuBtn: {
@@ -2421,10 +2484,8 @@ const styles = StyleSheet.create({
   },
   editMenuBorder: {
     borderLeftWidth: StyleSheet.hairlineWidth,
-    borderLeftColor: 'rgba(255,255,255,0.18)',
   },
   editMenuText: {
-    color: '#ffffff',
     fontSize: 14,
     fontFamily: SONG,
   },
@@ -2482,14 +2543,12 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 21,
-    backgroundColor: 'rgba(255,255,255,0.08)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   customInitialText: {
     fontFamily: SONG,
     fontSize: 20,
-    color: '#f4f1e6',
     fontStyle: 'italic',
   },
   customRoleWrap: {
@@ -2500,7 +2559,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(236,232,222,0.3)',
     paddingBottom: 4,
   },
   customRoleInput: {
@@ -2543,18 +2601,14 @@ const styles = StyleSheet.create({
     position: 'absolute',
     zIndex: 18,
     borderWidth: 1.5,
-    borderColor: '#4f9bff',
     borderRadius: 4,
-    backgroundColor: 'rgba(79,155,255,0.06)',
   },
   cropHandle: {
     position: 'absolute',
     width: 11,
     height: 11,
     borderRadius: 6,
-    backgroundColor: '#ffffff',
     borderWidth: 1.5,
-    borderColor: '#4f9bff',
   },
   emptyHintWrap: {
     position: 'absolute',

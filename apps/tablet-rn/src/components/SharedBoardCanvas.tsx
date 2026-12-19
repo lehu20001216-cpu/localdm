@@ -29,7 +29,7 @@ import type {
   SharedBoardStroke,
 } from '../data/sharedBoardStore';
 import { V2Pressable } from '../v2/kit';
-import { SONG, useV2 } from '../v2/theme';
+import { mix, SONG, useV2 } from '../v2/theme';
 
 export type SharedBoardToolMode = 'scroll' | 'pen' | 'eraser' | 'lasso';
 
@@ -186,7 +186,7 @@ function SharedElementCard({
   onOpenCard,
   onJumpToSource,
 }: SharedElementCardProps) {
-  const { c } = useV2();
+  const { c, dark } = useV2();
   const [dragging, setDragging] = useState(false);
   const [dragOffset, setDragOffset] = useState({ dx: 0, dy: 0 });
   const [editing, setEditing] = useState(false);
@@ -302,17 +302,17 @@ function SharedElementCard({
           width: element.width,
           minHeight: element.height,
           borderColor: isLassoSelected
-            ? '#edd19a'
+            ? c.acc
             : dragging
-              ? '#edd19a'
+              ? c.acc
               : isMine
-                ? 'rgba(237, 209, 154, 0.34)'
-                : 'rgba(244, 241, 230, 0.16)',
+                ? mix(c.acc, 0.38)
+                : c.hair,
           backgroundColor: isCard
-            ? 'rgba(24, 30, 28, 0.96)'
+            ? c.pop
             : isSticker
-              ? 'rgba(242, 237, 224, 0.96)'
-              : 'rgba(28, 36, 33, 0.95)',
+              ? c.paper
+              : mix(c.pop, dark ? 0.96 : 0.98),
         },
       ]}
       {...panResponder.panHandlers}
@@ -335,9 +335,9 @@ function SharedElementCard({
       >
         {isCard ? (
           cardRecalled ? (
-            <View testID={`shared-card-recalled-${element.id}`} style={styles.recalledBox}>
-              <Text style={styles.recalledTitle}>已收回</Text>
-              <Text style={styles.recalledSub}>
+            <View testID={`shared-card-recalled-${element.id}`} style={[styles.recalledBox, { backgroundColor: c.soft }]}>
+              <Text style={[styles.recalledTitle, { color: c.ink2 }]}>已收回</Text>
+              <Text style={[styles.recalledSub, { color: c.ink3 }]}>
                 {element.sourceLabel || '这张线索卡已被主持人收回'}
               </Text>
             </View>
@@ -346,24 +346,26 @@ function SharedElementCard({
               {cardImageUri ? (
                 <Image
                   source={cardImageHeaders ? { uri: cardImageUri, headers: cardImageHeaders } : { uri: cardImageUri }}
-                  style={styles.cardImage}
+                  style={[styles.cardImage, { backgroundColor: mix(c.bg, 0.45) }]}
                   resizeMode="cover"
                 />
               ) : (
                 <View
                   testID={!faceVisible ? `shared-card-unflipped-${element.id}` : undefined}
-                  style={styles.cardPlaceholder}
+                  style={[styles.cardPlaceholder, { backgroundColor: c.soft }]}
                 >
-                  <Text style={styles.cardPlaceholderText}>
+                  <Text style={[styles.cardPlaceholderText, { color: c.ink2 }]}>
                     {!faceVisible ? '未翻开' : showBackFace ? '背面线索' : '正面线索'}
                   </Text>
                 </View>
               )}
               <View style={styles.cardFooter}>
-                <Text numberOfLines={1} style={styles.cardTitle}>
+                <Text numberOfLines={1} style={[styles.cardTitle, { color: c.ink }]}>
                   {card?.displayName || element.sourceLabel || '线索卡'}
                 </Text>
-                {showBackFace ? <Text style={styles.cardFaceTag}>背面</Text> : null}
+                {showBackFace ? (
+                  <Text style={[styles.cardFaceTag, { color: c.acc, backgroundColor: mix(c.acc, 0.16) }]}>背面</Text>
+                ) : null}
               </View>
             </View>
           )
@@ -372,12 +374,12 @@ function SharedElementCard({
             {element.imageDataUri ? (
               <Image
                 source={{ uri: element.imageDataUri }}
-                style={styles.stickerImage}
+                style={[styles.stickerImage, { backgroundColor: mix(c.paperInk, 0.12) }]}
                 resizeMode="cover"
               />
             ) : null}
             {element.text ? (
-              <Text style={styles.stickerText}>{element.text}</Text>
+              <Text style={[styles.stickerText, { color: c.paperInk }]}>{element.text}</Text>
             ) : null}
             {element.sourceLabel ? (
               onJumpToSource && (element.sourcePage ?? 0) > 0 ? (
@@ -386,14 +388,14 @@ function SharedElementCard({
                   accessibilityRole="button"
                   accessibilityLabel={`跳回${element.sourceLabel}`}
                   onPress={() => onJumpToSource(element)}
-                  style={styles.stickerSourceBtn}
+                  style={[styles.stickerSourceBtn, { backgroundColor: mix(c.paperInk, 0.08) }]}
                 >
-                  <Text numberOfLines={1} style={styles.stickerSourceLink}>
+                  <Text numberOfLines={1} style={[styles.stickerSourceLink, { color: dark ? '#7c5a1c' : c.acc }]}>
                     {element.sourceLabel}
                   </Text>
                 </V2Pressable>
               ) : (
-                <Text numberOfLines={1} style={styles.stickerSource}>
+                <Text numberOfLines={1} style={[styles.stickerSource, { color: mix(c.paperInk, 0.65) }]}>
                   {element.sourceLabel}
                 </Text>
               )
@@ -423,9 +425,9 @@ function SharedElementCard({
                   accessibilityRole="button"
                   accessibilityLabel={`跳回${element.sourceLabel}`}
                   onPress={() => onJumpToSource(element)}
-                  style={styles.textSourceBtn}
+                  style={[styles.textSourceBtn, { backgroundColor: mix(c.acc, 0.14) }]}
                 >
-                  <Text numberOfLines={1} style={styles.textSourceLink}>
+                  <Text numberOfLines={1} style={[styles.textSourceLink, { color: c.acc }]}>
                     {element.sourceLabel}
                   </Text>
                 </V2Pressable>
@@ -433,7 +435,7 @@ function SharedElementCard({
                 <Text
                   testID={`shared-board-source-${element.id}`}
                   numberOfLines={1}
-                  style={styles.textSource}
+                  style={[styles.textSource, { color: mix(c.acc, 0.82) }]}
                 >
                   {element.sourceLabel}
                 </Text>
@@ -448,12 +450,12 @@ function SharedElementCard({
             numberOfLines={1}
             style={[
               styles.authorBadge,
-              isSticker ? styles.authorBadgeOnPaper : null,
+              { color: isSticker ? mix(c.paperInk, 0.62) : c.ink3 },
             ]}
           >
             {authorLabel}
           </Text>
-          {dragging ? <Text style={styles.draggingTag}>拖动中</Text> : null}
+          {dragging ? <Text style={[styles.draggingTag, { color: c.acc }]}>拖动中</Text> : null}
         </View>
       </Pressable>
     </View>
@@ -493,7 +495,32 @@ export function SharedBoardCanvas({
   onPasteAt,
   onSystemUndoRedo,
 }: SharedBoardCanvasProps) {
-  const { c } = useV2();
+  const { c, dark } = useV2();
+  const dangerTone = dark ? '#f0a08c' : '#a63621';
+  const menuCardTheme = {
+    backgroundColor: c.pop,
+    borderColor: mix(c.acc, dark ? 0.34 : 0.38),
+  };
+  const menuBtnTheme = {
+    backgroundColor: c.soft,
+  };
+  const menuDangerTheme = {
+    backgroundColor: mix(dangerTone, dark ? 0.18 : 0.12),
+    borderWidth: 1,
+    borderColor: mix(dangerTone, dark ? 0.42 : 0.38),
+  };
+  const lassoDraftTheme = {
+    borderColor: c.acc,
+    backgroundColor: mix(c.acc, 0.1),
+  };
+  const lassoBoxTheme = {
+    borderColor: c.acc,
+    backgroundColor: mix(c.acc, 0.08),
+  };
+  const lassoActionsTheme = {
+    backgroundColor: c.pop,
+    borderColor: mix(c.acc, 0.36),
+  };
   const NativeBoardView = useMemo(() => getNativeBoardView(), []);
   const nativeInstanceId = useMemo(
     () => `shared-board-${Math.random().toString(36).slice(2, 10)}`,
@@ -806,7 +833,7 @@ export function SharedBoardCanvas({
     return (
       <View
         testID="shared-board-native-container"
-        style={styles.nativeContainer}
+        style={[styles.nativeContainer, { backgroundColor: c.bg }]}
         onLayout={(evt) => {
           const { width, height } = evt.nativeEvent.layout;
           setNativeContainerSize({ width, height });
@@ -940,6 +967,7 @@ export function SharedBoardCanvas({
                 pointerEvents="none"
                 style={[
                   styles.lassoDraft,
+                  lassoDraftTheme,
                   {
                     left: nativeDraftBox.left,
                     top: nativeDraftBox.top,
@@ -954,6 +982,7 @@ export function SharedBoardCanvas({
                 testID="shared-board-lasso-box"
                 style={[
                   styles.lassoSelectionBox,
+                  lassoBoxTheme,
                   {
                     left: nativeSelectionBox.left,
                     top: nativeSelectionBox.top,
@@ -963,23 +992,23 @@ export function SharedBoardCanvas({
                 ]}
                 {...lassoDragResponder.panHandlers}
               >
-                <View style={styles.lassoActions}>
-                  <Text style={styles.lassoSummary}>
+                <View style={[styles.lassoActions, lassoActionsTheme]}>
+                  <Text style={[styles.lassoSummary, { color: c.acc }]}>
                     已选 {lassoSelection.elementIds.length} 张 · {lassoStrokeCount} 笔
                   </Text>
                   <V2Pressable
                     testID="shared-board-lasso-copy"
                     onPress={onCopyLasso}
-                    style={styles.lassoBtn}
+                    style={[styles.lassoBtn, menuBtnTheme]}
                   >
-                    <Text style={styles.lassoBtnText}>复制</Text>
+                    <Text style={[styles.lassoBtnText, { color: c.ink }]}>复制</Text>
                   </V2Pressable>
                   <V2Pressable
                     testID="shared-board-lasso-clear"
                     onPress={onClearLasso}
-                    style={styles.lassoBtn}
+                    style={[styles.lassoBtn, menuBtnTheme]}
                   >
-                    <Text style={styles.lassoBtnText}>取消</Text>
+                    <Text style={[styles.lassoBtnText, { color: c.ink }]}>取消</Text>
                   </V2Pressable>
                 </View>
               </View>
@@ -993,13 +1022,14 @@ export function SharedBoardCanvas({
             testID="shared-board-attribution-menu"
             style={[
               styles.attributionMenu,
+              menuCardTheme,
               {
                 left: Math.max(16, Math.min(nativeMenuMaxLeft, menu.x)),
                 top: Math.max(16, Math.min(nativeMenuMaxTop, menu.y)),
               },
             ]}
           >
-            <Text testID="shared-board-attribution-author" style={styles.attributionTitle}>
+            <Text testID="shared-board-attribution-author" style={[styles.attributionTitle, { color: c.acc }]}>
               {menu.kind === 'element'
                 ? authorCaption(
                     menu.element.authorRoleId,
@@ -1015,9 +1045,9 @@ export function SharedBoardCanvas({
                     onCopyElement(menu.element);
                     setMenu(null);
                   }}
-                  style={styles.menuBtn}
+                  style={[styles.menuBtn, menuBtnTheme]}
                 >
-                  <Text style={styles.menuBtnText}>复制</Text>
+                  <Text style={[styles.menuBtnText, { color: c.ink }]}>复制</Text>
                 </V2Pressable>
               ) : null}
               {currentRoleId &&
@@ -1034,17 +1064,17 @@ export function SharedBoardCanvas({
                     }
                     setMenu(null);
                   }}
-                  style={[styles.menuBtn, styles.menuBtnDanger]}
+                  style={[styles.menuBtn, menuDangerTheme]}
                 >
-                  <Text style={styles.menuBtnDangerText}>删除</Text>
+                  <Text style={[styles.menuBtnDangerText, { color: dangerTone }]}>删除</Text>
                 </V2Pressable>
               ) : null}
               <V2Pressable
                 testID="shared-board-menu-close"
                 onPress={() => setMenu(null)}
-                style={styles.menuBtn}
+                style={[styles.menuBtn, menuBtnTheme]}
               >
-                <Text style={styles.menuBtnText}>关闭</Text>
+                <Text style={[styles.menuBtnText, { color: c.ink }]}>关闭</Text>
               </V2Pressable>
             </View>
           </View>
@@ -1056,6 +1086,7 @@ export function SharedBoardCanvas({
             testID="shared-board-paste-menu"
             style={[
               styles.pasteMenu,
+              menuCardTheme,
               {
                 left: pasteMenuPos.viewX ?? pasteMenuPos.x,
                 top: pasteMenuPos.viewY ?? pasteMenuPos.y,
@@ -1068,7 +1099,7 @@ export function SharedBoardCanvas({
                 onPasteAt(pasteMenuPos.x, pasteMenuPos.y);
                 setPasteMenuPos(null);
               }}
-              style={styles.menuBtn}
+              style={[styles.menuBtn, menuBtnTheme]}
             >
               <Text style={[styles.menuBtnText, { color: c.acc }]}>贴到这里</Text>
             </V2Pressable>
@@ -1077,9 +1108,15 @@ export function SharedBoardCanvas({
 
         {/* Native inline text edit overlay */}
         {nativeEditElement ? (
-          <View testID="shared-board-native-text-editor" style={styles.nativeEditorOverlay}>
-            <View style={styles.nativeEditorCard}>
-              <Text style={styles.attributionTitle}>编辑文字便签</Text>
+          <View
+            testID="shared-board-native-text-editor"
+            style={[
+              styles.nativeEditorOverlay,
+              { backgroundColor: dark ? 'rgba(9, 12, 11, 0.56)' : 'rgba(36, 24, 21, 0.38)' },
+            ]}
+          >
+            <View style={[styles.nativeEditorCard, menuCardTheme]}>
+              <Text style={[styles.attributionTitle, { color: c.acc }]}>编辑文字便签</Text>
               <TextInput
                 testID="shared-board-native-text-input"
                 value={nativeEditDraft}
@@ -1092,9 +1129,9 @@ export function SharedBoardCanvas({
                 <V2Pressable
                   testID="shared-board-native-text-cancel"
                   onPress={() => setNativeEditElement(null)}
-                  style={styles.menuBtn}
+                  style={[styles.menuBtn, menuBtnTheme]}
                 >
-                  <Text style={styles.menuBtnText}>取消</Text>
+                  <Text style={[styles.menuBtnText, { color: c.ink }]}>取消</Text>
                 </V2Pressable>
                 <V2Pressable
                   testID="shared-board-native-text-save"
@@ -1105,7 +1142,7 @@ export function SharedBoardCanvas({
                     }
                     setNativeEditElement(null);
                   }}
-                  style={styles.menuBtn}
+                  style={[styles.menuBtn, menuBtnTheme]}
                 >
                   <Text style={[styles.menuBtnText, { color: c.acc }]}>保存</Text>
                 </V2Pressable>
@@ -1118,7 +1155,7 @@ export function SharedBoardCanvas({
   }
 
   return (
-    <View testID="shared-board-canvas" style={styles.root}>
+    <View testID="shared-board-canvas" style={[styles.root, { backgroundColor: c.bg }]}>
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
@@ -1144,6 +1181,7 @@ export function SharedBoardCanvas({
             style={[
               styles.surface,
               {
+                backgroundColor: c.bg,
                 width: CANVAS_W * safeScale,
                 height: CANVAS_H * safeScale,
               },
@@ -1153,6 +1191,7 @@ export function SharedBoardCanvas({
               style={[
                 styles.scaledCanvas,
                 {
+                  backgroundColor: c.bg,
                   width: CANVAS_W,
                   height: CANVAS_H,
                   transform: [
@@ -1164,7 +1203,10 @@ export function SharedBoardCanvas({
               ]}
             >
               {/* Subtle chalkboard grid */}
-              <View pointerEvents="none" style={styles.boardGrid} />
+              <View
+                pointerEvents="none"
+                style={[styles.boardGrid, { borderColor: mix(c.acc, dark ? 0.06 : 0.1) }]}
+              />
 
               {/* Bottom read-only layer: other players' strokes */}
               <Svg
@@ -1264,6 +1306,7 @@ export function SharedBoardCanvas({
                   pointerEvents="none"
                   style={[
                     styles.lassoDraft,
+                    lassoDraftTheme,
                     {
                       left: lassoDraft.x,
                       top: lassoDraft.y,
@@ -1280,6 +1323,7 @@ export function SharedBoardCanvas({
                   testID="shared-board-lasso-box"
                   style={[
                     styles.lassoSelectionBox,
+                    lassoBoxTheme,
                     {
                       left: lassoSelection.rect.x + lassoDragOffset.dx,
                       top: lassoSelection.rect.y + lassoDragOffset.dy,
@@ -1289,23 +1333,23 @@ export function SharedBoardCanvas({
                   ]}
                   {...lassoDragResponder.panHandlers}
                 >
-                  <View style={styles.lassoActions}>
-                    <Text style={styles.lassoSummary}>
+                  <View style={[styles.lassoActions, lassoActionsTheme]}>
+                    <Text style={[styles.lassoSummary, { color: c.acc }]}>
                       已选 {lassoSelection.elementIds.length} 张 · {(lassoSelection.strokeIds ?? lassoSelection.ownStrokeIds).length} 笔
                     </Text>
                     <V2Pressable
                       testID="shared-board-lasso-copy"
                       onPress={onCopyLasso}
-                      style={styles.lassoBtn}
+                      style={[styles.lassoBtn, menuBtnTheme]}
                     >
-                      <Text style={styles.lassoBtnText}>复制</Text>
+                      <Text style={[styles.lassoBtnText, { color: c.ink }]}>复制</Text>
                     </V2Pressable>
                     <V2Pressable
                       testID="shared-board-lasso-clear"
                       onPress={onClearLasso}
-                      style={styles.lassoBtn}
+                      style={[styles.lassoBtn, menuBtnTheme]}
                     >
-                      <Text style={styles.lassoBtnText}>取消</Text>
+                      <Text style={[styles.lassoBtnText, { color: c.ink }]}>取消</Text>
                     </V2Pressable>
                   </View>
                 </View>
@@ -1317,6 +1361,7 @@ export function SharedBoardCanvas({
                   testID="shared-board-attribution-menu"
                   style={[
                     styles.attributionMenu,
+                    menuCardTheme,
                     {
                       left: Math.min(CANVAS_W - 220, Math.max(16, menu.x)),
                       top: Math.min(CANVAS_H - 120, Math.max(16, menu.y)),
@@ -1325,7 +1370,7 @@ export function SharedBoardCanvas({
                 >
                   <Text
                     testID="shared-board-attribution-author"
-                    style={styles.attributionTitle}
+                    style={[styles.attributionTitle, { color: c.acc }]}
                   >
                     {menu.kind === 'element'
                       ? authorCaption(
@@ -1342,9 +1387,9 @@ export function SharedBoardCanvas({
                           onCopyElement(menu.element);
                           setMenu(null);
                         }}
-                        style={styles.menuBtn}
+                        style={[styles.menuBtn, menuBtnTheme]}
                       >
-                        <Text style={styles.menuBtnText}>复制</Text>
+                        <Text style={[styles.menuBtnText, { color: c.ink }]}>复制</Text>
                       </V2Pressable>
                     ) : null}
                     {currentRoleId &&
@@ -1361,17 +1406,17 @@ export function SharedBoardCanvas({
                           }
                           setMenu(null);
                         }}
-                        style={[styles.menuBtn, styles.menuBtnDanger]}
+                        style={[styles.menuBtn, menuDangerTheme]}
                       >
-                        <Text style={styles.menuBtnDangerText}>删除</Text>
+                        <Text style={[styles.menuBtnDangerText, { color: dangerTone }]}>删除</Text>
                       </V2Pressable>
                     ) : null}
                     <V2Pressable
                       testID="shared-board-menu-close"
                       onPress={() => setMenu(null)}
-                      style={styles.menuBtn}
+                      style={[styles.menuBtn, menuBtnTheme]}
                     >
-                      <Text style={styles.menuBtnText}>关闭</Text>
+                      <Text style={[styles.menuBtnText, { color: c.ink }]}>关闭</Text>
                     </V2Pressable>
                   </View>
                 </View>
@@ -1383,6 +1428,7 @@ export function SharedBoardCanvas({
                   testID="shared-board-paste-menu"
                   style={[
                     styles.pasteMenu,
+                    menuCardTheme,
                     {
                       left: Math.min(CANVAS_W - 140, Math.max(16, pasteMenuPos.x)),
                       top: Math.min(CANVAS_H - 64, Math.max(16, pasteMenuPos.y)),
@@ -1395,7 +1441,7 @@ export function SharedBoardCanvas({
                       onPasteAt(pasteMenuPos.x, pasteMenuPos.y);
                       setPasteMenuPos(null);
                     }}
-                    style={styles.menuBtn}
+                    style={[styles.menuBtn, menuBtnTheme]}
                   >
                     <Text style={[styles.menuBtnText, { color: c.acc }]}>贴到这里</Text>
                   </V2Pressable>
@@ -1412,11 +1458,9 @@ export function SharedBoardCanvas({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#121816',
   },
   nativeContainer: {
     flex: 1,
-    backgroundColor: '#121816',
   },
   scroll: {
     flex: 1,
@@ -1425,13 +1469,11 @@ const styles = StyleSheet.create({
     flexGrow: 1,
   },
   surface: {
-    backgroundColor: '#141b19',
     position: 'relative',
     overflow: 'hidden',
   },
   scaledCanvas: {
     position: 'relative',
-    backgroundColor: '#141b19',
   },
   boardGrid: {
     position: 'absolute',
@@ -1440,7 +1482,6 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     borderWidth: 1,
-    borderColor: 'rgba(237, 209, 154, 0.05)',
   },
   elementCard: {
     position: 'absolute',
@@ -1464,28 +1505,23 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 112,
     borderRadius: 6,
-    backgroundColor: 'rgba(18, 24, 22, 0.14)',
   },
   stickerText: {
     fontSize: 13,
     lineHeight: 19,
-    color: '#22201b',
     fontFamily: SONG,
   },
   stickerSource: {
     fontSize: 11,
-    color: '#6b6355',
   },
   stickerSourceBtn: {
     alignSelf: 'flex-start',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 6,
-    backgroundColor: 'rgba(20, 26, 23, 0.08)',
   },
   stickerSourceLink: {
     fontSize: 11,
-    color: '#8b6a2b',
     fontWeight: '600',
   },
   cardBody: {
@@ -1495,19 +1531,16 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 138,
     borderRadius: 8,
-    backgroundColor: 'rgba(0, 0, 0, 0.28)',
   },
   cardPlaceholder: {
     width: '100%',
     height: 116,
     borderRadius: 8,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   cardPlaceholderText: {
     fontSize: 12,
-    color: 'rgba(244, 241, 230, 0.65)',
   },
   cardFooter: {
     flexDirection: 'row',
@@ -1519,13 +1552,10 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 13,
     fontWeight: '600',
-    color: '#f4f1e6',
     fontFamily: SONG,
   },
   cardFaceTag: {
     fontSize: 10,
-    color: '#edd19a',
-    backgroundColor: 'rgba(237, 209, 154, 0.16)',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 999,
@@ -1536,18 +1566,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
     borderRadius: 8,
   },
   recalledTitle: {
     fontSize: 15,
     fontWeight: '600',
-    color: 'rgba(244, 241, 230, 0.56)',
     fontFamily: SONG,
   },
   recalledSub: {
     fontSize: 11,
-    color: 'rgba(244, 241, 230, 0.42)',
     textAlign: 'center',
   },
   textBody: {
@@ -1567,18 +1594,15 @@ const styles = StyleSheet.create({
   },
   textSource: {
     fontSize: 11,
-    color: 'rgba(237, 209, 154, 0.78)',
   },
   textSourceBtn: {
     alignSelf: 'flex-start',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 6,
-    backgroundColor: 'rgba(237, 209, 154, 0.12)',
   },
   textSourceLink: {
     fontSize: 11,
-    color: '#edd19a',
     fontWeight: '600',
   },
   authorStrip: {
@@ -1589,29 +1613,20 @@ const styles = StyleSheet.create({
   },
   authorBadge: {
     fontSize: 10,
-    color: 'rgba(244, 241, 230, 0.6)',
-  },
-  authorBadgeOnPaper: {
-    color: '#7a7060',
   },
   draggingTag: {
     fontSize: 10,
-    color: '#edd19a',
   },
   lassoDraft: {
     position: 'absolute',
     borderWidth: 1.5,
     borderStyle: 'dashed',
-    borderColor: '#edd19a',
-    backgroundColor: 'rgba(237, 209, 154, 0.1)',
     borderRadius: 8,
   },
   lassoSelectionBox: {
     position: 'absolute',
     borderWidth: 1.5,
     borderStyle: 'dashed',
-    borderColor: '#edd19a',
-    backgroundColor: 'rgba(237, 209, 154, 0.08)',
     borderRadius: 10,
   },
   lassoActions: {
@@ -1624,33 +1639,26 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: 'rgba(18, 25, 22, 0.94)',
     borderWidth: 1,
-    borderColor: 'rgba(237, 209, 154, 0.36)',
   },
   lassoSummary: {
     fontSize: 11,
-    color: '#edd19a',
     marginRight: 4,
   },
   lassoBtn: {
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 999,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
   },
   lassoBtnText: {
     fontSize: 11,
-    color: '#f4f1e6',
   },
   attributionMenu: {
     position: 'absolute',
     minWidth: 180,
     padding: 10,
     borderRadius: 14,
-    backgroundColor: 'rgba(18, 25, 22, 0.96)',
     borderWidth: 1,
-    borderColor: 'rgba(237, 209, 154, 0.3)',
     gap: 8,
     shadowColor: '#000',
     shadowOpacity: 0.45,
@@ -1659,7 +1667,6 @@ const styles = StyleSheet.create({
   },
   attributionTitle: {
     fontSize: 12,
-    color: '#edd19a',
     fontWeight: '600',
   },
   attributionRow: {
@@ -1671,29 +1678,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
   },
   menuBtnText: {
     fontSize: 12,
-    color: '#f4f1e6',
-  },
-  menuBtnDanger: {
-    backgroundColor: 'rgba(255, 118, 102, 0.18)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 118, 102, 0.4)',
   },
   menuBtnDangerText: {
     fontSize: 12,
-    color: '#ff8a7a',
     fontWeight: '600',
   },
   pasteMenu: {
     position: 'absolute',
     padding: 6,
     borderRadius: 12,
-    backgroundColor: 'rgba(18, 25, 22, 0.96)',
     borderWidth: 1,
-    borderColor: 'rgba(237, 209, 154, 0.3)',
   },
   nativeEditorOverlay: {
     position: 'absolute',
@@ -1701,7 +1698,6 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
     alignItems: 'center',
     justifyContent: 'center',
     padding: 20,
@@ -1711,9 +1707,7 @@ const styles = StyleSheet.create({
     maxWidth: 360,
     padding: 14,
     borderRadius: 14,
-    backgroundColor: 'rgba(18, 25, 22, 0.98)',
     borderWidth: 1,
-    borderColor: 'rgba(237, 209, 154, 0.32)',
     gap: 10,
   },
 });

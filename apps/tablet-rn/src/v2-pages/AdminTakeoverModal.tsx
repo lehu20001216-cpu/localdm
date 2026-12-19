@@ -154,9 +154,10 @@ export function AdminTakeoverModal({ visible, onClose, onSubmit }: AdminTakeover
 
   const slotBg = dark ? mix(c.bg, 0.92) : mix(c.soft, 0.95);
   const emptySlotBg = dark ? mix(c.bg, 0.65) : mix(c.soft, 0.65);
-  const errorBg = dark ? 'rgba(147, 0, 10, 0.42)' : 'rgba(192, 57, 43, 0.12)';
-  const errorBorder = dark ? 'rgba(255, 180, 171, 0.35)' : 'rgba(192, 57, 43, 0.35)';
-  const errorInk = dark ? '#ffb4ab' : '#9c2419';
+  const dangerTone = dark ? '#f0a08c' : '#a63621';
+  const errorBg = mix(dangerTone, dark ? 0.16 : 0.11);
+  const errorBorder = mix(dangerTone, dark ? 0.44 : 0.38);
+  const errorInk = dark ? '#f5b8a8' : '#8c2817';
 
   return (
     <WebDialogContainer

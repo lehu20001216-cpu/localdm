@@ -44,8 +44,6 @@ interface PageGroup {
   items: NotebookEntry[];
 }
 
-const BOARD_PEN_COLORS = ['#f4f1e6', '#edd19a', '#ff8a7a'] as const;
-
 function buildPageGroups(
   entries: readonly NotebookEntry[],
   onlyCurrentPage: boolean,
@@ -98,11 +96,16 @@ function buildPageGroups(
 }
 
 export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
-  const { c, dt, db } = useV2();
+  const { c, dark, dt, db } = useV2();
+  const penColors = useMemo(
+    () => (dark ? (['#f4ece1', c.acc, '#f0a08c'] as const) : (['#241815', c.acc, '#a63621'] as const)),
+    [dark, c.acc],
+  );
   const [viewMode, setViewMode] = useState<PersonalBoardViewMode>('canvas');
   const [onlyCurrentPage, setOnlyCurrentPage] = useState(false);
   const [toolMode, setToolMode] = useState<BoardToolMode>('scroll');
-  const [penColor, setPenColor] = useState<string>(BOARD_PEN_COLORS[0]);
+  const [penColorIndex, setPenColorIndex] = useState<number>(0);
+  const penColor = penColors[penColorIndex] ?? penColors[0];
   const [composerOpen, setComposerOpen] = useState(false);
   const [draftText, setDraftText] = useState('');
   const [focusedEntryId, setFocusedEntryId] = useState<string | null>(null);
@@ -128,6 +131,7 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
         styles.root,
         {
           paddingTop: dt,
+          backgroundColor: c.bg,
           borderLeftColor: c.hair,
         },
       ]}
@@ -138,7 +142,7 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
         style={[
           styles.header,
           {
-            backgroundColor: 'rgba(18, 25, 22, 0.94)',
+            backgroundColor: mix(c.pop, 0.94),
             borderBottomColor: c.hair,
           },
           Platform.OS === 'web'
@@ -158,13 +162,16 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
             <View
               style={[
                 styles.switchTrack,
-                { backgroundColor: onlyCurrentPage ? '#5f9e6e' : 'rgba(255,255,255,0.18)' },
+                { backgroundColor: onlyCurrentPage ? c.acc : c.soft, borderColor: c.hair },
               ]}
             >
               <View
                 style={[
                   styles.switchThumb,
-                  { transform: [{ translateX: onlyCurrentPage ? 16 : 0 }] },
+                  {
+                    backgroundColor: onlyCurrentPage ? c.on : c.ink2,
+                    transform: [{ translateX: onlyCurrentPage ? 16 : 0 }],
+                  },
                 ]}
               />
             </View>
@@ -200,7 +207,7 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
               accessibilityRole="button"
               accessibilityLabel="粘贴到个人黑板"
               onPress={() => props.onPasteFromClipboard()}
-              style={[styles.pillBtn, { borderColor: c.acc, backgroundColor: 'rgba(237,209,154,0.14)' }]}
+              style={[styles.pillBtn, { borderColor: c.acc, backgroundColor: mix(c.acc, 0.14) }]}
             >
               <Text style={{ fontFamily: SONG, fontSize: 13, fontWeight: '600', color: c.acc }}>粘贴</Text>
             </V2Pressable>
@@ -313,7 +320,7 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
               styles.bottomToolbar,
               {
                 bottom: 16 + db,
-                backgroundColor: 'rgba(26, 34, 31, 0.92)',
+                backgroundColor: mix(c.pop, 0.94),
                 borderColor: c.hair,
               },
             ]}
@@ -332,7 +339,7 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
                   accessibilityRole="button"
                   accessibilityLabel="滚动模式"
                   onPress={() => setToolMode('scroll')}
-                  style={[styles.toolChip, toolMode === 'scroll' ? { backgroundColor: 'rgba(237,209,154,0.2)' } : null]}
+                  style={[styles.toolChip, toolMode === 'scroll' ? { backgroundColor: mix(c.acc, 0.2) } : null]}
                 >
                   <Text style={{ fontFamily: SONG, fontSize: 13, color: toolMode === 'scroll' ? c.acc : c.ink2 }}>
                     浏览
@@ -343,7 +350,7 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
                   accessibilityRole="button"
                   accessibilityLabel="黑板写字"
                   onPress={() => setToolMode('pen')}
-                  style={[styles.toolChip, toolMode === 'pen' ? { backgroundColor: 'rgba(237,209,154,0.2)' } : null]}
+                  style={[styles.toolChip, toolMode === 'pen' ? { backgroundColor: mix(c.acc, 0.2) } : null]}
                 >
                   <Text style={{ fontFamily: SONG, fontSize: 13, color: toolMode === 'pen' ? c.acc : c.ink2 }}>
                     写字
@@ -354,29 +361,29 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
                   accessibilityRole="button"
                   accessibilityLabel="黑板橡皮"
                   onPress={() => setToolMode('eraser')}
-                  style={[styles.toolChip, toolMode === 'eraser' ? { backgroundColor: 'rgba(237,209,154,0.2)' } : null]}
+                  style={[styles.toolChip, toolMode === 'eraser' ? { backgroundColor: mix(c.acc, 0.2) } : null]}
                 >
                   <Text style={{ fontFamily: SONG, fontSize: 13, color: toolMode === 'eraser' ? c.acc : c.ink2 }}>
                     橡皮
                   </Text>
                 </V2Pressable>
                 <View style={styles.colorRow}>
-                  {BOARD_PEN_COLORS.map((hex) => (
+                  {penColors.map((hex, idx) => (
                     <V2Pressable
                       key={hex}
                       testID={`personal-board-color-${hex.slice(1)}`}
                       accessibilityRole="button"
                       accessibilityLabel={`选择笔色 ${hex}`}
                       onPress={() => {
-                        setPenColor(hex);
+                        setPenColorIndex(idx);
                         setToolMode('pen');
                       }}
                       style={[
                         styles.colorDot,
                         {
                           backgroundColor: hex,
-                          borderColor: penColor === hex ? c.acc : 'rgba(255,255,255,0.25)',
-                          borderWidth: penColor === hex ? 2 : 1,
+                          borderColor: penColorIndex === idx ? c.acc : c.hair,
+                          borderWidth: penColorIndex === idx ? 2 : 1,
                         },
                       ]}
                     />
@@ -398,7 +405,7 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
       ) : (
         <ScrollView
           testID="personal-board-page-list"
-          style={styles.listRoot}
+          style={[styles.listRoot, { backgroundColor: c.bg }]}
           contentContainerStyle={[styles.listContent, { paddingBottom: 32 + db }]}
           showsVerticalScrollIndicator={false}
         >
@@ -436,7 +443,7 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
                           <Image
                             source={{ uri: entry.imageDataUri }}
                             resizeMode="cover"
-                            style={styles.listThumb}
+                            style={[styles.listThumb, { backgroundColor: c.paper }]}
                           />
                         ) : null}
                         <View style={styles.listTextCol}>
@@ -479,7 +486,6 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#151c19',
     borderLeftWidth: StyleSheet.hairlineWidth,
   },
   header: {
@@ -514,12 +520,12 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     padding: 2,
     justifyContent: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
   },
   switchThumb: {
     width: 18,
     height: 18,
     borderRadius: 9,
-    backgroundColor: '#ffffff',
   },
   switchLabel: {
     fontFamily: SONG,
@@ -590,7 +596,6 @@ const styles = StyleSheet.create({
   },
   listRoot: {
     flex: 1,
-    backgroundColor: '#151c19',
   },
   listContent: {
     paddingHorizontal: 22,
@@ -627,7 +632,6 @@ const styles = StyleSheet.create({
     width: 96,
     height: 54,
     borderRadius: 6,
-    backgroundColor: '#ebe7dc',
   },
   listTextCol: {
     flex: 1,

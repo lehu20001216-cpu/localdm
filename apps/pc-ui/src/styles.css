@@ -62,6 +62,8 @@
   --error-surface: color-mix(in srgb, var(--warn) 14%, transparent);
   --warning-surface: color-mix(in srgb, var(--warn) 14%, transparent);
   --popover: var(--panel);
+  --pop: #131816;
+  --pop-b: rgba(244, 236, 225, 0.14);
   --disabled: color-mix(in srgb, var(--high) 65%, var(--bg));
   --disabled-text: var(--ink3);
   --scrim: rgb(9 12 11 / 72%);
@@ -143,6 +145,8 @@
   --error-surface: color-mix(in srgb, var(--warn) 12%, transparent);
   --warning-surface: color-mix(in srgb, var(--warn) 12%, transparent);
   --popover: var(--panel);
+  --pop: #faf8f3;
+  --pop-b: var(--line);
   --disabled: color-mix(in srgb, var(--high) 65%, var(--bg));
   --disabled-text: var(--ink3);
   --scrim: rgb(42 21 23 / 38%);
@@ -313,7 +317,7 @@ p { overflow-wrap: anywhere; }
 .muted { color: var(--ink3); font-size: var(--fs-13); line-height: var(--lead-control); }
 .eyebrow { font-size: var(--fs-12); line-height: 18px; color: var(--brass); font-weight: var(--weight-500); letter-spacing: .08em; }
 .success-text { color: var(--ok); }
-.error-text { color: var(--warn); }
+.error-text { color: var(--warn); overflow-wrap: anywhere; }
 .warning-text { color: var(--warn); }
 
 /* 按钮规范：主按钮胶囊形 --brass/--on-brass，次按钮细描边。 */
@@ -392,7 +396,7 @@ p { overflow-wrap: anywhere; }
   width: 22px;
   height: 22px;
   border-radius: 6px;
-  background: radial-gradient(circle at 30% 30% in oklch, #f2d59b, #a6702c);
+  background: radial-gradient(circle at 30% 30% in oklch, var(--brass), color-mix(in srgb, var(--brass) 58%, var(--deep)));
   display: grid;
   place-items: center;
   overflow: hidden;
@@ -1217,15 +1221,15 @@ p { overflow-wrap: anywhere; }
   flex-direction: column;
   gap: 0;
   width: min(860px, calc(100vw - 32px));
-  height: min(520px, calc(100vh - 32px));
+  height: auto;
+  max-height: calc(100vh - 32px);
   max-width: 860px;
   padding: 40px;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--panel) var(--glass-fill-pct), transparent);
-  backdrop-filter: blur(22px) saturate(1.3);
-  -webkit-backdrop-filter: blur(22px) saturate(1.3);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  background: var(--pop);
   color: var(--ink);
-  border: 1px solid color-mix(in srgb, var(--ink) var(--glass-border-pct), transparent);
+  border: 1px solid var(--pop-b);
   border-radius: var(--shape-hero);
   box-shadow: 0 18px 50px -18px color-mix(in srgb,black var(--glass-shadow-pct),transparent), inset 0 1px 0 color-mix(in srgb, var(--glass-glint) var(--glass-highlight-pct), transparent);
   transform: translateY(-16px);
@@ -1242,12 +1246,12 @@ p { overflow-wrap: anywhere; }
 }
 .fy-qr-dialog-body {
   width: 100%;
-  height: 100%;
+  height: auto;
   display: flex;
   flex-direction: row;
   align-items: stretch;
   gap: 44px;
-  overflow: hidden;
+  overflow: visible;
 }
 .fy-pair-qrbox { width: 300px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 16px; }
 .fy-pair-qr { position: relative; width: 260px; height: 260px; border-radius: var(--shape-pill); background: #FBF6EE; overflow: hidden; box-shadow: 0 20px 50px -20px rgba(0, 0, 0, .7); transition: transform var(--dur-800), filter var(--dur-800); }
@@ -1288,7 +1292,7 @@ p { overflow-wrap: anywhere; }
 .fy-pair-start.is-ready { opacity: 1; pointer-events: auto; animation: breathe 2.4s ease-in-out infinite; }
 .fy-pair-start.is-ready:hover:not(:disabled) { opacity: 1; }
 #sD .pane { position: absolute; left: 50%; top: 84px; width: 860px; height: 520px; transform: translateX(-50%); padding: 40px; border-radius: 28px; gap: 44px; }
-[data-slot=dialog-content].fy-qr-dialog.is-seats { width: min(860px, calc(100vw - 32px)); max-width: 860px; height: min(520px, calc(100vh - 32px)); padding: 40px; top: 84px; transform: translate(-50%, 0); }
+[data-slot=dialog-content].fy-qr-dialog.is-seats { width: min(860px, calc(100vw - 32px)); max-width: 860px; height: auto; max-height: calc(100vh - 108px); overflow-y: auto; padding: 40px; top: 84px; transform: translate(-50%, 0); }
 [data-slot=dialog-content].fy-qr-dialog.is-address { top: 96px; transform: translate(-50%, 0); }
 .fy-qr-dialog.is-seats .fy-qr-dialog-body { gap: 44px; }
 .fy-qr-dialog.is-seats .fy-pair-qrbox { width: 300px; justify-content: flex-start; gap: 16px; }
@@ -1964,15 +1968,17 @@ html[data-theme] .dg.dg-host.is-narrow-drawer.drawer-open > .main-wrap {
   top: 50%;
   width: min(420px, calc(100vw - 32px));
   max-width: 420px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  scrollbar-width: thin;
   display: flex;
   flex-direction: column;
   gap: 0;
   padding: var(--shape-dialog-pad) var(--shape-dialog-pad) var(--shape-pill);
-  border: 1px solid color-mix(in srgb, var(--ink) 9%, transparent);
+  border: 1px solid var(--pop-b);
   border-radius: var(--shape-dialog);
-  background: color-mix(in srgb, var(--panel) 74%, transparent);
-  backdrop-filter: blur(22px) saturate(1.3);
-  -webkit-backdrop-filter: blur(22px) saturate(1.3);
+  background: var(--pop);
+  color: var(--ink);
   box-shadow: 0 18px 50px -18px color-mix(in srgb,black 55%,transparent), inset 0 1px 0 color-mix(in srgb, var(--ink) 8%, transparent);
   /* 设计稿 L184–L186：`transform:translate(-50%,-46%) scale(.96)` → `.modal` 的
    * `translate(-50%,-50%) scale(1)`，过渡 `transform .5s cubic-bezier(.25,1.4,.4,1), opacity .3s`；

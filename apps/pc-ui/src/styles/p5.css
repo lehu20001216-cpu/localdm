@@ -56,8 +56,8 @@
 #p5s6 .p5-vbar button.ok { background: color-mix(in srgb, var(--brass) 24%, transparent); color: var(--brass); }
 
 [data-slot=dialog-overlay]:has(.fy-qr-dialog.is-address) { background: color-mix(in srgb, var(--deep) 72%, transparent); backdrop-filter: blur(3px); }
-[data-slot=dialog-content].fy-qr-dialog { width: min(900px, calc(100vw - 32px)); height: min(540px, calc(100vh - 32px)); max-width: 900px; padding: 36px 40px; transform: translate(-50%, -50%); }
-.fy-qr-dialog.pane { position: fixed; top: calc(50% + 6px); left: 50%; display: flex; border-radius: var(--shape-hero); background: var(--panel); }
+[data-slot=dialog-content].fy-qr-dialog { width: min(900px, calc(100vw - 32px)); height: auto; max-height: calc(100vh - 32px); overflow-y: auto; max-width: 900px; padding: 36px 40px; transform: translate(-50%, -50%); }
+.fy-qr-dialog.pane { position: fixed; top: calc(50% + 6px); left: 50%; display: flex; border-radius: var(--shape-hero); background: var(--pop); }
 :root:has(.fy-qr-dialog.is-address) [data-slot=dialog-overlay] { background: color-mix(in srgb, var(--deep) 72%, transparent); backdrop-filter: blur(3px); }
 .fy-qr-dialog.is-address rhead { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: var(--space-4); }
 .fy-qr-dialog.is-address rhead h3 { margin: 0; font-size: var(--fs-22); letter-spacing: .14em; }
