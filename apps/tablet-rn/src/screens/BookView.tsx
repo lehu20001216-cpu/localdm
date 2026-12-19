@@ -15,6 +15,7 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withSequence,
+  withSpring,
   withTiming,
 } from 'react-native-reanimated';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
@@ -783,6 +784,13 @@ export function BookView({
 
   const leafDeg = useSharedValue(0);
   const bookDragX = useSharedValue(0);
+  const spreadScale = useSharedValue(1);
+  const savedSpreadScale = useSharedValue(1);
+  const spreadTx = useSharedValue(0);
+  const spreadTy = useSharedValue(0);
+  const savedSpreadTx = useSharedValue(0);
+  const savedSpreadTy = useSharedValue(0);
+  const isSpreadZoomedSV = useSharedValue(0);
   /** 手指正带着翻的方向：1 往后，-1 往前，0 没在翻 */
   const leafDir = useSharedValue(0);
   const shakeX = useSharedValue(0);
@@ -882,50 +890,72 @@ export function BookView({
     selectPage(nextTarget);
   };
 
-  const pinchStarted = useSharedValue(0);
+  // 跨页整张缩放与拖动：两页当一整张一起缩放、一起拖动，捏合张开不得退出跨页（R-02 / K-03 / SH-03）
+  const clampSpreadOffset = (rawX: number, rawY: number, curScale: number) => {
+    'worklet';
+    const maxX = Math.max(0, (width * curScale - width) / 2);
+    const maxY = Math.max(0, (height * curScale - height) / 2);
+    return {
+      x: Math.max(-maxX, Math.min(maxX, rawX)),
+      y: Math.max(-maxY, Math.min(maxY, rawY)),
+    };
+  };
   const pinch = attachStylusGuard(
     Gesture.Pinch()
-      .onStart(() => {
-        'worklet';
-        pinchStarted.value = 0;
-      })
       .onUpdate((e) => {
         'worklet';
         if (e.pointerType === STYLUS_POINTER_TYPE) return;
-        if (!morphProgressSV || !onLivePinchStart) return;
-        if (e.scale > 1.02 || pinchStarted.value === 1) {
-          if (pinchStarted.value === 0) {
-            pinchStarted.value = 1;
-            runOnJS(onLivePinchStart)();
-          }
-          morphProgressSV.value = Math.max(0, Math.min(1, 1 - (e.scale - 1) / 1.35));
-        }
+        const nextScale = Math.min(4, Math.max(1, savedSpreadScale.value * e.scale));
+        spreadScale.value = nextScale;
+        const clamped = clampSpreadOffset(spreadTx.value, spreadTy.value, nextScale);
+        spreadTx.value = clamped.x;
+        spreadTy.value = clamped.y;
+        isSpreadZoomedSV.value = nextScale > 1.05 ? 1 : 0;
       })
       .onEnd((e, ok) => {
         'worklet';
         if (ok === false) {
-          if (pinchStarted.value === 1 && onLivePinchEnd) {
-            pinchStarted.value = 0;
-            runOnJS(onLivePinchEnd)(false);
-          }
+          spreadScale.value = savedSpreadScale.value;
+          spreadTx.value = savedSpreadTx.value;
+          spreadTy.value = savedSpreadTy.value;
+          isSpreadZoomedSV.value = savedSpreadScale.value > 1.05 ? 1 : 0;
           return;
         }
         if (e.pointerType === STYLUS_POINTER_TYPE) return;
-        if (pinchStarted.value === 1 && morphProgressSV && onLivePinchEnd) {
-          pinchStarted.value = 0;
-          const shouldExit = e.scale > 1.15 || e.velocity > 0.45;
-          runOnJS(onLivePinchEnd)(shouldExit);
-          return;
+        if (spreadScale.value <= 1.05) {
+          spreadScale.value = withSpring(1);
+          savedSpreadScale.value = 1;
+          spreadTx.value = withSpring(0);
+          spreadTy.value = withSpring(0);
+          savedSpreadTx.value = 0;
+          savedSpreadTy.value = 0;
+          isSpreadZoomedSV.value = 0;
+        } else {
+          savedSpreadScale.value = spreadScale.value;
+          savedSpreadTx.value = spreadTx.value;
+          savedSpreadTy.value = spreadTy.value;
+          isSpreadZoomedSV.value = 1;
         }
-        if (e.scale > 1.15) runOnJS(onExit)();
-      })
-      .onFinalize(() => {
+      }),
+  );
+  const spreadDoubleTap = attachStylusGuard(
+    Gesture.Tap()
+      .numberOfTaps(2)
+      .onEnd((e, ok) => {
         'worklet';
-        if (pinchStarted.value === 1) {
-          pinchStarted.value = 0;
-          if (onLivePinchEnd) {
-            runOnJS(onLivePinchEnd)(false);
-          }
+        if (ok === false || e.pointerType === STYLUS_POINTER_TYPE) return;
+        if (spreadScale.value > 1.05) {
+          spreadScale.value = withSpring(1);
+          savedSpreadScale.value = 1;
+          spreadTx.value = withSpring(0);
+          spreadTy.value = withSpring(0);
+          savedSpreadTx.value = 0;
+          savedSpreadTy.value = 0;
+          isSpreadZoomedSV.value = 0;
+        } else {
+          spreadScale.value = withSpring(2.5);
+          savedSpreadScale.value = 2.5;
+          isSpreadZoomedSV.value = 1;
         }
       }),
   );
@@ -975,6 +1005,16 @@ export function BookView({
       .onUpdate((e) => {
         'worklet';
         if (penDrawingSV.value === 1 || e.pointerType === STYLUS_POINTER_TYPE) return;
+        if (isSpreadZoomedSV.value === 1) {
+          const clamped = clampSpreadOffset(
+            savedSpreadTx.value + e.translationX,
+            savedSpreadTy.value + e.translationY,
+            spreadScale.value,
+          );
+          spreadTx.value = clamped.x;
+          spreadTy.value = clamped.y;
+          return;
+        }
         if (leafDir.value === 0) {
           const dir = e.translationX < 0 ? 1 : -1;
           if (dir > 0 ? !canTurnForward : !canTurnBack) {
@@ -992,10 +1032,27 @@ export function BookView({
       .onEnd((e, ok) => {
         'worklet';
         if (ok === false) {
-          bookDragX.value = withTiming(0, APP_MOTION.dragSettle);
+          if (isSpreadZoomedSV.value === 1) {
+            spreadTx.value = savedSpreadTx.value;
+            spreadTy.value = savedSpreadTy.value;
+          } else {
+            bookDragX.value = withTiming(0, APP_MOTION.dragSettle);
+          }
           return;
         }
         if (penDrawingSV.value === 1 || e.pointerType === STYLUS_POINTER_TYPE) return;
+        if (isSpreadZoomedSV.value === 1) {
+          const clamped = clampSpreadOffset(
+            savedSpreadTx.value + e.translationX,
+            savedSpreadTy.value + e.translationY,
+            spreadScale.value,
+          );
+          spreadTx.value = clamped.x;
+          spreadTy.value = clamped.y;
+          savedSpreadTx.value = clamped.x;
+          savedSpreadTy.value = clamped.y;
+          return;
+        }
         const dir = leafDir.value;
         if (dir === 0) {
           bookDragX.value = withTiming(0, APP_MOTION.dragSettle);
@@ -1129,8 +1186,14 @@ export function BookView({
 
   const stageDragStyle = useAnimatedStyle(() => ({
     transform: [
-      { translateX: bookDragX.value },
-      { scale: 1 - Math.min(0.03, Math.abs(bookDragX.value) / 2400) },
+      { translateX: isSpreadZoomedSV.value === 1 ? spreadTx.value : bookDragX.value },
+      { translateY: isSpreadZoomedSV.value === 1 ? spreadTy.value : 0 },
+      {
+        scale:
+          isSpreadZoomedSV.value === 1
+            ? spreadScale.value
+            : 1 - Math.min(0.03, Math.abs(bookDragX.value) / 2400),
+      },
     ],
   }));
 
@@ -1225,7 +1288,7 @@ export function BookView({
           { backgroundColor: designAlpha(palette.deep, 0.76) },
         ]}
       />
-      <GestureDetector gesture={Gesture.Simultaneous(pinch, swipe)}>
+      <GestureDetector gesture={Gesture.Simultaneous(pinch, swipe, spreadDoubleTap)}>
         <Animated.View style={[StyleSheet.absoluteFill, stageDragStyle]}>
           {/* 余页堆与中缝渐变 */}
           <BookStacksAndSpine

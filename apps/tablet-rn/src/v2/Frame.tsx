@@ -36,6 +36,7 @@ export function Frame({
   tools,
   hideNav = false,
   hideChrome = false,
+  bannerRightOffset = 0,
   overlay,
   children,
   ...p
@@ -44,6 +45,8 @@ export function Frame({
   hideNav?: boolean;
   /** 隐藏顶栏与底栏但不卸载主舞台 children，避免手势树被中途销毁 */
   hideChrome?: boolean;
+  /** 右侧分屏面板宽度（如横屏个人黑板），将顶栏工具胶囊限制在左侧主区域，避免双层顶栏叠放（R-08） */
+  bannerRightOffset?: number;
   /** 渲染在 frame-main 之外的顶层浮层（如 Toast、底部输入停靠层、高 zIndex 菜单），避免原生端被 frame-main 截断在 zIndex: 20 以下 */
   overlay?: React.ReactNode;
   children: React.ReactNode;
@@ -97,7 +100,16 @@ export function Frame({
           testID="frame-banner"
           accessibilityLabel="顶部栏"
           pointerEvents="box-none"
-          style={[styles.top, { top: 14 + dt, left: 26 + dl, right: 26 + dr, gap: tall ? 14 : 24, paddingRight: tall ? 8 : 22 }]}
+          style={[
+            styles.top,
+            {
+              top: 14 + dt,
+              left: 26 + dl,
+              right: (bannerRightOffset > 0 ? 12 : 26) + dr + bannerRightOffset,
+              gap: tall ? 14 : bannerRightOffset > 0 ? 12 : 24,
+              paddingRight: tall ? 8 : bannerRightOffset > 0 ? 4 : 22,
+            },
+          ]}
           {...bannerProps}
         >
           <View style={styles.row}>
