@@ -110,10 +110,9 @@ export function StylusInkOverlay(props: StylusInkOverlayProps) {
       })
       .onStart((e) => {
         'worklet';
-        const isAllowedPointer =
-          e.pointerType == null ||
-          e.pointerType === STYLUS_POINTER_TYPE ||
-          (allowFingerDrawing && e.pointerType === TOUCH_POINTER_TYPE);
+        const isAllowedFinger =
+          allowFingerDrawing && (e.pointerType === TOUCH_POINTER_TYPE || e.pointerType == null);
+        const isAllowedPointer = e.pointerType === STYLUS_POINTER_TYPE || isAllowedFinger;
         if (e.numberOfPointers > 1 || !isAllowedPointer) return;
         runOnJS(start)(e.x, e.y);
       })
