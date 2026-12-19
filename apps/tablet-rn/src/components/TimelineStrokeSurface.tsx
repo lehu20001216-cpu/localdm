@@ -192,6 +192,7 @@ export function TimelineActiveCellCanvas({
   const [draftPts, setDraftPts] = useState<BoardStrokePoint[] | null>(null);
   const draftPtsRef = useRef<BoardStrokePoint[]>([]);
   const drawingRef = useRef(false);
+  const responderStartRef = useRef<{ pageX: number; pageY: number; locX: number; locY: number } | null>(null);
 
   const strokesSig = useMemo(
     () => (NativeView ? computeBoardStrokesRenderSignature(strokes) : ''),
@@ -231,7 +232,6 @@ export function TimelineActiveCellCanvas({
   }
 
   // Web / Expo Go / Android 回落层：Pencil/鼠标随时写；手指仅在 allowFingerDrawing 为真时写
-  const responderStartRef = useRef<{ pageX: number; pageY: number; locX: number; locY: number } | null>(null);
 
   const webHandlers = Platform.OS === 'web'
     ? ({
