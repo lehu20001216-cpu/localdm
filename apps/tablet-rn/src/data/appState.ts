@@ -24,7 +24,9 @@ import {
   manifestPaths,
   manifestTotalBytes,
   manifestVersions,
+  parsePublicReaderManifest,
   parseReaderManifest,
+  type PublicReaderManifest,
   type ReaderManifest,
 } from './readerManifest';
 import { readerCacheProgress } from './readerCacheProgress';
@@ -104,7 +106,7 @@ import { getPref, setPref } from './storage';
 import { CardInspectionQueue, inspectionKey } from './cardInspections';
 import { captureTaskIdentity, isTaskIdentityCurrent, type TabletTaskIdentity } from './taskIdentity';
 import { findLocalDm, probeIdentify, type ProbeFetch } from './discovery';
-import { routeFor, storyOpenKey } from './route';
+import { publicCacheKey, roleCacheKey, routeFor, storyOpenKey } from './route';
 
 export interface ImageSourceDesc {
   kind: 'uri' | 'fake' | 'unavailable';
@@ -1085,6 +1087,75 @@ export class AppState {
   downloadFailed = false;
   private downloadPathSizes = new Map<string, number>();
   private downloadPreferenceIdentity: string | null = null;
+  // 两层缓存键：公开层「包标识+代次」，角色层「包标识+代次+角色」。
+  private publicPrefetchKey: string | null = null;
+  private publicPrefetchEpoch = 0;
+  private publicPrefetchBusy = false;
+  private publicPrefetchTotal = 0;
+  private publicPrefetchReadyPaths = new Set<string>();
+  private roleLayerKey: string | null = null;
+
+  private invalidateBothCacheLayers(): void {
+    ++this.publicPrefetchEpoch;
+    this.publicPrefetchKey = null;
+    this.publicPrefetchBusy = false;
+    this.publicPrefetchTotal = 0;
+    this.publicPrefetchReadyPaths.clear();
+    this.roleLayerKey = null;
+    this.resetReaderAuthorization(true);
+  }
+
+  /**
+   * 公开层后台预取（规格第 1/4 节，选项「甲」）：
+   * 在 opened / pickRole 阶段悄悄下载封面、手册页和普通线索卡，写入同一内容寻址缓存。
+   * 认领角色后角色层清单 activate 直接命中这些条目，不再重复下载。
+   */
+  private async prefetchPublicLayer(client: TabletApi): Promise<void> {
+    if (this.api !== client || !this.online || this.catalog.storyState !== 'Ready') return;
+    const key = publicCacheKey(this.catalog);
+    if (!key || key === '|0') return;
+    if (this.publicPrefetchBusy && this.publicPrefetchKey === key) return;
+    if (this.publicPrefetchKey === key && this.publicPrefetchTotal > 0 && this.publicPrefetchReadyPaths.size >= this.publicPrefetchTotal) {
+      return;
+    }
+    const epoch = ++this.publicPrefetchEpoch;
+    this.publicPrefetchKey = key;
+    this.publicPrefetchBusy = true;
+    try {
+      const response = await client.get('/tablet/reader/public-manifest', 8000);
+      if (epoch !== this.publicPrefetchEpoch || this.api !== client || this.catalog.storyState !== 'Ready') return;
+      if (response.status !== 200) return;
+      const manifest: PublicReaderManifest | null = parsePublicReaderManifest(JSON.parse(await response.text()));
+      if (!manifest || epoch !== this.publicPrefetchEpoch || this.api !== client) return;
+      this.publicPrefetchTotal = manifest.items.length;
+      for (const item of manifest.items) {
+        if (epoch !== this.publicPrefetchEpoch || this.api !== client || !this.online) return;
+        if (this.publicPrefetchReadyPaths.has(item.path)) continue;
+        if (await this.readerCache.hasStoredEntry(item.path, item.version)) {
+          this.publicPrefetchReadyPaths.add(item.path);
+          continue;
+        }
+        try {
+          const assetRes = await client.get(item.path, 15000);
+          if (epoch !== this.publicPrefetchEpoch || this.api !== client) return;
+          if (assetRes.status === 200) {
+            const bytes = new Uint8Array(await assetRes.arrayBuffer());
+            if (await this.readerCache.storePublicEntry(item.path, item.version, bytes)) {
+              this.publicPrefetchReadyPaths.add(item.path);
+            }
+          }
+        } catch {
+          // 后台预取单项失败不阻断选角，进入下载页时会由角色层补齐。
+        }
+      }
+    } catch {
+      // 旧电脑没有 public-manifest 或临时网络错误：静默忽略，认领后照常走完整清单。
+    } finally {
+      if (epoch === this.publicPrefetchEpoch) {
+        this.publicPrefetchBusy = false;
+      }
+    }
+  }
 
   /**
    * 唯一写入 stage 的入口：所有开局阶段转换都由 routeFor 从快照与本机事实推导。
@@ -2692,6 +2763,15 @@ export class AppState {
 
       if (this.catalog.storyState === 'None' || this.catalog.storyState === 'Preparing') {
         this.openedKey = null;
+        this.invalidateBothCacheLayers();
+        this.leaveRole();
+      } else if (
+        this.publicPrefetchKey !== null &&
+        publicCacheKey(this.catalog) !== this.publicPrefetchKey
+      ) {
+        // 规格第 4 节 15 行：换本（包标识或代次变化）作废两层缓存，清空角色，回到 opened 并预取新公开层。
+        this.openedKey = null;
+        this.invalidateBothCacheLayers();
         this.leaveRole();
       } else if (incoming.sessionStarted !== undefined && this.claiming && this.stage === 'pickRole') {
         // The outstanding POST owns its success/error feedback. Never promote a stale poll.
@@ -2810,6 +2890,12 @@ export class AppState {
       if (wasOffline && !this.readerCache.complete) {
         // 断线时可能取消了在途下载，重连恢复后重新允许自动续传未下完的资源。
         this.autoDownloadEpoch = -1;
+      }
+      if (inSession && this.myRoleId && this.catalog.storyState === 'Ready') {
+        this.roleLayerKey = roleCacheKey(this.catalog, this.myRoleId);
+      }
+      if ((this.stage === 'opened' || this.stage === 'pickRole') && this.catalog.storyState === 'Ready') {
+        void this.prefetchPublicLayer(api);
       }
       if (inSession && !this.downloadDisabled && this.readerCacheAvailable && !this.readerCache.complete &&
           !this.readerCache.busy &&

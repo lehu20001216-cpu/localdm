@@ -891,6 +891,29 @@ export class OfflineReaderCache {
     }
   }
 
+  /** 查询公开层预取条目是否已按「路径+版本」落盘（无需激活角色范围）。 */
+  async hasStoredEntry(path: string, version: string): Promise<boolean> {
+    try {
+      const hashedKey = await readerEntryKey(path, version);
+      return (await this.store.read(hashedKey)) !== null;
+    } catch {
+      return false;
+    }
+  }
+
+  /** 将公开层预取字节按「路径+版本」写入同一内容寻址仓库，认领角色后 activate 可直接命中不再重下。 */
+  async storePublicEntry(path: string, version: string, data: Uint8Array): Promise<boolean> {
+    if (!data || data.length === 0) return false;
+    try {
+      const digest = await sha256Hex(data);
+      const hashedKey = await readerEntryKey(path, version);
+      await this.trackWrite(this.store.write(hashedKey, data, digest));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async clear(): Promise<void> {
     ++this.clearEpoch;
     this.cancel();
