@@ -8,6 +8,7 @@ import {
   readLocalLastPlayed,
   readPersistedSelection,
   recordLocalLastPlayed,
+  shelfCoverUrl as resolveDetailCoverUrl,
   sortShelfRows,
   writePersistedSelection,
 } from './shelf-layout'
@@ -33,42 +34,12 @@ import {
   setCachedIntroReview,
   useCachedSourcePreview,
 } from './useSourceThumbnails'
+import { BgmTracklistTab, ErrataOverlay, ImportInventoryTab } from './DetailSupplementalTabs'
 import './generated/v2-pc.css'
+import './styles/v2-detail-signed.css'
 
 type Run = (request: PcActionRequest) => Promise<boolean>
-type DrawerView = 'ov' | 'roles' | 'flow' | 'source' | 'bgm' | 'inventory'
-
-const INVENTORY_GROUP_ORDER = [
-  'Pending',
-  'Unused',
-  'Excluded',
-  'CoverCandidate',
-  'RolePoster',
-  'Errata',
-  'BgmTracklist',
-  'BgmUsage',
-  'ReferenceLink',
-  'Audio',
-  'Handbook',
-  'Role',
-  'ClueCard',
-] as const
-
-const INVENTORY_GROUP_LABELS: Record<string, string> = {
-  Pending: '待定用途',
-  Unused: '未用到',
-  Excluded: '被排除',
-  CoverCandidate: '封面候选',
-  RolePoster: '角色海报',
-  Errata: '勘误',
-  BgmTracklist: 'BGM 歌单',
-  BgmUsage: 'BGM 用法',
-  ReferenceLink: '参考链接',
-  Audio: '音频',
-  Handbook: '手册',
-  Role: '角色本',
-  ClueCard: '线索卡',
-}
+type DrawerView = 'ov' | 'roles' | 'flow' | 'bgm' | 'inventory' | 'source'
 
 const cnDigits = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
 function cnNumber(value: number): string {
@@ -150,6 +121,7 @@ export function ProductionLibrary({
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [view, setView] = useState<DrawerView>('ov')
   const [coverOpen, setCoverOpen] = useState(false)
+  const [errataOpen, setErrataOpen] = useState(false)
   const [coverHost, setCoverHost] = useState<HTMLDivElement | null>(null)
   const [roleId, setRoleId] = useState<string | null>(null)
   const [flowIndex, setFlowIndex] = useState(0)
@@ -409,6 +381,7 @@ export function ProductionLibrary({
       setSelected({ ...row })
       setView('ov')
       setCoverOpen(false)
+      setErrataOpen(false)
       setRoleId(null)
       setFlowIndex(0)
       writePersistedSelection(row)
@@ -439,6 +412,7 @@ export function ProductionLibrary({
     setSourceChip(null)
     setView('ov')
     setCoverOpen(false)
+    setErrataOpen(false)
     setRoleId(null)
   }, [])
 
@@ -448,6 +422,7 @@ export function ProductionLibrary({
     shouldFocusRoleDetailRef.current = false
     setView(next)
     setCoverOpen(false)
+    setErrataOpen(false)
     if (next !== 'roles') setRoleId(null)
     if (bd1Ref.current) bd1Ref.current.scrollTop = 0
     playUiSound('tap')
@@ -640,9 +615,9 @@ export function ProductionLibrary({
     })
   }
 
-  function renderCover(row: PcLibraryRow) {
+  function renderCover(row: PcLibraryRow, allowDetailCover = false) {
     const key = libraryRowKey(row.key)
-    const url = shelfCoverUrl(row.coverUrl)
+    const url = allowDetailCover ? resolveDetailCoverUrl(row.coverUrl) : shelfCoverUrl(row.coverUrl)
     const accent = row.accentColor && /^#[a-f0-9]{6}$/i.test(row.accentColor) ? row.accentColor : null
     if (url && !failedCovers[key]) {
       return (
@@ -1034,7 +1009,7 @@ export function ProductionLibrary({
                 onValueChange={next => { if (next) changeView(next as DrawerView) }}
               >
                 <div className="dt-aside">
-                  <div className="cover">{renderCover(selected)}</div>
+                  <div className="cover">{renderCover(selected, true)}</div>
                   <h2 className="nm0" data-testid="shelf-detail-title" title={selected.title}>{selected.title}</h2>
                   <p className="fa" data-testid="shelf-detail-meta">{drawerSubtitle}</p>
                   {selected.canStart && (
@@ -1130,16 +1105,17 @@ export function ProductionLibrary({
                       testId="synopsis"
                     />
                     {preview?.errataDocuments && preview.errataDocuments.length > 0 && (
-                      <section className="v2-errata-box" data-testid="errata-section">
-                        <h3>官方勘误</h3>
-                        <p className="v2-errata-note">与手册冲突时以勘误为准</p>
-                        {preview.errataDocuments.map(doc => (
-                          <article key={doc.relativePath} className="v2-errata-doc" data-testid="errata-doc">
-                            <h4>{doc.title}</h4>
-                            <pre className="v2-errata-text">{doc.plainText}</pre>
-                          </article>
-                        ))}
-                      </section>
+                      <div className="sta">
+                        <button
+                          type="button"
+                          className="tx"
+                          data-testid="errata-trigger"
+                          aria-expanded={errataOpen}
+                          onClick={() => setErrataOpen(true)}
+                        >
+                          官方勘误
+                        </button>
+                      </div>
                     )}
                     {roleList.length > 0 && (
                       <div className="six">
@@ -1262,34 +1238,7 @@ export function ProductionLibrary({
                     aria-hidden={view !== 'bgm'}
                     inert={view !== 'bgm'}
                   >
-                    {!preview?.bgmSummary || preview.bgmSummary.tracks.length === 0 ? (
-                      <p className="gd-empty" data-testid="bgm-empty">未登记官方歌单</p>
-                    ) : (
-                      <div className="v2-bgm-list" data-testid="bgm-track-list">
-                        <ol className="v2-inventory-rows">
-                          {preview.bgmSummary.tracks.map(track => (
-                            <li key={track.order} className="v2-inventory-row" data-testid={`bgm-track-${track.order}`}>
-                              <div className="v2-inventory-row-main">
-                                <span className="v2-inventory-name">
-                                  {track.order}. {track.title}{track.artist ? ` - ${track.artist}` : ''}
-                                </span>
-                                <span className="v2-inventory-tag">
-                                  {!track.matchedAudioPath ? '未匹配音频' : track.isUnused ? '未用到' : '已排程'}
-                                </span>
-                              </div>
-                              <div className="v2-inventory-path">
-                                {track.matchedAudioPath ? `匹配音频：${track.matchedAudioPath}` : '未匹配到音频文件'}
-                              </div>
-                              {track.usedInPhases.length > 0 && (
-                                <div className="v2-inventory-reason">
-                                  使用环节：{track.usedInPhases.join('、')}
-                                </div>
-                              )}
-                            </li>
-                          ))}
-                        </ol>
-                      </div>
-                    )}
+                    <BgmTracklistTab bgmSummary={preview?.bgmSummary} />
                   </TabsContent>
 
                   <TabsContent
@@ -1302,70 +1251,7 @@ export function ProductionLibrary({
                     aria-hidden={view !== 'inventory'}
                     inert={view !== 'inventory'}
                   >
-                    {!preview?.importInventory ? (
-                      <p className="gd-empty v2-inventory-empty" data-testid="inventory-legacy-empty">旧版导入，无清单</p>
-                    ) : (
-                      <div className="v2-inventory-list">
-                        {(() => {
-                          const byDisposition = new Map<string, (typeof preview.importInventory.entries)[number][]>()
-                          for (const entry of preview.importInventory.entries) {
-                            const key = entry.isUnused ? 'Unused' : entry.disposition
-                            const bucket = byDisposition.get(key)
-                            if (bucket) bucket.push(entry)
-                            else byDisposition.set(key, [entry])
-                          }
-                          const orderedKeys = [
-                            ...INVENTORY_GROUP_ORDER.filter(k => byDisposition.has(k)),
-                            ...[...byDisposition.keys()].filter(k => !(INVENTORY_GROUP_ORDER as readonly string[]).includes(k)),
-                          ]
-                          return orderedKeys.map(disposition => {
-                            const items = byDisposition.get(disposition) ?? []
-                            const toneClass = disposition === 'Pending'
-                              ? 'is-pending'
-                              : disposition === 'Unused'
-                                ? 'is-unused'
-                                : disposition === 'Excluded'
-                                  ? 'is-excluded'
-                                  : 'is-normal'
-                            const groupLabel = INVENTORY_GROUP_LABELS[disposition] ?? items[0]?.dispositionLabel ?? disposition
-                            return (
-                              <section
-                                key={disposition}
-                                className={`v2-inventory-group ${toneClass}`}
-                                data-testid={`inventory-group-${disposition}`}
-                              >
-                                <header className="v2-inventory-group-head">
-                                  <span className="v2-inventory-dot" aria-hidden="true" />
-                                  <h3 data-testid="inventory-group-title">{groupLabel}</h3>
-                                </header>
-                                <ul className="v2-inventory-rows">
-                                  {items.map(entry => (
-                                    <li key={entry.relativePath} className="v2-inventory-row">
-                                      <div className="v2-inventory-row-main">
-                                        <span className="v2-inventory-name" title={entry.relativePath}>{entry.fileName}</span>
-                                        <span className="v2-inventory-tag">{entry.isUnused ? '未用到' : entry.dispositionLabel}</span>
-                                      </div>
-                                      {entry.relativePath !== entry.fileName && (
-                                        <div className="v2-inventory-path">{entry.relativePath}</div>
-                                      )}
-                                      {entry.assignedRoleId && (
-                                        <div className="v2-inventory-reason">指定角色：{entry.assignedRoleId}</div>
-                                      )}
-                                      {entry.reason && (
-                                        <div className="v2-inventory-reason">{entry.reason}</div>
-                                      )}
-                                      {entry.duplicateSources && entry.duplicateSources.length > 0 && (
-                                        <div className="v2-inventory-dup">重复来源：{entry.duplicateSources.join('、')}</div>
-                                      )}
-                                    </li>
-                                  ))}
-                                </ul>
-                              </section>
-                            )
-                          })
-                        })()}
-                      </div>
-                    )}
+                    <ImportInventoryTab key={selectedKey} importInventory={preview?.importInventory} />
                   </TabsContent>
 
                   <div
@@ -1392,7 +1278,7 @@ export function ProductionLibrary({
                   </div>
                 </div>
 
-                {!coverOpen && view !== 'source' && view !== 'flow' && (
+                {!coverOpen && view !== 'source' && view !== 'flow' && view !== 'bgm' && view !== 'inventory' && (
                   <button
                     type="button"
                     className="cta go1"
@@ -1404,6 +1290,14 @@ export function ProductionLibrary({
                   </button>
                 )}
               </Tabs>
+              {preview?.errataDocuments && preview.errataDocuments.length > 0 && (
+                <ErrataOverlay
+                  open={errataOpen}
+                  onOpenChange={setErrataOpen}
+                  documents={preview.errataDocuments}
+                  container={viewportRef.current}
+                />
+              )}
             </div>
         </div>
       )}

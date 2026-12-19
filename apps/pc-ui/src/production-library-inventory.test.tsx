@@ -94,13 +94,13 @@ afterEach(() => {
 })
 
 describe('PC 剧本详情页导入清单、BGM 与勘误', () => {
-  it('按去向分组展示清单，待定用途、未用到与被排除置顶，展示 BGM 歌单与勘误全文且不含对号箭头符号', async () => {
+  it('按设计稿展示 BGM 歌单（含缺音频与没用上）、左右分栏导入清单与官方勘误阅读层且不含禁用符号', async () => {
     mountWithInventory(
       {
         folderFileCount: 6,
         uniqueZipMemberCount: 1,
         entries: [
-          { fileName: '组织者手册.pdf', relativePath: '组织者手册/组织者手册.pdf', disposition: 'Handbook', dispositionLabel: '手册', reason: '' },
+          { fileName: '组织者手册.pdf', relativePath: '组织者手册/组织者手册.pdf', disposition: 'Handbook', dispositionLabel: '手册', reason: '手册说明应隐藏' },
           { fileName: '背景.jpg', relativePath: '3.开本资料/背景.jpg', disposition: 'CoverCandidate', dispositionLabel: '封面候选', reason: '主海报', duplicateSources: ['3.开本资料/补充包.zip!/重复背景.jpg'] },
           { fileName: '闲置曲.mp3', relativePath: '3.开本资料/BGM/闲置曲.mp3', disposition: 'Audio', dispositionLabel: '音频', reason: '未用到', isUnused: true },
           { fileName: '未知附件.dat', relativePath: '3.开本资料/补充包.zip!/未知附件.dat', disposition: 'Pending', dispositionLabel: '待定用途', reason: '未识别的文件类型，原样保留登记' },
@@ -114,9 +114,10 @@ describe('PC 剧本详情页导入清单、BGM 与勘误', () => {
         bgmSummary: {
           tracks: [
             { order: 1, title: '序章曲', artist: 'C歌手', matchedAudioPath: '3.开本资料/BGM/C歌手 - 序章曲.mp3', usedInPhases: ['开场'], isUnused: false },
-            { order: 2, title: '推理曲', artist: 'B歌手', matchedAudioPath: '3.开本资料/BGM/B歌手 - 推理曲.mp3', usedInPhases: ['搜证'], isUnused: false },
+            { order: 2, title: '闲置曲', artist: 'B歌手', matchedAudioPath: '3.开本资料/BGM/B歌手 - 闲置曲.mp3', usedInPhases: [], isUnused: true },
+            { order: 3, title: '缺失曲', artist: 'A歌手', matchedAudioPath: null, usedInPhases: [], isUnused: true },
           ],
-          unmatchedTrackTitles: [],
+          unmatchedTrackTitles: ['缺失曲'],
         },
       },
     )
@@ -124,22 +125,38 @@ describe('PC 剧本详情页导入清单、BGM 与勘误', () => {
     const detailBtn = await screen.findByRole('button', { name: /详情/ })
     fireEvent.click(detailBtn)
 
-    // 概览页直接可见勘误全文
-    const errataSection = await screen.findByTestId('errata-section')
-    expect(errataSection.textContent).toContain('与手册冲突时以勘误为准')
-    expect(errataSection.textContent).toContain('第一幕勘误：时间改为21:30。')
+    // 概览页只显示「官方勘误」入口按钮，不直接挤压简介
+    const errataTrigger = await screen.findByTestId('errata-trigger')
+    expect(errataTrigger.textContent?.trim()).toBe('官方勘误')
+    expect(screen.queryByTestId('errata-section')).toBeNull()
+    fireEvent.click(errataTrigger)
 
-    // BGM 页签纯文字无数量，按歌单序号列出曲名、匹配音频与使用环节
+    const errataSection = await screen.findByTestId('errata-section')
+    expect(errataSection.textContent).toContain('与手册冲突时，以勘误为准')
+    expect(errataSection.textContent).toContain('第一幕勘误：时间改为21:30。')
+    fireEvent.click(screen.getByRole('button', { name: '关闭勘误' }))
+    await waitFor(() => expect(screen.queryByTestId('errata-section')).toBeNull())
+
+    // BGM 页签：中文序号、艺人、状态（没有音频/没用上/环节），路径只在 title 悬停
     const bgmTab = await screen.findByRole('tab', { name: 'BGM' })
     expect(bgmTab.textContent?.trim()).toBe('BGM')
     fireEvent.click(bgmTab)
     const bgmPanel = await screen.findByTestId('bgm-panel')
-    expect(bgmPanel.textContent).toContain('1. 序章曲 - C歌手')
-    expect(bgmPanel.textContent).toContain('3.开本资料/BGM/C歌手 - 序章曲.mp3')
-    expect(bgmPanel.textContent).toContain('使用环节：开场')
+    const track1 = await screen.findByTestId('bgm-track-1')
+    const track2 = await screen.findByTestId('bgm-track-2')
+    const track3 = await screen.findByTestId('bgm-track-3')
+    expect(track1.textContent).toContain('一')
+    expect(track1.textContent).toContain('序章曲')
+    expect(track1.textContent).toContain('C歌手')
+    expect(track1.textContent).toContain('开场')
+    expect(track1.textContent).not.toContain('3.开本资料/BGM/C歌手 - 序章曲.mp3')
+    expect(track1.getAttribute('title')).toBe('3.开本资料/BGM/C歌手 - 序章曲.mp3')
+    expect(track2.textContent).toContain('没用上')
+    expect(track3.textContent).toContain('没有音频')
+    expect(track3.classList.contains('x')).toBe(true)
     expect(bgmPanel.textContent).not.toMatch(/[✓→←›]/)
 
-    // 导入清单页签纯文字无数量，待定用途、未用到、被排除置顶
+    // 导入清单页签：左列去向（待定用途排第一带圆点），右列仅当前组文件
     const tab = await screen.findByRole('tab', { name: '导入清单' })
     expect(tab.textContent?.trim()).toBe('导入清单')
     fireEvent.click(tab)
@@ -147,15 +164,38 @@ describe('PC 剧本详情页导入清单、BGM 与勘误', () => {
     const panel = await screen.findByTestId('inventory-panel')
     await waitFor(() => {
       expect(panel.textContent).toContain('未知附件.dat')
-      expect(panel.textContent).toContain('闲置曲.mp3')
-      expect(panel.textContent).toContain('thumbs.db')
     })
 
     const groupTitles = [...panel.querySelectorAll('[data-testid="inventory-group-title"]')].map(el => el.textContent?.trim())
     expect(groupTitles[0]).toBe('待定用途')
     expect(groupTitles[1]).toBe('未用到')
     expect(groupTitles[2]).toBe('被排除')
+    expect(panel.querySelector('[data-testid="inventory-group-Pending"]')?.classList.contains('w')).toBe(true)
+    // 待定组显示原因
+    expect(panel.textContent).toContain('未识别的文件类型，原样保留登记')
+
+    // 切到封面候选组：副本显示「另有副本」悬停看来源，原因不显示
+    const coverBtn = screen.getByRole('option', { name: '封面候选' })
+    fireEvent.click(coverBtn)
+    await waitFor(() => {
+      expect(panel.textContent).toContain('背景.jpg')
+    })
+    const dupBadge = panel.querySelector('em')
+    expect(dupBadge?.textContent).toBe('另有副本')
+    expect(dupBadge?.getAttribute('title')).toBe('3.开本资料/补充包.zip!/重复背景.jpg')
+    expect(panel.textContent).not.toContain('主海报')
     expect(panel.textContent).not.toMatch(/[✓→←›]/)
+  })
+
+  it('BGM 无曲目时显示「未登记官方歌单」', async () => {
+    mountWithInventory(undefined)
+
+    const detailBtn = await screen.findByRole('button', { name: /详情/ })
+    fireEvent.click(detailBtn)
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'BGM' }))
+    const empty = await screen.findByTestId('bgm-empty')
+    expect(empty.textContent).toContain('未登记官方歌单')
   })
 
   it('旧包无清单时正常加载并显示「旧版导入，无清单」', async () => {
