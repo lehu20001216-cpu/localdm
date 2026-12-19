@@ -161,14 +161,6 @@ export function ReaderScreen({
     void getMeteorPage(app.pencilSessionKey, app.pencilRoleKey, app.rolePageCount).then(page => { if (active) setMeteorPage(page); });
     return () => { active = false; };
   }, [app.pencilSessionKey, app.pencilRoleKey, app.rolePageCount]);
-  const restoreSplitOnCloseRef = useRef(false);
-  const stageZoomScale = useSharedValue(1);
-  const savedStageZoomScale = useSharedValue(1);
-  const stageZoomTx = useSharedValue(0);
-  const stageZoomTy = useSharedValue(0);
-  const savedStageZoomTx = useSharedValue(0);
-  const savedStageZoomTy = useSharedValue(0);
-  const isStageZoomedSV = useSharedValue(0);
   const [tickDragPage, setTickDragPage] = useState<number | null>(null);
   const [manualScrubbing, setManualScrubbing] = useState(false);
   const [msegW, setMsegW] = useState(156);
@@ -257,10 +249,6 @@ export function ReaderScreen({
     setViewerPage(null);
     if (viewerCurrent.current?.()) app.toggleImmersive(false);
     viewerCurrent.current = null;
-    if (restoreSplitOnCloseRef.current) {
-      restoreSplitOnCloseRef.current = false;
-      app.setPersonalBoardOpen?.(true);
-    }
   }, [app]);
   useAndroidBack(90, viewerPage !== null, () => {
     closeFullscreen();
@@ -736,42 +724,17 @@ export function ReaderScreen({
       .failOffsetY([-20, 20])
       .onStart((e) => {
         if (penDrawingSV.value === 1 || e.pointerType === STYLUS_POINTER_TYPE) return;
-        if (isStageZoomedSV.value === 1) return;
         swiping.value = 1;
         swipeStart.value = pagePosition.value;
       })
       .onUpdate((e) => {
         if (e.pointerType === STYLUS_POINTER_TYPE) return;
-        if (isStageZoomedSV.value === 1) {
-          const maxX = Math.max(0, (effectiveW * stageZoomScale.value - effectiveW) / 2);
-          const maxY = Math.max(0, (winH * stageZoomScale.value - winH) / 2);
-          stageZoomTx.value = Math.max(-maxX, Math.min(maxX, savedStageZoomTx.value + e.translationX));
-          stageZoomTy.value = Math.max(-maxY, Math.min(maxY, savedStageZoomTy.value + e.translationY));
-          return;
-        }
         if (swiping.value === 0) return;
         pagePosition.value = rubberPosition(swipeStart.value - e.translationX / Math.max(1, sideOffset), minPage, swipeHi);
       })
       .onEnd((e, ok) => {
-        if (ok === false) {
-          if (isStageZoomedSV.value === 1) {
-            stageZoomTx.value = savedStageZoomTx.value;
-            stageZoomTy.value = savedStageZoomTy.value;
-          }
-          return;
-        }
+        if (ok === false) return;
         if (penDrawingSV.value === 1 || e.pointerType === STYLUS_POINTER_TYPE) return;
-        if (isStageZoomedSV.value === 1) {
-          const maxX = Math.max(0, (effectiveW * stageZoomScale.value - effectiveW) / 2);
-          const maxY = Math.max(0, (winH * stageZoomScale.value - winH) / 2);
-          const nextX = Math.max(-maxX, Math.min(maxX, savedStageZoomTx.value + e.translationX));
-          const nextY = Math.max(-maxY, Math.min(maxY, savedStageZoomTy.value + e.translationY));
-          stageZoomTx.value = nextX;
-          stageZoomTy.value = nextY;
-          savedStageZoomTx.value = nextX;
-          savedStageZoomTy.value = nextY;
-          return;
-        }
         const from = Math.round(swiping.value === 1 ? swipeStart.value : pagePosition.value);
         swiping.value = 0;
         const target = swipeTarget(from, e.translationX, e.velocityX, swipeThreshold, minPage, swipeHi);
@@ -798,12 +761,9 @@ export function ReaderScreen({
     const maxReadable = isRole ? openedPages : pageCount;
 
     // 角色本全部走升级版全屏批注器（不走纯看图的 LocalDmImageViewer），保证 1.0x-4.0x 缩放+手写+笔记/草稿三端互通
+    // 分屏模式下保持右侧个人黑板开启，仅在左半边角色本区域内进入单页放大查看
     if (isRole || Platform.OS === 'ios') {
       if (!isCurrent()) return;
-      if (isRole && app.personalBoardOpen && !isPortrait) {
-        restoreSplitOnCloseRef.current = true;
-        app.setPersonalBoardOpen?.(false);
-      }
       if (typeof PencilKitBridge?.preloadDrawings === 'function') {
         const drawingKeys = [-2, -1, 0, 1, 2]
           .map((d) => p + d)
@@ -854,82 +814,6 @@ export function ReaderScreen({
     mode: effectiveShowingCover ? 'cover' : 'single',
     portrait: isPortrait, finger: false, zoom: false, network: app.connectionHealth,
   }, isNativePencilKitAvailable());
-  // 单页双指捏合：统一为缩放并保持倍数，双击恢复整页（已移除捏合进入 BookView 跨页）
-  const stageZoomAnimStyle = useAnimatedStyle(() => ({
-    transform: [
-      { translateX: stageZoomTx.value },
-      { translateY: stageZoomTy.value },
-      { scale: stageZoomScale.value },
-    ],
-  }));
-  const clampStageOffset = (rawX: number, rawY: number, curScale: number) => {
-    'worklet';
-    const maxX = Math.max(0, (effectiveW * curScale - effectiveW) / 2);
-    const maxY = Math.max(0, (winH * curScale - winH) / 2);
-    return {
-      x: Math.max(-maxX, Math.min(maxX, rawX)),
-      y: Math.max(-maxY, Math.min(maxY, rawY)),
-    };
-  };
-  const stagePinchGesture = attachStylusGuard(
-    Gesture.Pinch()
-      .onUpdate((e) => {
-        'worklet';
-        if (e.pointerType === STYLUS_POINTER_TYPE) return;
-        const nextScale = Math.min(4, Math.max(1, savedStageZoomScale.value * e.scale));
-        stageZoomScale.value = nextScale;
-        const clamped = clampStageOffset(stageZoomTx.value, stageZoomTy.value, nextScale);
-        stageZoomTx.value = clamped.x;
-        stageZoomTy.value = clamped.y;
-        isStageZoomedSV.value = nextScale > 1.05 ? 1 : 0;
-      })
-      .onEnd((e, ok) => {
-        'worklet';
-        if (ok === false) {
-          stageZoomScale.value = savedStageZoomScale.value;
-          stageZoomTx.value = savedStageZoomTx.value;
-          stageZoomTy.value = savedStageZoomTy.value;
-          isStageZoomedSV.value = savedStageZoomScale.value > 1.05 ? 1 : 0;
-          return;
-        }
-        if (e.pointerType === STYLUS_POINTER_TYPE) return;
-        if (stageZoomScale.value <= 1.05) {
-          stageZoomScale.value = withSpring(1);
-          savedStageZoomScale.value = 1;
-          stageZoomTx.value = withSpring(0);
-          stageZoomTy.value = withSpring(0);
-          savedStageZoomTx.value = 0;
-          savedStageZoomTy.value = 0;
-          isStageZoomedSV.value = 0;
-        } else {
-          savedStageZoomScale.value = stageZoomScale.value;
-          savedStageZoomTx.value = stageZoomTx.value;
-          savedStageZoomTy.value = stageZoomTy.value;
-          isStageZoomedSV.value = 1;
-        }
-      }),
-  );
-  const stageDoubleTapGesture = attachStylusGuard(
-    Gesture.Tap()
-      .numberOfTaps(2)
-      .onEnd((e, ok) => {
-        'worklet';
-        if (ok === false || e.pointerType === STYLUS_POINTER_TYPE) return;
-        if (stageZoomScale.value > 1.05) {
-          stageZoomScale.value = withSpring(1);
-          savedStageZoomScale.value = 1;
-          stageZoomTx.value = withSpring(0);
-          stageZoomTy.value = withSpring(0);
-          savedStageZoomTx.value = 0;
-          savedStageZoomTy.value = 0;
-          isStageZoomedSV.value = 0;
-        } else {
-          stageZoomScale.value = withSpring(2.5);
-          savedStageZoomScale.value = 2.5;
-          isStageZoomedSV.value = 1;
-        }
-      }),
-  );
 
   const stageTopPad = renderFrame && !offlineStripShown && !fit ? frameStageLayout.stageTop : 0;
   const stageBottomPad = renderFrame && !offlineStripShown
@@ -1050,7 +934,7 @@ export function ReaderScreen({
   // 共用同一棵手势树。切换工具层时不复制原生画布，不改拆封策略或阅读进度。
   const readingStage = (
     <>
-      {/* 三页并排舞台（双指捏合缩放保持倍数，双击恢复整页） */}
+      {/* 三页并排舞台（仅左右滑动翻页与单击进入单页放大查看，不做外层舞台缩放） */}
       {viewerPage === null ? (
       <View
         testID="reader-trio-stage"
@@ -1060,7 +944,7 @@ export function ReaderScreen({
           alignSelf: splitPersonalBoard ? 'flex-start' : 'center',
         }}
       >
-      <GestureDetector gesture={Gesture.Simultaneous(swipeGesture, stagePinchGesture, stageDoubleTapGesture)}>
+      <GestureDetector gesture={Gesture.Simultaneous(swipeGesture)}>
         <Animated.View
           style={[
             styles.stage,
@@ -1070,7 +954,6 @@ export function ReaderScreen({
               paddingTop: stageTopPad,
               paddingBottom: stageBottomPad,
             },
-            stageZoomAnimStyle,
             Platform.OS === 'web' ? ({ perspective: '1600px' } as unknown as Record<string, unknown>) : null,
             !isRole ? stackSwapStyle : null,
           ]}
@@ -1380,7 +1263,7 @@ export function ReaderScreen({
           maxPage={isRole ? openedPages : pageCount}
           totalPages={pageCount}
           pageKind={pageKind}
-          fromSplit={restoreSplitOnCloseRef.current}
+          fromSplit={splitPersonalBoard}
           flashRim={flashRimOn}
           flashRimKey={flashTick}
           onChangePage={(p) => {
@@ -2731,7 +2614,7 @@ function FullscreenReaderOverlay({
   const insets = useSafeAreaInsets();
   const nativeAvailable = isNativePencilKitAvailable();
   const [page, setPage] = useState(() => Math.min(maxPage, Math.max(1, initialPage)));
-  const [controlsVisible, setControlsVisible] = useState(true);
+  const [toolsExpanded, setToolsExpanded] = useState(false);
   // Only an explicit swipe may visit one sealed placeholder. Never publish it as reading progress.
   const pageLimit = isRole ? Math.min(totalPages, maxPage + 1) : maxPage;
   const sealed = isRole && page > maxPage;
@@ -2870,31 +2753,13 @@ function FullscreenReaderOverlay({
         if (Platform.OS !== 'web') void Haptics.selectionAsync();
         setPage(next);
         if (next <= maxPage) onChangePage(next);
-        else setControlsVisible(true);
       }
     },
-    [maxPage, pageLimit, onChangePage, page],
+    [maxPage, pageLimit, onChangePage, page, source],
   );
 
-  const controlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const clearControlsTimer = useCallback(() => {
-    if (controlsTimerRef.current !== null) {
-      clearTimeout(controlsTimerRef.current);
-      controlsTimerRef.current = null;
-    }
-  }, []);
-  useEffect(() => {
-    clearControlsTimer();
-    if (!controlsVisible || fsPenOpen || fsCaptureActive || sealed) return;
-    controlsTimerRef.current = setTimeout(() => {
-      controlsTimerRef.current = null;
-      setControlsVisible(false);
-    }, 3000);
-    return clearControlsTimer;
-  }, [controlsVisible, fsPenOpen, fsCaptureActive, sealed, clearControlsTimer]);
-
-  const toggleControls = useCallback(() => {
-    setControlsVisible((v) => !v);
+  const toggleToolsExpanded = useCallback(() => {
+    setToolsExpanded((v) => !v);
   }, []);
 
   const resetZoomAll = useCallback(() => {
@@ -2906,240 +2771,400 @@ function FullscreenReaderOverlay({
     ty.value = withSpring(0);
     savedTx.value = 0;
     savedTy.value = 0;
+    isZoomedSV.value = 0;
     if (useNativeRoleCanvas) {
       void PencilKitBridge.resetZoom(pageKey);
     }
-  }, [pageKey, savedScale, savedTx, savedTy, scale, tx, ty, useNativeRoleCanvas]);
-
-  const pinch = attachStylusGuard(
-    Gesture.Pinch()
-      .onUpdate((e) => {
-        'worklet';
-        if (e.pointerType === STYLUS_POINTER_TYPE) return;
-        if (!pinching.value && Math.abs(e.scale - 1) < 0.035) return;
-        pinching.value = true;
-        fsSwiping.value = 0;
-        fsPosition.value = page;
-        const nextScale = Math.min(4, Math.max(1, savedScale.value * e.scale));
-        scale.value = nextScale;
-        const bounds = readerDrag(tx.value, ty.value, 0, 0, nextScale,
-          containedRect.width, containedRect.height, fsAvailW, winH);
-        tx.value = bounds.tx;
-        ty.value = bounds.ty;
-        const zoomedNow = nextScale > 1.05 ? 1 : 0;
-        if (zoomedNow !== isZoomedSV.value) {
-          isZoomedSV.value = zoomedNow;
-          runOnJS(setIsZoomed)(zoomedNow === 1);
-        }
-      })
-      .onEnd((e, ok) => {
-        'worklet';
-        if (ok === false) {
-          scale.value = savedScale.value;
-          tx.value = savedTx.value;
-          ty.value = savedTy.value;
-          isZoomedSV.value = savedScale.value > 1.05 ? 1 : 0;
-          runOnJS(setIsZoomed)(isZoomedSV.value === 1);
-          return;
-        }
-        if (e.pointerType === STYLUS_POINTER_TYPE) return;
-        if (boardOpen && savedScale.value <= 1.05 && e.scale < 0.85) {
-          runOnJS(onClose)();
-          return;
-        }
-        savedScale.value = scale.value;
-        savedTx.value = tx.value;
-        savedTy.value = ty.value;
-        if (scale.value <= 1.05) {
-          scale.value = withSpring(1);
-          savedScale.value = 1;
-          tx.value = withSpring(0);
-          ty.value = withSpring(0);
-          savedTx.value = 0;
-          savedTy.value = 0;
-          isZoomedSV.value = 0;
-          runOnJS(setIsZoomed)(false);
-        }
-      }),
-  );
-
-  const commitFsPage = (target: number) => {
-    settleFsPage(target);
-    stepPage(target - page);
-  };
-  // A pinch owns the sequence until all pointers lift.
-  const pan = attachStylusGuard(
-    Gesture.Pan()
-      .minPointers(panPointerCount)
-      .maxPointers(panPointerCount)
-      .averageTouches(true)
-      .minDistance(7)
-      .onBegin(() => {
-        'worklet';
-        pinching.value = false;
-      })
-      .onUpdate((e) => {
-        'worklet';
-        if (pinching.value || e.pointerType === STYLUS_POINTER_TYPE ||
-            (e.numberOfPointers != null && e.numberOfPointers !== panPointerCount)) return;
-        if (scale.value > 1.05) {
-          const bounded = readerDrag(savedTx.value, savedTy.value, e.translationX, e.translationY,
-            scale.value, containedRect.width, containedRect.height, fsAvailW, winH);
-          tx.value = bounded.tx;
-          ty.value = bounded.ty;
-        } else {
-          if (fsSwiping.value === 0) {
-            fsSwiping.value = Math.abs(e.translationY) > Math.abs(e.translationX) ? 2 : 1;
-            fsSwipeStart.value = fsPosition.value;
-          }
-          if (fsSwiping.value === 2) {
-            if (!fingerActive) ty.value = e.translationY;
-          } else {
-            fsPosition.value = rubberPosition(fsSwipeStart.value - e.translationX / fsAvailW, 1, pageLimit);
-          }
-        }
-      })
-      .onEnd((e, ok) => {
-        'worklet';
-        if (ok === false) {
-          tx.value = savedTx.value;
-          ty.value = savedTy.value;
-          fsSwiping.value = 0;
-          fsPosition.value = withSpring(page, swipeSpring());
-          return;
-        }
-        if (pinching.value || e.pointerType === STYLUS_POINTER_TYPE) return;
-        if (scale.value > 1.05) {
-          const bounded = readerDrag(savedTx.value, savedTy.value, e.translationX, e.translationY,
-            scale.value, containedRect.width, containedRect.height, fsAvailW, winH);
-          savedTx.value = tx.value = bounded.tx;
-          savedTy.value = ty.value = bounded.ty;
-          if (bounded.direction) runOnJS(stepPage)(bounded.direction);
-          return;
-        }
-        const vertical = fsSwiping.value === 2;
-        if (fsSwiping.value === 0) return;
-        fsSwiping.value = 0;
-        if (vertical) {
-          if (!fingerActive && (Math.abs(e.translationY) > 120 || Math.abs(e.velocityY) > 850)) runOnJS(onClose)();
-          else ty.value = withSpring(0);
-          return;
-        }
-        const target = swipeTarget(Math.round(fsSwipeStart.value), e.translationX, e.velocityX, 60, 1, pageLimit);
-        fsPosition.value = withSpring(target, swipeSpring(-e.velocityX / fsAvailW));
-        if (target !== page) runOnJS(commitFsPage)(target);
-      })
-      .onFinalize((_, ok) => {
-        'worklet';
-        if (ok || fsSwiping.value === 0) return;
-        fsSwiping.value = 0;
-        ty.value = withSpring(0);
-        fsPosition.value = withSpring(page, swipeSpring());
-      }),
-  );
-
-  // Native zoom and two-finger drags are routed inside UIScrollView, never to the page strip.
-  const nativePageSwipe = attachStylusGuard(
-    Gesture.Pan()
-      .activeOffsetX([-7, 7])
-      .failOffsetY([-24, 24])
-      .maxPointers(1)
-      .enabled(decision.nativeOuterSwipe)
-      .onUpdate((e) => {
-        'worklet';
-        if (isZoomedSV.value === 1 || e.pointerType === STYLUS_POINTER_TYPE) return;
-        if (fsSwiping.value === 0) {
-          fsSwiping.value = 1;
-          fsSwipeStart.value = fsPosition.value;
-        }
-        fsPosition.value = rubberPosition(fsSwipeStart.value - e.translationX / fsAvailW, 1, pageLimit);
-      })
-      .onEnd((e, ok) => {
-        'worklet';
-        if (ok === false) {
-          fsSwiping.value = 0;
-          fsPosition.value = withSpring(page, swipeSpring());
-          return;
-        }
-        if (fsSwiping.value === 0 || e.pointerType === STYLUS_POINTER_TYPE) return;
-        fsSwiping.value = 0;
-        const target = swipeTarget(Math.round(fsSwipeStart.value), e.translationX, e.velocityX, 64, 1, pageLimit);
-        fsPosition.value = withSpring(target, swipeSpring(-e.velocityX / fsAvailW));
-        if (target !== page) runOnJS(commitFsPage)(target);
-      })
-      .onFinalize((_, ok) => {
-        'worklet';
-        if (ok || fsSwiping.value === 0) return;
-        fsSwiping.value = 0;
-        fsPosition.value = withSpring(page, swipeSpring());
-      }),
-  );
-
-  const doubleTap = attachStylusGuard(
-    Gesture.Tap()
-      .enabled(!fingerActive)
-      .numberOfTaps(2)
-      .onEnd((e, ok) => {
-        'worklet';
-        if (ok === false) return;
-        if (e.pointerType === STYLUS_POINTER_TYPE) return;
-        if (scale.value > 1.05) {
-          scale.value = withSpring(1);
-          savedScale.value = 1;
-          tx.value = withSpring(0);
-          ty.value = withSpring(0);
-          savedTx.value = 0;
-          savedTy.value = 0;
-          isZoomedSV.value = 0;
-          runOnJS(setIsZoomed)(false);
-        } else {
-          scale.value = withSpring(2.5);
-          savedScale.value = 2.5;
-          isZoomedSV.value = 1;
-          runOnJS(setIsZoomed)(true);
-        }
-      }),
-  );
+  }, [isZoomedSV, pageKey, savedScale, savedTx, savedTy, scale, tx, ty, useNativeRoleCanvas]);
 
   const pageHitLeft = (fsAvailW - stageW) / 2 + containedRect.x;
   const pageHitTop = (winH - stageH) / 2 + containedRect.y;
   const pageHitRight = pageHitLeft + containedRect.width;
   const pageHitBottom = pageHitTop + containedRect.height;
 
-  const singleTapRaw = Gesture.Tap().enabled(decision.tap !== 'ink');
-  const singleTap = attachStylusGuard(
-    (typeof (singleTapRaw as { requireExternalGestureToFail?: (g: unknown) => typeof singleTapRaw }).requireExternalGestureToFail === 'function'
-      ? singleTapRaw.requireExternalGestureToFail(doubleTap)
-      : singleTapRaw
-    ).onEnd((e, ok) => {
-      'worklet';
-      if (ok === false) return;
-      if (e.pointerType === STYLUS_POINTER_TYPE) return;
-      // 放大态轻点不复位缩放（R-04）：仅显隐工具栏
-      if (scale.value > 1.05) {
-        runOnJS(toggleControls)();
-        return;
-      }
-      // 分屏轻点左书页进入的单页全屏：未放大且非手写时，再轻点一下回到原分屏（R-01）
-      if (fromSplit && !fingerActive) {
-        runOnJS(onClose)();
-        return;
-      }
-      const inPage =
-        e.x >= pageHitLeft &&
-        e.x <= pageHitRight &&
-        e.y >= pageHitTop &&
-        e.y <= pageHitBottom;
-      if (inPage && supportsInk) {
-        runOnJS(toggleControls)();
-      } else if (!boardOpen) {
-        runOnJS(onClose)();
-      }
-    }),
+  // Keep gesture worklet inputs in shared values & JS callbacks in refs so gesture objects
+  // stay stable across renders and never cancel/snap back mid-pinch.
+  const pageSV = useSharedValue(page);
+  const pageLimitSV = useSharedValue(pageLimit);
+  const fsAvailWSV = useSharedValue(fsAvailW);
+  const winHSV = useSharedValue(winH);
+  const containedWSV = useSharedValue(containedRect.width);
+  const containedHSV = useSharedValue(containedRect.height);
+  const pageHitLeftSV = useSharedValue(pageHitLeft);
+  const pageHitTopSV = useSharedValue(pageHitTop);
+  const pageHitRightSV = useSharedValue(pageHitRight);
+  const pageHitBottomSV = useSharedValue(pageHitBottom);
+  const fingerActiveSV = useSharedValue(fingerActive ? 1 : 0);
+  const supportsInkSV = useSharedValue(supportsInk ? 1 : 0);
+  const boardOpenSV = useSharedValue(boardOpen ? 1 : 0);
+  const fromSplitSV = useSharedValue(fromSplit ? 1 : 0);
+  const panPointerCountSV = useSharedValue(panPointerCount);
+
+  useEffect(() => {
+    pageSV.value = page;
+    pageLimitSV.value = pageLimit;
+    fsAvailWSV.value = fsAvailW;
+    winHSV.value = winH;
+    containedWSV.value = containedRect.width;
+    containedHSV.value = containedRect.height;
+    pageHitLeftSV.value = pageHitLeft;
+    pageHitTopSV.value = pageHitTop;
+    pageHitRightSV.value = pageHitRight;
+    pageHitBottomSV.value = pageHitBottom;
+    fingerActiveSV.value = fingerActive ? 1 : 0;
+    supportsInkSV.value = supportsInk ? 1 : 0;
+    boardOpenSV.value = boardOpen ? 1 : 0;
+    fromSplitSV.value = fromSplit ? 1 : 0;
+    panPointerCountSV.value = panPointerCount;
+  }, [
+    page, pageLimit, fsAvailW, winH, containedRect.width, containedRect.height,
+    pageHitLeft, pageHitTop, pageHitRight, pageHitBottom, fingerActive, supportsInk,
+    boardOpen, fromSplit, panPointerCount,
+    pageSV, pageLimitSV, fsAvailWSV, winHSV, containedWSV, containedHSV,
+    pageHitLeftSV, pageHitTopSV, pageHitRightSV, pageHitBottomSV,
+    fingerActiveSV, supportsInkSV, boardOpenSV, fromSplitSV, panPointerCountSV,
+  ]);
+
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const stepPageRef = useRef(stepPage);
+  stepPageRef.current = stepPage;
+  const commitFsPageRef = useRef((target: number) => {
+    settleFsPage(target);
+    stepPage(target - page);
+  });
+  commitFsPageRef.current = (target: number) => {
+    settleFsPage(target);
+    stepPage(target - page);
+  };
+  const undoFallbackRef = useRef(() => app.readerNotes?.undoStroke?.(inkPage));
+  undoFallbackRef.current = () => app.readerNotes?.undoStroke?.(inkPage);
+  const redoFallbackRef = useRef(() => app.readerNotes?.redoStroke?.(inkPage));
+  redoFallbackRef.current = () => app.readerNotes?.redoStroke?.(inkPage);
+
+  const handleCloseFromGesture = useCallback(() => {
+    onCloseRef.current();
+  }, []);
+  const handleStepFromGesture = useCallback((dir: number) => {
+    stepPageRef.current(dir);
+  }, []);
+  const handleCommitFsPageFromGesture = useCallback((target: number) => {
+    commitFsPageRef.current(target);
+  }, []);
+  const handleUndoFromGesture = useCallback(() => {
+    undoFallbackRef.current();
+  }, []);
+  const handleRedoFromGesture = useCallback(() => {
+    redoFallbackRef.current();
+  }, []);
+
+  const pinch = useMemo(
+    () =>
+      attachStylusGuard(
+        Gesture.Pinch()
+          .onUpdate((e) => {
+            'worklet';
+            if (e.pointerType === STYLUS_POINTER_TYPE) return;
+            if (!pinching.value && Math.abs(e.scale - 1) < 0.035) return;
+            pinching.value = true;
+            fsSwiping.value = 0;
+            fsPosition.value = pageSV.value;
+            const nextScale = Math.min(4, Math.max(0.85, savedScale.value * e.scale));
+            scale.value = nextScale;
+            const clampScale = Math.max(1, nextScale);
+            const bounds = readerDrag(
+              tx.value,
+              ty.value,
+              0,
+              0,
+              clampScale,
+              containedWSV.value,
+              containedHSV.value,
+              fsAvailWSV.value,
+              winHSV.value,
+            );
+            tx.value = bounds.tx;
+            ty.value = bounds.ty;
+            isZoomedSV.value = nextScale > 1.05 ? 1 : 0;
+          })
+          .onEnd((e, ok) => {
+            'worklet';
+            pinching.value = false;
+            if (ok === false) {
+              scale.value = savedScale.value;
+              tx.value = savedTx.value;
+              ty.value = savedTy.value;
+              isZoomedSV.value = savedScale.value > 1.05 ? 1 : 0;
+              runOnJS(setIsZoomed)(isZoomedSV.value === 1);
+              return;
+            }
+            if (e.pointerType === STYLUS_POINTER_TYPE) return;
+            if (boardOpenSV.value === 1 && savedScale.value <= 1.05 && e.scale < 0.85) {
+              runOnJS(handleCloseFromGesture)();
+              return;
+            }
+            if (scale.value <= 1.05) {
+              scale.value = withSpring(1);
+              savedScale.value = 1;
+              tx.value = withSpring(0);
+              ty.value = withSpring(0);
+              savedTx.value = 0;
+              savedTy.value = 0;
+              isZoomedSV.value = 0;
+              runOnJS(setIsZoomed)(false);
+            } else {
+              const finalScale = Math.min(4, scale.value);
+              scale.value = finalScale;
+              savedScale.value = finalScale;
+              const bounds = readerDrag(
+                tx.value,
+                ty.value,
+                0,
+                0,
+                finalScale,
+                containedWSV.value,
+                containedHSV.value,
+                fsAvailWSV.value,
+                winHSV.value,
+              );
+              tx.value = bounds.tx;
+              ty.value = bounds.ty;
+              savedTx.value = bounds.tx;
+              savedTy.value = bounds.ty;
+              isZoomedSV.value = 1;
+              runOnJS(setIsZoomed)(true);
+            }
+          }),
+      ),
+    [
+      pinching, fsSwiping, fsPosition, pageSV, savedScale, scale, tx, ty,
+      containedWSV, containedHSV, fsAvailWSV, winHSV, isZoomedSV,
+      savedTx, savedTy, boardOpenSV, handleCloseFromGesture,
+    ],
   );
 
-  const undoFallback = () => app.readerNotes?.undoStroke?.(inkPage);
-  const redoFallback = () => app.readerNotes?.redoStroke?.(inkPage);
+  // A pinch owns the sequence until all pointers lift.
+  const pan = useMemo(
+    () =>
+      attachStylusGuard(
+        Gesture.Pan()
+          .minPointers(panPointerCount)
+          .maxPointers(panPointerCount)
+          .averageTouches(true)
+          .minDistance(7)
+          .onBegin(() => {
+            'worklet';
+            pinching.value = false;
+          })
+          .onUpdate((e) => {
+            'worklet';
+            if (
+              pinching.value ||
+              e.pointerType === STYLUS_POINTER_TYPE ||
+              (e.numberOfPointers != null && e.numberOfPointers !== panPointerCountSV.value)
+            ) {
+              return;
+            }
+            if (scale.value > 1.05) {
+              const bounded = readerDrag(
+                savedTx.value,
+                savedTy.value,
+                e.translationX,
+                e.translationY,
+                scale.value,
+                containedWSV.value,
+                containedHSV.value,
+                fsAvailWSV.value,
+                winHSV.value,
+              );
+              tx.value = bounded.tx;
+              ty.value = bounded.ty;
+            } else {
+              if (fsSwiping.value === 0) {
+                fsSwiping.value = Math.abs(e.translationY) > Math.abs(e.translationX) ? 2 : 1;
+                fsSwipeStart.value = fsPosition.value;
+              }
+              if (fsSwiping.value === 2) {
+                if (fingerActiveSV.value === 0) ty.value = e.translationY;
+              } else {
+                fsPosition.value = rubberPosition(
+                  fsSwipeStart.value - e.translationX / Math.max(1, fsAvailWSV.value),
+                  1,
+                  pageLimitSV.value,
+                );
+              }
+            }
+          })
+          .onEnd((e, ok) => {
+            'worklet';
+            if (ok === false) {
+              tx.value = savedTx.value;
+              ty.value = savedTy.value;
+              fsSwiping.value = 0;
+              fsPosition.value = withSpring(pageSV.value, swipeSpring());
+              return;
+            }
+            if (pinching.value || e.pointerType === STYLUS_POINTER_TYPE) return;
+            if (scale.value > 1.05) {
+              const bounded = readerDrag(
+                savedTx.value,
+                savedTy.value,
+                e.translationX,
+                e.translationY,
+                scale.value,
+                containedWSV.value,
+                containedHSV.value,
+                fsAvailWSV.value,
+                winHSV.value,
+              );
+              savedTx.value = tx.value = bounded.tx;
+              savedTy.value = ty.value = bounded.ty;
+              if (bounded.direction) runOnJS(handleStepFromGesture)(bounded.direction);
+              return;
+            }
+            const vertical = fsSwiping.value === 2;
+            if (fsSwiping.value === 0) return;
+            fsSwiping.value = 0;
+            if (vertical) {
+              if (fingerActiveSV.value === 0 && (Math.abs(e.translationY) > 120 || Math.abs(e.velocityY) > 850)) {
+                runOnJS(handleCloseFromGesture)();
+              } else {
+                ty.value = withSpring(0);
+              }
+              return;
+            }
+            const target = swipeTarget(Math.round(fsSwipeStart.value), e.translationX, e.velocityX, 60, 1, pageLimitSV.value);
+            fsPosition.value = withSpring(target, swipeSpring(-e.velocityX / Math.max(1, fsAvailWSV.value)));
+            if (target !== pageSV.value) runOnJS(handleCommitFsPageFromGesture)(target);
+          })
+          .onFinalize((_, ok) => {
+            'worklet';
+            if (ok || fsSwiping.value === 0) return;
+            fsSwiping.value = 0;
+            ty.value = withSpring(0);
+            fsPosition.value = withSpring(pageSV.value, swipeSpring());
+          }),
+      ),
+    [
+      panPointerCount, panPointerCountSV, pinching, scale, savedTx, savedTy,
+      containedWSV, containedHSV, fsAvailWSV, winHSV, tx, ty, fsSwiping,
+      fsSwipeStart, fsPosition, fingerActiveSV, pageLimitSV, pageSV,
+      handleStepFromGesture, handleCloseFromGesture, handleCommitFsPageFromGesture,
+    ],
+  );
+
+  // Native zoom and two-finger drags are routed inside UIScrollView, never to the page strip.
+  const nativePageSwipe = useMemo(
+    () =>
+      attachStylusGuard(
+        Gesture.Pan()
+          .activeOffsetX([-7, 7])
+          .failOffsetY([-24, 24])
+          .maxPointers(1)
+          .enabled(decision.nativeOuterSwipe)
+          .onUpdate((e) => {
+            'worklet';
+            if (isZoomedSV.value === 1 || e.pointerType === STYLUS_POINTER_TYPE) return;
+            if (fsSwiping.value === 0) {
+              fsSwiping.value = 1;
+              fsSwipeStart.value = fsPosition.value;
+            }
+            fsPosition.value = rubberPosition(
+              fsSwipeStart.value - e.translationX / Math.max(1, fsAvailWSV.value),
+              1,
+              pageLimitSV.value,
+            );
+          })
+          .onEnd((e, ok) => {
+            'worklet';
+            if (ok === false) {
+              fsSwiping.value = 0;
+              fsPosition.value = withSpring(pageSV.value, swipeSpring());
+              return;
+            }
+            if (fsSwiping.value === 0 || e.pointerType === STYLUS_POINTER_TYPE) return;
+            fsSwiping.value = 0;
+            const target = swipeTarget(Math.round(fsSwipeStart.value), e.translationX, e.velocityX, 64, 1, pageLimitSV.value);
+            fsPosition.value = withSpring(target, swipeSpring(-e.velocityX / Math.max(1, fsAvailWSV.value)));
+            if (target !== pageSV.value) runOnJS(handleCommitFsPageFromGesture)(target);
+          })
+          .onFinalize((_, ok) => {
+            'worklet';
+            if (ok || fsSwiping.value === 0) return;
+            fsSwiping.value = 0;
+            fsPosition.value = withSpring(pageSV.value, swipeSpring());
+          }),
+      ),
+    [
+      decision.nativeOuterSwipe, isZoomedSV, fsSwiping, fsSwipeStart, fsPosition,
+      fsAvailWSV, pageLimitSV, pageSV, handleCommitFsPageFromGesture,
+    ],
+  );
+
+  const doubleTap = useMemo(
+    () =>
+      attachStylusGuard(
+        Gesture.Tap()
+          .enabled(!fingerActive)
+          .numberOfTaps(2)
+          .onEnd((e, ok) => {
+            'worklet';
+            if (ok === false) return;
+            if (e.pointerType === STYLUS_POINTER_TYPE) return;
+            if (scale.value > 1.05) {
+              scale.value = withSpring(1);
+              savedScale.value = 1;
+              tx.value = withSpring(0);
+              ty.value = withSpring(0);
+              savedTx.value = 0;
+              savedTy.value = 0;
+              isZoomedSV.value = 0;
+              runOnJS(setIsZoomed)(false);
+            } else {
+              scale.value = withSpring(2.5);
+              savedScale.value = 2.5;
+              isZoomedSV.value = 1;
+              runOnJS(setIsZoomed)(true);
+            }
+          }),
+      ),
+    [fingerActive, scale, savedScale, tx, ty, savedTx, savedTy, isZoomedSV],
+  );
+
+  const singleTap = useMemo(() => {
+    const singleTapRaw = Gesture.Tap().enabled(decision.tap !== 'ink');
+    return attachStylusGuard(
+      (typeof (singleTapRaw as { requireExternalGestureToFail?: (g: unknown) => typeof singleTapRaw }).requireExternalGestureToFail === 'function'
+        ? singleTapRaw.requireExternalGestureToFail(doubleTap)
+        : singleTapRaw
+      ).onEnd((e, ok) => {
+        'worklet';
+        if (ok === false) return;
+        if (e.pointerType === STYLUS_POINTER_TYPE) return;
+        if (fingerActiveSV.value === 1) return;
+        // 放大态轻点不复位缩放、不误退出
+        if (scale.value > 1.05) {
+          return;
+        }
+        const inPage =
+          e.x >= pageHitLeftSV.value &&
+          e.x <= pageHitRightSV.value &&
+          e.y >= pageHitTopSV.value &&
+          e.y <= pageHitBottomSV.value;
+        // 未开启书写模式且未放大时，点按空白区域（或分屏左侧轻点退出放大）即可退出
+        if (!inPage || fromSplitSV.value === 1 || supportsInkSV.value === 0) {
+          runOnJS(handleCloseFromGesture)();
+        }
+      }),
+    );
+  }, [
+    decision.tap, doubleTap, fingerActiveSV, scale,
+    pageHitLeftSV, pageHitRightSV, pageHitTopSV, pageHitBottomSV,
+    fromSplitSV, supportsInkSV, handleCloseFromGesture,
+  ]);
+
+  const undoFallback = handleUndoFromGesture;
+  const redoFallback = handleRedoFromGesture;
   const watchFsNotes = useCallback(
     (listener: () => void) =>
       typeof app.readerNotes?.subscribe === 'function' ? app.readerNotes.subscribe(listener) : () => {},
@@ -3158,15 +3183,26 @@ function FullscreenReaderOverlay({
   );
   const canFsUndo = !sealed && (useNativeRoleCanvas ? nativeFsHistory.canUndo : Boolean(app.readerNotes?.canUndo?.(inkPage)));
   const canFsRedo = !sealed && (useNativeRoleCanvas ? nativeFsHistory.canRedo : Boolean(app.readerNotes?.canRedo?.(inkPage)));
-  const historyTap = (count: number, apply: () => void) => attachStylusGuard(
-    Gesture.Tap().enabled(supportsInk && decision.twoTap === 'undo').minPointers(count).maxDistance(8).maxDuration(250)
-      .onEnd((_e, ok) => {
-        'worklet';
-        if (ok) runOnJS(apply)();
-      }),
-  );
-  const composed = Gesture.Simultaneous(pinch, pan,
-    Gesture.Exclusive(historyTap(3, redoFallback), historyTap(2, undoFallback), doubleTap, singleTap));
+  const composed = useMemo(() => {
+    const historyEnabled = supportsInk && decision.twoTap === 'undo';
+    const historyTap = (count: number, apply: () => void) => attachStylusGuard(
+      Gesture.Tap().enabled(historyEnabled).minPointers(count).maxDistance(8).maxDuration(250)
+        .onEnd((_e, ok) => {
+          'worklet';
+          if (ok) runOnJS(apply)();
+        }),
+    );
+    return Gesture.Simultaneous(
+      pinch,
+      pan,
+      Gesture.Exclusive(
+        historyTap(3, handleRedoFromGesture),
+        historyTap(2, handleUndoFromGesture),
+        doubleTap,
+        singleTap,
+      ),
+    );
+  }, [supportsInk, decision.twoTap, pinch, pan, doubleTap, singleTap, handleRedoFromGesture, handleUndoFromGesture]);
 
   const imgAnim = useAnimatedStyle(() => ({
     transform: [
@@ -3218,7 +3254,6 @@ function FullscreenReaderOverlay({
 
   const strokes = app.readerNotes?.strokesFor?.(inkPage) ?? [];
   const pageIsCleared = clearedTick > 0 && strokes.length === 0 && eraseProgress === 0;
-  const topBarTop = Math.max(insets.top + 12, 20);
   const flashRimMotion = useMemo(
     () => (flashRim ? designAnimation('t4s3flash', '#t4s3 .pp.flash .flash-rim', { reducedMotion }) : null),
     [flashRim, flashRimKey, reducedMotion],
@@ -3265,7 +3300,7 @@ function FullscreenReaderOverlay({
   const handleNativeMarginPress = () => {
     if (isZoomed) {
       resetZoomAll();
-    } else if (!boardOpen) {
+    } else if (!fingerActive) {
       onClose();
     }
   };
@@ -3377,7 +3412,7 @@ function FullscreenReaderOverlay({
                 allowFingerDrawing={fingerActive}
                 onEdgePage={(dir) => stepPage(dir)}
                 onZoomChanged={(z) => setIsZoomed(z)}
-                onTap={toggleControls}
+                onTap={toggleToolsExpanded}
                 onPencilTouch={(finger) => {
                   setClearedTick(0);
                   if (!finger) app.setPencilToolPickerVisible(true);
@@ -3393,7 +3428,7 @@ function FullscreenReaderOverlay({
                   }
                 }}
               />
-              {!fingerActive && !isZoomed && !boardOpen && containedRect.y > 1 ? (
+              {!fingerActive && !isZoomed && containedRect.y > 1 ? (
                 <>
                   <Pressable
                     testID="fs-margin-top"
@@ -3417,7 +3452,7 @@ function FullscreenReaderOverlay({
                   />
                 </>
               ) : null}
-              {!fingerActive && !isZoomed && !boardOpen && containedRect.x > 1 ? (
+              {!fingerActive && !isZoomed && containedRect.x > 1 ? (
                 <>
                   <Pressable
                     testID="fs-margin-left"
@@ -3534,9 +3569,9 @@ function FullscreenReaderOverlay({
           </GestureDetector>
         )}
 
-        {/* 非原生全屏左侧笔工具条 */}
-        {isRole && !sealed && !nativeAvailable && fsPenOpen ? (
-          <View style={[styles.fsPensWrap, { top: topBarTop + 58, left: 20 }]}>
+        {/* 非原生全屏手写笔调色/粗细工具条（在展开右下角悬浮笔工具面板并开启画笔后展示） */}
+        {isRole && !sealed && !nativeAvailable && toolsExpanded && fsPenOpen ? (
+          <View style={[styles.fsPensWrap, { bottom: Math.max(insets.bottom + 14, 18) + 112, right: 16 }]}>
             <PensBar
               pageNum={page}
               inkPage={inkPage}
@@ -3548,26 +3583,33 @@ function FullscreenReaderOverlay({
         ) : null}
       </View>
 
-      {/* 顶部悬浮不透明深色胶囊工具栏（R-06 / R-07 / R-11） */}
-      {controlsVisible || !supportsInk || fsPenOpen ? (
-        <View
-          style={[
-            styles.fsTopBar,
-            {
-              top: topBarTop,
-              left: 20,
-              right: 20,
-            },
-          ]}
-          pointerEvents="box-none"
-        >
+      {/* 右下角极小半透明悬浮笔按钮 + 紧凑展开工具面板（默认收起，不自动弹出顶部横条） */}
+      <View
+        pointerEvents="box-none"
+        style={{
+          position: 'absolute',
+          right: 16,
+          bottom: Math.max(insets.bottom + 14, 18),
+          alignItems: 'flex-end',
+          gap: 10,
+          zIndex: 35,
+        }}
+      >
+        {toolsExpanded ? (
           <View
-            testID="fs-top-capsule"
+            testID="fs-tools-popover"
             style={[
               styles.fsTopCapsule,
               {
-                backgroundColor: 'rgba(18, 18, 22, 0.90)',
+                backgroundColor: 'rgba(18, 18, 22, 0.88)',
                 borderColor: 'rgba(255, 255, 255, 0.16)',
+                maxWidth: Math.max(260, fsAvailW - 32),
+                flexWrap: 'wrap',
+                justifyContent: 'flex-end',
+                gap: 6,
+                paddingVertical: 8,
+                paddingHorizontal: 10,
+                borderRadius: 18,
               },
             ]}
           >
@@ -3575,7 +3617,7 @@ function FullscreenReaderOverlay({
               <View style={styles.fsPagePill}>
                 <Text
                   testID="fs-page-indicator"
-                  style={[styles.fsPageText, { color: '#f5f2eb' }, FONT.tabularNums]}
+                  style={[styles.fsPageText, { color: '#f5f2eb', fontSize: 12 }, FONT.tabularNums]}
                 >
                   第 {page} / {totalPages} 页
                 </Text>
@@ -3589,7 +3631,7 @@ function FullscreenReaderOverlay({
                   onPress={resetZoomAll}
                 >
                   <View style={[styles.fsPagePill, styles.fsDarkSubPill]}>
-                    <Text style={[styles.fsResetZoomText, { color: palette.brass }, FONT.tabularNums]}>
+                    <Text style={[styles.fsResetZoomText, { color: palette.brass, fontSize: 12 }, FONT.tabularNums]}>
                       复位 1.0x
                     </Text>
                   </View>
@@ -3597,163 +3639,199 @@ function FullscreenReaderOverlay({
               ) : null}
             </View>
 
-            <View style={styles.fsTopRight}>
-            {isRole && !sealed ? (
-              <ActionPressable
-                testID="fs-capture-btn"
-                {...toggleButtonA11y(fsCaptureActive)}
-                accessibilityLabel="截取当前页片段"
-                hitSlop={5}
-                onPress={() => {
-                  playSfx('tap');
-                  setFsCaptureActive((prev) => !prev);
-                }}
-              >
-                <GlassSurface
-                  borderRadius={20}
-                  tintColor={fsCaptureActive ? designAlpha(palette.brass, 0.24) : undefined}
-                  style={[
-                    styles.fsToolBtn,
-                    { width: 'auto', paddingHorizontal: 12 },
-                    fsCaptureActive ? { borderColor: designAlpha(palette.brass, 0.55), borderWidth: 1 } : null,
-                  ]}
-                >
-                  <Text style={{ fontFamily: FONT.serif, fontSize: 13, color: fsCaptureActive ? palette.brass : palette.ink }}>
-                    截取
-                  </Text>
-                </GlassSurface>
-              </ActionPressable>
-            ) : null}
-            {supportsInk ? (
-              <>
-                {isRole ? (
-                  <ActionPressable
-                    testID="fs-finger-btn"
-                    {...toggleButtonA11y(fingerActive)}
-                    accessibilityLabel="手指书写"
-                    hitSlop={5}
-                    onPress={() => {
-                      friction.mode('finger', !fingerActive);
-                      setFingerWriting(!fingerActive);
-                      setControlsVisible(true);
-                      if (!fingerActive && !nativeAvailable && activeTool === 'off') app.readerNotes?.selectTool?.('pen');
-                    }}
-                  >
-                    <GlassSurface borderRadius={20} style={[styles.fsToolBtn, fingerActive ? { backgroundColor: palette.brass } : null]}>
-                      <AppIcon name="hand" size={17} color={fingerActive ? palette.bg : palette.ink} />
-                    </GlassSurface>
-                  </ActionPressable>
-                ) : null}
+            <View style={[styles.fsTopRight, { flexWrap: 'wrap', justifyContent: 'flex-end' }]}>
+              {isRole && !sealed ? (
                 <ActionPressable
-                  testID="fs-pen-btn"
-                  {...toggleButtonA11y(nativeAvailable ? app.pencilToolPickerVisible : fsPenOpen)}
-                  accessibilityLabel={
-                    nativeAvailable
-                      ? app.pencilToolPickerVisible ? '收起笔盒' : '打开笔盒'
-                      : fsPenOpen ? '收起手写笔工具' : '打开手写笔工具'
-                  }
-                  hitSlop={6}
+                  testID="fs-capture-btn"
+                  {...toggleButtonA11y(fsCaptureActive)}
+                  accessibilityLabel="截取当前页片段"
+                  hitSlop={5}
                   onPress={() => {
                     playSfx('tap');
-                    if (nativeAvailable) {
-                      const next = !app.pencilToolPickerVisible;
-                      app.setPencilToolPickerVisible(next);
-                      setFsPenOpen(next);
-                    } else {
-                      const next = !fsPenOpen;
-                      setFsPenOpen(next);
-                      if (next && (app.readerNotes?.tool ?? 'off') === 'off') {
-                        app.readerNotes?.selectTool?.('pen');
-                      } else if (!fingerActive && !next && (app.readerNotes?.tool ?? 'off') !== 'off') {
-                        app.readerNotes?.selectTool?.('off');
-                      }
-                    }
+                    setFsCaptureActive((prev) => !prev);
                   }}
                 >
                   <GlassSurface
-                    borderRadius={20}
-                    tintColor={(nativeAvailable ? app.pencilToolPickerVisible : fsPenOpen) ? designAlpha(palette.brass, 0.22) : undefined}
+                    borderRadius={18}
+                    tintColor={fsCaptureActive ? designAlpha(palette.brass, 0.24) : undefined}
                     style={[
                       styles.fsToolBtn,
-                      (nativeAvailable ? app.pencilToolPickerVisible : fsPenOpen)
-                        ? { borderColor: designAlpha(palette.brass, 0.55), borderWidth: 1 }
-                        : null,
+                      { width: 'auto', height: 36, paddingHorizontal: 10 },
+                      fsCaptureActive ? { borderColor: designAlpha(palette.brass, 0.55), borderWidth: 1 } : null,
                     ]}
                   >
-                    <AppIcon
-                      name="pen"
-                      size={16}
-                      color={(nativeAvailable ? app.pencilToolPickerVisible : fsPenOpen) ? palette.brass : palette.ink}
-                    />
+                    <Text style={{ fontFamily: FONT.serif, fontSize: 12, color: fsCaptureActive ? palette.brass : palette.ink }}>
+                      截取
+                    </Text>
                   </GlassSurface>
                 </ActionPressable>
-                <ActionPressable
-                  testID="fs-undo-btn"
-                  accessibilityRole="button"
-                  accessibilityLabel={`撤销第 ${page} 页笔画`}
-                  accessibilityState={{ disabled: !canFsUndo }}
-                  disabled={!canFsUndo}
-                  hitSlop={6}
-                  onPress={() => {
-                    if (!canFsUndo) return;
-                    playSfx('tap');
-                    if (useNativeRoleCanvas) {
-                      void PencilKitBridge.undo?.(pageKey)?.then(() => refreshNativeFsHistory());
-                    } else undoFallback();
-                  }}
-                >
-                  <GlassSurface borderRadius={20} style={[styles.fsToolBtn, !canFsUndo && { opacity: 0.42 }]}>
-                    <AppIcon name="undo" size={16} color={palette.ink} />
-                  </GlassSurface>
-                </ActionPressable>
-                <ActionPressable
-                  testID="fs-redo-btn"
-                  accessibilityRole="button"
-                  accessibilityLabel={`重做第 ${page} 页笔画`}
-                  accessibilityState={{ disabled: !canFsRedo }}
-                  disabled={!canFsRedo}
-                  hitSlop={6}
-                  onPress={() => {
-                    if (!canFsRedo) return;
-                    playSfx('tap');
-                    setClearedTick(0);
-                    if (useNativeRoleCanvas) {
-                      void PencilKitBridge.redo?.(pageKey)?.then(() => refreshNativeFsHistory());
-                    } else redoFallback();
-                  }}
-                >
-                  <GlassSurface borderRadius={20} style={[styles.fsToolBtn, !canFsRedo && { opacity: 0.42 }]}>
-                    <AppIcon name="redo" size={16} color={palette.ink} />
-                  </GlassSurface>
-                </ActionPressable>
-                <HoldButton
-                  testID="fs-clear-ink-hold"
-                  variant="warn"
-                  durationMs={1100}
-                  height={40}
-                  borderRadius={20}
-                  label="清空本页"
-                  doneLabel="本页已清空"
-                  doneFillHidden
-                  isDone={pageIsCleared}
-                  onProgress={setEraseProgress}
-                  onComplete={handleClearFullscreenPage}
-                  hitSlop={4}
-                  style={{ paddingLeft: 12, paddingRight: 12 }}
-                  textStyle={{ fontSize: 12 }}
-                />
-              </>
-            ) : null}
-            <ActionPressable testID="fs-close-btn" accessibilityRole="button" accessibilityLabel="关闭全屏阅读"
-              hitSlop={5} onPress={onClose}>
-              <GlassSurface borderRadius={20} style={styles.fsToolBtn}>
-                <AppIcon name="x" size={16} color="#f5f2eb" />
-              </GlassSurface>
-            </ActionPressable>
+              ) : null}
+              {supportsInk ? (
+                <>
+                  {isRole ? (
+                    <ActionPressable
+                      testID="fs-finger-btn"
+                      {...toggleButtonA11y(fingerActive)}
+                      accessibilityLabel="手指书写"
+                      hitSlop={5}
+                      onPress={() => {
+                        const next = !fingerActive;
+                        friction.mode('finger', next);
+                        setFingerWriting(next);
+                        if (next && !nativeAvailable && activeTool === 'off') {
+                          app.readerNotes?.selectTool?.('pen');
+                        }
+                      }}
+                    >
+                      <GlassSurface borderRadius={18} style={[styles.fsToolBtn, { width: 36, height: 36 }, fingerActive ? { backgroundColor: palette.brass } : null]}>
+                        <AppIcon name="hand" size={16} color={fingerActive ? palette.bg : palette.ink} />
+                      </GlassSurface>
+                    </ActionPressable>
+                  ) : null}
+                  <ActionPressable
+                    testID="fs-pen-btn"
+                    {...toggleButtonA11y(nativeAvailable ? app.pencilToolPickerVisible : fsPenOpen)}
+                    accessibilityLabel={
+                      nativeAvailable
+                        ? app.pencilToolPickerVisible ? '收起笔盒' : '打开笔盒'
+                        : fsPenOpen ? '收起手写笔工具' : '打开手写笔工具'
+                    }
+                    hitSlop={6}
+                    onPress={() => {
+                      playSfx('tap');
+                      if (nativeAvailable) {
+                        const next = !app.pencilToolPickerVisible;
+                        app.setPencilToolPickerVisible(next);
+                        setFsPenOpen(next);
+                      } else {
+                        const next = !fsPenOpen;
+                        setFsPenOpen(next);
+                        if (next && (app.readerNotes?.tool ?? 'off') === 'off') {
+                          app.readerNotes?.selectTool?.('pen');
+                        } else if (!fingerActive && !next && (app.readerNotes?.tool ?? 'off') !== 'off') {
+                          app.readerNotes?.selectTool?.('off');
+                        }
+                      }
+                    }}
+                  >
+                    <GlassSurface
+                      borderRadius={18}
+                      tintColor={(nativeAvailable ? app.pencilToolPickerVisible : fsPenOpen) ? designAlpha(palette.brass, 0.22) : undefined}
+                      style={[
+                        styles.fsToolBtn,
+                        { width: 36, height: 36 },
+                        (nativeAvailable ? app.pencilToolPickerVisible : fsPenOpen)
+                          ? { borderColor: designAlpha(palette.brass, 0.55), borderWidth: 1 }
+                          : null,
+                      ]}
+                    >
+                      <AppIcon
+                        name="pen"
+                        size={15}
+                        color={(nativeAvailable ? app.pencilToolPickerVisible : fsPenOpen) ? palette.brass : palette.ink}
+                      />
+                    </GlassSurface>
+                  </ActionPressable>
+                  <ActionPressable
+                    testID="fs-undo-btn"
+                    accessibilityRole="button"
+                    accessibilityLabel={`撤销第 ${page} 页笔画`}
+                    accessibilityState={{ disabled: !canFsUndo }}
+                    disabled={!canFsUndo}
+                    hitSlop={6}
+                    onPress={() => {
+                      if (!canFsUndo) return;
+                      playSfx('tap');
+                      if (useNativeRoleCanvas) {
+                        void PencilKitBridge.undo?.(pageKey)?.then(() => refreshNativeFsHistory());
+                      } else undoFallback();
+                    }}
+                  >
+                    <GlassSurface borderRadius={18} style={[styles.fsToolBtn, { width: 36, height: 36 }, !canFsUndo && { opacity: 0.42 }]}>
+                      <AppIcon name="undo" size={15} color={palette.ink} />
+                    </GlassSurface>
+                  </ActionPressable>
+                  <ActionPressable
+                    testID="fs-redo-btn"
+                    accessibilityRole="button"
+                    accessibilityLabel={`重做第 ${page} 页笔画`}
+                    accessibilityState={{ disabled: !canFsRedo }}
+                    disabled={!canFsRedo}
+                    hitSlop={6}
+                    onPress={() => {
+                      if (!canFsRedo) return;
+                      playSfx('tap');
+                      setClearedTick(0);
+                      if (useNativeRoleCanvas) {
+                        void PencilKitBridge.redo?.(pageKey)?.then(() => refreshNativeFsHistory());
+                      } else redoFallback();
+                    }}
+                  >
+                    <GlassSurface borderRadius={18} style={[styles.fsToolBtn, { width: 36, height: 36 }, !canFsRedo && { opacity: 0.42 }]}>
+                      <AppIcon name="redo" size={15} color={palette.ink} />
+                    </GlassSurface>
+                  </ActionPressable>
+                  <HoldButton
+                    testID="fs-clear-ink-hold"
+                    variant="warn"
+                    durationMs={1100}
+                    height={36}
+                    borderRadius={18}
+                    label="清空本页"
+                    doneLabel="本页已清空"
+                    doneFillHidden
+                    isDone={pageIsCleared}
+                    onProgress={setEraseProgress}
+                    onComplete={handleClearFullscreenPage}
+                    hitSlop={4}
+                    style={{ paddingLeft: 10, paddingRight: 10 }}
+                    textStyle={{ fontSize: 12 }}
+                  />
+                </>
+              ) : null}
+              <ActionPressable testID="fs-close-btn" accessibilityRole="button" accessibilityLabel="关闭全屏阅读"
+                hitSlop={5} onPress={onClose}>
+                <GlassSurface borderRadius={18} style={[styles.fsToolBtn, { width: 36, height: 36 }]}>
+                  <AppIcon name="x" size={15} color="#f5f2eb" />
+                </GlassSurface>
+              </ActionPressable>
             </View>
           </View>
-        </View>
-      ) : null}
+        ) : null}
+
+        <ActionPressable
+          testID="fs-fab-pen-btn"
+          {...toggleButtonA11y(toolsExpanded)}
+          accessibilityLabel={toolsExpanded ? '收起书写工具' : '展开书写工具'}
+          hitSlop={10}
+          onPress={() => {
+            playSfx('tap');
+            setToolsExpanded((prev) => !prev);
+          }}
+          style={[
+            {
+              width: 36,
+              height: 36,
+              borderRadius: 18,
+              alignItems: 'center',
+              justifyContent: 'center',
+              borderWidth: 1,
+              backgroundColor: toolsExpanded || fingerActive
+                ? 'rgba(26, 26, 32, 0.72)'
+                : 'rgba(18, 18, 22, 0.38)',
+              borderColor: toolsExpanded || fingerActive
+                ? designAlpha(palette.brass, 0.65)
+                : 'rgba(255, 255, 255, 0.22)',
+            },
+          ]}
+        >
+          <AppIcon
+            name="pen"
+            size={15}
+            color={toolsExpanded || fingerActive ? palette.brass : 'rgba(245, 242, 235, 0.82)'}
+          />
+        </ActionPressable>
+      </View>
 
       {isRole && !sealed && fsCaptureActive ? (
         <ReaderCaptureOverlay

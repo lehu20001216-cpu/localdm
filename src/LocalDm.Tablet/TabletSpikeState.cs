@@ -2238,7 +2238,7 @@ public sealed class TabletSpikeState
                 return ([], 1, book.SourcePageAssetIds.Count);
             }
 
-            var allowedIndex = Math.Clamp(GetAllowedReadingStageIndexLocked(roleId), 1, stages.Count);
+            var allowedIndex = StopIndexLocked(stages, roleId);
             var allowedMaxPage = Math.Min(book.SourcePageAssetIds.Count, stages[allowedIndex - 1].EndPage);
             return (stages, allowedIndex, allowedMaxPage);
         }
@@ -2258,8 +2258,16 @@ public sealed class TabletSpikeState
             return total;
         }
 
-        var allowedIndex = Math.Clamp(GetAllowedReadingStageIndexLocked(roleId), 1, stages.Count);
-        return Math.Min(total, stages[allowedIndex - 1].EndPage);
+        return Math.Min(total, stages[StopIndexLocked(stages, roleId) - 1].EndPage);
+    }
+
+    // 12-19 用户定：玩家随时可拆，停读点只决定「一键拆封」拆到哪；取下一个停读点和电脑已推进阶段中较大的那个。
+    private int StopIndexLocked(IReadOnlyList<RoleReadingStage> stages, string roleId)
+    {
+        var opened = _sessions.Values.FirstOrDefault(s => s.RoleId == roleId)?.OpenedPages ?? 0;
+        var next = 1;
+        while (next < stages.Count && stages[next - 1].EndPage <= opened) next++;
+        return Math.Max(next, Math.Clamp(GetAllowedReadingStageIndexLocked(roleId), 1, stages.Count));
     }
 
     /// <summary>翻开第 page 页：只有紧接着的下一页且不超过当前停读边界时能翻，返回是否翻开。</summary>

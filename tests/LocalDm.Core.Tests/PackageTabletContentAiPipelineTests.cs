@@ -230,7 +230,7 @@ public sealed class PackageTabletContentAiPipelineTests : IDisposable
     }
 
     [Fact]
-    public async Task Open_round_is_blocked_at_stop_point_boundary_until_admin_releases_next_stage()
+    public async Task Open_round_reaches_next_stop_point_without_release_and_release_still_requires_admin()
     {
         var ct = TestContext.Current.CancellationToken;
         var (package, assetRoot, packagePath, roleId, fileId) = CreatePackageWithPagesAndDirtyGroups(_root);
@@ -311,17 +311,16 @@ public sealed class PackageTabletContentAiPipelineTests : IDisposable
                 Assert.Equal(2, r1Doc.RootElement.GetProperty("openedPages").GetInt32());
             }
 
-            // 2. 未放行第 2 阶段时，round-2（至第 4 页）必须被 409 STOP_POINT_BOUNDARY_EXCEEDED 强拦，绝不污染 OpenedPages
-            using var r2Blocked = await playerClient.PostAsync(
+            // 2. 12-19 用户定：随时可拆，未放行也能拆到下一个停读点（round-2 至第 4 页）
+            using var r2Res = await playerClient.PostAsync(
                 "/tablet/role/open-round/round-2",
                 new StringContent(roundPayload, Encoding.UTF8, "application/json"),
                 ct);
-            Assert.Equal(HttpStatusCode.Conflict, r2Blocked.StatusCode);
-            using (var errDoc = JsonDocument.Parse(await r2Blocked.Content.ReadAsStringAsync(ct)))
+            Assert.Equal(HttpStatusCode.OK, r2Res.StatusCode);
+            using (var r2Doc = JsonDocument.Parse(await r2Res.Content.ReadAsStringAsync(ct)))
             {
-                Assert.Equal("STOP_POINT_BOUNDARY_EXCEEDED", errDoc.RootElement.GetProperty("code").GetString());
-                Assert.Equal(2, errDoc.RootElement.GetProperty("allowedMaxPage").GetInt32());
-                Assert.Equal(2, errDoc.RootElement.GetProperty("openedPages").GetInt32());
+                Assert.True(r2Doc.RootElement.GetProperty("opened").GetBoolean());
+                Assert.Equal(4, r2Doc.RootElement.GetProperty("openedPages").GetInt32());
             }
 
             // 3. 普通非管理员设备尝试调用放行接口 -> 403 NOT_ADMIN
@@ -351,25 +350,9 @@ public sealed class PackageTabletContentAiPipelineTests : IDisposable
                 Assert.Equal(2, relDoc.RootElement.GetProperty("allowedStageIndex").GetInt32());
             }
 
-            // 5. 放行第 2 阶段后，round-2（至第 4 页）成功拆封，但第 5 页（第 3 阶段）依然被拦
-            using var r2Allowed = await playerClient.PostAsync(
-                "/tablet/role/open-round/round-2",
-                new StringContent(roundPayload, Encoding.UTF8, "application/json"),
-                ct);
-            Assert.Equal(HttpStatusCode.OK, r2Allowed.StatusCode);
-            using (var r2Doc = JsonDocument.Parse(await r2Allowed.Content.ReadAsStringAsync(ct)))
-            {
-                Assert.True(r2Doc.RootElement.GetProperty("opened").GetBoolean());
-                Assert.Equal(4, r2Doc.RootElement.GetProperty("openedPages").GetInt32());
-            }
-
-            using var stage3Blocked = await playerClient.PostAsync("/tablet/role/open/5", null, ct);
-            Assert.Equal(HttpStatusCode.Conflict, stage3Blocked.StatusCode);
-            using (var err3Doc = JsonDocument.Parse(await stage3Blocked.Content.ReadAsStringAsync(ct)))
-            {
-                Assert.Equal("STOP_POINT_BOUNDARY_EXCEEDED", err3Doc.RootElement.GetProperty("code").GetString());
-                Assert.Equal(4, err3Doc.RootElement.GetProperty("allowedMaxPage").GetInt32());
-            }
+            // 5. 继续往后拆第 5 页（第 3 阶段）同样允许
+            using var p5Res = await playerClient.PostAsync("/tablet/role/open/5", null, ct);
+            Assert.Equal(HttpStatusCode.OK, p5Res.StatusCode);
         }
         finally
         {

@@ -25,6 +25,8 @@ export interface RouteLocalInput {
   downloadDisabled: boolean;
   /** 本机已具备离线下载清单能力。 */
   readerCacheAvailable: boolean;
+  /** 刚认领角色、下载清单还没查过：先停在下载页，免得角色本闪一下。 */
+  readerCachePending?: boolean;
   /** 角色本及公开层是否已全部下载完。 */
   cacheComplete: boolean;
   /** 当前本机已认领/已加载的角色。 */
@@ -81,7 +83,7 @@ export function routeFor(
     return 'pickRole';
   }
   if (
-    local.readerCacheAvailable &&
+    (local.readerCacheAvailable || local.readerCachePending) &&
     !local.cacheComplete &&
     !local.downloadSkipped &&
     !local.downloadDisabled

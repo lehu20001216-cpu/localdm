@@ -139,11 +139,7 @@ export async function executeReaderCaptureAction(
       width: stickerW,
       height: stickerH,
     });
-    if (!app.personalBoardOpen) {
-      app.setPersonalBoardOpen(true);
-    } else {
-      onTip?.('已贴到个人黑板');
-    }
+    onTip?.('已贴到个人黑板');
   } else if (action === 'paste-shared') {
     app.sharedBoardQueue.enqueue(scope, {
       kind: 'reader-capture',

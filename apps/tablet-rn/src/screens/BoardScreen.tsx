@@ -685,12 +685,7 @@ function BoardScreenContent({
 
   return (
     <Frame {...frame} section="board" tools={sharedTools} overlay={boardOverlay}>
-      <View
-        style={[
-          styles.container,
-          subTab === 'mine' ? { paddingTop: dt + 64, paddingBottom: db + 64 } : null,
-        ]}
-      >
+      <View style={styles.container}>
         {subTab === 'mine' ? (
           <View testID="board-mine-container" style={styles.mineWrap}>
             <PersonalBoardPanel

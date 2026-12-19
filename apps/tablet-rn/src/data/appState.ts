@@ -102,7 +102,9 @@ import {
 } from './sharedBoardStore';
 import { readerPaging } from './readerPaging';
 import { TalkReadScope } from './talkReadScope';
-import { getPref, removePref, setPref } from './storage';
+import { getPref, removePref, setPref, clearAllPrefs, runFactoryResetHooks } from './storage';
+import { resetClueBookmarkCache } from './clueBookmarks';
+import { clearErrorLog } from './errorLog';
 import { CardInspectionQueue, inspectionKey } from './cardInspections';
 import { captureTaskIdentity, isTaskIdentityCurrent, type TabletTaskIdentity } from './taskIdentity';
 import { findLocalDm, probeIdentify, type ProbeFetch } from './discovery';
@@ -1066,6 +1068,8 @@ export class AppState {
   private confirmedReaderCatalog: Record<string, unknown> | null = null;
   readingStages: RoleReadingStagePlan | null = null;
   private readerCacheIdentity: string | null = null;
+  /** 已查过下载清单的角色；没查过时路由先进下载页。 */
+  private readerCacheSyncedRole: string | null = null;
   private readerCacheRevision: string | null = null;
   private readerCardVersions: string | null = null;
   private readerCardHashes = new Map<string, string>();
@@ -1178,6 +1182,7 @@ export class AppState {
         downloadSkipped: this.downloadSkipped,
         downloadDisabled: this.downloadDisabled,
         readerCacheAvailable: this.readerCacheAvailable,
+        readerCachePending: this.myRoleId !== null && !this.readerCacheAvailable && this.readerCacheSyncedRole !== this.myRoleId,
         cacheComplete: this.readerCache.complete,
         myRoleId: this.myRoleId,
         waitingForSeats: this.waitingSeatKey !== null,
@@ -2891,6 +2896,7 @@ export class AppState {
         }
         const previousCacheEpoch = this.readerCacheEpoch;
         await this.syncReaderCache(api, !sameLiveGame && (wasOffline || this.readerSnapshotRestored));
+        this.readerCacheSyncedRole = this.myRoleId;
         if (previousCacheEpoch !== this.readerCacheEpoch) dirty = true;
         this.recomputeStage();
       }
@@ -4402,6 +4408,79 @@ export class AppState {
     this.notify();
   }
 
+  /**
+   * 恢复默认（清空所有本地记忆）：
+   * 1. 解绑并清空所有读本批注/笔迹/书签/草稿/个人白板/个人时间线/共享白板/剪贴板；
+   * 2. 清空所有 AsyncStorage 与内存回退键值、离线缓存、生成 PDF、壁纸、错误日志；
+   * 3. 同步重置全部阅读偏好、翻卡状态、页面位置与临时 UI 状态。
+   */
+  async factoryResetLocalMemory(): Promise<void> {
+    // 0. 先让电脑放开本机占着的角色，再清本地；失败（离线）时只清本地并提示。
+    let released = true;
+    if (this.catalog.mine) {
+      try {
+        released = (await this.api?.post('/tablet/release'))?.status === 200;
+      } catch {
+        released = false;
+      }
+      if (released) {
+        // 与 release() 相同的本地收尾，但要等电脑确认，才能决定提示语。
+        this.talkReads.replace();
+        this.catalog.claimedRoles.delete(this.catalog.mine);
+        this.catalog = { ...this.catalog, mine: null };
+        this.clearSeatState();
+      }
+    }
+
+    // 1. Unbind active stores first so no debounced writes fire after storage wipe.
+    await Promise.all([
+      this.readerNotes.bind(null, null, null, null),
+      this.personalBoard.bind(null, null, null),
+      this.personalTimeline.bind(null, null, null),
+      this.sharedBoard.bind(null, null, null),
+    ]);
+    this.appClipboard.clear();
+    this.sharedBoardQueue.clear();
+    this.resetScratchpad();
+
+    // 2. Wipe all caches, wallpaper, generated PDFs, error logs, then clear all persisted prefs last.
+    await Promise.allSettled([
+      this.clearReaderCache(),
+      clearGeneratedRolePdf(),
+      clearErrorLog(),
+      runFactoryResetHooks(),
+    ]);
+    await clearAllPrefs();
+
+    // 3. Synchronously reset all in-memory preferences, card views, bookmarks, and UI state.
+    resetClueBookmarkCache();
+    this.night = 'dim';
+    this.themePref = 'dark';
+    this.glassStyle = 'regular';
+    this.readingLayout = 'orig';
+    this.paperTone = 'orig';
+    this.flipMode = 'slide';
+    this.personalBoardOpen = false;
+    this.readerPenOpen = false;
+    this.readerJumpOpen = false;
+    this.immersive = false;
+    this.fullscreenReaderPage = null;
+    this.fullscreenCardId = null;
+    this.cardViewerOpen = false;
+    this.handbookPage = 1;
+    this.cardViews.clear();
+    this.pendingToast = released
+      ? '已恢复默认并清空所有本地记忆'
+      : '已清空本地记忆；电脑没放开角色，请联网后在电脑上释放';
+
+    // 4. Re-bind clean empty stores if currently in an active session or demo.
+    if (this.stage === 'inGame' || this.stage === 'downloading' || this.showDemoMode) {
+      await this.bindReaderNotes();
+    }
+
+    this.notify();
+  }
+
   toggleImmersive(value?: boolean): void {
     const next = value ?? !this.immersive;
     if (next !== this.immersive && this.pencilToolPickerVisible) {
@@ -4599,10 +4678,7 @@ export class AppState {
     const paging = readerPaging(this);
     if (bodyPage !== paging.opened + 1 || (this.rolePageCount > 0 && bodyPage > paging.count)) return false;
     const p = paging.sourcePage(bodyPage);
-    if (this.allowedMaxPhysicalPage > 0 && p > this.allowedMaxPhysicalPage) {
-      onRejected?.();
-      return false;
-    }
+    // 随时可拆（12-19）：不按本地缓存的停读点拦，电脑端为准。
     const identity = captureTaskIdentity(this);
     if (client && identity) {
       const observeOpen = friction.request('unseal', Date.now(), p);

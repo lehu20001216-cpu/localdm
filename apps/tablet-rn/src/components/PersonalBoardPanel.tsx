@@ -130,8 +130,9 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
     setComposerOpen(false);
   };
 
-  const topBarOffset = props.embeddedInReader ? dt + 4 : dt;
-  const bottomBarOffset = props.embeddedInReader ? 72 + db : 16 + db;
+  // 黑板页里画布铺满（和共享一致），工具条让开顶部切换条和底部导航。
+  const topBarOffset = props.embeddedInReader ? dt + 4 : dt + 64;
+  const bottomBarOffset = props.embeddedInReader ? 72 + db : 80 + db;
 
   return (
     <View
