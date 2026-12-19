@@ -2276,6 +2276,7 @@ function TimelineScreenContent({
                           const created = timeline.insertTick({ label: '' });
                           setEditingTickId(created.id);
                           setTickDraft('');
+                          scrollToEndHorizontal();
                         }}
                         style={[
                           styles.appendEmptyHeaderCol,

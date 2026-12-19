@@ -16,6 +16,8 @@ import {
 import { ReadingSettingsModal } from '../src/v2-pages/ReadingSettingsModal';
 import { ReaderView, type ReaderViewProps } from '../src/v2-pages/ReaderView';
 import { FullscreenReaderOverlay } from '../src/screens/ReaderScreen';
+import { TimelineScreen } from '../src/screens/TimelineScreen';
+import { PersonalTimelineStore } from '../src/data/personalTimelineStore';
 import { V2Provider } from '../src/v2/theme';
 import { StylusInkOverlay } from '../src/components/StylusInkOverlay';
 import { PencilKitBridge } from '../src/data/nativeBridge';
@@ -25,6 +27,10 @@ const { createRoot } = require('react-dom/client');
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
 const mockCapturedGestures = new Map<string, any>();
+const mockScrollViews = new Map<
+  string,
+  { props: Record<string, any>; scrollToEnd: jest.Mock; scrollTo: jest.Mock }
+>();
 
 jest.mock('react-native', () => {
   const ReactLib = require('react');
@@ -89,7 +95,20 @@ jest.mock('react-native', () => {
     Text: mk('span'),
     Pressable: mk('button'),
     TouchableOpacity: mk('button'),
-    ScrollView: mk('div'),
+    Modal: ({ visible, children }: any) => (visible ? ReactLib.createElement('div', null, children) : null),
+    ScrollView: ReactLib.forwardRef(({ children, testID, style, ...rest }: any, ref: any) => {
+      const scrollToEnd = ReactLib.useMemo(() => jest.fn(), []);
+      const scrollTo = ReactLib.useMemo(() => jest.fn(), []);
+      ReactLib.useImperativeHandle(ref, () => ({ scrollToEnd, scrollTo }), [scrollToEnd, scrollTo]);
+      if (testID) {
+        mockScrollViews.set(testID, { props: rest, scrollToEnd, scrollTo });
+      }
+      return ReactLib.createElement(
+        'div',
+        { 'data-testid': testID, style: flattenStyle(style) },
+        children,
+      );
+    }),
     Image: mk('img'),
     TextInput: mk('input'),
     Animated: {
@@ -205,6 +224,16 @@ jest.mock('react-native-safe-area-context', () => ({
 
 jest.mock('expo-blur', () => ({
   BlurView: ({ children }: any) => children ?? null,
+}));
+
+jest.mock('@react-native-masked-view/masked-view', () => {
+  const ReactLib = require('react');
+  return ({ children }: any) => ReactLib.createElement('div', { 'data-testid': 'masked-view-mock' }, children);
+});
+
+jest.mock('expo-glass-effect', () => ({
+  GlassView: ({ children }: any) => children ?? null,
+  isLiquidGlassAvailable: () => false,
 }));
 
 jest.mock('expo-linear-gradient', () => ({
@@ -340,6 +369,9 @@ jest.mock('../src/data/pageImages', () => ({
   pageImageSource: (_app: unknown, kind: string, p: number) => ({ kind: 'uri', uri: `http://localhost/${kind}/${p}.png` }),
   pageImageUri: (_app: unknown, kind: string, p: number) => `http://localhost/${kind}/${p}.png`,
   prefetchAdjacentPages: () => () => {},
+  cardImageSource: () => null,
+  isCardFaceVisible: () => false,
+  seatImageSource: () => null,
 }));
 
 function readSrc(relPath: string): string {
@@ -428,6 +460,7 @@ function makeReaderViewProps(overrides: Partial<ReaderViewProps> = {}): ReaderVi
 describe('Tablet RN 8 Interaction & Functionality Bug Fixes', () => {
   beforeEach(() => {
     mockCapturedGestures.clear();
+    mockScrollViews.clear();
     resetMemoryKeyValueStore();
   });
 
@@ -885,5 +918,60 @@ describe('Tablet RN 8 Interaction & Functionality Bug Fixes', () => {
     } finally {
       fullFs.unmount();
     }
+  });
+
+  test('Fix 8: TimelineScreen bypasses MaskedView on native, enables nested horizontal scrolling, auto-scrolls on append, and allows >10 ticks without cap', () => {
+    const app = new AppState();
+    app.catalog = {
+      ...app.catalog,
+      mine: 'r1',
+      roles: [
+        { id: 'r1', name: '角色甲', subtitle: '', avatar_url: null, claimed: true, claimed_by_me: true },
+        { id: 'r2', name: '角色乙', subtitle: '', avatar_url: null, claimed: false, claimed_by_me: false },
+      ],
+    } as any;
+    app.myRoleId = 'r1';
+
+    const view = mount(
+      <AppStateProvider state={app}>
+        <TimelineScreen />
+      </AppStateProvider>,
+    );
+    try {
+      // Native side (Platform.OS === 'ios') uses HorizontalScrollMask which bypasses MaskedView
+      expect(view.container.querySelector('[data-testid="masked-view-mock"]')).toBeNull();
+
+      // timeline-horizontal-scroll has nestedScrollEnabled, showsHorizontalScrollIndicator, and onContentSizeChange
+      const hScroll = mockScrollViews.get('timeline-horizontal-scroll');
+      expect(hScroll).toBeDefined();
+      expect(hScroll!.props.nestedScrollEnabled).toBe(true);
+      expect(hScroll!.props.showsHorizontalScrollIndicator).toBe(true);
+      expect(typeof hScroll!.props.onContentSizeChange).toBe('function');
+
+      // Clicking trailing timeline-tick-append inserts a new tick and triggers scrollToEnd via onContentSizeChange
+      const initialCount = app.personalTimeline.getTicks().length;
+      const appendBtn = view.container.querySelector<HTMLButtonElement>('[data-testid="timeline-tick-append"]');
+      expect(appendBtn).not.toBeNull();
+
+      act(() => {
+        appendBtn!.click();
+      });
+      expect(app.personalTimeline.getTicks()).toHaveLength(initialCount + 1);
+
+      act(() => {
+        mockScrollViews.get('timeline-horizontal-scroll')!.props.onContentSizeChange(1600, 600);
+      });
+      expect(hScroll!.scrollToEnd).toHaveBeenCalledWith({ animated: true });
+    } finally {
+      view.unmount();
+    }
+
+    // PersonalTimelineStore supports consecutively appending >10 ticks with no upper limit
+    const store = new PersonalTimelineStore();
+    for (let i = 1; i <= 12; i++) {
+      store.insertTick({ label: `19:${String(i).padStart(2, '0')}` });
+    }
+    expect(store.getTicks()).toHaveLength(12);
+    expect(store.getTicks()[11]!.label).toBe('19:12');
   });
 });
