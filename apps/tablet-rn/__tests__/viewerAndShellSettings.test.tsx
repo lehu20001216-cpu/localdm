@@ -12,7 +12,7 @@ let mockApp: unknown;
 let mockViewport = { width: 1180, height: 820 };
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
 
-const gestureHandlers: Array<{ kind: string; onEnd?: (e: unknown, success: boolean) => void }> = [];
+const gestureHandlers: Array<{ kind: string; taps?: number; onEnd?: (e: unknown, success: boolean) => void }> = [];
 
 jest.mock('expo-haptics', () => ({
   selectionAsync: jest.fn(),
@@ -59,10 +59,11 @@ jest.mock('react-native-gesture-handler', () => {
     for (const m of methods) {
       obj[m] = (fn: unknown) => {
         if (m === 'onEnd') obj.onEnd = fn;
+        if (m === 'numberOfTaps') obj.taps = fn;
         return obj;
       };
     }
-    gestureHandlers.push(obj as { kind: string; onEnd?: (e: unknown, success: boolean) => void });
+    gestureHandlers.push(obj as { kind: string; taps?: number; onEnd?: (e: unknown, success: boolean) => void });
     return obj;
   };
   return {
@@ -323,7 +324,7 @@ describe('FullscreenCardViewer 点卡翻面与点空白关闭', () => {
       root.render(React.createElement(FullscreenCardViewer, { card, onFlip, onClose }));
     });
 
-    const tapHandler = [...gestureHandlers].reverse().find((g) => g.kind === 'Tap');
+    const tapHandler = [...gestureHandlers].reverse().find((g) => g.kind === 'Tap' && g.taps !== 2);
     expect(tapHandler?.onEnd).toBeDefined();
 
     // 卡片在 1180x820 中居中（约 780x500），中心 (590, 410) 在卡片内

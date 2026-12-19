@@ -17,6 +17,7 @@ const mockSharedValues: Array<{ value: any }> = [];
 const mockResponderProps = new Map<string, Record<string, any>>();
 const mockGestures: Array<{
   type: 'pan' | 'pinch' | 'tap';
+  taps?: number;
   onStart?: (...args: any[]) => void;
   onUpdate?: (...args: any[]) => void;
   onEnd?: (...args: any[]) => void;
@@ -83,6 +84,7 @@ jest.mock('react-native-gesture-handler', () => {
   const makeGesture = (type: 'pan' | 'pinch' | 'tap') => {
     const record: {
       type: 'pan' | 'pinch' | 'tap';
+      taps?: number;
       onStart?: (...args: any[]) => void;
       onUpdate?: (...args: any[]) => void;
       onEnd?: (...args: any[]) => void;
@@ -97,6 +99,7 @@ jest.mock('react-native-gesture-handler', () => {
       minDistance: () => api,
       maxDuration: () => api,
       maxDistance: () => api,
+      numberOfTaps: (n: number) => { record.taps = n; return api; },
       onTouchesDown: () => api,
       onStart: (cb: any) => { record.onStart = cb; return api; },
       onUpdate: (cb: any) => { record.onUpdate = cb; return api; },
@@ -114,6 +117,7 @@ jest.mock('react-native-gesture-handler', () => {
       Pinch: () => makeGesture('pinch'),
       Tap: () => makeGesture('tap'),
       Simultaneous: () => ({}),
+      Exclusive: () => ({}),
     },
   };
 });
@@ -704,34 +708,32 @@ describe('ClueZoom and ClueCompare single-pointer and keyboard parity', () => {
     );
 
     const bar = () => container.querySelector('[data-testid="clue-zoom-bar"]') as HTMLElement;
-    const zoomInBtn = () => container.querySelector('[data-testid="clue-zoom-in"]') as HTMLButtonElement;
-    const zoomOutBtn = () => container.querySelector('[data-testid="clue-zoom-out"]') as HTMLButtonElement;
-    const resetBtn = () => container.querySelector('[data-testid="clue-zoom-reset"]') as HTMLButtonElement;
-    const closeBtn = () => container.querySelector('[data-testid="clue-zoom-close"]') as HTMLButtonElement;
+    const actionsStack = () => bar().firstElementChild as HTMLElement;
 
-    expect(zoomOutBtn().disabled).toBe(true);
-    expect(resetBtn().disabled).toBe(true);
+    // 补稿第 1 节：去掉放大、缩小、重置、关闭 × 按钮，改用手势/键盘/点空白
+    expect(container.querySelector('[data-testid="clue-zoom-in"]')).toBeNull();
+    expect(container.querySelector('[data-testid="clue-zoom-out"]')).toBeNull();
+    expect(container.querySelector('[data-testid="clue-zoom-reset"]')).toBeNull();
+    expect(container.querySelector('[data-testid="clue-zoom-close"]')).toBeNull();
     expect(bar().getAttribute('data-pointer-events')).toBe('box-none');
+    expect(actionsStack().getAttribute('data-pointer-events')).toBe('box-none');
 
-    // Click zoom in -> bar remains box-none (never 'none'), zoomOut and reset become enabled
-    act(() => { zoomInBtn().click(); });
-    expect(bar().getAttribute('data-pointer-events')).toBe('box-none');
-    expect(zoomOutBtn().disabled).toBe(false);
-    expect(resetBtn().disabled).toBe(false);
-
-    // Keyboard '+' zooms further, '-' zooms out, '0' resets
+    // Keyboard '+' zooms in -> bar remains box-none (never 'none'), inner stack disables pointer hits while zoomed
     dispatchKey(window, '+');
-    expect(zoomOutBtn().disabled).toBe(false);
+    expect(bar().getAttribute('data-pointer-events')).toBe('box-none');
+    expect(actionsStack().getAttribute('data-pointer-events')).toBe('none');
+
+    // Keyboard '0' resets back to 1.0
     dispatchKey(window, '0');
-    expect(zoomOutBtn().disabled).toBe(true);
+    expect(actionsStack().getAttribute('data-pointer-events')).toBe('box-none');
 
     // ArrowRight steps to next clue
     dispatchKey(window, 'ArrowRight');
     expect(onStep).toHaveBeenCalledWith(1);
 
-    // Close button closes even when zoomed
-    act(() => { zoomInBtn().click(); });
-    act(() => { closeBtn().click(); });
+    // Blank tap closes even when zoomed or Escape closes while zoomed
+    dispatchKey(window, '+');
+    dispatchKey(window, 'Escape');
     expect(onClose).toHaveBeenCalledTimes(1);
 
     unmount();
@@ -757,22 +759,24 @@ describe('ClueZoom and ClueCompare single-pointer and keyboard parity', () => {
       </V2Provider>,
     );
 
-    const zoomInBtn = () => container.querySelector('[data-testid="clue-zoom-in"]') as HTMLButtonElement;
-    const zoomOutBtn = () => container.querySelector('[data-testid="clue-zoom-out"]') as HTMLButtonElement;
+    const actionsStack = () => (container.querySelector('[data-testid="clue-zoom-bar"]') as HTMLElement).firstElementChild as HTMLElement;
 
-    // 6 rapid clicks in one batch should step 1.0 -> 1.5 -> 2.0 -> 2.5 -> 3.0 -> 3.5 -> 4.0 (max)
+    // 6 rapid '+' keys should step 1.0 -> 1.5 -> 2.0 -> 2.5 -> 3.0 -> 3.5 -> 4.0 (max)
     act(() => {
-      for (let i = 0; i < 6; i++) zoomInBtn().click();
+      for (let i = 0; i < 6; i++) dispatchKey(window, '+');
     });
-    expect(zoomInBtn().disabled).toBe(true);
-    expect(zoomOutBtn().disabled).toBe(false);
+    expect(mockSharedValues.some(sv => sv.value === 4)).toBe(true);
+    expect(actionsStack().getAttribute('data-pointer-events')).toBe('none');
 
-    // 6 rapid zoom-out clicks should cleanly return to 1.0 (min)
+    // One more '+' stays clamped at 4.0
+    dispatchKey(window, '+');
+    expect(mockSharedValues.some(sv => sv.value === 4.5)).toBe(false);
+
+    // 6 rapid '-' keys should cleanly return to 1.0 (min)
     act(() => {
-      for (let i = 0; i < 6; i++) zoomOutBtn().click();
+      for (let i = 0; i < 6; i++) dispatchKey(window, '-');
     });
-    expect(zoomOutBtn().disabled).toBe(true);
-    expect(zoomInBtn().disabled).toBe(false);
+    expect(actionsStack().getAttribute('data-pointer-events')).toBe('box-none');
 
     unmount();
   });
@@ -871,24 +875,21 @@ describe('ClueZoom and ClueCompare single-pointer and keyboard parity', () => {
       </V2Provider>,
     );
 
-    const zoomInBtn = () => container.querySelector('[data-testid="clue-zoom-in"]') as HTMLButtonElement;
-    const zoomOutBtn = () => container.querySelector('[data-testid="clue-zoom-out"]') as HTMLButtonElement;
-    const resetBtn = () => container.querySelector('[data-testid="clue-zoom-reset"]') as HTMLButtonElement;
+    const actionsStack = () => (container.querySelector('[data-testid="clue-zoom-bar"]') as HTMLElement).firstElementChild as HTMLElement;
 
-    // Zoom to 2.5x via button clicks
+    // Zoom to 2.5x via keyboard '+' (1.0 -> 1.5 -> 2.0 -> 2.5)
     act(() => {
-      zoomInBtn().click();
-      zoomInBtn().click();
-      zoomInBtn().click();
+      dispatchKey(window, '+');
+      dispatchKey(window, '+');
+      dispatchKey(window, '+');
     });
-    expect(zoomOutBtn().disabled).toBe(false);
-    expect(resetBtn().disabled).toBe(false);
+    expect(actionsStack().getAttribute('data-pointer-events')).toBe('none');
 
     const scaleSv = mockSharedValues.find(sv => sv.value === 2.5);
     expect(scaleSv).toBeDefined();
 
     const pinch = [...mockGestures].reverse().find(g => g.type === 'pinch')!;
-    const tap = [...mockGestures].reverse().find(g => g.type === 'tap')!;
+    const tap = [...mockGestures].reverse().find(g => g.type === 'tap' && g.taps !== 2)!;
 
     // Single-tap resets zoom; simulate Reanimated spring not yet advancing scale.value before unstarted pinch.onFinalize runs
     act(() => {
@@ -896,8 +897,7 @@ describe('ClueZoom and ClueCompare single-pointer and keyboard parity', () => {
       scaleSv!.value = 2.5;
       pinch.onFinalize?.();
     });
-    expect(zoomOutBtn().disabled).toBe(true);
-    expect(resetBtn().disabled).toBe(true);
+    expect(actionsStack().getAttribute('data-pointer-events')).toBe('box-none');
 
     // An actual pinch gesture still syncs zoomLevel, and a subsequent single-tap reset still stays reset
     act(() => {
@@ -907,16 +907,14 @@ describe('ClueZoom and ClueCompare single-pointer and keyboard parity', () => {
       pinch.onEnd?.();
       pinch.onFinalize?.();
     });
-    expect(zoomOutBtn().disabled).toBe(false);
-    expect(resetBtn().disabled).toBe(false);
+    expect(actionsStack().getAttribute('data-pointer-events')).toBe('none');
 
     act(() => {
       tap.onEnd?.({ x: 512, y: 384 }, true);
       scaleSv!.value = 2;
       pinch.onFinalize?.();
     });
-    expect(zoomOutBtn().disabled).toBe(true);
-    expect(resetBtn().disabled).toBe(true);
+    expect(actionsStack().getAttribute('data-pointer-events')).toBe('box-none');
 
     unmount();
   });

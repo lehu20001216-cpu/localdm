@@ -20,7 +20,7 @@ import { TalkView, type TalkViewProps } from '../src/v2-pages/TalkView';
 
 const { createRoot } = require('react-dom/client');
 
-const capturedGestures: Array<{ kind: string; onEnd?: (e?: any, ok?: boolean) => void }> = [];
+const capturedGestures: Array<{ kind: string; taps?: number; onEnd?: (e?: any, ok?: boolean) => void }> = [];
 
 jest.mock('@react-native-masked-view/masked-view', () => {
   const React = require('react');
@@ -61,7 +61,7 @@ jest.mock('react-native-svg', () => {
 });
 jest.mock('react-native-gesture-handler', () => {
   const makeChain = (kind: string) => {
-    const rec: { kind: string; onEnd?: (e?: any, ok?: boolean) => void } = { kind };
+    const rec: { kind: string; taps?: number; onEnd?: (e?: any, ok?: boolean) => void } = { kind };
     capturedGestures.push(rec);
     const chain: Record<string, any> = {};
     for (const k of [
@@ -70,6 +70,10 @@ jest.mock('react-native-gesture-handler', () => {
     ]) {
       chain[k] = () => chain;
     }
+    chain.numberOfTaps = (n: number) => {
+      rec.taps = n;
+      return chain;
+    };
     chain.onEnd = (fn: (e?: any, ok?: boolean) => void) => {
       rec.onEnd = fn;
       return chain;
@@ -84,6 +88,7 @@ jest.mock('react-native-gesture-handler', () => {
       Pinch: () => makeChain('pinch'),
       Tap: () => makeChain('tap'),
       Simultaneous: () => ({}),
+      Exclusive: () => ({}),
     },
   };
 });
@@ -99,7 +104,11 @@ jest.mock('react-native-reanimated', () => {
     ReduceMotion: { Never: 'never' },
     interpolate: (v: number) => v,
     runOnJS: (fn: any) => fn,
-    useSharedValue: (v: any) => ({ value: v }),
+    useSharedValue: (v: any) => {
+      const ref = React.useRef(null) as { current: { value: any } | null };
+      if (!ref.current) ref.current = { value: v };
+      return ref.current;
+    },
     useAnimatedStyle: () => ({}),
     useAnimatedProps: () => ({}),
     useAnimatedReaction: () => {},
@@ -386,14 +395,18 @@ describe('ClueZoom 与 ClueCompare 收藏控制守卫 C1 与 C2', () => {
       );
     });
 
+    // 补稿第 1 节：收藏按钮收进「更多」竖排菜单
+    const moreBtn = dom.window.document.querySelector('[data-testid="card-action-more"]') as HTMLButtonElement;
+    expect(moreBtn).toBeTruthy();
+    act(() => { moreBtn.click(); });
     const bookmarkBtn = dom.window.document.querySelector('[data-testid="cards-focus-bookmark-btn"]') as HTMLButtonElement;
     expect(bookmarkBtn).toBeTruthy();
     act(() => { bookmarkBtn.click(); });
     expect(onToggleBookmark).toHaveBeenCalledWith('c1');
     expect(onToggleSeen).not.toHaveBeenCalled();
 
-    // C1: 点卡中央翻面，点空白关闭
-    const tap = capturedGestures.find(g => g.kind === 'tap');
+    // C1: 点卡中央翻面，点空白关闭（跳过双击缩放手势，取单击手势）
+    const tap = [...capturedGestures].reverse().find(g => g.kind === 'tap' && g.taps !== 2);
     expect(tap?.onEnd).toBeDefined();
     act(() => { tap!.onEnd!({ x: 597, y: 389 }, true); });
     expect(onFlip).toHaveBeenCalledTimes(1);
