@@ -40,6 +40,7 @@
     <Compile Remove="Import\CardSheetProposals.cs" />
     <Compile Remove="Import\TabletAssetBuilder.cs" />
     <Compile Remove="Import\TabletMaterials.cs" />
+    <Compile Remove="Import\WindowsMediaOcr.cs" />
     <Compile Remove="Voice\AudioMixerHost.cs" />
     <Compile Remove="Voice\DashScopeApiKeyStore.cs" />
     <Compile Remove="Voice\CloudVoiceConfigurator.cs" />
