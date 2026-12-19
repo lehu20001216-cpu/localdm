@@ -43,7 +43,6 @@ import {
   type TimelineTick,
 } from '../data/personalTimelineStore';
 import {
-  canNativeTouchDraw,
   canPointerDraw,
   TIMELINE_INK_COLORS,
   TimelineActiveCellCanvas,
@@ -174,6 +173,23 @@ function GridResizeHandle({
   );
 }
 
+function HorizontalScrollMask({
+  fades,
+  children,
+}: {
+  fades: React.ComponentProps<typeof FadeMask>['fades'];
+  children: React.ReactNode;
+}) {
+  if (Platform.OS !== 'web') {
+    return <View style={styles.flex1}>{children}</View>;
+  }
+  return (
+    <FadeMask style={styles.flex1} fades={fades}>
+      {children}
+    </FadeMask>
+  );
+}
+
 function TimelineScreenContent({
   justReconnected = false,
   onDevices = () => {},
@@ -242,14 +258,8 @@ function TimelineScreenContent({
     startTickIdx: number;
     endTickIdx: number;
   } | null>(null);
+  // 时间线仅支持 Apple Pencil/触控笔书写（Web 支持鼠标），手指永远交给滚动与手势导航
   const [zoomedOut, setZoomedOut] = useState(false);
-  const [localFingerWriting, setLocalFingerWriting] = useState(false);
-  const fingerWriting = typeof app.fingerWriting === 'boolean' ? app.fingerWriting : localFingerWriting;
-  const handleToggleFingerWriting = useCallback(() => {
-    const next = !fingerWriting;
-    setLocalFingerWriting(next);
-    app.setFingerWriting?.(next);
-  }, [app, fingerWriting]);
 
   // 手写格单格激活状态：任意时刻最多只有一个格子挂载原生 PencilKit 画布
   const [activeSurface, setActiveSurface] = useState<
@@ -552,10 +562,10 @@ function TimelineScreenContent({
   ]);
 
   const totalRowsH = rows.reduce((sum, r) => sum + r.height, 0);
-  // 无论空态还是已有列，右侧始终保留一个空列并留出可右滑空间
+  // 无论空态还是已有列，右侧始终保留一个空列并留出足够可右滑空间（1 列/缩小态也可明显横划）
   const contentWidth = Math.max(
-    w - nameColW + Math.round(appendColWidthScaled * 0.5),
-    totalTicksWidthScaled + appendColWidthScaled + Math.round(60 * scale),
+    w - nameColW + Math.round(appendColWidthScaled * 1.25),
+    totalTicksWidthScaled + appendColWidthScaled + Math.round(120 * scale),
   );
 
   // ---- 手写格落笔激活与占位/尾部空列自动建列 ----
@@ -693,7 +703,7 @@ function TimelineScreenContent({
         return {
           onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
             if (e.button === 2) return;
-            if (!canPointerDraw(e.pointerType, fingerWriting)) return;
+            if (!canPointerDraw(e.pointerType, false)) return;
             e.stopPropagation();
             e.preventDefault();
             commitActiveEdits();
@@ -786,99 +796,14 @@ function TimelineScreenContent({
         };
       }
 
-      return {
-        onStartShouldSetResponder: (e: { nativeEvent?: { touchType?: string; pointerType?: string; touches?: ReadonlyArray<{ touchType?: string; pointerType?: string }> } }) => {
-          if (!canNativeTouchDraw(e?.nativeEvent, fingerWriting)) return false;
-          return true;
-        },
-        onResponderGrant: (e: { nativeEvent: { locationX: number; locationY: number; pageX: number; pageY: number } }) => {
-          commitActiveEdits();
-          clearPopovers();
-          cellDidDrawRef.current = true;
-          const { locationX, locationY, pageX, pageY } = e.nativeEvent;
-          if (!isPlaceholder && !isAppend) {
-            setActiveSurface({ kind: 'cell', laneId, tickId });
-          }
-          if (penTool === 'eraser') {
-            if (!isPlaceholder && !isAppend) {
-              eraseCellStrokeAt(laneId, tickId, tIdx, clampedSpan, locationX, locationY);
-            }
-            inactiveDraftRef.current = {
-              kind: 'cell',
-              laneId,
-              tickId,
-              isPlaceholder,
-              isAppend,
-              tIdx,
-              clampedSpan,
-              key: draftKey,
-              points: [],
-              responderStart: { pageX, pageY, locX: locationX, locY: locationY },
-            };
-            return;
-          }
-          const pt: BoardStrokePoint = { x: locationX, y: locationY };
-          inactiveDraftRef.current = {
-            kind: 'cell',
-            laneId,
-            tickId,
-            isPlaceholder,
-            isAppend,
-            tIdx,
-            clampedSpan,
-            key: draftKey,
-            points: [pt],
-            responderStart: { pageX, pageY, locX: locationX, locY: locationY },
-          };
-          setInactiveDraft({ key: draftKey, points: [pt] });
-        },
-        onResponderMove: (e: { nativeEvent: { locationX: number; locationY: number; pageX: number; pageY: number } }) => {
-          const cur = inactiveDraftRef.current;
-          if (!cur || cur.key !== draftKey) return;
-          const start = cur.responderStart;
-          const x = start ? start.locX + (e.nativeEvent.pageX - start.pageX) : e.nativeEvent.locationX;
-          const y = start ? start.locY + (e.nativeEvent.pageY - start.pageY) : e.nativeEvent.locationY;
-          if (penTool === 'eraser') {
-            if (!isPlaceholder && !isAppend) {
-              eraseCellStrokeAt(laneId, tickId, tIdx, clampedSpan, x, y);
-            }
-            return;
-          }
-          const next = [...cur.points, { x, y }];
-          cur.points = next;
-          setInactiveDraft({ key: draftKey, points: next });
-        },
-        onResponderRelease: () => {
-          const cur = inactiveDraftRef.current;
-          if (!cur || cur.key !== draftKey) return;
-          inactiveDraftRef.current = null;
-          setInactiveDraft(null);
-          if (penTool !== 'eraser' && cur.points.length > 0) {
-            commitCellStrokeAt({
-              laneId,
-              tickId,
-              tIdx,
-              clampedSpan,
-              rawPoints: cur.points,
-              isPlaceholder,
-              isAppend,
-            });
-          }
-        },
-        onResponderTerminate: () => {
-          if (inactiveDraftRef.current?.key === draftKey) {
-            inactiveDraftRef.current = null;
-            setInactiveDraft(null);
-          }
-        },
-      };
+      // 原生端不在非激活格子/表头上挂载自定义 JS responder，避免干扰 Pressable 与外层横向 ScrollView
+      return {};
     },
     [
       cropActive,
       moveEventState,
       spanEventId,
       draggingTickId,
-      fingerWriting,
       commitActiveEdits,
       clearPopovers,
       penTool,
@@ -896,7 +821,7 @@ function TimelineScreenContent({
         return {
           onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
             if (e.button === 2) return;
-            if (!canPointerDraw(e.pointerType, fingerWriting)) return;
+            if (!canPointerDraw(e.pointerType, false)) return;
             e.stopPropagation();
             e.preventDefault();
             commitActiveEdits();
@@ -971,61 +896,10 @@ function TimelineScreenContent({
         };
       }
 
-      return {
-        onStartShouldSetResponder: (e: { nativeEvent?: { touchType?: string; pointerType?: string; touches?: ReadonlyArray<{ touchType?: string; pointerType?: string }> } }) =>
-          canNativeTouchDraw(e?.nativeEvent, fingerWriting),
-        onResponderGrant: (e: { nativeEvent: { locationX: number; locationY: number; pageX: number; pageY: number } }) => {
-          commitActiveEdits();
-          clearPopovers();
-          headerDidDrawRef.current = true;
-          const { locationX, locationY, pageX, pageY } = e.nativeEvent;
-          if (!isPlaceholder && !isAppend) {
-            setActiveSurface({ kind: 'head', tickId });
-          }
-          const pt: BoardStrokePoint = { x: locationX, y: locationY };
-          inactiveDraftRef.current = {
-            kind: 'head',
-            tickId,
-            isPlaceholder,
-            isAppend,
-            tIdx: 0,
-            clampedSpan: 1,
-            key: draftKey,
-            points: penTool === 'eraser' ? [] : [pt],
-            responderStart: { pageX, pageY, locX: locationX, locY: locationY },
-          };
-          if (penTool !== 'eraser') {
-            setInactiveDraft({ key: draftKey, points: [pt] });
-          }
-        },
-        onResponderMove: (e: { nativeEvent: { locationX: number; locationY: number; pageX: number; pageY: number } }) => {
-          const cur = inactiveDraftRef.current;
-          if (!cur || cur.key !== draftKey || penTool === 'eraser') return;
-          const start = cur.responderStart;
-          const x = start ? start.locX + (e.nativeEvent.pageX - start.pageX) : e.nativeEvent.locationX;
-          const y = start ? start.locY + (e.nativeEvent.pageY - start.pageY) : e.nativeEvent.locationY;
-          const next = [...cur.points, { x, y }];
-          cur.points = next;
-          setInactiveDraft({ key: draftKey, points: next });
-        },
-        onResponderRelease: () => {
-          const cur = inactiveDraftRef.current;
-          if (!cur || cur.key !== draftKey) return;
-          inactiveDraftRef.current = null;
-          setInactiveDraft(null);
-          if (penTool !== 'eraser' && cur.points.length > 0) {
-            commitHeadStrokeAt({ tickId, rawPoints: cur.points, isPlaceholder, isAppend });
-          }
-        },
-        onResponderTerminate: () => {
-          if (inactiveDraftRef.current?.key === draftKey) {
-            inactiveDraftRef.current = null;
-            setInactiveDraft(null);
-          }
-        },
-      };
+      // 原生端不在非激活表头上挂载自定义 JS responder，避免干扰外层横向 ScrollView
+      return {};
     },
-    [cropActive, moveEventState, spanEventId, draggingTickId, fingerWriting, commitActiveEdits, clearPopovers, penTool, commitHeadStrokeAt],
+    [cropActive, moveEventState, spanEventId, draggingTickId, commitActiveEdits, clearPopovers, penTool, commitHeadStrokeAt],
   );
 
   // Roles available to add in「加一个人」popover
@@ -1648,29 +1522,6 @@ function TimelineScreenContent({
             </Text>
           </V2Pressable>
           <V2Pressable
-            testID="timeline-finger-writing-toggle"
-            accessibilityRole="switch"
-            accessibilityState={{ checked: fingerWriting }}
-            accessibilityLabel="手指书写"
-            onPress={handleToggleFingerWriting}
-            style={[styles.moreItem, styles.moreSwitchRow]}
-          >
-            <Text style={[styles.moreItemText, { color: c.ink }]}>手指书写</Text>
-            <View
-              style={[
-                styles.switchTrack,
-                { backgroundColor: fingerWriting ? '#34c759' : mix(c.ink, 0.28) },
-              ]}
-            >
-              <View
-                style={[
-                  styles.switchThumb,
-                  { transform: [{ translateX: fingerWriting ? 18 : 0 }] },
-                ]}
-              />
-            </View>
-          </V2Pressable>
-          <V2Pressable
             testID="timeline-clear-btn"
             accessibilityRole="button"
             accessibilityLabel="清空时间线"
@@ -2002,9 +1853,8 @@ function TimelineScreenContent({
               })}
             </View>
 
-            {/* 右侧横向滚动 + 两头渐隐 */}
-            <FadeMask
-              style={styles.flex1}
+            {/* 右侧横向滚动（Web 保留 CSS 渐隐；原生绕开 MaskedView 防止干扰横向 ScrollView 命中与滚动） */}
+            <HorizontalScrollMask
               fades={
                 zoomedOut || cropActive
                   ? []
@@ -2014,8 +1864,11 @@ function TimelineScreenContent({
               <ScrollView
                 testID="timeline-horizontal-scroll"
                 horizontal
+                alwaysBounceHorizontal
+                nestedScrollEnabled
+                directionalLockEnabled={false}
                 keyboardShouldPersistTaps="handled"
-                showsHorizontalScrollIndicator={false}
+                showsHorizontalScrollIndicator
                 contentContainerStyle={{
                   width: contentWidth,
                   minHeight: axisHeaderH + totalRowsH + 60,
@@ -2095,11 +1948,11 @@ function TimelineScreenContent({
                     const isPlaceholderTick = tick.id.startsWith('__placeholder_');
                     const headDrawHandlers = buildHeaderDrawHandlers(tick.id, isPlaceholderTick, false);
                     const headTouchStyle = Platform.OS === 'web'
-                      ? ({ touchAction: fingerWriting ? 'none' : 'pan-x pan-y' } as object)
+                      ? ({ touchAction: 'pan-x pan-y' } as object)
                       : null;
                     return (
                       <React.Fragment key={tick.id}>
-                        {/* 表头格竖线与手写笔迹（落笔即可直接书写） */}
+                        {/* 表头格手写笔迹（无竖线，仅笔落笔可直接书写） */}
                         <View
                           testID={`timeline-header-cell-${tick.id}`}
                           style={[
@@ -2108,7 +1961,6 @@ function TimelineScreenContent({
                               left: cellLeft,
                               width: cellW,
                               height: axisHeaderH,
-                              borderRightColor: mix(c.ink, dark ? 0.12 : 0.1),
                             },
                             headTouchStyle,
                           ]}
@@ -2361,7 +2213,7 @@ function TimelineScreenContent({
                     const appendHeadDraft = inactiveDraft?.key === appendHeadKey ? inactiveDraft.points : null;
                     const appendHeadDrawHandlers = buildHeaderDrawHandlers('__append__', false, true);
                     const appendTouchStyle = Platform.OS === 'web'
-                      ? ({ touchAction: fingerWriting ? 'none' : 'pan-x pan-y' } as object)
+                      ? ({ touchAction: 'pan-x pan-y' } as object)
                       : null;
                     return (
                       <Pressable
@@ -2386,7 +2238,6 @@ function TimelineScreenContent({
                             top: 0,
                             width: appendColWidthScaled,
                             height: axisHeaderH,
-                            borderRightColor: mix(c.ink, dark ? 0.08 : 0.08),
                           },
                           appendTouchStyle,
                         ]}
@@ -2441,10 +2292,9 @@ function TimelineScreenContent({
                           ]}
                         />
 
-                        {/* 泳道格子（支持跨列 span 不画中间竖线、单格锚定静态笔迹与单格激活原生画布） */}
+                        {/* 泳道热区（对齐原稿无竖线无底边框，保留单格锚定静态笔迹与单格激活原生画布） */}
                         {(() => {
                           const cellNodes: React.ReactNode[] = [];
-                          const gridBorderColor = mix(c.ink, dark ? 0.1 : 0.1);
                           for (let tIdx = 0; tIdx < displayTicks.length; tIdx++) {
                             const tick = displayTicks[tIdx]!;
                             const isPlaceholder = tick.id.startsWith('__placeholder_');
@@ -2488,7 +2338,7 @@ function TimelineScreenContent({
                                 )
                               : {};
                             const cellTouchStyle = Platform.OS === 'web'
-                              ? ({ touchAction: fingerWriting ? 'none' : 'pan-x pan-y' } as object)
+                              ? ({ touchAction: 'pan-x pan-y' } as object)
                               : null;
 
                             cellNodes.push(
@@ -2515,10 +2365,6 @@ function TimelineScreenContent({
                                     top: rowTop,
                                     width: cellW,
                                     height: row.height,
-                                    borderRightWidth: StyleSheet.hairlineWidth,
-                                    borderRightColor: gridBorderColor,
-                                    borderBottomWidth: StyleSheet.hairlineWidth,
-                                    borderBottomColor: gridBorderColor,
                                     backgroundColor: pressed
                                       ? mix(c.ink, dark ? 0.04 : 0.03)
                                       : 'transparent',
@@ -2558,7 +2404,7 @@ function TimelineScreenContent({
                                     width={cellW}
                                     height={row.height}
                                     strokes={strokes}
-                                    allowFingerDrawing={fingerWriting}
+                                    allowFingerDrawing={false}
                                     tool={penTool}
                                     penColor={penColor}
                                     onSyncNativeStrokes={(nextNative) => {
@@ -2605,7 +2451,7 @@ function TimelineScreenContent({
                             true,
                           );
                           const appendTouchStyle = Platform.OS === 'web'
-                            ? ({ touchAction: fingerWriting ? 'none' : 'pan-x pan-y' } as object)
+                            ? ({ touchAction: 'pan-x pan-y' } as object)
                             : null;
                           return (
                             <Pressable
@@ -2629,10 +2475,6 @@ function TimelineScreenContent({
                                   top: rowTop,
                                   width: appendColWidthScaled,
                                   height: row.height,
-                                  borderRightWidth: StyleSheet.hairlineWidth,
-                                  borderRightColor: mix(c.ink, dark ? 0.08 : 0.08),
-                                  borderBottomWidth: StyleSheet.hairlineWidth,
-                                  borderBottomColor: mix(c.ink, dark ? 0.1 : 0.1),
                                 },
                                 appendTouchStyle,
                               ]}
@@ -3547,7 +3389,7 @@ function TimelineScreenContent({
                   )}
                 </View>
               </ScrollView>
-            </FadeMask>
+            </HorizontalScrollMask>
           </View>
           {/* 舞台下方空白区：铺满剩余屏幕高度，点击保存并退出编辑态/收起浮层 */}
           <Pressable
@@ -3625,7 +3467,7 @@ const styles = StyleSheet.create({
   },
   splitRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'stretch',
   },
   stageBlankFill: {
     flexGrow: 1,
@@ -4080,12 +3922,10 @@ const styles = StyleSheet.create({
   headerGridCell: {
     position: 'absolute',
     top: 0,
-    borderRightWidth: StyleSheet.hairlineWidth,
     zIndex: 2,
   },
   appendEmptyHeaderCol: {
     position: 'absolute',
-    borderRightWidth: StyleSheet.hairlineWidth,
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 4,

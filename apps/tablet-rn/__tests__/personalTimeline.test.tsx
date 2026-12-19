@@ -1394,9 +1394,9 @@ describe('TimelineScreen 完整 14 状态与交互集成测试', () => {
     expect(byTestId('timeline-cell-lane-me-__append__')).not.toBeNull();
   });
 
-  it('手指书写关闭时手指不写且不激活画布；开启时手指可直接书写并存下笔迹', async () => {
+  it('时间线仅支持笔写：即使角色本开启手指书写，手指仍不画线、不激活画布', async () => {
     const app = createMockApp({
-      fingerWriting: false,
+      fingerWriting: true,
       setFingerWriting: jest.fn((next: boolean) => {
         app.fingerWriting = next;
       }),
@@ -1405,31 +1405,17 @@ describe('TimelineScreen 完整 14 状态与交互集成测试', () => {
     const t1 = app.personalTimeline.insertTick({ label: '19:52' });
     await renderScreen(app);
 
-    // 关闭时：touch 事件不书写、不激活画布
-    const cellOff = mockHandlersByTestId.get(`timeline-cell-lane-me-${t1.id}`)!;
-    const downOff = makePointerEvent('touch', 24, 36);
+    const cell = mockHandlersByTestId.get(`timeline-cell-lane-me-${t1.id}`)!;
+    const downTouch = makePointerEvent('touch', 24, 36);
     await act(async () => {
-      cellOff.onPointerDown(downOff);
-      cellOff.onPointerMove(makePointerEvent('touch', 64, 52));
-      cellOff.onPointerUp(makePointerEvent('touch', 64, 52));
+      cell.onPointerDown(downTouch);
+      cell.onPointerMove(makePointerEvent('touch', 64, 52));
+      cell.onPointerUp(makePointerEvent('touch', 64, 52));
     });
-    expect(downOff.preventDefault).not.toHaveBeenCalled();
+    expect(downTouch.preventDefault).not.toHaveBeenCalled();
     expect(app.personalTimeline.getCellStrokes('lane-me', t1.id)).toHaveLength(0);
     expect(byTestId('timeline-active-native-canvas')).toBeNull();
-
-    // 打开「手指书写」开关后重新渲染
-    app.fingerWriting = true;
-    await renderScreen(app);
-
-    const cellOn = mockHandlersByTestId.get(`timeline-cell-lane-me-${t1.id}`)!;
-    const downOn = makePointerEvent('touch', 24, 36);
-    await act(async () => {
-      cellOn.onPointerDown(downOn);
-      cellOn.onPointerMove(makePointerEvent('touch', 64, 52));
-      cellOn.onPointerUp(makePointerEvent('touch', 64, 52));
-    });
-    expect(downOn.preventDefault).toHaveBeenCalled();
-    expect(app.personalTimeline.getCellStrokes('lane-me', t1.id)).toHaveLength(1);
-    expect(byTestId('timeline-active-native-canvas')).not.toBeNull();
+    // 原生触控：非触控笔事件不抢占外层 ScrollView responder
+    expect(cell.onStartShouldSetResponder).toBeUndefined();
   });
 });
