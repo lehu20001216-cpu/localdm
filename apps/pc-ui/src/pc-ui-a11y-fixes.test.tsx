@@ -426,7 +426,7 @@ describe('PC UI 无障碍修复回归测试', () => {
         clueSources: [],
         roles: [{ roleId: 'r1', displayName: '林医生', description: '值班医生', status: 'confirmed' as const, imageUrl: null, sources: [] }],
       }),
-      previewSourceThumbnail: async () => ({ dataUrl: 'data:image/png;base64,iVBORw0KGgo=' }),
+      previewSourceThumbnail: async () => ({ url: 'https://thumbs.paletale.local/aabbccdd-p1-s760.jpg' }),
       selectLibrary: async () => ({ accepted: true, command: 'library.select' }),
       command: async (req: { command: string }) => ({ accepted: true, command: req.command }),
     } as unknown as WebView2Adapter

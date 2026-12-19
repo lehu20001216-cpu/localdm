@@ -41,7 +41,7 @@ function makeAdapter(rows: PcLibraryRow[]): WebView2Adapter {
       roles: [],
     }),
     command: vi.fn().mockResolvedValue({ accepted: true, command: 'library.select' }),
-    previewSourceThumbnail: vi.fn().mockResolvedValue({ dataUrl: '' }),
+    previewSourceThumbnail: vi.fn().mockResolvedValue({ url: 'https://thumbs.paletale.local/0000-p1-s760.jpg' }),
   } as unknown as WebView2Adapter
 }
 
