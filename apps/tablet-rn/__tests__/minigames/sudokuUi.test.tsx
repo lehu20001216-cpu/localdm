@@ -8,6 +8,11 @@ import {
 } from '../../src/features/minigames/games/sudoku/core';
 import { computeSudokuLayout } from '../../src/features/minigames/games/sudoku/ui/layout';
 import { SudokuGame } from '../../src/features/minigames/games/sudoku/ui/SudokuGame';
+import { V2Provider } from '../../src/v2/theme';
+
+const withV2 = (node: React.ReactNode, dark = false) => (
+  <V2Provider dark={dark} glass="regular" reduced={false}>{node}</V2Provider>
+);
 
 const mockWindowDimensions = { width: 1194, height: 834 };
 const mockUseAndroidBack = jest.fn();
@@ -169,7 +174,7 @@ describe('SudokuGame UI & layout', () => {
     const props = makeBaseProps({ initialState: initial });
 
     act(() => {
-      root.render(<SudokuGame {...props} />);
+      root.render(withV2(<SudokuGame {...props} />));
     });
 
     // 1. cellFirst: select cellA then tap digit
@@ -238,7 +243,7 @@ describe('SudokuGame UI & layout', () => {
 
     const props = makeBaseProps({ theme: 'dark', initialState: initial });
     act(() => {
-      root.render(<SudokuGame {...props} />);
+      root.render(withV2(<SudokuGame {...props} />));
     });
 
     // Given cell has bold weight 800 and no entered dot
@@ -282,7 +287,7 @@ describe('SudokuGame UI & layout', () => {
     });
 
     act(() => {
-      root.render(<SudokuGame {...props} />);
+      root.render(withV2(<SudokuGame {...props} />));
     });
 
     // Switch difficulty prompts confirmation
@@ -295,6 +300,7 @@ describe('SudokuGame UI & layout', () => {
     expect(callOrder.indexOf('resetSave')).toBeGreaterThan(callOrder.indexOf('resetTimer'));
 
     // Pause overlay hides board and pauses timer
+    click(container.querySelector('[data-testid="minigame-header-more-btn"]'));
     click(container.querySelector('[data-testid="minigame-header-pause-btn"]'));
     expect(container.querySelector('[data-testid="sudoku-pause-overlay"]')).not.toBeNull();
     expect(props.onSetTimerPaused).toHaveBeenCalledWith(true);
@@ -302,6 +308,7 @@ describe('SudokuGame UI & layout', () => {
     expect(container.querySelector('[data-testid="sudoku-pause-overlay"]')).toBeNull();
 
     // Help modal registers Android back handler at layer 59
+    click(container.querySelector('[data-testid="minigame-header-more-btn"]'));
     click(container.querySelector('[data-testid="minigame-header-help-btn"]'));
     expect(container.querySelector('[data-testid="sudoku-help-modal"]')).not.toBeNull();
     expect(mockUseAndroidBack).toHaveBeenCalledWith(59, true, expect.any(Function));
@@ -316,7 +323,7 @@ describe('SudokuGame UI & layout', () => {
       status: 'won',
     };
     act(() => {
-      root.render(<SudokuGame {...props} initialState={wonState} key="won" />);
+      root.render(withV2(<SudokuGame {...props} initialState={wonState} key="won" />));
     });
     expect(container.querySelector('[data-testid="sudoku-banner-won"]')).not.toBeNull();
 
@@ -336,7 +343,7 @@ describe('SudokuGame UI & layout', () => {
     const props = makeBaseProps({ initialState: initial, onSaveState });
 
     act(() => {
-      root.render(<SudokuGame {...props} />);
+      root.render(withV2(<SudokuGame {...props} />));
     });
 
     // Make one move so undoStack has 1 entry and emptyIdx is selected with a value
@@ -349,6 +356,7 @@ describe('SudokuGame UI & layout', () => {
     expect(container.querySelector('[data-testid="sudoku-hint-count"]')?.textContent).toContain('0');
 
     // Pause manually
+    click(container.querySelector('[data-testid="minigame-header-more-btn"]'));
     click(container.querySelector('[data-testid="minigame-header-pause-btn"]'));
     expect(container.querySelector('[data-testid="sudoku-pause-overlay"]')).not.toBeNull();
     onSaveState.mockClear();
@@ -405,7 +413,7 @@ describe('SudokuGame UI & layout', () => {
 
     try {
       act(() => {
-        root.render(<SudokuGame {...makeBaseProps({ roomId, initialState: null })} />);
+        root.render(withV2(<SudokuGame {...makeBaseProps({ roomId, initialState: null })} />));
       });
       const firstBoard = readBoardSnapshot();
 
@@ -416,7 +424,7 @@ describe('SudokuGame UI & layout', () => {
       const { createRoot } = require('react-dom/client');
       const root2 = createRoot(container);
       act(() => {
-        root2.render(<SudokuGame {...makeBaseProps({ roomId, initialState: null })} />);
+        root2.render(withV2(<SudokuGame {...makeBaseProps({ roomId, initialState: null })} />));
       });
       const secondBoard = readBoardSnapshot();
 

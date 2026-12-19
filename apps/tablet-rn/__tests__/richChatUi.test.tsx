@@ -84,6 +84,7 @@ jest.mock('react-native-gesture-handler', () => {
     minDuration: () => chain(isTap),
     maxDuration: () => chain(isTap),
     maxDistance: () => chain(isTap),
+    numberOfTaps: (n: number) => chain(n === 1),
   });
   return {
     GestureHandlerRootView: ({ children }: { children?: React.ReactNode }) => children ?? null,
@@ -822,7 +823,10 @@ describe('Rich Chat UI 组件与页面', () => {
     expect(container.textContent).toContain('8 / 8');
     expect(container.querySelector<HTMLButtonElement>('button[aria-label="下一张"]')?.disabled).toBe(true);
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('button[aria-label="去线索页 地点 便笺 8"]')?.click();
+      container.querySelector<HTMLButtonElement>('[data-testid="card-action-more"]')?.click();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="viewer-jump-to-card"]')?.click();
     });
     expect(mockApp.jumpToCard).toHaveBeenCalledWith('received-7');
     expect(container.textContent).not.toContain('8 / 8');

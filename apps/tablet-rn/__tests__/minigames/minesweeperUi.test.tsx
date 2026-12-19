@@ -10,6 +10,11 @@ import {
   minesweeperReducer,
 } from '../../src/features/minigames/games/minesweeper/core/minesweeperCore';
 import { getRegisteredGames } from '../../src/features/minigames/registry';
+import { V2Provider } from '../../src/v2/theme';
+
+const withV2 = (node: React.ReactNode, dark = false) => (
+  <V2Provider dark={dark} glass="regular" reduced={false}>{node}</V2Provider>
+);
 
 const mockWindowDimensions = { width: 1194, height: 834 };
 const mockUseAndroidBack = jest.fn();
@@ -176,7 +181,7 @@ describe('Minesweeper registry, layout & UI interactions', () => {
     const onSetTimerPaused = jest.fn();
 
     act(() => {
-      root.render(
+      root.render(withV2(
         <MinesweeperGame
           theme="light"
           roomId="room-ms-1"
@@ -191,7 +196,7 @@ describe('Minesweeper registry, layout & UI interactions', () => {
           onReturnToMain={jest.fn()}
           onReportFatalError={jest.fn()}
         />,
-      );
+      ));
     });
 
     expect(container.querySelector('[data-testid="minesweeper-game"]')).not.toBeNull();
@@ -240,7 +245,7 @@ describe('Minesweeper registry, layout & UI interactions', () => {
     );
 
     act(() => {
-      root.render(
+      root.render(withV2(
         <MinesweeperGame
           theme="dark"
           roomId="room-ms-2"
@@ -255,10 +260,11 @@ describe('Minesweeper registry, layout & UI interactions', () => {
           onReturnToMain={jest.fn()}
           onReportFatalError={jest.fn()}
         />,
-      );
+      ));
     });
 
     // Clicking reset while playing shows confirmation buttons instead of resetting immediately
+    click(container.querySelector('[data-testid="minigame-header-more-btn"]'));
     click(container.querySelector('[data-testid="minigame-header-reset-btn"]'));
     expect(container.querySelector('[data-testid="minigame-header-reset-confirm-btn"]')).not.toBeNull();
     expect(onResetTimer).not.toHaveBeenCalled();
@@ -273,7 +279,7 @@ describe('Minesweeper registry, layout & UI interactions', () => {
     click(container.querySelector('[data-testid="minesweeper-diff-confirm-no"]'));
     expect(container.querySelector('[data-testid="minesweeper-diff-confirm-box"]')).toBeNull();
 
-    // Pause & resume
+    // Pause & resume (more menu stays open after canceling reset)
     click(container.querySelector('[data-testid="minigame-header-pause-btn"]'));
     expect(container.querySelector('[data-testid="minesweeper-pause-overlay"]')).not.toBeNull();
     expect(onSetTimerPaused).toHaveBeenLastCalledWith(true);
@@ -283,6 +289,7 @@ describe('Minesweeper registry, layout & UI interactions', () => {
 
     // Help modal open -> registers useAndroidBack at priority 59 (V2_LAYERS.minigameBanner) and closes on Android back
     mockUseAndroidBack.mockClear();
+    click(container.querySelector('[data-testid="minigame-header-more-btn"]'));
     click(container.querySelector('[data-testid="minigame-header-help-btn"]'));
     expect(container.querySelector('[data-testid="minesweeper-help-modal"]')).not.toBeNull();
     expect(mockUseAndroidBack).toHaveBeenLastCalledWith(59, true, expect.any(Function));
@@ -299,6 +306,7 @@ describe('Minesweeper registry, layout & UI interactions', () => {
     expect(mockUseAndroidBack).toHaveBeenLastCalledWith(59, false, expect.any(Function));
 
     // Reopen help modal & close via button
+    click(container.querySelector('[data-testid="minigame-header-more-btn"]'));
     click(container.querySelector('[data-testid="minigame-header-help-btn"]'));
     expect(container.querySelector('[data-testid="minesweeper-help-modal"]')).not.toBeNull();
     click(container.querySelector('[data-testid="minesweeper-help-close-btn"]'));
@@ -306,6 +314,7 @@ describe('Minesweeper registry, layout & UI interactions', () => {
 
     // Confirm reset -> synchronously pauses & resets timer, then deletes saved state asynchronously
     onSetTimerPaused.mockClear();
+    click(container.querySelector('[data-testid="minigame-header-more-btn"]'));
     click(container.querySelector('[data-testid="minigame-header-reset-btn"]'));
     click(container.querySelector('[data-testid="minigame-header-reset-confirm-btn"]'));
     expect(onSetTimerPaused).toHaveBeenCalledWith(true);
@@ -361,7 +370,7 @@ describe('Minesweeper registry, layout & UI interactions', () => {
     const { container, root, dom } = setupDom();
 
     act(() => {
-      root.render(
+      root.render(withV2(
         <MinesweeperGame
           theme="light"
           roomId="room-ms-3"
@@ -375,7 +384,7 @@ describe('Minesweeper registry, layout & UI interactions', () => {
           onReturnToMain={jest.fn()}
           onReportFatalError={jest.fn()}
         />,
-      );
+      ));
     });
 
     expect(container.querySelector('[data-testid="minesweeper-controls-side"]')).not.toBeNull();
@@ -390,7 +399,7 @@ describe('Minesweeper registry, layout & UI interactions', () => {
     mockWindowDimensions.width = 768;
     mockWindowDimensions.height = 1024;
     act(() => {
-      root.render(
+      root.render(withV2(
         <MinesweeperGame
           theme="light"
           roomId="room-ms-3"
@@ -404,7 +413,7 @@ describe('Minesweeper registry, layout & UI interactions', () => {
           onReturnToMain={jest.fn()}
           onReportFatalError={jest.fn()}
         />,
-      );
+      ));
     });
 
     expect(container.querySelector('[data-testid="minesweeper-controls-bottom"]')).not.toBeNull();
@@ -453,7 +462,7 @@ describe('Minesweeper registry, layout & UI interactions', () => {
     expect(lostState.status).toBe('lost');
 
     act(() => {
-      root.render(
+      root.render(withV2(
         <MinesweeperGame
           theme="light"
           roomId="room-ms-loss"
@@ -468,7 +477,7 @@ describe('Minesweeper registry, layout & UI interactions', () => {
           onReturnToMain={jest.fn()}
           onReportFatalError={jest.fn()}
         />,
-      );
+      ));
     });
 
     const lossBanner = container.querySelector('[data-testid="minesweeper-banner-lost"]');
@@ -503,7 +512,7 @@ describe('Minesweeper registry, layout & UI interactions', () => {
     const { createRoot } = require('react-dom/client');
     const winRoot = createRoot(container);
     act(() => {
-      winRoot.render(
+      winRoot.render(withV2(
         <MinesweeperGame
           theme="dark"
           roomId="room-ms-win"
@@ -518,7 +527,7 @@ describe('Minesweeper registry, layout & UI interactions', () => {
           onReturnToMain={jest.fn()}
           onReportFatalError={jest.fn()}
         />,
-      );
+      ));
     });
 
     const winBanner = container.querySelector('[data-testid="minesweeper-banner-won"]');

@@ -5,6 +5,7 @@ import { MiniGameHost } from '../../src/features/minigames/host/MiniGameHost';
 import { minigameStorage } from '../../src/features/minigames/host/storage';
 import { COMING_SOON_GAMES, getRegisteredGames } from '../../src/features/minigames/registry';
 import type { GameId } from '../../src/features/minigames/types';
+import { V2Provider } from '../../src/v2/theme';
 
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
@@ -194,9 +195,11 @@ describe('Stage 5 full integration & stability acceptance', () => {
 
     act(() => {
       root.render(
-        <MiniGameProvider>
-          <Harness />
-        </MiniGameProvider>,
+        <V2Provider dark glass="regular" reduced={false}>
+          <MiniGameProvider>
+            <Harness />
+          </MiniGameProvider>
+        </V2Provider>,
       );
     });
 
@@ -263,9 +266,11 @@ describe('Stage 5 full integration & stability acceptance', () => {
     mockAppState.catalog.sessionId = 'room-beta';
     act(() => {
       root.render(
-        <MiniGameProvider>
-          <Harness />
-        </MiniGameProvider>,
+        <V2Provider dark glass="regular" reduced={false}>
+          <MiniGameProvider>
+            <Harness />
+          </MiniGameProvider>
+        </V2Provider>,
       );
     });
     await flushPromises();
@@ -326,9 +331,11 @@ describe('Stage 5 full integration & stability acceptance', () => {
     try {
       await act(async () => {
         root.render(
-          <MiniGameProvider>
-            <Harness />
-          </MiniGameProvider>,
+          <V2Provider dark glass="regular" reduced={false}>
+            <MiniGameProvider>
+              <Harness />
+            </MiniGameProvider>
+          </V2Provider>,
         );
       });
 
