@@ -7,6 +7,7 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 import {
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -1065,6 +1066,7 @@ function TimelineScreenContent({
                         testID="timeline-lane-menu"
                         style={[
                           styles.editMenu,
+                          styles.laneMenuWide,
                           {
                             left: 26,
                             top: Math.max(0, laneLineOffset - 46),
@@ -1081,9 +1083,11 @@ function TimelineScreenContent({
                             setLaneMenuId(null);
                             setRoleNotesLane(lane);
                           }}
-                          style={styles.editMenuBtn}
+                          style={[styles.editMenuBtn, styles.editMenuBtnNoWrap]}
                         >
-                          <Text style={[styles.editMenuText, { color: c.ink }]}>关于 TA 的笔记</Text>
+                          <Text numberOfLines={1} style={[styles.editMenuText, { color: c.ink }]}>
+                            关于 TA 的笔记
+                          </Text>
                         </V2Pressable>
                         {!lane.isSelf && (
                           <V2Pressable
@@ -1093,11 +1097,14 @@ function TimelineScreenContent({
                             onPress={() => handleHideLane(lane.id)}
                             style={[
                               styles.editMenuBtn,
+                              styles.editMenuBtnNoWrap,
                               styles.editMenuBorder,
                               { borderLeftColor: c.hair },
                             ]}
                           >
-                            <Text style={[styles.editMenuText, { color: dangerInk }]}>移出</Text>
+                            <Text numberOfLines={1} style={[styles.editMenuText, { color: dangerInk }]}>
+                              移出
+                            </Text>
                           </V2Pressable>
                         )}
                       </View>
@@ -2281,35 +2288,43 @@ function TimelineScreenContent({
 
       <RoleSeatModal {...seatModal} />
       {roleNotesLane && (
-        <View
-          testID="timeline-role-notes-overlay"
-          pointerEvents="box-none"
-          style={[StyleSheet.absoluteFill, { zIndex: V2_LAYERS.modal }]}
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          statusBarTranslucent
+          onRequestClose={() => setRoleNotesLane(null)}
         >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="关闭人物笔记"
-            onPress={() => setRoleNotesLane(null)}
-            style={StyleSheet.absoluteFill}
-          />
-          <CardRelatedRecordsSheet
-            title={`关于 ${roleNotesLane.name} 的笔记`}
-            showMessagesSection={false}
-            notesSectionTitle="笔记"
-            messages={[]}
-            notes={app.readerNotes?.entriesForRole?.(roleNotesLane.roleId ?? roleNotesLane.id) ?? []}
-            onJumpToChannel={() => {}}
-            onAddNote={(text) => {
-              const targetRoleId = roleNotesLane.roleId ?? roleNotesLane.id;
-              const entry = app.readerNotes?.addRoleNote?.(targetRoleId, text, {
-                phaseTitle: app.ui?.phaseTitle ?? null,
-                speakerName: roleNotesLane.name,
-              });
-              return Boolean(entry);
-            }}
-            onClose={() => setRoleNotesLane(null)}
-          />
-        </View>
+          <View
+            testID="timeline-role-notes-overlay"
+            pointerEvents="box-none"
+            style={[StyleSheet.absoluteFill, { zIndex: V2_LAYERS.modal + 10 }]}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="关闭人物笔记"
+              onPress={() => setRoleNotesLane(null)}
+              style={StyleSheet.absoluteFill}
+            />
+            <CardRelatedRecordsSheet
+              title={`关于 ${roleNotesLane.name} 的笔记`}
+              showMessagesSection={false}
+              notesSectionTitle="笔记"
+              messages={[]}
+              notes={app.readerNotes?.entriesForRole?.(roleNotesLane.roleId ?? roleNotesLane.id) ?? []}
+              onJumpToChannel={() => {}}
+              onAddNote={(text) => {
+                const targetRoleId = roleNotesLane.roleId ?? roleNotesLane.id;
+                const entry = app.readerNotes?.addRoleNote?.(targetRoleId, text, {
+                  phaseTitle: app.ui?.phaseTitle ?? null,
+                  speakerName: roleNotesLane.name,
+                });
+                return Boolean(entry);
+              }}
+              onClose={() => setRoleNotesLane(null)}
+            />
+          </View>
+        </Modal>
       )}
       <ReadingSettingsModal {...controls.settings} />
     </Frame>
@@ -2337,11 +2352,13 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
   },
   namesCol: {
-    zIndex: 5,
+    zIndex: 40,
+    overflow: 'visible',
   },
   laneNameCell: {
     position: 'relative',
     justifyContent: 'flex-start',
+    overflow: 'visible',
   },
   laneNameBtn: {
     position: 'absolute',
@@ -2554,6 +2571,14 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
+  },
+  laneMenuWide: {
+    zIndex: 60,
+    flexWrap: 'nowrap',
+    ...(Platform.OS === 'web' ? ({ width: 'max-content' } as object) : null),
+  },
+  editMenuBtnNoWrap: {
+    flexShrink: 0,
   },
   editMenuBtn: {
     paddingHorizontal: 13,

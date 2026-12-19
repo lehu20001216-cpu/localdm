@@ -224,7 +224,9 @@ export function CardRelatedRecordsSheet({
         </View>
       </ScrollView>
 
-      <View style={[styles.composerBar, { borderTopColor: v2.hair }]}>
+      <View
+        style={[styles.composerBar, { borderTopColor: v2.hair }]}
+      >
         {addedHint ? (
           <Text accessibilityRole="status" style={[styles.addedHint, { color: accent, fontFamily: FONT.serif }]}>
             {addedHint}
@@ -285,6 +287,7 @@ const styles = StyleSheet.create({
     right: 0,
     top: 0,
     bottom: 0,
+    zIndex: 65,
     borderLeftWidth: StyleSheet.hairlineWidth,
     paddingTop: 40,
     paddingHorizontal: 32,
