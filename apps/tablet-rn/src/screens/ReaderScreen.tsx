@@ -2723,6 +2723,28 @@ const TrioPageSlot = React.memo(function TrioPageSlot({
               onTap={onPress}
               onPencilTouch={onPencilTouch}
             />
+          ) : !isManual && !sealed && !far && (app.readerNotes?.strokesFor?.(inkPage)?.length ?? 0) > 0 ? (
+            // 侧页有笔记时才挂原生画布，避免翻页时笔记消失；无笔记走轻量图片
+            <NativePencilCanvas
+              sessionKey={sessionKey}
+              roleId={roleId}
+              pageKey={pageKey}
+              pageNum={pageNum}
+              imageUrl={imageUrl}
+              placeholderUrl={imageUrl}
+              deviceHeader={deviceHeader}
+              secretHeader={secretHeader}
+              nightMode={paperTone === 'dark' ? 'invert' : paperTone === 'eye' ? 'off' : nightMode}
+              paperTone={paperTone}
+              zoomEnabled={false}
+              tapEnabled={false}
+              interactive={false}
+              contentFit="cover"
+              placeholderSource={source}
+              fallbackStrokes={app.readerNotes?.strokesFor?.(inkPage) ?? []}
+              inkNotes={app.readerNotes}
+              inkPage={inkPage}
+            />
           ) : sealed ? null : (
             <NightFilterImage
               source={source}
