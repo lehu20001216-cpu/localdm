@@ -388,6 +388,8 @@ describe('单路缓存、统一取图、动态上限与卡面状态同步', () =
     await state.poll();
     await started;
     generation = 1;
+    // 规格第 4 节 15 行：换代次先作废两层缓存、回到 opened；下一轮拉取新代次并重下。
+    await state.poll();
     await state.poll();
     release(res(oldBytes, 200, 'image/jpeg'));
     for (let i = 0; i < 80 && state.readerCacheBusy; i++) await new Promise((r) => setTimeout(r, 10));
