@@ -721,12 +721,12 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
     });
     expect(onJumpToSource).toHaveBeenCalledWith(expect.objectContaining({ id: 'e-p2', page: 2 }));
 
-    // 5. 关闭个人黑板 -> 自动恢复跨页 ('two')
+    // 5. 关闭个人黑板 -> 不得自动切回跨页（R-01 / SH-01 / K-01）
     onChangeLayout.mockClear();
     await act(async () => {
       (container.querySelector('[data-testid="personal-board-close-btn"]') as HTMLButtonElement).click();
     });
-    expect(onChangeLayout).toHaveBeenCalledWith('two');
+    expect(onChangeLayout).not.toHaveBeenCalledWith('two');
     expect(onChangeOpen).toHaveBeenCalledWith(false);
 
     // 6. 竖屏下个人黑板从右侧固定宽度覆盖滑出，左侧读本不挪动
@@ -1044,7 +1044,7 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
     });
     expect(onChangeLayout).toHaveBeenCalledWith('orig');
 
-    // 再把 personalBoardOpen 置回 false -> 自动恢复跨页 ('two')
+    // 再把 personalBoardOpen 置回 false -> 不得自动切回跨页（R-01 / SH-01 / K-01）
     onChangeLayout.mockClear();
     await act(async () => {
       root.render(
@@ -1053,7 +1053,7 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
         </V2Provider>,
       );
     });
-    expect(onChangeLayout).toHaveBeenCalledWith('two');
+    expect(onChangeLayout).not.toHaveBeenCalledWith('two');
 
     // 2. 「记笔记」与 iOS 原图 sourceBase64 透传
     mockPlatformOS = 'ios';

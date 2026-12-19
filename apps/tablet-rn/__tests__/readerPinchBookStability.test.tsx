@@ -427,9 +427,9 @@ function createApp(overrides: Record<string, any> = {}) {
     setPencilToolPickerVisible: jest.fn((v: boolean) => { app.pencilToolPickerVisible = v; triggerAppRerender?.(); }),
     setReaderPenOpen: jest.fn((v: boolean) => { app.readerPenOpen = v; triggerAppRerender?.(); }),
     setReaderJumpOpen: jest.fn((v: boolean) => { app.readerJumpOpen = v; triggerAppRerender?.(); }),
-    setBookViewOpen: jest.fn((v: boolean) => { app.bookViewOpen = v; triggerAppRerender?.(); }),
+    setBookViewOpen: jest.fn((v: boolean) => { app.bookViewOpen = v; app.readingLayout = v ? 'spread' : (app.readingLayout === 'spread' ? 'orig' : app.readingLayout); triggerAppRerender?.(); }),
     setBookMorphProgress: jest.fn((p: number) => { app.bookMorphProgress = p; }),
-    setReadingLayout: jest.fn((v: string) => { app.readingLayout = v; triggerAppRerender?.(); }),
+    setReadingLayout: jest.fn((v: string) => { app.readingLayout = v; app.bookViewOpen = v === 'spread'; triggerAppRerender?.(); }),
     setViewingTruthInHandbook: jest.fn((v: boolean) => { app.viewingTruthInHandbook = v; triggerAppRerender?.(); }),
     openPage: jest.fn((_p: number, ok?: () => void) => { ok?.(); return true; }),
     ...overrides,
@@ -655,7 +655,7 @@ describe('ReaderScreen renderFrame 双指捏合进出书本稳定性与异常收
     act(() => root.unmount());
   });
 
-  test('BookView 双指捏出中途被取消（onEnd(e, false) 或直接 onFinalize）必清掉过渡态且不卡死', () => {
+  test('BookView 双指捏出缩放整张跨页，不得退出跨页模式（R-02 / K-03 / SH-03）', () => {
     const dom = setupDom();
     const { container, root } = renderReader(dom, 'role');
 
@@ -668,36 +668,16 @@ describe('ReaderScreen renderFrame 双指捏合进出书本稳定性与异常收
     expect(mockApp.bookViewOpen).toBe(true);
     expect(mockState.activeBookPinch).not.toBeNull();
 
-    // 场景 A：BookView 捏出中途 onEnd(e, false)
+    // BookView 捏出中途或松手均不触发退出跨页过渡，保持 spread 模式
     act(() => {
       mockState.activeBookPinch!.onStart?.();
-      mockState.activeBookPinch!.onUpdate?.({ pointerType: 0, scale: 1.12 });
-    });
-    expect(container.querySelector('[data-testid="book-transition-overlay"]')).not.toBeNull();
-    expect(mockState.bookGestureMounts).toBe(1);
-    expect(mockState.bookGestureUnmounts).toBe(0);
-
-    act(() => {
-      mockState.activeBookPinch!.onEnd?.({ pointerType: 0, scale: 1.12, velocity: 0.2 }, false);
-      mockState.activeBookPinch!.onFinalize?.({ pointerType: 0, scale: 1.12 }, false);
+      mockState.activeBookPinch!.onUpdate?.({ pointerType: 0, scale: 1.5 });
+      mockState.activeBookPinch!.onEnd?.({ pointerType: 0, scale: 1.6, velocity: 0.2 }, true);
     });
     expect(container.querySelector('[data-testid="book-transition-overlay"]')).toBeNull();
     expect(mockApp.bookViewOpen).toBe(true);
     expect(mockState.bookGestureMounts).toBe(1);
     expect(mockState.bookGestureUnmounts).toBe(0);
-
-    // 场景 B：BookView 捏出未触发 onEnd，直接触发 onFinalize
-    act(() => {
-      mockState.activeBookPinch!.onStart?.();
-      mockState.activeBookPinch!.onUpdate?.({ pointerType: 0, scale: 1.18 });
-    });
-    expect(container.querySelector('[data-testid="book-transition-overlay"]')).not.toBeNull();
-
-    act(() => {
-      mockState.activeBookPinch!.onFinalize?.({ pointerType: 0, scale: 1.18 }, false);
-    });
-    expect(container.querySelector('[data-testid="book-transition-overlay"]')).toBeNull();
-    expect(mockApp.bookViewOpen).toBe(true);
     expect(container.querySelector('[data-testid="book-exit-btn"]')).not.toBeNull();
 
     act(() => root.unmount());
