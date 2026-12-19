@@ -412,7 +412,18 @@ export function PhasePort({ visible, onClose }: { visible: boolean; onClose: () 
           paletteIndex: index,
         }))}
         onRequestStories={async () => {
-          if (!valid()) return false;
+          if (!app.online || !app.api) {
+            setFeedback('没连上电脑，暂时不能换剧本');
+            return false;
+          }
+          if (!app.isAdmin) {
+            setFeedback('当前不是管理员，无法换剧本');
+            return false;
+          }
+          if (!valid()) {
+            setFeedback('局面已更新，请重新确认');
+            return false;
+          }
           let ready = false;
           await runAsyncAction(
             async () => {

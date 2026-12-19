@@ -403,8 +403,11 @@ export function TalkScreen({
     setDismissedKey(advanceKey);
   };
   const confirmAdvance = () => {
-    if (!app.isAdmin || proposalSubmitting || !app.ui.controls?.some(c=>c.kind === 'Advance' && c.enabled && c.visible) ||
-      advanceKey !== JSON.stringify([app.ui.sessionId,app.ui.contentGeneration,app.ui.phaseId,app.ui.revision,app.myRoleId])) return;
+    if (!app.isAdmin || proposalSubmitting || !app.ui.controls?.some(c=>c.kind === 'Advance' && c.enabled && c.visible)) return;
+    if (advanceKey !== JSON.stringify([app.ui.sessionId, app.ui.contentGeneration, app.ui.phaseId, app.ui.revision, app.myRoleId])) {
+      showTip('局面已更新，请重新确认');
+      return;
+    }
     if (!app.online) {
       showTip('当前离线，无法推进环节');
       return;

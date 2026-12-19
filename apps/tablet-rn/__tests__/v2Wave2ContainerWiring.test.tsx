@@ -259,6 +259,8 @@ jest.mock('react-native', () => {
       React.createElement('span', { 'data-testid': testID }, children),
     ScrollView: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
       React.createElement('div', { 'data-testid': testID }, children),
+    KeyboardAvoidingView: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
+      React.createElement('div', { 'data-testid': testID }, children),
     TextInput: ({ value, onChangeText, placeholder, testID, editable }: Record<string, any>) =>
       React.createElement('input', {
         'data-testid': testID,
@@ -645,6 +647,50 @@ describe('Wave 2：PhasePort + PhaseDrawer 真实业务容器接线与守卫', (
     expect(mockApp.adminAction).toHaveBeenCalledWith('confirm-correction', undefined, expect.objectContaining({ expectedRevision: 3 }));
   }));
 
+  test('PhasePort 换剧本确认时离线、失权或局面过期均给出明确回音而非静默关闭', withDom(async (container, root) => {
+    const cases = [
+      {
+        mutate: () => { mockApp.online = false; },
+        expected: '没连上电脑，暂时不能换剧本',
+      },
+      {
+        mutate: () => { mockApp.isAdmin = false; },
+        expected: '当前不是管理员，无法换剧本',
+      },
+      {
+        mutate: () => { mockApp.ui = { ...mockApp.ui, revision: 99 }; },
+        expected: '局面已更新，请重新确认',
+      },
+    ];
+
+    for (const c of cases) {
+      mockApp = makeApp({ online: true, isAdmin: true, phaseSheetOpen: true });
+      await act(async () => root.render(<PhasePort visible onClose={jest.fn()} />));
+
+      if (!container.querySelector('[data-testid="phase-more-swap"]')) {
+        const moreToggle = container.querySelector<HTMLButtonElement>('[data-testid="phase-tool-more"]')!;
+        expect(moreToggle).not.toBeNull();
+        await act(async () => moreToggle.click());
+      }
+      const swapBtn = container.querySelector<HTMLButtonElement>('[data-testid="phase-more-swap"]')!;
+      expect(swapBtn).not.toBeNull();
+      await act(async () => swapBtn.click());
+
+      const okBtn = container.querySelector<HTMLButtonElement>('[data-testid="phase-confirm-ok"]')!;
+      expect(okBtn).not.toBeNull();
+
+      // 在确认前状态发生变化（网络断开 / 管理员被接管 / 局面 revision 更新）
+      c.mutate();
+      await act(async () => {
+        okBtn.click();
+        await Promise.resolve();
+      });
+
+      expect(mockApp.fetchPackages).not.toHaveBeenCalled();
+      expect(container.querySelector('[data-testid="phase-feedback-live"]')?.textContent).toContain(c.expected);
+    }
+  }));
+
   test('PhaseDrawer 右滑手势开始时取消进行中的长按（手势互斥）', withDom(async (container, root) => {
     jest.useFakeTimers();
     try {
@@ -738,6 +784,68 @@ describe('Wave 2：Shell 消除 V1 弹层回退，全面接入 V2 弹窗与 Phas
       resetBtn!.click();
     });
     expect(backdrop()?.getAttribute('data-wallpaper-uri')).toBe('');
+  }));
+
+  test('Shell PDF 已生成并正在分享时禁用关闭按钮，通过弹窗关闭入口触发时提示正在分享而非静默吞掉', withDom(async (container, root) => {
+    const rolePdfExport = require('../src/data/rolePdfExport') as {
+      shareRolePdfFile: jest.Mock;
+      exportRolePdf: jest.Mock;
+      verifyRolePdfAccess: jest.Mock;
+    };
+    let resolveShare: (() => void) | null = null;
+    rolePdfExport.shareRolePdfFile.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { resolveShare = resolve; }),
+    );
+    rolePdfExport.exportRolePdf.mockResolvedValueOnce({ ok: true, uri: 'file:///role.pdf', message: '' });
+    rolePdfExport.verifyRolePdfAccess.mockResolvedValueOnce({ ok: true, message: '' });
+
+    mockApp = makeApp({
+      section: 'book',
+      readerAuthorizationPending: true,
+      readingSheetOpen: false,
+      roleSheetOpen: false,
+      phaseSheetOpen: false,
+    });
+    await act(async () => root.render(<Shell />));
+
+    const exportBtn = container.querySelector<HTMLButtonElement>('[data-testid="tool-export-pdf"]')!;
+    expect(exportBtn).not.toBeNull();
+    await act(async () => exportBtn.click());
+
+    // 点击「生成」进入 done 状态
+    const primaryBtn = container.querySelector<HTMLButtonElement>('[data-testid="pdf-primary"]')!;
+    expect(primaryBtn).not.toBeNull();
+    await act(async () => {
+      primaryBtn.click();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="pdf-close"]')?.textContent).toBe('关闭');
+
+    // 点击「保存或分享」，进入 done + pdfBusy 状态
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="pdf-primary"]')!.click();
+      await Promise.resolve();
+    });
+
+    const closeBtn = container.querySelector<HTMLButtonElement>('[data-testid="pdf-close"]')!;
+    expect(closeBtn.disabled).toBe(true);
+    expect(closeBtn.getAttribute('aria-disabled')).toBe('true');
+
+    // 通过弹窗外部/快捷键 onClose 入口触发 closePdf：弹窗不关闭，且给出明确反馈
+    const backdropClose = container.querySelector<HTMLButtonElement>('button[aria-label="关闭弹窗"]')!;
+    expect(backdropClose).not.toBeNull();
+    await act(async () => backdropClose.click());
+
+    expect(container.querySelector('[data-testid="pdf-close"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="shell-pdf-error"]')?.textContent).toContain('正在分享，请稍候…');
+
+    // 分享完成后恢复关闭按钮可用并清空提示
+    await act(async () => {
+      resolveShare?.();
+      await Promise.resolve();
+    });
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="pdf-close"]')?.disabled).toBe(false);
+    expect(container.querySelector('[data-testid="shell-pdf-error"]')).toBeNull();
   }));
 
   test('Shell V2 浮层层级高于底部胶囊与提示条，且在 readerAuthorizationPending 时正确拦截与暗化底部胶囊', withDom(async (container, root) => {
