@@ -574,20 +574,22 @@ describe('Android tablet compatibility fixes', () => {
     try {
       act(() => {
         root.render(
-          <MinesweeperGame
-            theme="dark"
-            roomId="room-android-ms"
-            paused={false}
-            elapsedMs={0}
-            initialState={createInitialMinesweeperState('hard')}
-            onSaveState={jest.fn()}
-            onResetSavedState={jest.fn().mockResolvedValue(undefined)}
-            onResetTimer={jest.fn()}
-            onSetTimerPaused={jest.fn()}
-            onExitToLobby={jest.fn()}
-            onReturnToMain={jest.fn()}
-            onReportFatalError={jest.fn()}
-          />,
+          <V2Provider dark glass="regular" reduced>
+            <MinesweeperGame
+              theme="dark"
+              roomId="room-android-ms"
+              paused={false}
+              elapsedMs={0}
+              initialState={createInitialMinesweeperState('hard')}
+              onSaveState={jest.fn()}
+              onResetSavedState={jest.fn().mockResolvedValue(undefined)}
+              onResetTimer={jest.fn()}
+              onSetTimerPaused={jest.fn()}
+              onExitToLobby={jest.fn()}
+              onReturnToMain={jest.fn()}
+              onReportFatalError={jest.fn()}
+            />
+          </V2Provider>,
         );
       });
 

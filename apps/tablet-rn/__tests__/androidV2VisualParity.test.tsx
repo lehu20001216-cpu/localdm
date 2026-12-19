@@ -76,7 +76,7 @@ jest.mock('react-native-gesture-handler', () => {
   const chain = (): any => new Proxy({}, { get: () => () => chain() });
   return {
     GestureDetector: ({ children }: any) => children ?? null,
-    Gesture: { Pan: chain, Pinch: chain, Tap: chain, Simultaneous: () => chain() },
+    Gesture: { Pan: chain, Pinch: chain, Tap: chain, Simultaneous: () => chain(), Exclusive: () => chain() },
     PointerType: { TOUCH: 0, STYLUS: 1, MOUSE: 2 },
   };
 });

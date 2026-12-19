@@ -286,12 +286,12 @@ describe('禁止在连接失败或未同步时泄漏演示剧本《雨停之前�
         id: 'device' + n, isSelf: n === 9, isAdmin: false, online: n !== 0, label: n === 9 ? '本机平板' : '平板' + n,
       })) };
       await show();
-      expect(container.textContent).toContain('本机平板');
-      expect(container.textContent).toContain('平板0 · 离线');
+      expect(container.textContent).toContain('我的 iPad');
+      expect(container.textContent).toContain('平板 2 · 离线');
       expect(container.textContent).toContain('另有 4 台');
       mockApp.catalog = { ...mockApp.catalog, devices: [] };
       await show();
-      expect(container.textContent).not.toContain('本机平板');
+      expect(container.textContent).not.toContain('我的 iPad');
       expect(container.textContent).not.toContain('另有');
     } finally {
       await act(async () => root.unmount());

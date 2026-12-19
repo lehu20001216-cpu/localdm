@@ -43,6 +43,7 @@ import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
 import { useSessionFrame } from './ReaderPort';
 import { V2Screen } from './V2Screen';
+import { MODAL_ORIENTATIONS } from '../utils/modalOrientations';
 
 export interface TimelineScreenProps {
   justReconnected?: boolean;
@@ -2288,7 +2289,7 @@ function TimelineScreenContent({
 
       <RoleSeatModal {...seatModal} />
       {roleNotesLane && (
-        <Modal
+        <Modal supportedOrientations={MODAL_ORIENTATIONS}
           visible
           transparent
           animationType="fade"
