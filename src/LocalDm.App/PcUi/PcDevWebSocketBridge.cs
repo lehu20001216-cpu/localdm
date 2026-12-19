@@ -230,6 +230,9 @@ internal sealed class PcDevWebSocketBridge : IAsyncDisposable
                 if (result.MessageType != WebSocketMessageType.Text) continue;
                 var json = Encoding.UTF8.GetString(ms.ToArray());
 
+                Interlocked.Increment(ref _commandsInFlight);
+                try
+                {
                 var outgoing = await _dispatcher.InvokeAsync(() =>
                 {
                     if (_disposed) return new List<string>();
@@ -260,6 +263,11 @@ internal sealed class PcDevWebSocketBridge : IAsyncDisposable
                     await SendTextAsync(client, msg, ct);
                 }
                 await _dispatcher.InvokeAsync(() => PublishSnapshots(force: true));
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref _commandsInFlight);
+                }
             }
         }
         catch (OperationCanceledException)
@@ -287,12 +295,16 @@ internal sealed class PcDevWebSocketBridge : IAsyncDisposable
         _shellSubscription = new PcShellSubscription(_shell, _router, _ => QueuePublish());
     }
 
+    private int _commandsInFlight;
+
     private void QueuePublish()
     {
         if (_disposed || Interlocked.CompareExchange(ref _publishQueued, 1, 0) != 0) return;
         _dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
         {
             Volatile.Write(ref _publishQueued, 0);
+            // 命令执行中由回包后的强制推送负责，避免新快照抢在回包前到达。
+            if (Volatile.Read(ref _commandsInFlight) > 0) return;
             PublishSnapshots(force: false);
         }));
     }
