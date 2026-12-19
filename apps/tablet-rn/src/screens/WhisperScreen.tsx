@@ -36,6 +36,7 @@ import {
 import { AvatarPicker } from '../components/AvatarPicker';
 import { ChatAvatar } from '../components/ChatAvatar';
 import { FullscreenCardViewer } from '../components/FullscreenCardViewer';
+import { PageErrorBoundary } from '../components/PageErrorBoundary';
 import { GlassSurface } from '../components/GlassSurface';
 import { MessageBodyMenu, type MessageBodyMenuTarget } from '../components/MessageBodyMenu';
 import { renderMarkdownBold } from '../components/markdownText';
@@ -385,18 +386,20 @@ export function WhisperScreen({
       {composer}
 
       {viewerState ? (
-        <FullscreenCardViewer
-          cards={viewerState.cards}
-          initialSides={viewerState.initialSides}
-          onClose={() => setViewerState(null)}
-          onJumpToCard={(cardId) => {
-            setViewerState(null);
-            app.jumpToCard(cardId);
-          }}
-          onCardViewed={(cardId) => {
-            void app.inspectCard(cardId, 'whisper');
-          }}
-        />
+        <PageErrorBoundary scope="whisper-card-viewer">
+          <FullscreenCardViewer
+            cards={viewerState.cards}
+            initialSides={viewerState.initialSides}
+            onClose={() => setViewerState(null)}
+            onJumpToCard={(cardId) => {
+              setViewerState(null);
+              app.jumpToCard(cardId);
+            }}
+            onCardViewed={(cardId) => {
+              void app.inspectCard(cardId, 'whisper');
+            }}
+          />
+        </PageErrorBoundary>
       ) : null}
 
       {avatarTarget !== null ? (

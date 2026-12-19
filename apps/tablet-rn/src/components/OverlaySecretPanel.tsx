@@ -371,7 +371,7 @@ function Question({
 
             {primary.kind === 'SecretChoice' ? (
               <View testID="secret-options" style={styles.ovOptsGrid}>
-                {primary.options.map((opt, idx) => (
+                {(primary.options ?? []).map((opt, idx) => (
                   <OptionCard
                     key={opt}
                     index={idx}

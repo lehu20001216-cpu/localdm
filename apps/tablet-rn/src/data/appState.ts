@@ -102,7 +102,7 @@ import {
 } from './sharedBoardStore';
 import { readerPaging } from './readerPaging';
 import { TalkReadScope } from './talkReadScope';
-import { getPref, setPref } from './storage';
+import { getPref, removePref, setPref } from './storage';
 import { CardInspectionQueue, inspectionKey } from './cardInspections';
 import { captureTaskIdentity, isTaskIdentityCurrent, type TabletTaskIdentity } from './taskIdentity';
 import { findLocalDm, probeIdentify, type ProbeFetch } from './discovery';
@@ -2989,10 +2989,12 @@ export class AppState {
     if (incoming == null) return false;
     if (incoming.length === 0) {
       if (this._sessionId !== null) {
+        const endingSessionId = this._sessionId;
         void this.readerNotes.bind(null, null);
         this.unbindBoardScopes();
         this.resetReaderAuthorization(true);
         this.resetCardViews();
+        this.clearPersistedCardFlips(endingSessionId);
         this._sessionId = null;
         this.messages = [];
         this.streamingPublicMessage = null;
@@ -3010,17 +3012,20 @@ export class AppState {
       return false;
     }
     if (this._sessionId === incoming) return false;
+    const previousSessionId = this._sessionId;
     void this.readerNotes.bind(null, null);
     this.unbindBoardScopes();
-    const switchedFromKnown = this._sessionId !== null;
+    const switchedFromKnown = previousSessionId !== null;
     if (switchedFromKnown) {
       this.pendingComposerPrefill = null;
       this.pendingFocusMessage = null;
       this.resetReaderAuthorization(true);
       this.resetCardViews();
+      this.clearPersistedCardFlips(previousSessionId);
     }
     const resetMessages = switchedFromKnown || this.nextSequence !== 0;
     this._sessionId = incoming;
+    void this.loadCardFlipsForSession(incoming);
     if (switchedFromKnown) {
       this.resetScratchpad();
     }
@@ -4741,8 +4746,76 @@ export class AppState {
     return this.cardViews.get(cardId) ?? { seen: false, showBack: false, version: 0 };
   }
 
+  private cardFlipPersistEpoch = 0;
+  private cardFlipWriteQueue: Promise<void> = Promise.resolve();
+
+  private cardFlipPrefKey(sessionId: string): string {
+    return `localdm.cardFlip.${sessionId}`;
+  }
+
+  private persistCardFlipsForCurrentSession(): void {
+    const sessionId = this._sessionId;
+    if (!sessionId || this.showDemoMode) return;
+    const flippedIds: string[] = [];
+    for (const [id, view] of this.cardViews.entries()) {
+      if (view.showBack) flippedIds.push(id);
+    }
+    flippedIds.sort();
+    const key = this.cardFlipPrefKey(sessionId);
+    const epoch = this.cardFlipPersistEpoch;
+    this.cardFlipWriteQueue = this.cardFlipWriteQueue
+      .catch(() => {})
+      .then(async () => {
+        if (epoch !== this.cardFlipPersistEpoch || this._sessionId !== sessionId) return;
+        if (flippedIds.length === 0) {
+          await removePref(key);
+        } else {
+          await setPref(key, JSON.stringify(flippedIds));
+        }
+      });
+  }
+
+  private clearPersistedCardFlips(sessionId: string | null): void {
+    if (!sessionId || this.showDemoMode) return;
+    const key = this.cardFlipPrefKey(sessionId);
+    this.cardFlipWriteQueue = this.cardFlipWriteQueue
+      .catch(() => {})
+      .then(async () => {
+        await removePref(key);
+      });
+  }
+
+  private async loadCardFlipsForSession(sessionId: string): Promise<void> {
+    if (!sessionId || this.showDemoMode) return;
+    const epoch = this.cardFlipPersistEpoch;
+    await this.cardFlipWriteQueue.catch(() => {});
+    if (epoch !== this.cardFlipPersistEpoch || this._sessionId !== sessionId) return;
+    try {
+      const raw = await getPref(this.cardFlipPrefKey(sessionId));
+      if (epoch !== this.cardFlipPersistEpoch || this._sessionId !== sessionId || !raw) return;
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return;
+      let changed = false;
+      for (const id of parsed) {
+        if (typeof id !== 'string' || id.length === 0) continue;
+        const prev = this.cardViews.get(id);
+        if (!prev) {
+          this.cardViews.set(id, { seen: false, showBack: true, version: 0 });
+          changed = true;
+        } else if (!prev.showBack) {
+          this.cardViews.set(id, { ...prev, showBack: true });
+          changed = true;
+        }
+      }
+      if (changed) this.notify();
+    } catch {
+      // 忽略损坏的本地翻面缓存
+    }
+  }
+
   private resetCardViews(): void {
     this.cardViewEpoch += 1;
+    this.cardFlipPersistEpoch += 1;
     this.cardViews.clear();
     this.lastServerCardViews.clear();
     this.cardViewLocalSeq.clear();
@@ -4841,6 +4914,9 @@ export class AppState {
     if (next.seen === prev.seen && next.showBack === prev.showBack) return;
 
     this.cardViews.set(cardId, next);
+    if (next.showBack !== prev.showBack) {
+      this.persistCardFlipsForCurrentSession();
+    }
     if (next.seen !== prev.seen) {
       this.cardViewLocalSeq.set(cardId, (this.cardViewLocalSeq.get(cardId) ?? 0) + 1);
     }

@@ -450,11 +450,11 @@ describe('无卡背图片线索卡兜底卡背样式与防剧透', () => {
       expect(numEl?.textContent).toBe(expectedSeq);
       expect(groupEl?.textContent).toBe('第二轮人物');
 
-      // 防折行/单行省略与自动缩放属性
+      // 序号保持单行缩放；分组标题最多两行完整显示，不缩字号
       expect(numEl?.getAttribute('data-number-of-lines')).toBe('1');
       expect(numEl?.getAttribute('data-adjusts-font-size-to-fit')).toBe('true');
-      expect(groupEl?.getAttribute('data-number-of-lines')).toBe('1');
-      expect(groupEl?.getAttribute('data-adjusts-font-size-to-fit')).toBe('true');
+      expect(groupEl?.getAttribute('data-number-of-lines')).toBe('2');
+      expect(groupEl?.getAttribute('data-adjusts-font-size-to-fit')).toBeNull();
       expect(groupEl?.getAttribute('data-ellipsize-mode')).toBe('tail');
 
       // 统一排版属性：大号序号 + 小号分组名 + 行高与内边距
@@ -592,7 +592,8 @@ describe('无卡背图片线索卡兜底卡背样式与防剧透', () => {
     const v2Group = container.querySelector('[data-testid="clue-cover-group-raw-portrait"]');
     expect(v2Num?.textContent).toBe('02');
     expect(v2Group?.textContent).toBe('第二轮人物');
-    expect(v2Group?.getAttribute('data-number-of-lines')).toBe('1');
+    expect(v2Group?.getAttribute('data-number-of-lines')).toBe('2');
+    expect(v2Group?.getAttribute('data-adjusts-font-size-to-fit')).toBeNull();
     expect(v2Group?.getAttribute('data-ellipsize-mode')).toBe('tail');
 
     const legacyNum = container.querySelector('[data-testid="single-side-cover-number-legacy-1"]');
@@ -600,8 +601,8 @@ describe('无卡背图片线索卡兜底卡背样式与防剧透', () => {
     expect(legacyNum?.textContent).toBe('03');
     expect(legacyGroup?.textContent).toBe('第二轮人物');
     expect(legacyNum?.getAttribute('data-number-of-lines')).toBe('1');
-    expect(legacyGroup?.getAttribute('data-number-of-lines')).toBe('1');
-    expect(legacyGroup?.getAttribute('data-adjusts-font-size-to-fit')).toBe('true');
+    expect(legacyGroup?.getAttribute('data-number-of-lines')).toBe('2');
+    expect(legacyGroup?.getAttribute('data-adjusts-font-size-to-fit')).toBeNull();
     expect(legacyGroup?.getAttribute('data-ellipsize-mode')).toBe('tail');
 
     const text = container.textContent ?? '';

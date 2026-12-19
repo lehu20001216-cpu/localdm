@@ -44,6 +44,7 @@ import {
 import { AvatarPicker } from '../components/AvatarPicker';
 import { ChatAvatar } from '../components/ChatAvatar';
 import { FullscreenCardViewer } from '../components/FullscreenCardViewer';
+import { PageErrorBoundary } from '../components/PageErrorBoundary';
 import { GlassSurface } from '../components/GlassSurface';
 import { GlassModal } from '../components/GlassModal';
 import { MessageBodyMenu, type MessageBodyMenuTarget } from '../components/MessageBodyMenu';
@@ -582,18 +583,20 @@ export function TalkScreen({
           }}
         />
       ) : viewerState ? (
-        <FullscreenCardViewer
-          cards={viewerState.cards}
-          initialSides={viewerState.initialSides}
-          onClose={() => setViewerState(null)}
-          onJumpToCard={(cardId) => {
-            setViewerState(null);
-            app.jumpToCard(cardId);
-          }}
-          onCardViewed={(cardId) => {
-            void app.inspectCard(cardId, 'chat');
-          }}
-        />
+        <PageErrorBoundary scope="talk-card-viewer">
+          <FullscreenCardViewer
+            cards={viewerState.cards}
+            initialSides={viewerState.initialSides}
+            onClose={() => setViewerState(null)}
+            onJumpToCard={(cardId) => {
+              setViewerState(null);
+              app.jumpToCard(cardId);
+            }}
+            onCardViewed={(cardId) => {
+              void app.inspectCard(cardId, 'chat');
+            }}
+          />
+        </PageErrorBoundary>
       ) : null}
 
       {avatarTarget !== null ? (

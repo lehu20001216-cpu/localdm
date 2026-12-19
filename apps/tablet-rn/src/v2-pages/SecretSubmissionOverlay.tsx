@@ -256,7 +256,7 @@ export function SecretSubmissionOverlay(p: SecretSubmissionProps) {
 
                 {current.kind === 'SecretChoice' && (
                   <View testID="secret-options-list" style={{ width: '100%', marginTop: 30, gap: 6 }}>
-                    {current.options.map((opt, idx) => {
+                    {(current.options ?? []).map((opt, idx) => {
                       const on = selected.includes(opt);
                       return (
                         <V2Pressable

@@ -23,6 +23,7 @@ import { DisconnectConfirmModal } from './src/v2-pages/DisconnectConfirmModal';
 import { AdminNoticeBanner } from './src/v2-pages/kitExtra';
 import { MiniGameProvider, useMiniGames } from './src/features/minigames/host/MiniGameContext';
 import { MiniGameHost } from './src/features/minigames/host/MiniGameHost';
+import { PageErrorBoundary } from './src/components/PageErrorBoundary';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
 import { ensureLocalFonts } from './src/theme/loadFonts';
 import { ensureWebFonts } from './src/theme/webFonts';
@@ -285,7 +286,9 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
           )}
         </MainAppContentContainer>
         <V2Screen>
-          <MiniGameHost />
+          <PageErrorBoundary scope="minigame">
+            <MiniGameHost />
+          </PageErrorBoundary>
         </V2Screen>
         {disconnectConfirmOpen && isSetupStage && (
           <View style={[StyleSheet.absoluteFill, { zIndex: 64 }]} pointerEvents="box-none">

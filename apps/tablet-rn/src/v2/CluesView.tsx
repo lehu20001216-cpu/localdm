@@ -5,6 +5,7 @@ import Animated, {
   runOnJS, useAnimatedStyle, useSharedValue, withDecay, withDelay, withRepeat, withTiming, type SharedValue,
 } from 'react-native-reanimated';
 import { useAndroidBack } from '../components/androidSystemUi';
+import { PageErrorBoundary } from '../components/PageErrorBoundary';
 import { toggleButtonA11y } from '../components/webAria';
 import { extractClueFacets, matchesClueFacets, type ClueFilterCriteria } from '../utils/clueIndex';
 import { ClueThumb, faceRatio, type CardNode, type ClueImage, type V2Clue } from './ClueCard';
@@ -201,17 +202,19 @@ export function CluesView(p: CluesViewProps) {
           <ScreenHeading level={1} visuallyHidden testID="clues-screen-heading">线索</ScreenHeading>
           <EmptyCards />
         </Frame>
-        <ClueZoom
-          {...shared}
-          cardActions={p.cardActions}
-          album={zoomAlbum}
-          index={zoomIds.indexOf(zoomId)}
-          from={zoom.from}
-          total={Math.max(clues.length, zoomAlbum.length)}
-          positionOf={clue => byId.get(clue.id)?.at ?? (zoomIds.indexOf(clue.id) + 1)}
-          onStep={index => setZoom({ ...zoom, ids: zoomIds, index, from: null })}
-          onClose={() => setZoom(null)}
-        />
+        <PageErrorBoundary scope="clue-zoom" resetKey={zoomId}>
+          <ClueZoom
+            {...shared}
+            cardActions={p.cardActions}
+            album={zoomAlbum}
+            index={zoomIds.indexOf(zoomId)}
+            from={zoom.from}
+            total={Math.max(clues.length, zoomAlbum.length)}
+            positionOf={clue => byId.get(clue.id)?.at ?? (zoomIds.indexOf(clue.id) + 1)}
+            onStep={index => setZoom({ ...zoom, ids: zoomIds, index, from: null })}
+            onClose={() => setZoom(null)}
+          />
+        </PageErrorBoundary>
         {p.toast && <Toast text={p.toast} bottom={110 + db} />}
       </View>
     );
@@ -324,13 +327,17 @@ export function CluesView(p: CluesViewProps) {
       </Frame>
 
       {zoom && zoomId && zoomIds.includes(zoomId) && (
-        <ClueZoom {...shared} cardActions={p.cardActions} album={zoomAlbum} index={zoomIds.indexOf(zoomId)} from={zoom.from}
-          total={Math.max(clues.length, zoomAlbum.length)} positionOf={clue => byId.get(clue.id)?.at ?? (zoomIds.indexOf(clue.id) + 1)}
-          onStep={index => setZoom({ ...zoom, ids: zoomIds, index, from: null })} onClose={() => setZoom(null)}
-          onCompare={clues.length > 1 && byId.has(zoomId) ? () => { setZoom(null); setPair({ first: zoomId }); } : undefined} />
+        <PageErrorBoundary scope="clue-zoom" resetKey={zoomId}>
+          <ClueZoom {...shared} cardActions={p.cardActions} album={zoomAlbum} index={zoomIds.indexOf(zoomId)} from={zoom.from}
+            total={Math.max(clues.length, zoomAlbum.length)} positionOf={clue => byId.get(clue.id)?.at ?? (zoomIds.indexOf(clue.id) + 1)}
+            onStep={index => setZoom({ ...zoom, ids: zoomIds, index, from: null })} onClose={() => setZoom(null)}
+            onCompare={clues.length > 1 && byId.has(zoomId) ? () => { setZoom(null); setPair({ first: zoomId }); } : undefined} />
+        </PageErrorBoundary>
       )}
       {first && second && (
-        <ClueCompare {...shared} first={first} second={second} onSwap={() => setPair({ first: first.id })} onClose={() => setPair(null)} />
+        <PageErrorBoundary scope="clue-compare" resetKey={`${first.id}:${second.id}`}>
+          <ClueCompare {...shared} first={first} second={second} onSwap={() => setPair({ first: first.id })} onClose={() => setPair(null)} />
+        </PageErrorBoundary>
       )}
       {p.toast && viewing && <Toast text={p.toast} bottom={110 + db} />}
     </View>
@@ -512,8 +519,8 @@ function Grid({ groups, clues, active, image, groupName, onOpen, onGroup, topOff
                   tops.current.set(key, y);
                   if (target.current === key) list.current?.scrollTo({ y: y - 150 - dt - topOffset, animated: false });
                 }}>
-                <ScreenHeading level={2} numberOfLines={1} ellipsizeMode="tail" style={{ maxWidth: maxSectionWidth, fontFamily: SONG, fontWeight: '600', fontSize: 22, lineHeight: 22, color: c.ink, marginBottom: 14 }}>{groupName(key)}</ScreenHeading>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                <ScreenHeading level={2} numberOfLines={2} ellipsizeMode="tail" style={{ maxWidth: maxSectionWidth, fontFamily: SONG, fontWeight: '600', fontSize: 22, lineHeight: 28, color: c.ink, marginBottom: 14 }}>{groupName(key)}</ScreenHeading>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'flex-start' }}>
                   {inside.map(clue => <ClueThumb key={clue.id} grid clue={clue} height={height} radius={7} image={image} groupName={groupName(key)} onOpen={onOpen} />)}
                 </View>
               </View>

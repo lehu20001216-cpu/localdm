@@ -872,7 +872,8 @@ export function HoldIconButton({
       style={({ pressed }) => [
         styles.holdIconBtn,
         armed && { borderWidth: 2, borderColor: c.acc, backgroundColor: c.soft },
-        pressed && !blocked && (reduced ? { opacity: 0.72, backgroundColor: c.soft } : { transform: [{ scale: 0.9 }], backgroundColor: c.soft }),
+        { transform: [{ scale: pressed && !blocked && !reduced ? 0.9 : 1 }] },
+        pressed && !blocked && (reduced ? { opacity: 0.72, backgroundColor: c.soft } : { backgroundColor: c.soft }),
         disabled && !busy && { opacity: 0.3 },
       ]}
     >
@@ -982,7 +983,8 @@ export function V2RoundButton({
           boxShadow: hollow ? `inset 0 0 0 1px ${c.ink3}` : `0 12px 34px ${mix(c.acc, 0.28)}`,
           opacity: showSpinner ? 0.92 : 1,
         },
-        pressed && !blocked && (reduced ? { opacity: 0.78 } : { transform: [{ scale: 0.94 }] }),
+        { transform: [{ scale: pressed && !blocked && !reduced ? 0.94 : 1 }] },
+        pressed && !blocked && reduced ? { opacity: 0.78 } : null,
         style,
       ]}
     >

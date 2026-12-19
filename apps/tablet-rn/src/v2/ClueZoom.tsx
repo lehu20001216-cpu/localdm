@@ -244,7 +244,8 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
       return;
     }
     if (!clue || isRecalled) return;
-    if (!clue.hasBack && clue.showBack) setPeek(true); else p.onFlip(clue.id);
+    setPeek(false);
+    p.onFlip(clue.id);
   };
   const go = (target: number) => {
     if (target < 0 || target > last || target === index) return;
@@ -801,7 +802,8 @@ function Pane({
   const tapped = useRef(() => {});
   tapped.current = () => {
     if (Date.now() < suppressTapUntil.current) return;
-    if (!clue.hasBack && clue.showBack) setPeek(true); else p.onFlip(clue.id);
+    setPeek(false);
+    p.onFlip(clue.id);
   };
   const callTap = useCallback(() => tapped.current(), []);
   const syncZoom = useCallback((next: number) => onZoomChangeRef.current(next), []);

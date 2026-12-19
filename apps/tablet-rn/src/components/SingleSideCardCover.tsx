@@ -67,9 +67,7 @@ export function SingleSideCardCover({
       {!mini ? (
         <Text
           testID={`single-side-cover-group-${card.cardId}`}
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.65}
+          numberOfLines={2}
           ellipsizeMode="tail"
           style={{
             color: palette.brass,

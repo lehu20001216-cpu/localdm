@@ -39,6 +39,7 @@ import { SegmentedControl } from '../components/SegmentedControl';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { exportRolePdf, shareRolePdfFile, verifyRolePdfAccess, type RolePdfExportErrorCode } from '../data/rolePdfExport';
 import { GlassModal } from '../components/GlassModal';
+import { PageErrorBoundary } from '../components/PageErrorBoundary';
 import { isNativePencilKitAvailable } from '../data/nativeBridge';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
@@ -776,31 +777,45 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
               </Text>
             </View>
           ) : activeSection === 'book' ? (
-            <ReaderScreen key={readerIdentity} mode="role" modalBackdrop={backdropDimmed} renderFrame={renderReader} />
+            <PageErrorBoundary key="book" scope="book" resetKey={readerIdentity}>
+              <ReaderScreen key={readerIdentity} mode="role" modalBackdrop={backdropDimmed} renderFrame={renderReader} />
+            </PageErrorBoundary>
           ) : activeSection === 'manual' ? (
-            <ReaderScreen key={readerIdentity} mode="manual" renderFrame={renderReader} />
+            <PageErrorBoundary key="manual" scope="manual" resetKey={readerIdentity}>
+              <ReaderScreen key={readerIdentity} mode="manual" renderFrame={renderReader} />
+            </PageErrorBoundary>
           ) : activeSection === 'cards' ? (
-            <CardsScreen status={activityStrip} justReconnected={justReconnected} onDevices={() => setDevicesOpen(v => !v)} />
+            <PageErrorBoundary key="cards" scope="cards">
+              <CardsScreen status={activityStrip} justReconnected={justReconnected} onDevices={() => setDevicesOpen(v => !v)} />
+            </PageErrorBoundary>
           ) : activeSection === 'board' ? (
-            <BoardScreen justReconnected={justReconnected} onDevices={() => setDevicesOpen(v => !v)} />
+            <PageErrorBoundary key="board" scope="board">
+              <BoardScreen justReconnected={justReconnected} onDevices={() => setDevicesOpen(v => !v)} />
+            </PageErrorBoundary>
           ) : activeSection === 'timeline' ? (
-            <TimelineScreen justReconnected={justReconnected} onDevices={() => setDevicesOpen(v => !v)} />
+            <PageErrorBoundary key="timeline" scope="timeline">
+              <TimelineScreen justReconnected={justReconnected} onDevices={() => setDevicesOpen(v => !v)} />
+            </PageErrorBoundary>
           ) : activeSection === 'whisper' ? (
-            <WhisperScreen
-              key={conversationIdentity}
-              isActive={activeSection === 'whisper' && !backdropDimmed && !app.readingSheetOpen && !app.cardViewerOpen && !detail}
-              renderChat={binding => <V2Screen><PrivateChatPort binding={binding} chrome={{...chatChrome, justReconnected, offlineTabs, adminNotice: showShellAdminNotice}} /></V2Screen>}
-              initialDraftState={draftsRef.current.whisper}
-              onDraftPersist={persistWhisperDraft}
-            />
+            <PageErrorBoundary key="whisper" scope="whisper" resetKey={conversationIdentity}>
+              <WhisperScreen
+                key={conversationIdentity}
+                isActive={activeSection === 'whisper' && !backdropDimmed && !app.readingSheetOpen && !app.cardViewerOpen && !detail}
+                renderChat={binding => <V2Screen><PrivateChatPort binding={binding} chrome={{...chatChrome, justReconnected, offlineTabs, adminNotice: showShellAdminNotice}} /></V2Screen>}
+                initialDraftState={draftsRef.current.whisper}
+                onDraftPersist={persistWhisperDraft}
+              />
+            </PageErrorBoundary>
           ) : (
-            <TalkScreen
-              key={conversationIdentity}
-              isActive={activeSection === 'talk' && !backdropDimmed && !app.readingSheetOpen && !app.cardViewerOpen && !detail}
-              renderChat={binding => <V2Screen><PublicChatPort binding={binding} chrome={{...chatChrome, justReconnected, offlineTabs, adminNotice: showShellAdminNotice}} /></V2Screen>}
-              initialDraftState={draftsRef.current.talk}
-              onDraftPersist={persistTalkDraft}
-            />
+            <PageErrorBoundary key="talk" scope="talk" resetKey={conversationIdentity}>
+              <TalkScreen
+                key={conversationIdentity}
+                isActive={activeSection === 'talk' && !backdropDimmed && !app.readingSheetOpen && !app.cardViewerOpen && !detail}
+                renderChat={binding => <V2Screen><PublicChatPort binding={binding} chrome={{...chatChrome, justReconnected, offlineTabs, adminNotice: showShellAdminNotice}} /></V2Screen>}
+                initialDraftState={draftsRef.current.talk}
+                onDraftPersist={persistTalkDraft}
+              />
+            </PageErrorBoundary>
           )}
         </View>
       </Animated.View>
@@ -1547,7 +1562,8 @@ function BottomCapsule({
               onPress={() => onSelect(tab.key)}
               style={({ pressed }) => [
                 styles.capItem,
-                pressed && !reducedMotion ? { transform: [{ scale: 0.92 }] } : null,
+                // 始终给数组：iOS 新架构下 transform 从数组变 undefined 可能触发崩溃
+                { transform: [{ scale: pressed && !reducedMotion ? 0.92 : 1 }] },
               ]}
             >
               <Text

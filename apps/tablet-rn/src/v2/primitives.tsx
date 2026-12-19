@@ -193,7 +193,8 @@ export function IconButton({ icon, label, on, style, size, ...rest }: ButtonProp
       onBlur={() => { if (Platform.OS === 'web') setFocused(false); }}
       style={state => [
         styles.icon,
-        state.pressed && !rest.disabled && (reduced ? { opacity: 0.72, backgroundColor: c.soft } : { transform: [{ scale: 0.9 }], backgroundColor: c.soft }),
+        { transform: [{ scale: state.pressed && !rest.disabled && !reduced ? 0.9 : 1 }] },
+        state.pressed && !rest.disabled && (reduced ? { opacity: 0.72, backgroundColor: c.soft } : { backgroundColor: c.soft }),
         Platform.OS === 'web' && !rest.disabled && (focused || Boolean((state as { focused?: boolean }).focused))
           ? ({ outlineStyle: 'solid', outlineWidth: 2, outlineColor: c.acc, outlineOffset: -2 } as unknown as ViewStyle)
           : false,
