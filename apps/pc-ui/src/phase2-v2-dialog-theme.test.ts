@@ -32,6 +32,7 @@ describe('Phase 2 PC 端弹窗与品牌徽标 V2 视觉母版统一守卫', () =
     expect(stylesCss).not.toMatch(/\[data-slot=dialog-content\]\.fy-qr-dialog\s*\{[^}]*height:\s*min\(520px/)
     expect(stylesCss).toMatch(/\.fy-qr-dialog-body\s*\{[^}]*height:\s*auto;[^}]*overflow:\s*visible/)
     expect(stylesCss).toMatch(/\[data-slot=dialog-content\]\.fy-qr-dialog\.is-seats\s*\{[^}]*height:\s*auto;[^}]*max-height:\s*calc\(100vh - 108px\);[^}]*overflow-y:\s*auto/)
+    expect(stylesCss).toMatch(/\[data-slot=dialog-content\]\.fy-qr-dialog\.is-address\s*\{[^}]*height:\s*auto;[^}]*max-height:\s*calc\(100vh - 120px\);[^}]*overflow-y:\s*auto/)
     expect(p5Css).toMatch(/\[data-slot=dialog-content\]\.fy-qr-dialog\s*\{[^}]*height:\s*auto;[^}]*max-height:\s*calc\(100vh - 32px\);[^}]*overflow-y:\s*auto/)
     expect(p5Css).not.toMatch(/\[data-slot=dialog-content\]\.fy-qr-dialog\s*\{[^}]*height:\s*min\(540px/)
     expect(stylesCss).toMatch(/\.fy-revert-dialog\s*\{[^}]*max-height:\s*calc\(100vh - 32px\);[^}]*overflow-y:\s*auto;[^}]*border:\s*1px solid var\(--pop-b\);[^}]*background:\s*var\(--pop\)/)

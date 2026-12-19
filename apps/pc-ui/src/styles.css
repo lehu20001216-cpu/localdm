@@ -1293,7 +1293,7 @@ p { overflow-wrap: anywhere; }
 .fy-pair-start.is-ready:hover:not(:disabled) { opacity: 1; }
 #sD .pane { position: absolute; left: 50%; top: 84px; width: 860px; height: 520px; transform: translateX(-50%); padding: 40px; border-radius: 28px; gap: 44px; }
 [data-slot=dialog-content].fy-qr-dialog.is-seats { width: min(860px, calc(100vw - 32px)); max-width: 860px; height: auto; max-height: calc(100vh - 108px); overflow-y: auto; padding: 40px; top: 84px; transform: translate(-50%, 0); }
-[data-slot=dialog-content].fy-qr-dialog.is-address { top: 96px; transform: translate(-50%, 0); }
+[data-slot=dialog-content].fy-qr-dialog.is-address { height: auto; max-height: calc(100vh - 120px); overflow-y: auto; top: 96px; transform: translate(-50%, 0); }
 .fy-qr-dialog.is-seats .fy-qr-dialog-body { gap: 44px; }
 .fy-qr-dialog.is-seats .fy-pair-qrbox { width: 300px; justify-content: flex-start; gap: 16px; }
 .fy-qr-dialog.is-seats .fy-pair-qr { width: 260px; height: 260px; padding: var(--space-4); }

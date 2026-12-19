@@ -189,7 +189,15 @@ export function CardRelatedRecordsSheet({
                 },
               ]}
             >
-              <Text style={[styles.addBtnText, { color: v2.on, fontFamily: FONT.serif }]}>
+              <Text
+                style={[
+                  styles.addBtnText,
+                  {
+                    color: noteDraft.trim().length > 0 ? v2.on : v2.ink3,
+                    fontFamily: FONT.serif,
+                  },
+                ]}
+              >
                 记下
               </Text>
             </ActionPressable>
