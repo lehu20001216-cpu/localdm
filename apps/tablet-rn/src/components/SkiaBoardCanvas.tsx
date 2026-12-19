@@ -4,7 +4,6 @@ import {
   PanResponder,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -27,9 +26,12 @@ import {
   simplifyPolygon,
   type Vec2,
 } from './boardStrokeGeometry';
+import { BOARD_MIN_TEXT_HEIGHT, BOARD_MIN_TEXT_WIDTH, clampBoardZoom } from './boardConstants';
+import { BoardDotGrid } from './BoardDotGrid';
+import { BoardTextResizeHandles, type TextBoxFrame } from './BoardTextResizeHandles';
 import type { SkiaStrokeLayerProps } from './SkiaStrokeLayer';
 
-export type SkiaBoardToolMode = 'scroll' | 'pen' | 'eraser' | 'lasso';
+export type SkiaBoardToolMode = 'scroll' | 'pen' | 'eraser' | 'lasso' | 'text';
 
 export interface SkiaBoardCardDisplay {
   card: ClueCard | null;
@@ -55,6 +57,8 @@ export interface SkiaBoardCanvasProps {
   onCommitStroke: (points: BoardStrokePoint[]) => void;
   onEraseAt: (x: number, y: number) => void;
   onMoveElement: (elementId: string, toX: number, toY: number) => void;
+  onResizeElement?: (elementId: string, frame: BoardRect, autoWidth: boolean) => void;
+  onCreateTextBox?: (rect: BoardRect, autoWidth: boolean) => string | null | void;
   onUpdateElementText: (elementId: string, text: string) => void;
   onDeleteElement: (elementId: string) => void;
   onDeleteStroke: (strokeId: string) => void;
@@ -67,6 +71,7 @@ export interface SkiaBoardCanvasProps {
   onCopyLasso: () => void;
   onClearLasso: () => void;
   onPasteAt: (x: number, y: number) => void;
+  onZoomScaleChange?: (nextZoom: number) => void;
 }
 
 const CANVAS_W = 2400;
@@ -168,9 +173,14 @@ interface SharedElementCardProps {
   element: SharedBoardElement;
   isMine: boolean;
   isLassoSelected: boolean;
+  isSelected: boolean;
+  initialEditing?: boolean;
+  scale: number;
   authorLabel: string;
   cardDisplay: SkiaBoardCardDisplay | null;
+  onSelect: () => void;
   onMove: (toX: number, toY: number) => void;
+  onResize?: (frame: BoardRect, autoWidth: boolean) => void;
   onUpdateText: (text: string) => void;
   onOpenAttribution: (el: SharedBoardElement) => void;
   onOpenCard?: (cardId: string) => void;
@@ -181,9 +191,14 @@ function SharedElementCard({
   element,
   isMine,
   isLassoSelected,
+  isSelected,
+  initialEditing = false,
+  scale,
   authorLabel,
   cardDisplay,
+  onSelect,
   onMove,
+  onResize,
   onUpdateText,
   onOpenAttribution,
   onOpenCard,
@@ -192,17 +207,24 @@ function SharedElementCard({
   const { c, dark } = useV2();
   const [dragging, setDragging] = useState(false);
   const [dragOffset, setDragOffset] = useState({ dx: 0, dy: 0 });
-  const [editing, setEditing] = useState(false);
+  const [resizePreview, setResizePreview] = useState<TextBoxFrame | null>(null);
+  const [editing, setEditing] = useState(initialEditing);
   const [draft, setDraft] = useState(element.text ?? '');
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dragActiveRef = useRef(false);
   const movedDuringDragRef = useRef(false);
   const elemRef = useRef(element);
   elemRef.current = element;
+  const scaleRef = useRef(scale);
+  scaleRef.current = Math.max(0.1, scale);
 
   useEffect(() => {
     setDraft(element.text ?? '');
   }, [element.text]);
+
+  useEffect(() => {
+    if (initialEditing) setEditing(true);
+  }, [initialEditing]);
 
   const clearHoldTimer = () => {
     if (holdTimerRef.current !== null) {
@@ -237,14 +259,14 @@ function SharedElementCard({
           if (Math.abs(g.dx) > 4 || Math.abs(g.dy) > 4) {
             movedDuringDragRef.current = true;
           }
-          setDragOffset({ dx: g.dx, dy: g.dy });
+          setDragOffset({ dx: g.dx / scaleRef.current, dy: g.dy / scaleRef.current });
         },
         onPanResponderRelease: (_, g) => {
           clearHoldTimer();
           if (dragActiveRef.current) {
             if (movedDuringDragRef.current) {
-              const nextX = Math.max(12, Math.round(elemRef.current.x + g.dx));
-              const nextY = Math.max(12, Math.round(elemRef.current.y + g.dy));
+              const nextX = Math.round(elemRef.current.x + g.dx / scaleRef.current);
+              const nextY = Math.round(elemRef.current.y + g.dy / scaleRef.current);
               onMove(nextX, nextY);
             } else {
               onOpenAttribution(elemRef.current);
@@ -269,8 +291,10 @@ function SharedElementCard({
   const commitEdit = () => {
     setEditing(false);
     const trimmed = draft.trim();
-    if (trimmed && trimmed !== (element.text ?? '')) {
+    if (trimmed !== (element.text ?? '') && trimmed.length > 0) {
       onUpdateText(trimmed);
+    } else if (!trimmed && !(element.text ?? '').trim()) {
+      setDraft('');
     } else {
       setDraft(element.text ?? '');
     }
@@ -278,6 +302,7 @@ function SharedElementCard({
 
   const isCard = element.kind === 'card';
   const isSticker = element.kind === 'sticker';
+  const isText = element.kind === 'text';
   const card = cardDisplay?.card ?? null;
   const cardRecalled = isCard && !card;
   const rawShowBack = Boolean(cardDisplay?.view?.showBack);
@@ -294,17 +319,29 @@ function SharedElementCard({
       ? cardDisplay?.backHeaders
       : cardDisplay?.frontHeaders;
 
+  const activeFrame: TextBoxFrame = resizePreview ?? {
+    x: element.x + dragOffset.dx,
+    y: element.y + dragOffset.dy,
+    width: element.width,
+    height: element.height,
+  };
+  const showHandles = isText && (isSelected || editing) && Boolean(onResize);
+  const autoWrap = isText && element.autoWidth && !resizePreview;
+
   return (
     <View
       testID={`shared-board-element-${element.id}`}
       style={[
         styles.elementCard,
         {
-          left: element.x + dragOffset.dx,
-          top: element.y + dragOffset.dy,
-          width: element.width,
-          minHeight: element.height,
-          borderColor: isLassoSelected
+          left: activeFrame.x,
+          top: activeFrame.y,
+          minWidth: isText ? BOARD_MIN_TEXT_WIDTH : undefined,
+          maxWidth: autoWrap ? 640 : undefined,
+          width: autoWrap ? undefined : activeFrame.width,
+          minHeight: activeFrame.height,
+          overflow: showHandles ? 'visible' : 'hidden',
+          borderColor: isLassoSelected || isSelected || editing
             ? c.acc
             : dragging
               ? c.acc
@@ -327,10 +364,12 @@ function SharedElementCard({
           onOpenAttribution(element);
         }}
         delayLongPress={LONG_PRESS_MS}
-        onPress={() => {
+        onPress={(evt) => {
+          evt?.stopPropagation?.();
+          onSelect();
           if (isCard && card && element.cardId && onOpenCard) {
             onOpenCard(element.cardId);
-          } else if (element.kind === 'text') {
+          } else if (isText) {
             setEditing(true);
           }
         }}
@@ -461,6 +500,19 @@ function SharedElementCard({
           {dragging ? <Text style={[styles.draggingTag, { color: c.acc }]}>拖动中</Text> : null}
         </View>
       </Pressable>
+
+      {showHandles && onResize ? (
+        <BoardTextResizeHandles
+          frame={activeFrame}
+          scale={scale}
+          testIDPrefix={`shared-board-text-${element.id}`}
+          onPreview={setResizePreview}
+          onCommit={(next) => {
+            setResizePreview(null);
+            onResize(next, false);
+          }}
+        />
+      ) : null}
     </View>
   );
 }
@@ -497,6 +549,8 @@ export function SkiaBoardCanvas({
   onCommitStroke,
   onEraseAt,
   onMoveElement,
+  onResizeElement,
+  onCreateTextBox,
   onUpdateElementText,
   onDeleteElement,
   onDeleteStroke,
@@ -509,6 +563,7 @@ export function SkiaBoardCanvas({
   onCopyLasso,
   onClearLasso,
   onPasteAt,
+  onZoomScaleChange,
 }: SkiaBoardCanvasProps) {
   const { c, dark } = useV2();
   const StrokeLayer = useSkiaStrokeLayer();
@@ -543,16 +598,38 @@ export function SkiaBoardCanvas({
   const [lassoDragOffset, setLassoDragOffset] = useState({ dx: 0, dy: 0 });
   const [menu, setMenu] = useState<AttributionMenuState | null>(null);
   const [pasteMenuPos, setPasteMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
+  const [autoEditElementId, setAutoEditElementId] = useState<string | null>(null);
+  const [textDraftRect, setTextDraftRect] = useState<BoardRect | null>(null);
+  const textDraftStartRef = useRef<{ x: number; y: number } | null>(null);
+  const textDraftRectRef = useRef<BoardRect | null>(null);
+  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
+  const panOffsetRef = useRef(panOffset);
+  panOffsetRef.current = panOffset;
 
-  const safeScale = Math.max(0.6, Math.min(2.2, zoomScale || 1));
+  const safeScale = clampBoardZoom(zoomScale || 1);
 
-  // Clear local polygon highlight when external lasso selection is cleared.
+  // Clear local polygon highlight when external lasso selection is cleared or tool mode changes.
   useEffect(() => {
     if (!lassoSelection) {
       setCommittedLassoPoly(null);
       setExactLassoSelection(null);
     }
   }, [lassoSelection]);
+
+  useEffect(() => {
+    if (toolMode !== 'lasso') {
+      lassoDraftPolyRef.current = [];
+      setLassoDraftPoly([]);
+      setCommittedLassoPoly(null);
+      setExactLassoSelection(null);
+    }
+    if (toolMode !== 'text') {
+      textDraftStartRef.current = null;
+      textDraftRectRef.current = null;
+      setTextDraftRect(null);
+    }
+  }, [toolMode]);
 
   const elementsRef = useRef(elements);
   elementsRef.current = elements;
@@ -574,16 +651,45 @@ export function SkiaBoardCanvas({
     [activeSelection],
   );
 
+  const panZoomResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_, g) =>
+          toolMode === 'scroll' && (Math.abs(g.dx) > 4 || Math.abs(g.dy) > 4),
+        onPanResponderGrant: () => {
+          panStartRef.current = { ...panOffsetRef.current };
+        },
+        onPanResponderMove: (_, g) => {
+          if (!panStartRef.current) return;
+          setPanOffset({
+            x: Math.round(panStartRef.current.x + g.dx),
+            y: Math.round(panStartRef.current.y + g.dy),
+          });
+        },
+        onPanResponderRelease: () => {
+          panStartRef.current = null;
+        },
+        onPanResponderTerminate: () => {
+          panStartRef.current = null;
+        },
+      }),
+    [toolMode],
+  );
+  const panStartRef = useRef<{ x: number; y: number } | null>(null);
+
   const drawResponder = useMemo(
     () =>
       PanResponder.create({
-        onStartShouldSetPanResponder: () => toolMode === 'pen' || toolMode === 'eraser' || toolMode === 'lasso',
-        onMoveShouldSetPanResponder: () => toolMode === 'pen' || toolMode === 'eraser' || toolMode === 'lasso',
+        onStartShouldSetPanResponder: () =>
+          toolMode === 'pen' || toolMode === 'eraser' || toolMode === 'lasso' || toolMode === 'text',
+        onMoveShouldSetPanResponder: () =>
+          toolMode === 'pen' || toolMode === 'eraser' || toolMode === 'lasso' || toolMode === 'text',
         onPanResponderGrant: (evt) => {
           setMenu(null);
           setPasteMenuPos(null);
-          const x = Math.round(evt.nativeEvent.locationX / safeScale);
-          const y = Math.round(evt.nativeEvent.locationY / safeScale);
+          const x = Math.round(evt.nativeEvent.locationX);
+          const y = Math.round(evt.nativeEvent.locationY);
           if (toolMode === 'pen') {
             strokeStartMsRef.current = Date.now();
             const pt: BoardStrokePoint = { x, y, timeOffset: 0 };
@@ -598,11 +704,16 @@ export function SkiaBoardCanvas({
             const poly: Vec2[] = [{ x, y }];
             lassoDraftPolyRef.current = poly;
             setLassoDraftPoly(poly);
+          } else if (toolMode === 'text') {
+            textDraftStartRef.current = { x, y };
+            const initial: BoardRect = { x, y, width: 1, height: 1 };
+            textDraftRectRef.current = initial;
+            setTextDraftRect(initial);
           }
         },
         onPanResponderMove: (evt) => {
-          const x = Math.round(evt.nativeEvent.locationX / safeScale);
-          const y = Math.round(evt.nativeEvent.locationY / safeScale);
+          const x = Math.round(evt.nativeEvent.locationX);
+          const y = Math.round(evt.nativeEvent.locationY);
           if (toolMode === 'pen') {
             const elapsed = Math.max(0, (Date.now() - strokeStartMsRef.current) / 1000);
             const pt: BoardStrokePoint = { x, y, timeOffset: elapsed };
@@ -623,6 +734,16 @@ export function SkiaBoardCanvas({
               lassoDraftPolyRef.current = next;
               setLassoDraftPoly(next);
             }
+          } else if (toolMode === 'text' && textDraftStartRef.current) {
+            const start = textDraftStartRef.current;
+            const nextRect: BoardRect = {
+              x: Math.min(start.x, x),
+              y: Math.min(start.y, y),
+              width: Math.abs(x - start.x),
+              height: Math.abs(y - start.y),
+            };
+            textDraftRectRef.current = nextRect;
+            setTextDraftRect(nextRect);
           }
         },
         onPanResponderRelease: () => {
@@ -652,6 +773,36 @@ export function SkiaBoardCanvas({
                 onSelectLasso(sel.rect);
               }
             }
+          } else if (toolMode === 'text' && textDraftStartRef.current) {
+            const rect = textDraftRectRef.current;
+            const start = textDraftStartRef.current;
+            textDraftStartRef.current = null;
+            textDraftRectRef.current = null;
+            setTextDraftRect(null);
+            if (rect && rect.width >= 18 && rect.height >= 18) {
+              const createdId = onCreateTextBox?.(
+                {
+                  x: rect.x,
+                  y: rect.y,
+                  width: Math.max(BOARD_MIN_TEXT_WIDTH, rect.width),
+                  height: Math.max(BOARD_MIN_TEXT_HEIGHT, rect.height),
+                },
+                false,
+              );
+              if (typeof createdId === 'string') {
+                setSelectedElementId(createdId);
+                setAutoEditElementId(createdId);
+              }
+            } else {
+              const createdId = onCreateTextBox?.(
+                { x: start.x, y: start.y, width: 140, height: 52 },
+                true,
+              );
+              if (typeof createdId === 'string') {
+                setSelectedElementId(createdId);
+                setAutoEditElementId(createdId);
+              }
+            }
           } else {
             lassoDraftPolyRef.current = [];
             setLassoDraftPoly([]);
@@ -664,9 +815,12 @@ export function SkiaBoardCanvas({
           setLivePressures([]);
           lassoDraftPolyRef.current = [];
           setLassoDraftPoly([]);
+          textDraftStartRef.current = null;
+          textDraftRectRef.current = null;
+          setTextDraftRect(null);
         },
       }),
-    [toolMode, safeScale, onCommitStroke, onEraseAt, onSelectLasso, onSelectLassoExact],
+    [toolMode, onCommitStroke, onEraseAt, onSelectLasso, onSelectLassoExact, onCreateTextBox],
   );
 
   const lassoDragResponder = useMemo(
@@ -711,8 +865,8 @@ export function SkiaBoardCanvas({
   );
 
   const handleCanvasLongPress = (evt: { nativeEvent: { locationX: number; locationY: number } }) => {
-    const x = Math.round(evt.nativeEvent.locationX / safeScale);
-    const y = Math.round(evt.nativeEvent.locationY / safeScale);
+    const x = Math.round((evt.nativeEvent.locationX - panOffsetRef.current.x) / safeScale);
+    const y = Math.round((evt.nativeEvent.locationY - panOffsetRef.current.y) / safeScale);
     const hitOwn = findStrokeNearPoint(ownStrokes, x, y, STROKE_HIT_RADIUS);
     if (hitOwn) {
       setPasteMenuPos(null);
@@ -731,274 +885,337 @@ export function SkiaBoardCanvas({
     }
   };
 
+  const handleBlankPress = () => {
+    setMenu(null);
+    setPasteMenuPos(null);
+    setSelectedElementId(null);
+    setAutoEditElementId(null);
+    if (lassoSelection || committedLassoPoly || exactLassoSelection) {
+      setCommittedLassoPoly(null);
+      setExactLassoSelection(null);
+      onClearLasso();
+    }
+  };
+
   const lassoStrokeColor = c.acc;
   const lassoFillColor = mix(c.acc, 0.14);
 
   return (
-    <View testID="shared-board-skia" style={[styles.root, { backgroundColor: 'transparent' }]}>
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
-        scrollEnabled={toolMode === 'scroll'}
-        horizontal
-        bounces
-        showsHorizontalScrollIndicator={false}
+    <View
+      testID="shared-board-skia"
+      style={[styles.root, { backgroundColor: 'transparent', overflow: 'hidden' }]}
+      {...panZoomResponder.panHandlers}
+      {...(Platform.OS === 'web'
+        ? ({
+            onWheel: (e: {
+              ctrlKey?: boolean;
+              metaKey?: boolean;
+              deltaX?: number;
+              deltaY?: number;
+              preventDefault?: () => void;
+            }) => {
+              if (e.ctrlKey || e.metaKey) {
+                e.preventDefault?.();
+                if (onZoomScaleChange) {
+                  const delta = (e.deltaY ?? 0) < 0 ? 0.12 : -0.12;
+                  onZoomScaleChange(clampBoardZoom(safeScale + delta));
+                }
+                return;
+              }
+              if (toolMode === 'scroll') {
+                setPanOffset((prev) => ({
+                  x: Math.round(prev.x - (e.deltaX ?? 0)),
+                  y: Math.round(prev.y - (e.deltaY ?? 0)),
+                }));
+              }
+            },
+          } as object)
+        : null)}
+    >
+      {/* 无限点阵背景：随平移与缩放实时移动 */}
+      <BoardDotGrid
+        testID="shared-board-dot-grid"
+        offsetX={panOffset.x}
+        offsetY={panOffset.y}
+        zoomScale={safeScale}
+      />
+
+      <Pressable
+        testID="shared-board-surface"
+        onPress={handleBlankPress}
+        onLongPress={handleCanvasLongPress}
+        delayLongPress={LONG_PRESS_MS}
+        style={[
+          StyleSheet.absoluteFill,
+          styles.surface,
+          { backgroundColor: 'transparent' },
+        ]}
+      />
+
+      <View
+        pointerEvents="box-none"
+        style={[
+          styles.scaledCanvas,
+          {
+            position: 'absolute',
+            left: 0,
+            top: 0,
+            backgroundColor: 'transparent',
+            width: CANVAS_W,
+            height: CANVAS_H,
+            transform: [
+              { translateX: panOffset.x + ((safeScale - 1) * CANVAS_W) / 2 },
+              { translateY: panOffset.y + ((safeScale - 1) * CANVAS_H) / 2 },
+              { scale: safeScale },
+            ],
+          },
+        ]}
       >
-        <ScrollView
-          nestedScrollEnabled
-          scrollEnabled={toolMode === 'scroll'}
-          bounces
-          showsVerticalScrollIndicator={false}
-        >
-          <Pressable
-            testID="shared-board-surface"
-            onPress={() => {
-              setMenu(null);
-              setPasteMenuPos(null);
-            }}
-            onLongPress={handleCanvasLongPress}
-            delayLongPress={LONG_PRESS_MS}
-            style={[
-              styles.surface,
-              {
-                backgroundColor: 'transparent',
-                width: CANVAS_W * safeScale,
-                height: CANVAS_H * safeScale,
-              },
-            ]}
-          >
+
+          {/* Bottom read-only layer: other players' strokes (Skia) */}
+          {StrokeLayer ? (
+            <StrokeLayer
+              testID="shared-board-others-strokes"
+              width={CANVAS_W}
+              height={CANVAS_H}
+              strokes={otherStrokes}
+              opacity={0.92}
+            />
+          ) : (
+            <View testID="shared-board-others-strokes" pointerEvents="none" style={StyleSheet.absoluteFill} />
+          )}
+
+          {/* Elements layer (stickers, text notes, live clue cards) */}
+          {elements.map((el) => {
+            const isMine = Boolean(currentRoleId && el.authorRoleId === currentRoleId);
+            const verb = el.kind === 'text' ? '写的' : '贴的';
+            return (
+              <SharedElementCard
+                key={el.id}
+                element={el}
+                isMine={isMine}
+                isLassoSelected={lassoElementSet.has(el.id)}
+                isSelected={selectedElementId === el.id}
+                initialEditing={autoEditElementId === el.id}
+                scale={safeScale}
+                authorLabel={authorCaption(el.authorRoleId, verb)}
+                cardDisplay={el.kind === 'card' && el.cardId ? resolveCardDisplay(el.cardId) : null}
+                onSelect={() => setSelectedElementId(el.id)}
+                onMove={(toX, toY) => onMoveElement(el.id, toX, toY)}
+                onResize={
+                  onResizeElement
+                    ? (frame, autoWidth) => onResizeElement(el.id, frame, autoWidth)
+                    : undefined
+                }
+                onUpdateText={(text) => onUpdateElementText(el.id, text)}
+                onOpenAttribution={(target) => {
+                  setPasteMenuPos(null);
+                  setMenu({
+                    kind: 'element',
+                    element: target,
+                    x: target.x + Math.min(target.width, 180),
+                    y: Math.max(16, target.y - 12),
+                  });
+                }}
+                onOpenCard={onOpenCard}
+                onJumpToSource={onJumpToSource}
+              />
+            );
+          })}
+
+          {/* Top editable layer: own strokes + live drawing stroke + freehand lasso paths (Skia) */}
+          {StrokeLayer ? (
+            <StrokeLayer
+              testID="shared-board-own-strokes"
+              width={CANVAS_W}
+              height={CANVAS_H}
+              strokes={ownStrokes}
+              livePoints={livePoints}
+              livePressures={livePressures}
+              liveColor={penColor}
+              liveWidth={BASE_PEN_WIDTH}
+              lassoDraftPolygon={lassoDraftPoly.length >= 2 ? lassoDraftPoly : undefined}
+              lassoCommittedPolygon={lassoSelection && committedLassoPoly ? committedLassoPoly : undefined}
+              lassoDragOffset={lassoDragOffset}
+              lassoStrokeColor={lassoStrokeColor}
+              lassoFillColor={lassoFillColor}
+            />
+          ) : (
+            <View testID="shared-board-own-strokes" pointerEvents="none" style={StyleSheet.absoluteFill} />
+          )}
+
+          {/* Interactive gesture capture overlay for pen / eraser / lasso / text (before lasso-box so Copy/Clear sit on top) */}
+          {toolMode !== 'scroll' ? (
             <View
+              testID="shared-board-draw-overlay"
+              style={[StyleSheet.absoluteFill, { zIndex: 15 }]}
+              {...drawResponder.panHandlers}
+            />
+          ) : null}
+
+          {/* 文本框拖拽预览框 */}
+          {textDraftRect && (textDraftRect.width > 4 || textDraftRect.height > 4) ? (
+            <View
+              testID="shared-board-text-draft"
+              pointerEvents="none"
               style={[
-                styles.scaledCanvas,
+                styles.lassoSelectionBox,
                 {
-                  backgroundColor: 'transparent',
-                  width: CANVAS_W,
-                  height: CANVAS_H,
-                  transform: [
-                    { translateX: ((safeScale - 1) * CANVAS_W) / 2 },
-                    { translateY: ((safeScale - 1) * CANVAS_H) / 2 },
-                    { scale: safeScale },
-                  ],
+                  borderColor: c.acc,
+                  backgroundColor: mix(c.acc, 0.1),
+                  left: textDraftRect.x,
+                  top: textDraftRect.y,
+                  width: Math.max(4, textDraftRect.width),
+                  height: Math.max(4, textDraftRect.height),
+                },
+              ]}
+            />
+          ) : null}
+
+          {/* Active freehand lasso draft indicator (test anchor) */}
+          {lassoDraftPoly.length >= 2 ? (
+            <View testID="shared-board-lasso-draft" pointerEvents="none" style={StyleSheet.absoluteFill} />
+          ) : null}
+
+          {/* Committed lasso drag region & action bar (above draw-overlay so drag & Copy/Cancel work) */}
+          {activeSelection ? (
+            <View
+              testID="shared-board-lasso-box"
+              style={[
+                styles.lassoSelectionBox,
+                {
+                  borderColor: committedLassoPoly ? 'transparent' : c.acc,
+                  backgroundColor: committedLassoPoly ? 'transparent' : mix(c.acc, 0.08),
+                  left: activeSelection.rect.x + lassoDragOffset.dx,
+                  top: activeSelection.rect.y + lassoDragOffset.dy,
+                  width: activeSelection.rect.width,
+                  height: activeSelection.rect.height,
+                  zIndex: 25,
+                },
+              ]}
+              {...lassoDragResponder.panHandlers}
+            >
+              <View style={[styles.lassoActions, lassoActionsTheme]}>
+                <Text style={[styles.lassoSummary, { color: c.acc }]}>
+                  已选 {activeSelection.elementIds.length} 张 · {(activeSelection.strokeIds ?? activeSelection.ownStrokeIds).length} 笔
+                </Text>
+                <V2Pressable
+                  testID="shared-board-lasso-copy"
+                  onPress={onCopyLasso}
+                  style={[styles.lassoBtn, menuBtnTheme]}
+                >
+                  <Text style={[styles.lassoBtnText, { color: c.ink }]}>复制</Text>
+                </V2Pressable>
+                <V2Pressable
+                  testID="shared-board-lasso-clear"
+                  onPress={() => {
+                    setCommittedLassoPoly(null);
+                    setExactLassoSelection(null);
+                    onClearLasso();
+                  }}
+                  style={[styles.lassoBtn, menuBtnTheme]}
+                >
+                  <Text style={[styles.lassoBtnText, { color: c.ink }]}>取消</Text>
+                </V2Pressable>
+              </View>
+            </View>
+          ) : null}
+
+          {/* Long-press author attribution & owner-only action menu */}
+          {menu ? (
+            <View
+              testID="shared-board-attribution-menu"
+              style={[
+                styles.attributionMenu,
+                menuCardTheme,
+                {
+                  left: menu.x,
+                  top: menu.y,
+                  zIndex: 30,
                 },
               ]}
             >
-
-              {/* Bottom read-only layer: other players' strokes (Skia) */}
-              {StrokeLayer ? (
-                <StrokeLayer
-                  testID="shared-board-others-strokes"
-                  width={CANVAS_W}
-                  height={CANVAS_H}
-                  strokes={otherStrokes}
-                  opacity={0.92}
-                />
-              ) : (
-                <View testID="shared-board-others-strokes" pointerEvents="none" style={StyleSheet.absoluteFill} />
-              )}
-
-              {/* Elements layer (stickers, text notes, live clue cards) */}
-              {elements.map((el) => {
-                const isMine = Boolean(currentRoleId && el.authorRoleId === currentRoleId);
-                const verb = el.kind === 'text' ? '写的' : '贴的';
-                return (
-                  <SharedElementCard
-                    key={el.id}
-                    element={el}
-                    isMine={isMine}
-                    isLassoSelected={lassoElementSet.has(el.id)}
-                    authorLabel={authorCaption(el.authorRoleId, verb)}
-                    cardDisplay={el.kind === 'card' && el.cardId ? resolveCardDisplay(el.cardId) : null}
-                    onMove={(toX, toY) => onMoveElement(el.id, toX, toY)}
-                    onUpdateText={(text) => onUpdateElementText(el.id, text)}
-                    onOpenAttribution={(target) => {
-                      setPasteMenuPos(null);
-                      setMenu({
-                        kind: 'element',
-                        element: target,
-                        x: target.x + Math.min(target.width, 180),
-                        y: Math.max(16, target.y - 12),
-                      });
-                    }}
-                    onOpenCard={onOpenCard}
-                    onJumpToSource={onJumpToSource}
-                  />
-                );
-              })}
-
-              {/* Top editable layer: own strokes + live drawing stroke + freehand lasso paths (Skia) */}
-              {StrokeLayer ? (
-                <StrokeLayer
-                  testID="shared-board-own-strokes"
-                  width={CANVAS_W}
-                  height={CANVAS_H}
-                  strokes={ownStrokes}
-                  livePoints={livePoints}
-                  livePressures={livePressures}
-                  liveColor={penColor}
-                  liveWidth={BASE_PEN_WIDTH}
-                  lassoDraftPolygon={lassoDraftPoly.length >= 2 ? lassoDraftPoly : undefined}
-                  lassoCommittedPolygon={lassoSelection && committedLassoPoly ? committedLassoPoly : undefined}
-                  lassoDragOffset={lassoDragOffset}
-                  lassoStrokeColor={lassoStrokeColor}
-                  lassoFillColor={lassoFillColor}
-                />
-              ) : (
-                <View testID="shared-board-own-strokes" pointerEvents="none" style={StyleSheet.absoluteFill} />
-              )}
-
-              {/* Interactive gesture capture overlay for pen / eraser / lasso */}
-              {toolMode !== 'scroll' ? (
-                <View
-                  testID="shared-board-draw-overlay"
-                  style={StyleSheet.absoluteFill}
-                  {...drawResponder.panHandlers}
-                />
-              ) : null}
-
-              {/* Active freehand lasso draft indicator (test anchor) */}
-              {lassoDraftPoly.length >= 2 ? (
-                <View testID="shared-board-lasso-draft" pointerEvents="none" style={StyleSheet.absoluteFill} />
-              ) : null}
-
-              {/* Committed lasso drag region & action bar (above draw-overlay so drag & Copy/Cancel work) */}
-              {activeSelection ? (
-                <View
-                  testID="shared-board-lasso-box"
-                  style={[
-                    styles.lassoSelectionBox,
-                    {
-                      borderColor: committedLassoPoly ? 'transparent' : c.acc,
-                      backgroundColor: committedLassoPoly ? 'transparent' : mix(c.acc, 0.08),
-                      left: activeSelection.rect.x + lassoDragOffset.dx,
-                      top: activeSelection.rect.y + lassoDragOffset.dy,
-                      width: activeSelection.rect.width,
-                      height: activeSelection.rect.height,
-                    },
-                  ]}
-                  {...lassoDragResponder.panHandlers}
-                >
-                  <View style={[styles.lassoActions, lassoActionsTheme]}>
-                    <Text style={[styles.lassoSummary, { color: c.acc }]}>
-                      已选 {activeSelection.elementIds.length} 张 · {(activeSelection.strokeIds ?? activeSelection.ownStrokeIds).length} 笔
-                    </Text>
-                    <V2Pressable
-                      testID="shared-board-lasso-copy"
-                      onPress={onCopyLasso}
-                      style={[styles.lassoBtn, menuBtnTheme]}
-                    >
-                      <Text style={[styles.lassoBtnText, { color: c.ink }]}>复制</Text>
-                    </V2Pressable>
-                    <V2Pressable
-                      testID="shared-board-lasso-clear"
-                      onPress={() => {
-                        setCommittedLassoPoly(null);
-                        setExactLassoSelection(null);
-                        onClearLasso();
-                      }}
-                      style={[styles.lassoBtn, menuBtnTheme]}
-                    >
-                      <Text style={[styles.lassoBtnText, { color: c.ink }]}>取消</Text>
-                    </V2Pressable>
-                  </View>
-                </View>
-              ) : null}
-
-              {/* Long-press author attribution & owner-only action menu */}
-              {menu ? (
-                <View
-                  testID="shared-board-attribution-menu"
-                  style={[
-                    styles.attributionMenu,
-                    menuCardTheme,
-                    {
-                      left: Math.min(CANVAS_W - 220, Math.max(16, menu.x)),
-                      top: Math.min(CANVAS_H - 120, Math.max(16, menu.y)),
-                    },
-                  ]}
-                >
-                  <Text
-                    testID="shared-board-attribution-author"
-                    style={[styles.attributionTitle, { color: c.acc }]}
-                  >
-                    {menu.kind === 'element'
-                      ? authorCaption(
-                          menu.element.authorRoleId,
-                          menu.element.kind === 'text' ? '写的' : '贴的',
-                        )
-                      : authorCaption(menu.stroke.authorRoleId, '写的')}
-                  </Text>
-                  <View style={styles.attributionRow}>
-                    {menu.kind === 'element' ? (
-                      <V2Pressable
-                        testID="shared-board-menu-copy"
-                        onPress={() => {
-                          onCopyElement(menu.element);
-                          setMenu(null);
-                        }}
-                        style={[styles.menuBtn, menuBtnTheme]}
-                      >
-                        <Text style={[styles.menuBtnText, { color: c.ink }]}>复制</Text>
-                      </V2Pressable>
-                    ) : null}
-                    {currentRoleId &&
-                    (menu.kind === 'element'
-                      ? menu.element.authorRoleId === currentRoleId
-                      : menu.stroke.authorRoleId === currentRoleId) ? (
-                      <V2Pressable
-                        testID="shared-board-menu-delete"
-                        onPress={() => {
-                          if (menu.kind === 'element') {
-                            onDeleteElement(menu.element.id);
-                          } else {
-                            onDeleteStroke(menu.stroke.id);
-                          }
-                          setMenu(null);
-                        }}
-                        style={[styles.menuBtn, menuDangerTheme]}
-                      >
-                        <Text style={[styles.menuBtnDangerText, { color: dangerTone }]}>删除</Text>
-                      </V2Pressable>
-                    ) : null}
-                    <V2Pressable
-                      testID="shared-board-menu-close"
-                      onPress={() => setMenu(null)}
-                      style={[styles.menuBtn, menuBtnTheme]}
-                    >
-                      <Text style={[styles.menuBtnText, { color: c.ink }]}>关闭</Text>
-                    </V2Pressable>
-                  </View>
-                </View>
-              ) : null}
-
-              {/* Long-press blank canvas paste popover */}
-              {pasteMenuPos && hasClipboardItem ? (
-                <View
-                  testID="shared-board-paste-menu"
-                  style={[
-                    styles.pasteMenu,
-                    menuCardTheme,
-                    {
-                      left: Math.min(CANVAS_W - 140, Math.max(16, pasteMenuPos.x)),
-                      top: Math.min(CANVAS_H - 64, Math.max(16, pasteMenuPos.y)),
-                    },
-                  ]}
-                >
+              <Text
+                testID="shared-board-attribution-author"
+                style={[styles.attributionTitle, { color: c.acc }]}
+              >
+                {menu.kind === 'element'
+                  ? authorCaption(
+                      menu.element.authorRoleId,
+                      menu.element.kind === 'text' ? '写的' : '贴的',
+                    )
+                  : authorCaption(menu.stroke.authorRoleId, '写的')}
+              </Text>
+              <View style={styles.attributionRow}>
+                {menu.kind === 'element' ? (
                   <V2Pressable
-                    testID="shared-board-paste-here"
+                    testID="shared-board-menu-copy"
                     onPress={() => {
-                      onPasteAt(pasteMenuPos.x, pasteMenuPos.y);
-                      setPasteMenuPos(null);
+                      onCopyElement(menu.element);
+                      setMenu(null);
                     }}
                     style={[styles.menuBtn, menuBtnTheme]}
                   >
-                    <Text style={[styles.menuBtnText, { color: c.acc }]}>贴到这里</Text>
+                    <Text style={[styles.menuBtnText, { color: c.ink }]}>复制</Text>
                   </V2Pressable>
-                </View>
-              ) : null}
+                ) : null}
+                {currentRoleId &&
+                (menu.kind === 'element'
+                  ? menu.element.authorRoleId === currentRoleId
+                  : menu.stroke.authorRoleId === currentRoleId) ? (
+                  <V2Pressable
+                    testID="shared-board-menu-delete"
+                    onPress={() => {
+                      if (menu.kind === 'element') {
+                        onDeleteElement(menu.element.id);
+                      } else {
+                        onDeleteStroke(menu.stroke.id);
+                      }
+                      setMenu(null);
+                    }}
+                    style={[styles.menuBtn, menuDangerTheme]}
+                  >
+                    <Text style={[styles.menuBtnDangerText, { color: dangerTone }]}>删除</Text>
+                  </V2Pressable>
+                ) : null}
+                <V2Pressable
+                  testID="shared-board-menu-close"
+                  onPress={() => setMenu(null)}
+                  style={[styles.menuBtn, menuBtnTheme]}
+                >
+                  <Text style={[styles.menuBtnText, { color: c.ink }]}>关闭</Text>
+                </V2Pressable>
+              </View>
             </View>
-          </Pressable>
-        </ScrollView>
-      </ScrollView>
+          ) : null}
+
+          {/* Long-press blank canvas paste popover */}
+          {pasteMenuPos && hasClipboardItem ? (
+            <View
+              testID="shared-board-paste-menu"
+              style={[
+                styles.pasteMenu,
+                menuCardTheme,
+                {
+                  left: pasteMenuPos.x,
+                  top: pasteMenuPos.y,
+                  zIndex: 30,
+                },
+              ]}
+            >
+              <V2Pressable
+                testID="shared-board-paste-here"
+                onPress={() => {
+                  onPasteAt(pasteMenuPos.x, pasteMenuPos.y);
+                  setPasteMenuPos(null);
+                }}
+                style={[styles.menuBtn, menuBtnTheme]}
+              >
+                <Text style={[styles.menuBtnText, { color: c.acc }]}>贴到这里</Text>
+              </V2Pressable>
+            </View>
+          ) : null}
+        </View>
     </View>
   );
 }
