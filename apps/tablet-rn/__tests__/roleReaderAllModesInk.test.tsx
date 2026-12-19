@@ -78,7 +78,8 @@ jest.mock('react-native-gesture-handler', () => {
       }
       if (Array.isArray(gesture?.parts)) {
         const parts = gesture.parts;
-        const view = parts.length === 3 ? 'fullscreen' : parts[0]?.__kind === 'Pan' ? 'single' : 'spread';
+        const hasExclusive = parts.some((part: any) => Array.isArray(part?.__exclusive));
+        const view = hasExclusive ? 'fullscreen' : 'single';
         mockComposed.set(view, Object.fromEntries(parts.filter((part: any) => part?.__kind).map((part: any) => [part.__kind, part.__handlers])));
       }
       return children ?? null;
@@ -415,7 +416,8 @@ describe('角色本全模式手写批注与笔记联动', () => {
 
     const fsOverlay = container.querySelector('[data-testid="fullscreen-reader-overlay"]');
     expect(fsOverlay).not.toBeNull();
-    expect(container.querySelector('[data-testid="fs-page-indicator"]')?.textContent).toContain('第 2 / 3 页');
+    // R-11：全屏页码分母统一为纸面总页数 totalPages（而非已拆封 maxPage）
+    expect(container.querySelector('[data-testid="fs-page-indicator"]')?.textContent).toContain(`第 2 / ${mockApp.rolePageCount} 页`);
     expect(container.querySelector('[data-testid="fs-pen-btn"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="fs-note-btn"]')).toBeNull();
     expect(container.querySelector('[data-testid="fs-draft-btn"]')).toBeNull();
@@ -432,7 +434,7 @@ describe('角色本全模式手写批注与笔记联动', () => {
     await act(async () => {
       root.render(React.createElement(ReaderScreen, { mode: 'role' }));
     });
-    expect(container.querySelector('[data-testid="fs-page-indicator"]')?.textContent).toContain('第 3 / 3 页');
+    expect(container.querySelector('[data-testid="fs-page-indicator"]')?.textContent).toContain(`第 3 / ${mockApp.rolePageCount} 页`);
 
     // 在全屏直接落笔，退出后单页模式保留该笔迹
     const inkPad = container.querySelector<HTMLElement>('[data-testid="fs-fallback-ink-pad"]')!;
@@ -472,7 +474,7 @@ describe('角色本全模式手写批注与笔记联动', () => {
       expect(btn.getAttribute('role')).toBe('button');
       expect(btn.getAttribute('aria-label')).toBeTruthy();
     }
-    expect(container.querySelector('[data-testid="fs-close-btn"]')).toBeNull();
+    expect(container.querySelector('[data-testid="fs-close-btn"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="fullscreen-reader-overlay"]')).not.toBeNull();
 
     // 验证第 2、3 页笔迹数据不丢
@@ -578,7 +580,10 @@ describe('角色本全模式手写批注与笔记联动', () => {
     await drag(-1000);
     expect(mockApp.page).toBe(2);
     expect(button('fs-finger-btn').getAttribute('aria-pressed')).toBe('true');
+    // R-03 翻页后保持 4x 放大倍数，小幅拖 (-130) 仅平移；继续拖到边缘 (-1000) 才进入未拆页 3
     await drag(-130);
+    expect(mockApp.page).toBe(2);
+    await drag(-1000);
     expect(mockApp.page).toBe(2);
     expect(button('fs-fallback-ink-pad')).toBeNull();
     expect(button('fs-finger-btn')).toBeNull();
@@ -597,47 +602,6 @@ describe('角色本全模式手写批注与笔记联动', () => {
     await act(async () => { root.render(<ReaderScreen mode="role" />); });
     expect(button('fs-finger-btn').getAttribute('aria-pressed')).toBe('true');
     expect(button('fs-fallback-ink-pad')).not.toBeNull();
-  }));
-
-  test('书本双页模式可直接落笔并打开笔记和草稿，支持左右页落笔与打开抽屉不退书本', withDom(async (container, root, DomMouseEvent) => {
-    mockApp = createReaderApp({ page: 2, openedPages: 4, bookViewOpen: true });
-
-    await act(async () => {
-      root.render(React.createElement(ReaderScreen, { mode: 'role' }));
-    });
-
-    expect(container.querySelector('[data-testid="book-pen-btn"]')).toBeNull();
-    expect(container.querySelector('[data-testid="book-note-btn"]')).toBeNull();
-    expect(container.querySelector('[data-testid="book-draft-btn"]')).toBeNull();
-    expect(container.querySelector('[data-testid="book-exit-btn"]')).not.toBeNull();
-
-    // 不点工具，左右已拆封页（第 2 页、第 3 页）各自挂载手绘捕获层并精准写入对应页
-    await act(async () => {
-      root.render(React.createElement(ReaderScreen, { mode: 'role' }));
-    });
-
-    const leftPad = container.querySelector<HTMLElement>('[data-testid="fallback-ink-pad-2"]')!;
-    const rightPad = container.querySelector<HTMLElement>('[data-testid="fallback-ink-pad-3"]')!;
-    expect(leftPad).not.toBeNull();
-    expect(rightPad).not.toBeNull();
-
-    const leftHandler = mockGestureByTestId.get('fallback-ink-pad-2');
-    const rightHandler = mockGestureByTestId.get('fallback-ink-pad-3');
-    expect(leftHandler).toBeDefined();
-    expect(rightHandler).toBeDefined();
-    await act(async () => {
-      leftHandler.onStart?.({ x: 90, y: 120 });
-      leftHandler.onUpdate?.({ x: 160, y: 190 });
-      leftHandler.onFinalize?.();
-    });
-    expect(mockApp.readerNotes.strokesFor(2).length).toBe(1);
-
-    await act(async () => {
-      rightHandler.onStart?.({ x: 110, y: 140 });
-      rightHandler.onUpdate?.({ x: 210, y: 240 });
-      rightHandler.onFinalize?.();
-    });
-    expect(mockApp.readerNotes.strokesFor(3).length).toBe(1);
   }));
 
   test('R5 iPad 手册全屏直接落笔，不污染同页角色本且不显示手指书写开关', withDom(async (container, root) => {
@@ -682,7 +646,8 @@ describe('角色本全模式手写批注与笔记联动', () => {
       });
 
       expect(container.querySelector('[data-testid="fullscreen-reader-overlay"]')).not.toBeNull();
-      expect(container.querySelector('[data-testid="fs-close-btn"]')).toBeNull();
+      // R-07：全屏顶栏常驻可见关闭按钮
+      expect(container.querySelector('[data-testid="fs-close-btn"]')).not.toBeNull();
 
       const singleTap = mockFullscreenTapHandlers[mockFullscreenTapHandlers.length - 1];
       expect(singleTap).toBeDefined();
@@ -713,30 +678,14 @@ describe('Reader gesture completion', () => {
     mockTurnCallbacks.length = 0;
   });
 
-  for (const spread of [false, true]) {
-    const view = spread ? 'spread' : 'single';
-    for (const result of ['commit', 'cancel', 'reverse'] as const) {
-      test(view + ' pinch ' + result, withDom(async (container, root) => {
-        mockApp = createReaderApp({ openedPages: 6, bookViewOpen: spread });
-        await act(async () => { root.render(<ReaderScreen mode="role" />); });
-        const pinch = mockComposed.get(view).Pinch;
-        const event = { pointerType: 0, scale: spread ? 1.55 : 0.6, velocity: 0 };
-        await act(async () => { pinch.onStart(event); pinch.onUpdate(event); });
-        // The last update may be coalesced by the native gesture recognizer.
-        await act(async () => { finish(pinch, result === 'reverse' ? { ...event, scale: 1 } : event, result !== 'cancel'); });
-        expect(mockApp.bookViewOpen).toBe(result === 'commit' ? !spread : spread);
-        expect(Boolean(container.querySelector('[data-testid="book-exit-btn"]'))).toBe(mockApp.bookViewOpen);
-      }));
-    }
-    for (const ok of [true, false]) {
-      test(view + ' swipe, completed=' + ok, withDom(async (_, root) => {
-        mockApp = createReaderApp({ openedPages: 6, bookViewOpen: spread });
-        await act(async () => { root.render(<ReaderScreen mode="role" />); });
-        const pan = mockComposed.get(view).Pan;
-        await act(async () => { pan.onUpdate(swipe); finish(pan, swipe, ok); });
-        expect(mockApp.page).toBe(ok ? (spread ? 4 : 3) : 2);
-      }));
-    }
+  for (const ok of [true, false]) {
+    test('single swipe, completed=' + ok, withDom(async (_, root) => {
+      mockApp = createReaderApp({ openedPages: 6 });
+      await act(async () => { root.render(<ReaderScreen mode="role" />); });
+      const pan = mockComposed.get('single').Pan;
+      await act(async () => { pan.onUpdate(swipe); finish(pan, swipe, ok); });
+      expect(mockApp.page).toBe(ok ? 3 : 2);
+    }));
   }
 
   test('cancelled fullscreen drag cannot dismiss or turn a page', withDom(async (container, root) => {

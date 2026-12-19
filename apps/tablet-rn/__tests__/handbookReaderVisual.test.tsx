@@ -278,7 +278,6 @@ jest.mock('react-native', () => {
 
 const { ReaderScreen } = require('../src/screens/ReaderScreen') as typeof import('../src/screens/ReaderScreen');
 const { ReaderPort } = require('../src/screens/ReaderPort') as typeof import('../src/screens/ReaderPort');
-const { BookView } = require('../src/screens/BookView') as typeof import('../src/screens/BookView');
 
 function readNodeContentStyle(container: HTMLElement, testID: string): Record<string, any> {
   const el = container.querySelector(`[data-testid="${testID}"]`);
@@ -707,34 +706,6 @@ describe('流程手册（Handbook / Manual）无白色边框、柔和层级与�
       }
     },
   );
-
-  test('BookView 双页摊开模式（流程手册 isRole=false）：页面图片使用 contentFit="contain"，不裁切非 A4 手册边缘', async () => {
-    mockApp = new AppState();
-    mockApp.online = true;
-    mockApp.handbookPageCount = 4;
-    mockApp.handbookPage = 2;
-
-    await act(async () => {
-      root.render(
-        <BookView
-          page={2}
-          pageCount={4}
-          opened={4}
-          isRole={false}
-          pageKind="handbook"
-          width={1194}
-          height={834}
-          setPage={() => {}}
-          onExit={() => {}}
-        />,
-      );
-    });
-
-    expect(mockCapturedImages.length).toBeGreaterThan(0);
-    for (const img of mockCapturedImages) {
-      expect(img.contentFit).toBe('contain');
-    }
-  });
 
   test('ReaderView 放大阅读浮层（zoomIndex + section="manual"）：按真实宽高比计算卡片高度且以 isManual=true（contain、无 scanCrop）渲染', async () => {
     const props = makeHandbookReaderViewProps({ zoomIndex: 1 });

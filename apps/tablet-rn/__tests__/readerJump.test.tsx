@@ -78,6 +78,7 @@ jest.mock('react-native-gesture-handler', () => {
     maxDistance: () => chain(),
     minDistance: () => chain(),
     minDuration: () => chain(),
+    numberOfTaps: () => chain(),
   });
   return {
     GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
@@ -280,8 +281,6 @@ jest.mock('../src/theme/ThemeContext', () => ({
     warn: '#f66',
   }),
 }));
-jest.mock('../src/screens/BookView', () => ({ BookView: () => null }));
-jest.mock('../src/screens/BookTransition', () => ({ BookTransition: () => null }));
 
 function withDom(fn: (container: HTMLElement, root: ReturnType<typeof createRoot>) => Promise<void>) {
   return async () => {
