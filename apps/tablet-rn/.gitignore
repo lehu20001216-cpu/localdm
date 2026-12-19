@@ -5,6 +5,7 @@ dist-web/
 playwright-report/
 test-results/
 *.hbc
+public/canvaskit.wasm
 
 android/
 !modules/localdm-metrics/android/
