@@ -1447,8 +1447,23 @@ const TalkComposer = React.memo(function TalkComposer({
 
   const handleSend = async () => {
     const trimmed = draft.trim();
-    if (!trimmed || !online || locked || voiceActive || voiceBusy) {
+    if (!trimmed) {
       friction.tap('send', false);
+      return;
+    }
+    if (!online) {
+      friction.tap('send', false);
+      onShowTip('离线，草稿已保留，联网后请手动发送');
+      return;
+    }
+    if (voiceActive || voiceBusy) {
+      friction.tap('send', false);
+      onShowTip('语音处理中，请稍候再发');
+      return;
+    }
+    if (locked) {
+      friction.tap('send', false);
+      onShowTip(sending ? '正在发送，请稍候' : requestingHint ? '正在请求提示，请稍候' : '主持人正在回应，请稍候再发');
       return;
     }
     if (hostMentionOnly && hostBusy && mentionsHost(trimmed)) {

@@ -154,21 +154,35 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
     const card = byId.get(clue.id);
     return !!card && matchesClue(card, query, clue.opened);
   }, [byId]);
+  const showSyncToast = useCallback(() => {
+    setToast('正在同步本局权限，请稍候');
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setToast(null), 2400);
+  }, []);
   const onFlip = useCallback((id: string) => {
-    if (!currentCard(id)) return;
+    if (!currentCard(id)) {
+      if (app.readerAuthorizationPending) showSyncToast();
+      return;
+    }
     if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)?.catch(() => {});
     void app.recordCardView(id, { showBack: !app.cardView(id).showBack });
-  }, [app, currentCard]);
+  }, [app, currentCard, showSyncToast]);
   const onToggleSeen = useCallback((id: string) => {
-    if (!currentCard(id)) return;
+    if (!currentCard(id)) {
+      if (app.readerAuthorizationPending) showSyncToast();
+      return;
+    }
     playSfx('tap');
     void app.toggleCardSeen(id);
-  }, [app, currentCard]);
+  }, [app, currentCard, showSyncToast]);
   const onToggleBookmark = useCallback((id: string) => {
-    if (!currentCard(id)) return;
+    if (!currentCard(id)) {
+      if (app.readerAuthorizationPending) showSyncToast();
+      return;
+    }
     playSfx('tap');
     toggleBookmark(id);
-  }, [currentCard, toggleBookmark]);
+  }, [app.readerAuthorizationPending, currentCard, showSyncToast, toggleBookmark]);
   const onShown = useCallback((id: string) => {
     const card = currentCard(id);
     if (card && isCardFaceVisible(card, app.cardView(id).showBack)) void app.inspectCard(id, 'cards');

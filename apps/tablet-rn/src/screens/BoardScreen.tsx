@@ -211,7 +211,10 @@ function BoardScreenContent({
   const handleCopyElement = useCallback(
     (el: SharedBoardElement) => {
       const scope = app.boardIsolationScope;
-      if (!scope) return;
+      if (!scope) {
+        showToast('当前对局尚未就绪，暂无法复制', 2200);
+        return;
+      }
       if (el.kind === 'sticker' && el.imageDataUri) {
         app.appClipboard.write(scope, {
           kind: 'reader-capture',
@@ -248,7 +251,11 @@ function BoardScreenContent({
 
   const handleCopyLasso = useCallback(() => {
     const scope = app.boardIsolationScope;
-    if (!lassoSelection || !scope) return;
+    if (!lassoSelection) return;
+    if (!scope) {
+      showToast('当前对局尚未就绪，暂无法复制', 2200);
+      return;
+    }
     const texts = lassoSelection.elementIds
       .map((id: string) => app.sharedBoard.elements.find((e) => e.id === id))
       .filter((e): e is SharedBoardElement => Boolean(e))
@@ -726,6 +733,7 @@ function BoardScreenContent({
               </V2Pressable>
               <V2Pressable
                 testID="shared-text-confirm"
+                disabled={!draftText.trim()}
                 onPress={handleAddText}
                 style={[styles.modalBtn, styles.modalBtnPrimary]}
               >

@@ -271,8 +271,16 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
     }
   }, [extracting, counts.percent])
 
+  const [preflightCopyError, setPreflightCopyError] = useState('')
+  const [importActionTip, setImportActionTip] = useState('')
+
   async function finishImport() {
     if (busy) return
+    if (!finishAction?.enabled && !saveAction?.enabled) {
+      setImportActionTip('当前无可执行的导入操作，请先完成必要步骤。')
+      return
+    }
+    setImportActionTip('')
     setFinishing(true)
     try {
       if (finishAction?.enabled) {
@@ -405,16 +413,26 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
                             className="tx"
                             onClick={() => {
                               const cmd = wizard.preflight?.setupCommand
-                              if (!cmd || !navigator.clipboard?.writeText) return
+                              if (!cmd) return
+                              if (!navigator.clipboard?.writeText) {
+                                setPreflightCopyError('当前环境不支持自动复制，请手动复制。')
+                                return
+                              }
+                              setPreflightCopyError('')
                               void navigator.clipboard.writeText(cmd).then(() => {
                                 setCopiedPreflight(true)
                                 window.setTimeout(() => setCopiedPreflight(false), 1600)
+                              }).catch(() => {
+                                setPreflightCopyError('剪贴板写入失败，请手动复制。')
                               })
                             }}
                           >
                             {copiedPreflight ? '已复制命令' : '复制命令'}
                           </button>
                         </div>
+                      )}
+                      {preflightCopyError && (
+                        <p className="wz-preflight-code" role="alert" data-testid="preflight-copy-error">{preflightCopyError}</p>
                       )}
                     </details>
                   )}
@@ -782,6 +800,7 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
             onChange={event => void edit('blank-confirm', String(event.target.checked))} /> 确认空白/纯插图文件不入包</label>}
           {reviewing && confirmAction && <button type="button" className="tx on" disabled={busy || isPending('wizard.confirm-public') || !confirmAction.enabled} aria-busy={isPending('wizard.confirm-public') || undefined} onClick={() => void command('wizard.confirm-public')}>{wizard.publicLayerReviewConfirmed ? '公共层已审核' : '确认公共层审核'}</button>}
           {assigning && remaining > 0 && <span>还有 {remaining} 张没有领取者，空着的开局时选</span>}
+          {importActionTip && <span role="alert" data-testid="wizard-import-tip">{importActionTip}</span>}
           {finishing && <span>正在处理…</span>}
         </div>
         <div className="ft1">
@@ -793,7 +812,7 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
               setDonePane('assign')
             }}>继续<span className="sr-only"> · 分配领取者</span></button>
             : done ? <button type="button" className="cta" data-testid="wizard-next"
-              disabled={busy || isPending('wizard.save-cards') || isPending('wizard.finish') || (saveAction ? !saveAction.enabled : !finishAction?.enabled)}
+              disabled={busy || isPending('wizard.save-cards') || isPending('wizard.finish') || !(finishAction?.enabled || saveAction?.enabled)}
               aria-busy={(finishing || isPending('wizard.save-cards') || isPending('wizard.finish')) || undefined}
               onClick={() => void finishImport()}>{finishAction?.enabled ? '收入' : '保存'}<span className="sr-only">{finishAction?.enabled ? '（完成导入）' : '（保存卡版）'}</span></button>
             : <button type="button" className="cta" data-testid="wizard-next"

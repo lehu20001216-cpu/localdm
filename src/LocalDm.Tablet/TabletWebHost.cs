@@ -479,7 +479,7 @@ public static partial class TabletWebHost
                         if (identity != state.CaptureTaskIdentity(liveId))
                         {
                             state.RecordCatalogFailure(key, "resyncRequired", storyState.ToString(), storyTitle, identity.SessionId);
-                            return Results.Json(new { resyncRequired = true });
+                            return Results.Json(new { resyncRequired = true, transitioning = content is SwitchableTabletContent { IsTransitioning: true } });
                         }
                         state.JoinCurrentSession(key, liveId);
                         state.TouchDevice(key);
@@ -493,7 +493,7 @@ public static partial class TabletWebHost
                         if (identity != state.CaptureTaskIdentity(liveId))
                         {
                             state.RecordCatalogFailure(key, "resyncRequired", storyState.ToString(), storyTitle, identity.SessionId);
-                            return Results.Json(new { resyncRequired = true });
+                            return Results.Json(new { resyncRequired = true, transitioning = content is SwitchableTabletContent { IsTransitioning: true } });
                         }
 
                         state.RecordCatalogObserved(key, storyState.ToString(), storyTitle, identity.SessionId);
@@ -534,7 +534,7 @@ public static partial class TabletWebHost
                         }
                         if (mine != (state.Session(key).RoleId ?? string.Empty) ||
                             taskIdentity != state.CaptureTaskIdentity(liveId, key))
-                            return Results.Json(new { resyncRequired = true });
+                            return Results.Json(new { resyncRequired = true, transitioning = content is SwitchableTabletContent { IsTransitioning: true } });
 
                         var clueGroups = content.ClueGroups.Select(g => new
                         {
@@ -1760,10 +1760,11 @@ public static partial class TabletWebHost
                 liveId => state.CapturePublicTaskState(liveId),
                 context.RequestAborted);
             var expectedIdentity = initialIdentity ?? new TabletTaskIdentity(snapshot.SessionId, initialGeneration);
+            var isTransitioning = state.Content is SwitchableTabletContent { IsTransitioning: true };
             var resyncRequired = expectedIdentity != liveIdentity
                 || !string.Equals(snapshot.SessionId, liveIdentity.SessionId, StringComparison.Ordinal)
                 || state.StoryState != TabletStoryState.Ready
-                || state.Content is SwitchableTabletContent transitioning && transitioning.IsTransitioning;
+                || isTransitioning;
             if (resyncRequired)
             {
                 // 即使重开沿用相同存档 ID，也绝不把上一代消息标成新代消息。
@@ -1790,6 +1791,7 @@ public static partial class TabletWebHost
                 sessionId = snapshot.SessionId,
                 generation = liveIdentity.Generation,
                 resyncRequired,
+                transitioning = isTransitioning,
                 phase = new { id = snapshot.PhaseId, title = snapshot.PhaseTitle },
                 messages = snapshot.Messages.Select(m => new WirePublicMessage(
                     m.Sequence,
@@ -1840,7 +1842,7 @@ public static partial class TabletWebHost
                         (initialIdentity is null && initialGeneration != identity.Generation) ||
                         (initialIdentity is not null && projection is not null && projection.SessionId != identity.SessionId))
                     {
-                        return Results.Json(new { resyncRequired = true });
+                        return Results.Json(new { resyncRequired = true, transitioning = state.Content is SwitchableTabletContent { IsTransitioning: true } });
                     }
                     if (projection is null || state.StoryState != TabletStoryState.Ready ||
                         state.Content is SwitchableTabletContent switching && switching.IsTransitioning)
@@ -1873,7 +1875,7 @@ public static partial class TabletWebHost
                     };
                     if (identity != state.CaptureTaskIdentity(liveId))
                     {
-                        return Results.Json(new { resyncRequired = true });
+                        return Results.Json(new { resyncRequired = true, transitioning = state.Content is SwitchableTabletContent { IsTransitioning: true } });
                     }
 
                     var messageKey = includeMessages

@@ -700,7 +700,7 @@ describe('轮询容错与加载不卡死', () => {
     expect(state.catalog.storyTitle).toBe('甲');
     expect(state.messages).toEqual([]);
     expect(state.ui.phaseTitle).not.toBe('错误阶段');
-    expect(state.pendingToast).toContain('重新同步');
+    expect(state.pendingToast).toBeNull();
 
     pc.pendingPublic = null;
     pc.pendingUi = null;

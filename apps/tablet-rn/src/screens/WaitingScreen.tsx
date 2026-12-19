@@ -1,4 +1,4 @@
-import React, { useContext } from 'react';
+import React, { useContext, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { DesignSweepLayer } from '../components/DesignOverlayLayers';
@@ -31,6 +31,7 @@ export function WaitingScreen() {
   const miniGames = useOptionalMiniGames();
   const insets = useContext(SafeAreaInsetsContext) ?? ZERO_INSETS;
   const reducedMotion = useAppReducedMotion();
+  const [tip, setTip] = useState('');
   const { storyTitle, storyState, generation, sessionId, roles, cards, publicCoverUrl } = app.catalog;
   const opened = app.online && storyState === 'Ready' && !!storyTitle.trim() && roles.length > 0;
   // 服务器批量交付目录。未到的分类只能显示待准备，不能按秒表点亮或提前去选角。
@@ -66,9 +67,18 @@ export function WaitingScreen() {
     reducedMotion,
   });
   const enter = () => {
-    if (!opened || !app.online || app.catalog.storyState !== 'Ready' || controls.settings.visible ||
+    if (controls.settings.visible) return;
+    if (!app.online) {
+      setTip('当前离线，请连上电脑后再进入选角');
+      return;
+    }
+    if (!opened || app.catalog.storyState !== 'Ready' ||
         generation !== app.catalog.generation || sessionId !== app.catalog.sessionId ||
-        storyTitle !== app.catalog.storyTitle || !app.catalog.roles.length) return;
+        storyTitle !== app.catalog.storyTitle || !app.catalog.roles.length) {
+      setTip('剧本状态已更新，请稍候');
+      return;
+    }
+    setTip('');
     playSfx('tap');
     app.enterRolePick();
   };
@@ -91,6 +101,8 @@ export function WaitingScreen() {
         isAdmin={app.isAdmin === true}
         onRequestTakeover={!app.isAdmin ? controls.openTakeover : undefined}
         settingsModal={controls.settings}
+        tip={tip || null}
+        onDismissTip={() => setTip('')}
         preparingSweep={sweep ? (
           <DesignSweepLayer animation={designSweepAnimation(1.1, -0.1, { ...sweep, reducedMotion })}
             colors={['transparent', alpha(palette.brass, 0.18), alpha(palette.brass, 0.58),

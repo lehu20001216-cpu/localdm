@@ -234,6 +234,19 @@ export function ChatCore(p: ChatCoreProps) {
   const [sheetBookmarkedOnly, setSheetBookmarkedOnly] = useState(false);
   const [sheetRound, setSheetRound] = useState<string | null>(null);
   const [sheetPerson, setSheetPerson] = useState<string | null>(null);
+  const [localTip, setLocalTip] = useState<string | null>(null);
+  const localTipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showLocalTip = useCallback((msg: string) => {
+    setLocalTip(msg);
+    if (localTipTimerRef.current) clearTimeout(localTipTimerRef.current);
+    localTipTimerRef.current = setTimeout(() => {
+      localTipTimerRef.current = null;
+      setLocalTip(null);
+    }, 2800);
+  }, []);
+  useEffect(() => () => {
+    if (localTipTimerRef.current) clearTimeout(localTipTimerRef.current);
+  }, []);
   const [zoom, setZoom] = useState<{ album: readonly V2Clue[]; index: number; from: Box | null } | null>(null);
   const [gallery, setGallery] = useState<{ clues: readonly V2Clue[]; side: 'front' | 'back' } | null>(null);
 
@@ -476,12 +489,16 @@ export function ChatCore(p: ChatCoreProps) {
   }, [p, sheetDraftIds]);
 
   const toggleSheetCard = useCallback((id: string) => {
-    setSheetDraftIds(prev => {
-      if (prev.includes(id)) return prev.filter(x => x !== id);
-      if (prev.length >= MAX_ATTACHED) return prev;
-      return [...prev, id];
-    });
-  }, []);
+    if (sheetDraftIds.includes(id)) {
+      setSheetDraftIds(prev => prev.filter(x => x !== id));
+      return;
+    }
+    if (sheetDraftIds.length >= MAX_ATTACHED) {
+      showLocalTip('最多附带 3 张线索卡');
+      return;
+    }
+    setSheetDraftIds(prev => (prev.includes(id) || prev.length >= MAX_ATTACHED ? prev : [...prev, id]));
+  }, [sheetDraftIds, showLocalTip]);
 
   // 滚动跟随
   const scrollToLatest = useCallback((animated = false) => {
@@ -584,7 +601,15 @@ export function ChatCore(p: ChatCoreProps) {
 
   const hasContentToSend = p.draft.trim().length > 0;
   const submit = () => {
-    if (!hasContentToSend || p.inputLocked || p.sendLocked || p.voiceState !== 'idle') return;
+    if (!hasContentToSend) return;
+    if (p.voiceState !== 'idle') {
+      showLocalTip('语音处理中，请稍候再发');
+      return;
+    }
+    if (p.inputLocked || p.sendLocked) {
+      showLocalTip('正在发送或同步中，请稍候');
+      return;
+    }
     if (!p.online) return p.onOfflineSend?.();
     scrollToLatest();
     p.onSend();
@@ -984,7 +1009,17 @@ export function ChatCore(p: ChatCoreProps) {
         </Capsule>
         </View>
 
-        {p.tip && <Toast text={p.tip} bottom={144} onPress={p.onDismissTip} label={`关闭提示：${p.tip}`} />}
+        {(p.tip || localTip) && (
+          <Toast
+            text={(p.tip || localTip)!}
+            bottom={144}
+            onPress={() => {
+              if (p.tip) p.onDismissTip?.();
+              else setLocalTip(null);
+            }}
+            label={`关闭提示：${p.tip || localTip}`}
+          />
+        )}
       </Animated.View>
     </>
   );
@@ -1147,12 +1182,18 @@ export function ChatCore(p: ChatCoreProps) {
             >
               <View style={[styles.sheetHd, { paddingLeft: sheetPadX + dl, paddingRight: Math.max(20, sheetPadX - 14) + dr }]}>
                 <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: w < 640 ? 22 : 26, color: c.ink }}>选择要引用的线索</Text>
-                <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: w < 640 ? 15 : 17, color: c.ink2 }}>
-                  {p.availableCards.length === 0
-                    ? '暂无可附线索'
-                    : sheetDraftIds.length
-                      ? `已选 ${sheetDraftIds.length} / ${MAX_ATTACHED}`
-                      : `最多选 ${MAX_ATTACHED} 张`}
+                <Text
+                  testID={localTip ? 'clue-picker-limit-tip' : undefined}
+                  accessibilityRole={localTip ? 'alert' : undefined}
+                  style={{ fontFamily: SONG, fontWeight: '500', fontSize: w < 640 ? 15 : 17, color: localTip ? c.acc : c.ink2 }}
+                >
+                  {localTip
+                    ? localTip
+                    : p.availableCards.length === 0
+                      ? '暂无可附线索'
+                      : sheetDraftIds.length
+                        ? `已选 ${sheetDraftIds.length} / ${MAX_ATTACHED}`
+                        : `最多选 ${MAX_ATTACHED} 张`}
                 </Text>
                 <View style={{ flex: 1 }} />
                 <RoundButton
@@ -1272,6 +1313,7 @@ export function ChatCore(p: ChatCoreProps) {
                 >
                   {filteredSheetCards.map(card => {
                     const picked = sheetDraftIds.includes(card.id);
+                    const limitReached = !picked && sheetDraftIds.length >= MAX_ATTACHED;
                     const cardH = card.ratio > 1 ? 164 : 230;
                     return (
                         <View
@@ -1282,6 +1324,7 @@ export function ChatCore(p: ChatCoreProps) {
                               borderRadius: 10,
                               boxShadow: `0 0 0 4px ${c.acc}`,
                             },
+                            limitReached && { opacity: 0.45 },
                           ]}
                         >
                           <ClueThumb

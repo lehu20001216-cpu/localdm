@@ -1857,16 +1857,24 @@ function PrivateAudioSection({
     }
   }, [privateAudioDelivered, privateAudioPlayed])
 
+  const [privateAudioError, setPrivateAudioError] = useState('')
+
   useEffect(() => {
-    if (privateAudioSent) setPrivateAudioSending(false)
+    if (privateAudioSent) {
+      setPrivateAudioSending(false)
+      setPrivateAudioError('')
+    }
   }, [privateAudioSent])
 
   async function dispatchPrivateAudio() {
     if (!privateAudioAction || privateAudioSending || privateAudioSent) return
     setPrivateAudioSending(true)
+    setPrivateAudioError('')
     const accepted = await run({ command: 'session.dispatch-private-audio', payload: {} })
-    if (!accepted) setPrivateAudioSending(false)
-    else {
+    if (!accepted) {
+      setPrivateAudioSending(false)
+      setPrivateAudioError('私密语音派发失败，请稍后重试。')
+    } else {
       let packetIndex = 0
       privateAudioCues.forEach((cue, index) => {
         if (cue.delivered) return
@@ -1930,6 +1938,7 @@ function PrivateAudioSection({
           })}
         </div>
         {privateAudioCues.length === 0 && <p className="muted">暂无可显示的回执</p>}
+        {privateAudioError && <p className="muted" role="alert" data-testid="private-audio-error">{privateAudioError}</p>}
         <div className="pa-v2-footer">
           {privateAudioCues.length > 0 && receiptCounts}
           <button type="button" className="cta s press" data-testid={actionId} disabled={actionDisabled}
@@ -2005,6 +2014,7 @@ function PrivateAudioSection({
           </div>
         </>
       ) : <p className="muted" data-testid="private-audio-progress" role="group" aria-label="私密音频送达进度">{privateAudio}</p>}
+      {privateAudioError && <p className="muted" role="alert" data-testid="private-audio-error">{privateAudioError}</p>}
       <button type="button" className={(privateAudioSent || !privateAudioAction ? 'ghost' : 'cta') + ' press'}
         data-testid={actionId}
         disabled={actionDisabled}
@@ -4335,9 +4345,25 @@ const HostComposerDock = memo(function HostComposerDock({
   }, [prepared, handleVoiceToggle, spaceHeldRef, pendingStopRef])
 
   const canSend = canSendHost && !!draft.trim() && !!model && model !== 'none' && !submitting
+  const [sendBlockedTip, setSendBlockedTip] = useState('')
+
+  useEffect(() => {
+    if (canSend || !draft.trim()) setSendBlockedTip('')
+  }, [canSend, draft])
 
   async function send() {
-    if (!canSend) return
+    if (!draft.trim()) return
+    if (!canSend) {
+      if (!model || model === 'none') {
+        setSendBlockedTip('请先在设置中配置并选择可用模型后再发送。')
+      } else if (submitting) {
+        setSendBlockedTip('正在发送，请稍候。')
+      } else {
+        setSendBlockedTip('主持人正在忙碌或当前不可发送，请稍候。')
+      }
+      return
+    }
+    setSendBlockedTip('')
     const sent = draft
     const voiceDisplay = !!dictationUsed && sent.includes(dictationUsed)
     setSubmitting(true)
@@ -4881,8 +4907,9 @@ const HostComposerDock = memo(function HostComposerDock({
                 onClick={() => fireLocked('voice.stop-reading', () => run({command:'voice.stop-reading',payload:{}}))}><V2Icon name="stop"/></button>}
       </>}
     </div>
-    {(dictationHint || dictationClip || dictTokenList?.length) ? <div className="voice-note">
+    {(sendBlockedTip || dictationHint || dictationClip || dictTokenList?.length) ? <div className="voice-note">
       {dictTokenList?.join('')}
+      {sendBlockedTip && <p role="alert" data-testid="composer-send-blocked-tip">{sendBlockedTip}</p>}
       {dictationHint && <p role="status">{dictationHint}</p>}
       {dictationClip && (
         <AudioProgressPill
@@ -4941,6 +4968,7 @@ const HostComposerDock = memo(function HostComposerDock({
         />
       )}
       <div className={'dg dg-local dg-state' + (isDictating ? ' is-dictating' : '') + (dictActive ? ' dict' : '') + (isListening ? ' listen' : '') + (dictationProcessing ? ' polish' : '') + (polished ? ' polished' : '') + (moreOpen ? ' open' : '')}>
+        {sendBlockedTip && <p className="muted" role="alert" data-testid="composer-send-blocked-tip">{sendBlockedTip}</p>}
         <div className={'composer glass' + (isSpeaking ? ' is-speaking' : '')} data-testid="composer" data-p4-scenario="p4s1" aria-busy={isGenerating || (isBusy && !isSpeaking)}>
           <div className="cmp-top">
             <div className="cmp-txt" aria-live="polite">
@@ -7529,7 +7557,10 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const run: Run = useCallback(async request => {
     clearError()
     try {
-      await adapter.command(request)
+      const res: unknown = await adapter.command(request)
+      if (res && typeof res === 'object' && 'accepted' in res && (res as { accepted?: boolean }).accepted === false) {
+        return false
+      }
       return true
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : ''
