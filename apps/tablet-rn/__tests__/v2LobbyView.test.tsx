@@ -213,12 +213,13 @@ describe('LobbyView', () => {
     act(() => root.unmount());
   });
 
-  it('相邻剧本有公开封面图时渲染实图，无图时渲染清晰竖排封面回退', () => {
+  it('书架封面统一渲染清晰竖排书名占位（无论是否传入封面图）', () => {
     const withCover: LobbyStoryItem[] = [
       { ...STORIES[0]!, cover: { uri: 'data:image/jpeg;base64,/9j/4AAQ' } },
       { ...STORIES[1]!, cover: null, paletteIndex: 2 },
     ];
     const { container, root } = renderLobby({ stories: withCover });
+    // 用户 12-19 决定书架一律用书名占位、不显示封面图（kitExtra StoryCoverArt hasImage = false）
     expect(container.querySelectorAll('[data-testid="story-cover-title-fallback"]').length).toBeGreaterThanOrEqual(2);
     act(() => root.unmount());
   });

@@ -77,7 +77,7 @@ jest.mock('react-native-reanimated', () => {
     useSharedValue: (value: number) => require('react').useRef({ value }).current,
     useAnimatedStyle: () => ({}),
     useAnimatedProps: () => ({}),
-    withTiming: (n: number, _cfg?: unknown, cb?: (finished: boolean) => void) => {
+    withTiming: (n: number, _cfg?: unknown, cb?: (finished?: boolean) => void) => {
       cb?.(true);
       return n;
     },
