@@ -10,7 +10,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAndroidBack } from '../../../components/androidSystemUi';
 import { WebDialogContainer } from '../../../components/WebDialogContainer';
-import { IconButton } from '../../../v2/kit';
+import { IconButton } from '../../../v2/primitives';
 import { V2_LAYERS } from '../../../v2/layers';
 import { SONG, useV2 } from '../../../v2/theme';
 import { MiniGameLobby } from '../lobby/MiniGameLobby';

@@ -10,6 +10,7 @@ import {
 import { MiniGameHost } from '../../src/features/minigames/host/MiniGameHost';
 import { safeDispatch, safeTimeout } from '../../src/features/minigames/host/safeDispatch';
 import { minigameStorage } from '../../src/features/minigames/host/storage';
+import { V2Provider } from '../../src/v2/theme';
 import {
   createInitialMinesweeperState,
   minesweeperReducer,
@@ -342,9 +343,11 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
 
     await act(async () => {
       root.render(
-        <MiniGameProvider>
-          <Harness />
-        </MiniGameProvider>,
+        <V2Provider dark={false} glass="regular" reduced={false}>
+          <MiniGameProvider>
+            <Harness />
+          </MiniGameProvider>
+        </V2Provider>,
       );
     });
 
@@ -400,9 +403,11 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
 
     await act(async () => {
       root.render(
-        <MiniGameProvider>
-          <Harness />
-        </MiniGameProvider>,
+        <V2Provider dark={false} glass="regular" reduced={false}>
+          <MiniGameProvider>
+            <Harness />
+          </MiniGameProvider>
+        </V2Provider>,
       );
     });
 
@@ -436,9 +441,11 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
     mockAppState.online = false;
     await act(async () => {
       root.render(
-        <MiniGameProvider>
-          <Harness />
-        </MiniGameProvider>,
+        <V2Provider dark={false} glass="regular" reduced={false}>
+          <MiniGameProvider>
+            <Harness />
+          </MiniGameProvider>
+        </V2Provider>,
       );
     });
     await act(async () => {
@@ -454,9 +461,11 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
     mockAppState.online = true;
     await act(async () => {
       root.render(
-        <MiniGameProvider>
-          <Harness />
-        </MiniGameProvider>,
+        <V2Provider dark={false} glass="regular" reduced={false}>
+          <MiniGameProvider>
+            <Harness />
+          </MiniGameProvider>
+        </V2Provider>,
       );
     });
     await act(async () => {
@@ -475,9 +484,11 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
 
     await act(async () => {
       root.render(
-        <MiniGameProvider>
-          <Harness />
-        </MiniGameProvider>,
+        <V2Provider dark={false} glass="regular" reduced={false}>
+          <MiniGameProvider>
+            <Harness />
+          </MiniGameProvider>
+        </V2Provider>,
       );
     });
 
@@ -539,9 +550,11 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
 
     await act(async () => {
       root.render(
-        <MiniGameProvider>
-          <Harness />
-        </MiniGameProvider>,
+        <V2Provider dark={false} glass="regular" reduced={false}>
+          <MiniGameProvider>
+            <Harness />
+          </MiniGameProvider>
+        </V2Provider>,
       );
     });
 
@@ -588,9 +601,11 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
 
     await act(async () => {
       root.render(
-        <MiniGameProvider>
-          <Harness />
-        </MiniGameProvider>,
+        <V2Provider dark={false} glass="regular" reduced={false}>
+          <MiniGameProvider>
+            <Harness />
+          </MiniGameProvider>
+        </V2Provider>,
       );
     });
 
@@ -654,6 +669,11 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
     expect(readElapsed()).toBe('00:05');
 
     // 3) 手动暂停态：切后台再回前台，计时器必须继续保持暂停，用时不增长
+    const moreBtn = container.querySelector('[data-testid="minigame-header-more-btn"]') as HTMLButtonElement | null;
+    expect(moreBtn).not.toBeNull();
+    await act(async () => {
+      moreBtn!.click();
+    });
     const pauseBtn = container.querySelector('[data-testid="minigame-header-pause-btn"]') as HTMLButtonElement | null;
     expect(pauseBtn).not.toBeNull();
     await act(async () => {
@@ -747,9 +767,11 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
 
       await act(async () => {
         root.render(
-          <MiniGameProvider>
-            <Harness />
-          </MiniGameProvider>,
+          <V2Provider dark={false} glass="regular" reduced={false}>
+            <MiniGameProvider>
+              <Harness />
+            </MiniGameProvider>
+          </V2Provider>,
         );
       });
 
@@ -807,9 +829,11 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
 
     await act(async () => {
       root.render(
-        <MiniGameProvider>
-          <Harness />
-        </MiniGameProvider>,
+        <V2Provider dark={false} glass="regular" reduced={false}>
+          <MiniGameProvider>
+            <Harness />
+          </MiniGameProvider>
+        </V2Provider>,
       );
     });
 
@@ -838,6 +862,11 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
         }),
     );
 
+    const moreResetBtn = container.querySelector('[data-testid="minigame-header-more-btn"]') as HTMLButtonElement | null;
+    expect(moreResetBtn).not.toBeNull();
+    await act(async () => {
+      moreResetBtn!.click();
+    });
     const resetBtn = container.querySelector('[data-testid="minigame-header-reset-btn"]') as HTMLButtonElement | null;
     expect(resetBtn).not.toBeNull();
     await act(async () => {
@@ -884,9 +913,11 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
 
     await act(async () => {
       root.render(
-        <MiniGameProvider>
-          <Harness />
-        </MiniGameProvider>,
+        <V2Provider dark={false} glass="regular" reduced={false}>
+          <MiniGameProvider>
+            <Harness />
+          </MiniGameProvider>
+        </V2Provider>,
       );
     });
 
@@ -922,6 +953,11 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
     );
 
     // 点击重开并确认
+    const moreResetBtn = container.querySelector('[data-testid="minigame-header-more-btn"]') as HTMLButtonElement | null;
+    expect(moreResetBtn).not.toBeNull();
+    await act(async () => {
+      moreResetBtn!.click();
+    });
     const resetBtn = container.querySelector('[data-testid="minigame-header-reset-btn"]') as HTMLButtonElement | null;
     expect(resetBtn).not.toBeNull();
     await act(async () => {

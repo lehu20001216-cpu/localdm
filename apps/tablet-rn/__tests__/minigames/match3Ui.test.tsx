@@ -8,6 +8,11 @@ import {
 } from '../../src/features/minigames/games/match3/core';
 import { computeMatch3Layout } from '../../src/features/minigames/games/match3/ui/layout';
 import { Match3Game } from '../../src/features/minigames/games/match3/ui/Match3Game';
+import { V2Provider } from '../../src/v2/theme';
+
+const withV2 = (node: React.ReactNode, dark = false) => (
+  <V2Provider dark={dark} glass="regular" reduced={false}>{node}</V2Provider>
+);
 
 const mockWindowDimensions = { width: 1194, height: 834 };
 const mockUseAndroidBack = jest.fn();
@@ -184,7 +189,7 @@ describe('Match3Game UI', () => {
     const onSaveState = jest.fn((s: Match3PersistedState) => savedStates.push(s));
 
     act(() => {
-      root.render(
+      root.render(withV2(
         <Match3Game
           theme="dark"
           roomId="room-m3"
@@ -199,7 +204,7 @@ describe('Match3Game UI', () => {
           onReturnToMain={jest.fn()}
           onReportFatalError={jest.fn()}
         />,
-      );
+      ));
     });
 
     // Two-tap valid swap: (0,2) and (1,2)
@@ -230,7 +235,7 @@ describe('Match3Game UI', () => {
     const { createRoot } = require('react-dom/client');
     const root2 = createRoot(container);
     act(() => {
-      root2.render(
+      root2.render(withV2(
         <Match3Game
           theme="light"
           roomId="room-m3"
@@ -245,7 +250,7 @@ describe('Match3Game UI', () => {
           onReturnToMain={jest.fn()}
           onReportFatalError={jest.fn()}
         />,
-      );
+      ));
     });
     expect(container.querySelector('[data-testid="match3-score"]')?.textContent).toBe(String(persisted.score));
     expect(container.querySelector('[data-testid="match3-moves"]')?.textContent).toBe('1');
@@ -265,7 +270,7 @@ describe('Match3Game UI', () => {
     const onResetSavedState = jest.fn().mockResolvedValue(undefined);
 
     act(() => {
-      root.render(
+      root.render(withV2(
         <Match3Game
           theme="light"
           roomId="room-m3"
@@ -280,7 +285,7 @@ describe('Match3Game UI', () => {
           onReturnToMain={jest.fn()}
           onReportFatalError={jest.fn()}
         />,
-      );
+      ));
     });
 
     // Invalid swap via swipe: (7,6) right to (7,7)
@@ -298,6 +303,7 @@ describe('Match3Game UI', () => {
     });
 
     // Restart requires confirmation when moves > 0 and preserves bestScore=240
+    click(container.querySelector('[data-testid="minigame-header-more-btn"]'));
     click(container.querySelector('[data-testid="minigame-header-reset-btn"]'));
     click(container.querySelector('[data-testid="minigame-header-reset-confirm-btn"]'));
     expect(onResetTimer).toHaveBeenCalledTimes(1);
@@ -305,11 +311,13 @@ describe('Match3Game UI', () => {
     expect(container.querySelector('[data-testid="match3-best-score"]')?.textContent).toBe('240');
 
     // Pause & Help modal
+    click(container.querySelector('[data-testid="minigame-header-more-btn"]'));
     click(container.querySelector('[data-testid="minigame-header-pause-btn"]'));
     expect(container.querySelector('[data-testid="match3-pause-overlay"]')).not.toBeNull();
     expect(onSetTimerPaused).toHaveBeenCalledWith(true);
     click(container.querySelector('[data-testid="match3-resume-btn"]'));
 
+    click(container.querySelector('[data-testid="minigame-header-more-btn"]'));
     click(container.querySelector('[data-testid="minigame-header-help-btn"]'));
     expect(container.querySelector('[data-testid="match3-help-modal"]')).not.toBeNull();
     expect(mockUseAndroidBack).toHaveBeenCalledWith(59, true, expect.any(Function));
@@ -329,7 +337,7 @@ describe('Match3Game UI', () => {
     expect(tabletLayout.needsVerticalScroll).toBe(false);
 
     act(() => {
-      root.render(
+      root.render(withV2(
         <Match3Game
           theme="light"
           roomId="room-m3-scroll"
@@ -344,7 +352,7 @@ describe('Match3Game UI', () => {
           onReturnToMain={jest.fn()}
           onReportFatalError={jest.fn()}
         />,
-      );
+      ));
     });
 
     expect(
@@ -360,7 +368,7 @@ describe('Match3Game UI', () => {
     expect(crampedLayout.needsVerticalScroll).toBe(true);
 
     act(() => {
-      root.render(
+      root.render(withV2(
         <Match3Game
           theme="light"
           roomId="room-m3-scroll"
@@ -375,7 +383,7 @@ describe('Match3Game UI', () => {
           onReturnToMain={jest.fn()}
           onReportFatalError={jest.fn()}
         />,
-      );
+      ));
     });
 
     const scrollEl = container.querySelector('[data-testid="match3-board-scroll"]');

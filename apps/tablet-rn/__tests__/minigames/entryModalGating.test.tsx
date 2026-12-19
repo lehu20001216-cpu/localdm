@@ -81,10 +81,13 @@ jest.mock('../../src/screens/V2Screen', () => ({
   },
 }));
 
+jest.mock('../../src/v2/motion', () => ({
+  MOTION: { deal: {}, zoomIn: {}, zoomOut: {}, flip: {}, rise: {}, float: {}, holdBack: {} },
+}));
+
 jest.mock('../../src/v2/theme', () => ({
   SHADOW: { zoom: 'none' },
   SONG: 'serif',
-  MOTION: { deal: {}, zoomIn: {} },
   fade: () => 'rgba(0,0,0,0.35)',
   mix: () => '#888888',
   useV2: () => ({

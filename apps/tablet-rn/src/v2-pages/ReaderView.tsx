@@ -36,7 +36,8 @@ import {
 } from '../utils/readerLayout';
 import { Frame, type FrameProps } from '../v2/Frame';
 import { Capsule, IconButton, type KeyDownEventLike, Rise, ScreenHeading, Tabs, Toast, V2Pressable, V2TextInput, webKeyProps } from '../v2/kit';
-import { MOTION, SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
+import { MOTION } from '../v2/motion';
+import { SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
 import { AvatarPickerModal, type AvatarPickerModalProps } from './AvatarPickerModal';
 import { ExtraIcon, ExtraIconButton } from './icons';
 import {

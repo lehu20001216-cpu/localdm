@@ -10,7 +10,8 @@ import Animated, {
 import Svg, { Defs, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { APP_MOTION } from '../theme/appMotion';
 import { Glow, MainRegion, ScreenHeading, TextButton, Toast, V2CodeInput } from '../v2/kit';
-import { COVER, MOTION, SHADOW, SONG, mix, useV2 } from '../v2/theme';
+import { MOTION } from '../v2/motion';
+import { COVER, SHADOW, SONG, mix, useV2 } from '../v2/theme';
 import { ExtraIcon } from './icons';
 import { AdminNoticeBanner, V2RoundButton } from './kitExtra';
 

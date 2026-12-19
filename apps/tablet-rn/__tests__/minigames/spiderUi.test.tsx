@@ -17,6 +17,11 @@ import {
 } from '../../src/features/minigames/games/spider/ui/layout';
 import { SpiderGame } from '../../src/features/minigames/games/spider/ui/SpiderGame';
 import { getMinigamePalette } from '../../src/features/minigames/shared/palette';
+import { V2Provider } from '../../src/v2/theme';
+
+const withV2 = (node: React.ReactNode, dark = false) => (
+  <V2Provider dark={dark} glass="regular" reduced={false}>{node}</V2Provider>
+);
 
 const mockWindowDimensions = { width: 1194, height: 834 };
 const mockUseAndroidBack = jest.fn();
@@ -220,7 +225,7 @@ describe('SpiderGame UI & long-column layout', () => {
     const onSaveState = jest.fn();
 
     act(() => {
-      root.render(
+      root.render(withV2(
         <SpiderGame
           theme="dark"
           roomId="room-spider"
@@ -235,7 +240,7 @@ describe('SpiderGame UI & long-column layout', () => {
           onReturnToMain={jest.fn()}
           onReportFatalError={jest.fn()}
         />,
-      );
+      ));
     });
 
     // Verify face-up card uses warm gray background in dark mode
@@ -276,6 +281,7 @@ describe('SpiderGame UI & long-column layout', () => {
     expect(container.querySelector('[data-testid="spider-confirm-box"]')).toBeNull();
 
     // Pause & Help modal (useAndroidBack layer 59)
+    click(container.querySelector('[data-testid="minigame-header-more-btn"]'));
     click(container.querySelector('[data-testid="minigame-header-pause-btn"]'));
     expect(container.querySelector('[data-testid="spider-pause-overlay"]')).not.toBeNull();
     for (const id of ['spider-deal-btn', 'spider-undo-btn', 'spider-hint-btn']) {
@@ -286,6 +292,7 @@ describe('SpiderGame UI & long-column layout', () => {
     }
     click(container.querySelector('[data-testid="spider-resume-btn"]'));
 
+    click(container.querySelector('[data-testid="minigame-header-more-btn"]'));
     click(container.querySelector('[data-testid="minigame-header-help-btn"]'));
     expect(container.querySelector('[data-testid="spider-help-modal"]')).not.toBeNull();
     expect(mockUseAndroidBack).toHaveBeenCalledWith(59, true, expect.any(Function));
@@ -320,7 +327,7 @@ describe('SpiderGame UI & long-column layout', () => {
     const onSetTimerPaused = jest.fn();
 
     act(() => {
-      root.render(
+      root.render(withV2(
         <SpiderGame
           theme="light"
           roomId="room-spider-win"
@@ -335,7 +342,7 @@ describe('SpiderGame UI & long-column layout', () => {
           onReturnToMain={jest.fn()}
           onReportFatalError={jest.fn()}
         />,
-      );
+      ));
     });
 
     expect(container.querySelector('[data-testid="spider-banner-won"]')).not.toBeNull();

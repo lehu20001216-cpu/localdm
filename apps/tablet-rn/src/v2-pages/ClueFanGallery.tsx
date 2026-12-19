@@ -16,7 +16,8 @@ import { APP_MOTION } from '../theme/appMotion';
 import { ClueThumb, type CardNode, type ClueImage, type V2Clue } from '../v2/ClueCard';
 import { FAN_STATIC_MAX, slidingFan, slidingSlot, staticFan, type FanSlot } from '../v2/fanLayout';
 import { IconButton, Tabs } from '../v2/kit';
-import { MOTION, SONG, useV2 } from '../v2/theme';
+import { MOTION } from '../v2/motion';
+import { SONG, useV2 } from '../v2/theme';
 import { BackdropBlur } from './kitExtra';
 
 const SIDE_TABS = [
