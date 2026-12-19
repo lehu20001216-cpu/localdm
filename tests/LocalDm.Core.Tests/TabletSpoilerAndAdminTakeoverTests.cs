@@ -274,7 +274,7 @@ public sealed class TabletSpoilerAndAdminTakeoverTests
     }
 
     [Fact]
-    public async Task V1_standalone_truth_is_always_accessible_while_V3_rolebook_truth_pages_require_reveal()
+    public async Task V1_standalone_truth_and_V3_rolebook_truth_page_images_are_always_served()
     {
         var ct = TestContext.Current.CancellationToken;
         var root = Path.Combine(Path.GetTempPath(), "localdm-spoiler-truth-" + Guid.NewGuid().ToString("N"));
@@ -338,9 +338,9 @@ public sealed class TabletSpoilerAndAdminTakeoverTests
                     Assert.True(uiDoc.RootElement.GetProperty("reviewUnlocked").GetBoolean());
                 }
 
-                // V3: Role-book page 2 marked as truth returns 403 before reveal even when openedPages == 2.
+                // V3: Role-book truth page image is served before reveal too (12-19: no lock on truth pages).
                 Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source/1", ct)).StatusCode);
-                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
 
                 using (var manifestDoc = JsonDocument.Parse(await client.GetStringAsync("/tablet/reader/manifest", ct)))
                 {
@@ -350,7 +350,7 @@ public sealed class TabletSpoilerAndAdminTakeoverTests
                     Assert.Contains("/tablet/handbook/source/1", paths);
                     Assert.Contains("/tablet/truth/source/1", paths);
                     Assert.Contains("/tablet/role/source/1", paths);
-                    Assert.DoesNotContain("/tablet/role/source/2", paths);
+                    Assert.Contains("/tablet/role/source/2", paths);
                 }
 
                 // Transition to Revealed: V3 role-book truth page 2 is now allowed (200) and included in manifest & book.
@@ -377,9 +377,9 @@ public sealed class TabletSpoilerAndAdminTakeoverTests
                 feed.CurrentSession = MakeSession(SessionState.Completed);
                 Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
 
-                // Paused while Playing keeps V3 role-book truth page locked (403); Paused while Revealed stays unlocked (200).
+                // Paused in any state still serves the V3 role-book truth page image.
                 feed.CurrentSession = MakeSession(SessionState.Paused, resumeState: SessionState.Playing);
-                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
 
                 feed.CurrentSession = MakeSession(SessionState.Paused, resumeState: SessionState.Revealed);
                 Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
@@ -397,7 +397,7 @@ public sealed class TabletSpoilerAndAdminTakeoverTests
     }
 
     [Fact]
-    public async Task Unsealed_role_pages_return_403_on_source_and_omitted_from_manifest_while_R2_export_allows_all_pages()
+    public async Task Unsealed_role_pages_are_served_but_omitted_from_manifest_while_R2_export_allows_all_pages()
     {
         var ct = TestContext.Current.CancellationToken;
         var root = Path.Combine(Path.GetTempPath(), "localdm-spoiler-role-" + Guid.NewGuid().ToString("N"));
@@ -423,10 +423,10 @@ public sealed class TabletSpoilerAndAdminTakeoverTests
                     $"&transitionEpoch={meta.RootElement.GetProperty("transitionEpoch").GetInt64()}" +
                     $"&instanceId={meta.RootElement.GetProperty("instanceId").GetString()}";
 
-                // OpenedPages == 0 -> /source returns 403 and /manifest omits role pages,
-                // while R2 /export allows exporting ALL pages (including unsealed).
-                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/role/source/1", ct)).StatusCode);
-                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
+                // OpenedPages == 0 -> /source still serves the role's own pages (cover is drawn by the tablet),
+                // /manifest omits them, while R2 /export allows exporting ALL pages (including unsealed).
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source/1", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/export/1?" + fullQuery, ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/export/2?" + fullQuery, ct)).StatusCode);
 
@@ -440,10 +440,10 @@ public sealed class TabletSpoilerAndAdminTakeoverTests
                     Assert.Contains("/tablet/truth/source/1", paths);
                 }
 
-                // Open page 1 -> page 1 returns 200 and appears in manifest; page 2 still 403 and omitted.
+                // Open page 1 -> page 1 appears in manifest; unopened page 2 is still served but omitted.
                 Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source/1", ct)).StatusCode);
-                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
 
                 using (var m1 = JsonDocument.Parse(await client.GetStringAsync("/tablet/reader/manifest", ct)))
                 {
@@ -501,10 +501,10 @@ public sealed class TabletSpoilerAndAdminTakeoverTests
                 client.DefaultRequestHeaders.Add(TabletSessions.DeviceHeader, "coverdev0123456789ab");
                 Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=r1", null, ct)).StatusCode);
 
-                // R6: CoverPageOffset == 1 and openedPages == 0 -> page 1 (cover) is 200 OK, page 2 (body) is 403.
+                // R6: CoverPageOffset == 1 and openedPages == 0 -> cover and unopened body pages are both served.
                 Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source", ct)).StatusCode);
                 Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source/1", ct)).StatusCode);
-                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/role/source/2", ct)).StatusCode);
 
                 using (var m0 = JsonDocument.Parse(await client.GetStringAsync("/tablet/reader/manifest", ct)))
                 {

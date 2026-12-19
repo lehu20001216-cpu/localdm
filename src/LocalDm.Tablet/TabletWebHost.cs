@@ -1420,7 +1420,7 @@ public static partial class TabletWebHost
             ITabletImageScaler? imageScaler)
         {
             var key = TabletSessions.KeyFor(context);
-            var (foundRole, role, activeContent, book, openedPages, liveTruthUnlocked) =
+            var (foundRole, role, activeContent, book, _, _) =
                 await InvokeWithLiveSessionAsync(
                     source,
                     (liveId, unlocked) =>
@@ -1443,18 +1443,8 @@ public static partial class TabletWebHost
                 return Results.NotFound();
             }
 
-            // R6：封面页（CoverPageOffset == 1 时的第 1 页）不需长按拆封；其余未拆页与 V3 角色本内真相页返回 403。
-            var maxAccessiblePage = Math.Max(openedPages, book.CoverPageOffset);
-            if (page > maxAccessiblePage)
-            {
-                return Results.StatusCode(StatusCodes.Status403Forbidden);
-            }
-
-            if (book.TruthSourcePages.Contains(page) && !liveTruthUnlocked)
-            {
-                return Results.StatusCode(StatusCodes.Status403Forbidden);
-            }
-
+            // 本人角色本未拆页和书内真相页都给图（12-19 用户定：不加锁）：拆封随时可拆，
+            // 拦着只会让封面做不出模糊预览、拆开时现下载闪纸色；封面遮盖由平板负责。
             var isFull = string.Equals(context.Request.Query["full"], "1", StringComparison.Ordinal);
             var hasVerifiedHash = activeContent.TryGetVerifiedRoleSourcePageHash(role.RoleId, page, out var verifiedHash);
             if (!TryValidateImmutableImageQuery(context, state.ContentGeneration, hasVerifiedHash ? verifiedHash : null, out var isImmutableVersioned))
@@ -1602,7 +1592,7 @@ public static partial class TabletWebHost
                 foreach (var item in activeContent.GetReaderManifestItems(
                              role.RoleId,
                              maxRoleSourcePage: maxRoleSourcePage,
-                             includeRoleTruthPages: liveTruthUnlocked))
+                             includeRoleTruthPages: true))
                 {
                     items.Add(ReaderManifestItem(activeContent, item, imageScaler));
                 }
