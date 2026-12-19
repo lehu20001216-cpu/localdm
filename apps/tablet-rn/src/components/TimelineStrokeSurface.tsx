@@ -139,6 +139,23 @@ export function isTimelineNativeCanvasAvailable(): boolean {
   return Boolean(getNativeBoardView());
 }
 
+export function canPointerDraw(pointerType: string | undefined, allowFingerDrawing: boolean): boolean {
+  if (pointerType === 'touch') return allowFingerDrawing;
+  return true;
+}
+
+export function canNativeTouchDraw(
+  nativeEvent: { touchType?: string; pointerType?: string; touches?: ReadonlyArray<{ touchType?: string; pointerType?: string }> } | undefined,
+  allowFingerDrawing: boolean,
+): boolean {
+  if (allowFingerDrawing) return true;
+  if (!nativeEvent) return false;
+  if (nativeEvent.touchType === 'stylus' || nativeEvent.pointerType === 'pen') return true;
+  const first = nativeEvent.touches?.[0];
+  if (first && (first.touchType === 'stylus' || first.pointerType === 'pen')) return true;
+  return false;
+}
+
 export interface TimelineActiveCellCanvasProps {
   instanceId: string;
   width: number;
@@ -213,23 +230,22 @@ export function TimelineActiveCellCanvas({
     );
   }
 
-  // Web / Expo Go 回落层：Pencil/鼠标随时写；手指仅在 allowFingerDrawing 为真时写
-  const canDrawPointer = (pointerType?: string) => {
-    if (pointerType === 'touch') return allowFingerDrawing;
-    return true;
-  };
+  // Web / Expo Go / Android 回落层：Pencil/鼠标随时写；手指仅在 allowFingerDrawing 为真时写
+  const responderStartRef = useRef<{ pageX: number; pageY: number; locX: number; locY: number } | null>(null);
 
   const webHandlers = Platform.OS === 'web'
     ? ({
         onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
           if (e.button === 2) return;
-          if (!canDrawPointer(e.pointerType)) return;
+          if (!canPointerDraw(e.pointerType, allowFingerDrawing)) return;
+          e.stopPropagation();
+          e.preventDefault();
           const rect = e.currentTarget.getBoundingClientRect();
           const x = e.clientX - rect.left;
           const y = e.clientY - rect.top;
           drawingRef.current = true;
           try {
-            e.currentTarget.setPointerCapture(e.pointerId);
+            e.currentTarget.setPointerCapture?.(e.pointerId);
           } catch {
             // ignore
           }
@@ -243,6 +259,8 @@ export function TimelineActiveCellCanvas({
         },
         onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
           if (!drawingRef.current) return;
+          e.stopPropagation();
+          e.preventDefault();
           const rect = e.currentTarget.getBoundingClientRect();
           const x = e.clientX - rect.left;
           const y = e.clientY - rect.top;
@@ -254,8 +272,9 @@ export function TimelineActiveCellCanvas({
           draftPtsRef.current = next;
           setDraftPts(next);
         },
-        onPointerUp: () => {
+        onPointerUp: (e: React.PointerEvent<HTMLDivElement>) => {
           if (!drawingRef.current) return;
+          e.stopPropagation();
           drawingRef.current = false;
           if (tool !== 'eraser' && draftPtsRef.current.length > 0) {
             onCommitStroke(draftPtsRef.current);
@@ -269,13 +288,63 @@ export function TimelineActiveCellCanvas({
           setDraftPts(null);
         },
       } as Record<string, unknown>)
-    : {};
+    : ({
+        onStartShouldSetResponder: (e: { nativeEvent?: { touchType?: string; pointerType?: string; touches?: ReadonlyArray<{ touchType?: string; pointerType?: string }> } }) =>
+          canNativeTouchDraw(e?.nativeEvent, allowFingerDrawing),
+        onMoveShouldSetResponder: (e: { nativeEvent?: { touchType?: string; pointerType?: string; touches?: ReadonlyArray<{ touchType?: string; pointerType?: string }> } }) =>
+          drawingRef.current || canNativeTouchDraw(e?.nativeEvent, allowFingerDrawing),
+        onResponderGrant: (e: { nativeEvent: { locationX: number; locationY: number; pageX: number; pageY: number } }) => {
+          const { locationX, locationY, pageX, pageY } = e.nativeEvent;
+          responderStartRef.current = { pageX, pageY, locX: locationX, locY: locationY };
+          drawingRef.current = true;
+          if (tool === 'eraser') {
+            onEraseAt(locationX, locationY);
+            return;
+          }
+          const pt: BoardStrokePoint = { x: locationX, y: locationY };
+          draftPtsRef.current = [pt];
+          setDraftPts([pt]);
+        },
+        onResponderMove: (e: { nativeEvent: { locationX: number; locationY: number; pageX: number; pageY: number } }) => {
+          if (!drawingRef.current) return;
+          const start = responderStartRef.current;
+          const x = start ? start.locX + (e.nativeEvent.pageX - start.pageX) : e.nativeEvent.locationX;
+          const y = start ? start.locY + (e.nativeEvent.pageY - start.pageY) : e.nativeEvent.locationY;
+          if (tool === 'eraser') {
+            onEraseAt(x, y);
+            return;
+          }
+          const next = [...draftPtsRef.current, { x, y }];
+          draftPtsRef.current = next;
+          setDraftPts(next);
+        },
+        onResponderRelease: () => {
+          if (!drawingRef.current) return;
+          drawingRef.current = false;
+          responderStartRef.current = null;
+          if (tool !== 'eraser' && draftPtsRef.current.length > 0) {
+            onCommitStroke(draftPtsRef.current);
+          }
+          draftPtsRef.current = [];
+          setDraftPts(null);
+        },
+        onResponderTerminate: () => {
+          drawingRef.current = false;
+          responderStartRef.current = null;
+          draftPtsRef.current = [];
+          setDraftPts(null);
+        },
+      } as Record<string, unknown>);
+
+  const webTouchStyle = Platform.OS === 'web'
+    ? ({ touchAction: allowFingerDrawing ? 'none' : 'pan-x pan-y' } as object)
+    : null;
 
   return (
     <View
       testID={testID}
-      pointerEvents={Platform.OS === 'web' ? 'auto' : 'none'}
-      style={[StyleSheet.absoluteFill, { width, height }]}
+      pointerEvents="auto"
+      style={[StyleSheet.absoluteFill, { width, height }, webTouchStyle]}
       {...webHandlers}
     >
       {draftPts && draftPts.length > 0 && (
