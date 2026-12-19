@@ -143,7 +143,7 @@ public sealed class PcAuditRegressionTests : IDisposable
     }
 
     [Fact]
-    public async Task LoadPackageAsync_runs_SessionRecovery_and_rejects_mismatched_package_or_modified_source()
+    public async Task LoadPackageAsync_discards_stale_session_and_starts_fresh_when_package_or_source_changed()
     {
         var sourcePath = Path.Combine(_root, "source.pdf");
         await File.WriteAllTextAsync(sourcePath, "原始内容", TestContext.Current.CancellationToken);
@@ -188,16 +188,18 @@ public sealed class PcAuditRegressionTests : IDisposable
         using var host = NewHost(new GatedGateway(), new NoopTts(), store, autoRead: false);
         await host.LoadPackageAsync(package);
 
-        Assert.Null(host.Session.Package);
-        Assert.Contains("改动", host.Status, StringComparison.Ordinal);
+        // 用户 11-21 定：剧本改动或重建后旧局作废，直接开新局，不报错、不提示旧存档
+        Assert.Same(package, host.Session.Package);
+        var fresh = await store.LoadSessionAsync(SessionIds.For(package), TestContext.Current.CancellationToken);
+        Assert.NotNull(fresh);
+        Assert.Equal(SessionState.Prepared, fresh!.State);
+        Assert.Equal(0, fresh.Revision);
 
-        // 也验证重导包（ManifestHash 改变）被拒绝
-        await File.WriteAllTextAsync(sourcePath, "原始内容", TestContext.Current.CancellationToken);
+        // 重导包（ManifestHash 改变）同样开新局
         var reimported = package with { ManifestHash = new string('e', 64) };
         await host.LoadPackageAsync(reimported);
 
-        Assert.Null(host.Session.Package);
-        Assert.False(string.IsNullOrWhiteSpace(host.Status));
+        Assert.Same(reimported, host.Session.Package);
     }
 
     private static HostViewModel NewHost(
