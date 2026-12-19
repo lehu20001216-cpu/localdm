@@ -285,14 +285,17 @@ export function FullscreenCardViewer({
       clearTimeout(peekTimerRef.current);
       peekTimerRef.current = null;
     }
-    if (sideOverrides?.has(activeCard.cardId)) {
-      const nextOverrides = new Map(sideOverrides);
-      nextOverrides.delete(activeCard.cardId);
-      setSideOverrides(nextOverrides);
-    }
     if (onFlip) {
+      if (sideOverrides?.has(activeCard.cardId)) {
+        const nextOverrides = new Map(sideOverrides);
+        nextOverrides.delete(activeCard.cardId);
+        setSideOverrides(nextOverrides);
+      }
       onFlip(activeCard);
       return;
+    }
+    if (sideOverrides) {
+      setSideOverrides(new Map(sideOverrides).set(activeCard.cardId, showBack ? 'front' : 'back'));
     }
     void app.recordCardView(activeCard.cardId, { showBack: !showBack });
   };

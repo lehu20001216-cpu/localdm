@@ -643,7 +643,7 @@ describe('线索页与看图器回归（FocusLayer / FullscreenCardViewer / 分�
     expect(container.textContent).toContain('3 / 3');
   }));
 
-  test('C1 优先级1-轮播点击 FullscreenCardViewer：支持单面卡限时翻看、缩放、关闭后再次打开不卡死', withDom(async (container, root) => {
+  test('C1 优先级1-轮播点击 FullscreenCardViewer：支持单面卡翻面切换、缩放、关闭后再次打开不卡死', withDom(async (container, root) => {
     jest.useFakeTimers();
     try {
       const cards = [makeCard('solo', '深入线索', '单面卡', { hasBack: false })];
@@ -672,7 +672,7 @@ describe('线索页与看图器回归（FocusLayer / FullscreenCardViewer / 分�
       });
       expect(onClose).not.toHaveBeenCalled();
 
-      // 点击卡片内部，先揭开单面保密卡；再次点卡面触发 1500ms 限时翻看卡背并自动合回
+      // 点击卡片内部，先揭开单面保密卡；再次点卡面真正翻回背面封面并写回状态，1500ms 后不自动弹回
       await act(async () => {
         tap.onEnd?.({ x: 590, y: 410 }, true);
       });
@@ -681,10 +681,19 @@ describe('线索页与看图器回归（FocusLayer / FullscreenCardViewer / 分�
       await act(async () => {
         tap.onEnd?.({ x: 590, y: 410 }, true);
       });
-      expect(container.querySelector('[data-testid="abstract-face-solo-back"]')).not.toBeNull();
+      expect(app.recordCardView).toHaveBeenLastCalledWith('solo', { showBack: false });
+      expect(container.querySelector('[data-testid="single-cover-solo"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="night-image"]')).toBeNull();
       await act(async () => {
         jest.advanceTimersByTime(1500);
       });
+      expect(container.querySelector('[data-testid="single-cover-solo"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="night-image"]')).toBeNull();
+      // 再点一次恢复正面
+      await act(async () => {
+        tap.onEnd?.({ x: 590, y: 410 }, true);
+      });
+      expect(app.recordCardView).toHaveBeenLastCalledWith('solo', { showBack: true });
       expect(container.querySelector('[data-testid="night-image"]')).not.toBeNull();
 
       // 点击空白关闭
