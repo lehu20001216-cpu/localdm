@@ -1088,6 +1088,7 @@ export class AppState {
   private downloadPathSizes = new Map<string, number>();
   private downloadPreferenceIdentity: string | null = null;
   // 两层缓存键：公开层「包标识+代次」，角色层「包标识+代次+角色」。
+  private lastStoryKey: string | null = null;
   private publicPrefetchKey: string | null = null;
   private publicPrefetchEpoch = 0;
   private publicPrefetchBusy = false;
@@ -2528,6 +2529,7 @@ export class AppState {
     this.disconnectCount = 0;
     this.reconnectAttempt = 0;
     this.openedKey = null;
+    this.lastStoryKey = null;
     this.recomputeStage();
     this.notify();
   }
@@ -2761,14 +2763,20 @@ export class AppState {
 
       this.isAdmin = this.catalog.isAdmin;
 
+      const currentStoryKey = this.catalog.storyState === 'Ready'
+        ? publicCacheKey(this.catalog)
+        : null;
+      const storySwitched =
+        this.lastStoryKey !== null &&
+        currentStoryKey !== null &&
+        currentStoryKey !== this.lastStoryKey;
+      this.lastStoryKey = currentStoryKey;
+
       if (this.catalog.storyState === 'None' || this.catalog.storyState === 'Preparing') {
         this.openedKey = null;
         this.invalidateBothCacheLayers();
         this.leaveRole();
-      } else if (
-        this.publicPrefetchKey !== null &&
-        publicCacheKey(this.catalog) !== this.publicPrefetchKey
-      ) {
+      } else if (storySwitched) {
         // 规格第 4 节 15 行：换本（包标识或代次变化）作废两层缓存，清空角色，回到 opened 并预取新公开层。
         this.openedKey = null;
         this.invalidateBothCacheLayers();
@@ -2813,9 +2821,8 @@ export class AppState {
         dirty = true;
       } else if (
         this.myRoleId &&
-        (this.catalog.mine == null
-          ? !this.catalog.claimedRoles.has(this.myRoleId)
-          : this.catalog.mine !== this.myRoleId)
+        !this.claiming &&
+        this.catalog.mine !== this.myRoleId
       ) {
         this.leaveRole();
       }
@@ -3262,6 +3269,13 @@ export class AppState {
             return '没选上，请再点一次';
           }
           if (api !== this.api) return null;
+          if (this.catalog.mine !== roleId) {
+            this.catalog = {
+              ...this.catalog,
+              mine: roleId,
+              claimedRoles: new Set([...this.catalog.claimedRoles, roleId]),
+            };
+          }
           this.recomputeStage();
           this.notify();
           // 局中换席无需等待下一轮自动刷新。未完成的旧轮询只能排队，不能替新席解锁。

@@ -73,8 +73,7 @@ export function routeFor(
   if (snapshot.storyState === 'None' || snapshot.storyState === 'Preparing') {
     return local.isAdmin ? 'lobby' : 'waitingStory';
   }
-  const effectiveRole = snapshot.mine ?? local.myRoleId;
-  if (!effectiveRole) {
+  if (!snapshot.mine) {
     const key = storyOpenKey(snapshot);
     return local.openedKey !== key ? 'opened' : 'pickRole';
   }

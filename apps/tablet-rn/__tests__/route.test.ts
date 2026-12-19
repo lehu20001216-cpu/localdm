@@ -149,16 +149,22 @@ describe('routeFor — docs/tablet-entry-state-table.md 第 4 节表驱动覆盖
       'inGame',
     ],
     [
-      '第 12 行：电脑释放本机座位（mine=null，已看过开本） -> pickRole',
+      '第 12 行：电脑释放本机座位（mine=null，本机仍留旧角色 myRoleId，已看过开本） -> pickRole（退回提示由 AppState 产生）',
+      snap({ ...storyA, mine: null, sessionStarted: true }),
+      local({ connected: true, openedKey: storyAOpenKey, myRoleId: 'r1' }),
+      'pickRole',
+    ],
+    [
+      '第 13 行：本机座位被接管（mine=null，已清角色，已看过开本） -> pickRole（接管提示由 AppState 产生）',
       snap({ ...storyA, mine: null, sessionStarted: true }),
       local({ connected: true, openedKey: storyAOpenKey, myRoleId: null }),
       'pickRole',
     ],
     [
-      '第 13 行：本机座位被接管（mine=null，已看过开本） -> pickRole',
-      snap({ ...storyA, mine: null, sessionStarted: true }),
-      local({ connected: true, openedKey: storyAOpenKey, myRoleId: null }),
-      'pickRole',
+      '第 14 行：inGame 管理员点控场「切换剧本」（电脑快照尚未换本） -> 不直接改状态，留在 inGame',
+      snap({ ...storyA, mine: 'r1', sessionStarted: true }),
+      local({ connected: true, isAdmin: true, openedKey: storyAOpenKey, myRoleId: 'r1', readerCacheAvailable: true, cacheComplete: true }),
+      'inGame',
     ],
     [
       '第 15 行：电脑换本（包标识或代次变化，openedKey 仍为旧本） -> opened',
