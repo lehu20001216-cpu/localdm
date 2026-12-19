@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>时间线稿 · 手写格（可交互）</title>
+<style>
+:root{--song:"Songti SC","Noto Serif SC","Source Han Serif SC","SimSun",serif;--hand:"Kaiti SC","STKaiti","KaiTi","楷体",serif;--bg:#090c0b;--acc:#edd19a;--ink:#ece8de;--ink2:rgba(236,232,222,.72);--ink3:rgba(236,232,222,.45);--gl:rgba(236,232,222,.1);--gl2:rgba(236,232,222,.22)}
+*{box-sizing:border-box;margin:0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+body{background:#1b1d1c;color:var(--ink);font-family:var(--song);overflow-x:hidden}
+.bar{display:flex;gap:18px;align-items:center;padding:10px 24px;background:#111;border-bottom:1px solid #2a2a2a;font:13px system-ui,sans-serif;color:#999;flex-wrap:wrap}
+.bar b{color:#eee;font-weight:600}.bar button{background:#222;border:1px solid #333;color:#ccc;font:inherit;cursor:pointer;padding:4px 10px;border-radius:6px}
+.stage{display:grid;place-items:start center;padding:16px}
+.dev{width:1366px;height:1024px;position:relative;overflow:hidden;border-radius:28px;background:var(--bg);box-shadow:0 0 0 10px #000,0 30px 90px rgba(0,0,0,.6);transform-origin:top center;flex:none}
+.dev::before{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(60% 78% at 62% 32%,rgba(70,86,79,.72),transparent),radial-gradient(46% 50% at 2% 100%,rgba(70,86,79,.3),transparent)}
+.top{position:absolute;z-index:20;left:30px;right:30px;top:20px;height:60px;display:flex;align-items:center;gap:16px}
+.me{width:52px;height:52px;border-radius:50%;background:center/cover}
+.top .nm{font:600 22px var(--song)}.top .ph{display:flex;align-items:baseline;gap:10px;margin-left:30px}
+.top .ph i{font:600 40px var(--song);color:var(--acc);font-style:normal}.top .ph span{font:600 22px var(--song)}
+.cap{margin-left:auto;display:flex;gap:6px;padding:8px 14px;border-radius:40px;background:rgba(40,46,43,.55);backdrop-filter:blur(22px);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.18)}
+.cap s{width:46px;height:46px;display:grid;place-items:center;border-radius:50%;text-decoration:none;cursor:pointer}
+.cap s.on{background:rgba(237,209,154,.16)}.cap svg{width:26px;height:26px;stroke:var(--ink);fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.cap s.on svg{stroke:var(--acc)}
+.nav{position:absolute;z-index:20;left:0;right:0;bottom:0;height:86px;display:flex;justify-content:center;gap:64px;align-items:center;font:500 23px var(--song);color:var(--ink2);background:linear-gradient(transparent,rgba(9,12,11,.9) 45%);pointer-events:none}
+.nav .on{color:var(--acc);font-weight:700}.nav u{text-decoration:none}
+/* 表格 */
+.sc{position:absolute;left:0;right:0;top:100px;bottom:86px;overflow:auto;scrollbar-width:none;overscroll-behavior:contain}
+.sc::-webkit-scrollbar{display:none}
+.grid{display:grid;position:relative;width:max-content;padding-bottom:140px;padding-right:60px}
+.cell,.hd,.nc,.corner{position:relative}
+.cell{box-shadow:inset -1px -1px 0 var(--gl);touch-action:pan-x pan-y}
+.fw .cell,.fw .hd,.fw .nc.cu{touch-action:none}
+.hd{position:sticky;top:0;z-index:3;background:rgba(13,18,16,.93);box-shadow:inset 0 -1px 0 var(--gl2),inset -1px 0 0 var(--gl);touch-action:pan-x pan-y}
+.nc{position:sticky;left:0;z-index:2;background:rgba(10,14,12,.93);box-shadow:inset -1px 0 0 var(--gl2),inset 0 -1px 0 var(--gl);display:flex;align-items:flex-start;gap:12px;padding:20px 0 0 26px;font:600 19px var(--song);cursor:pointer}
+.nc img{width:44px;height:44px;border-radius:50%;margin-top:-6px;pointer-events:none}
+.nc.self{color:var(--acc)}.nc.cu{padding:0}
+.corner{position:sticky;left:0;top:0;z-index:4;background:rgba(10,14,12,.97);box-shadow:inset -1px -1px 0 var(--gl2)}
+canvas{position:absolute;left:0;top:0;pointer-events:none}
+.ov{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none}
+.card{position:absolute;left:16px;top:14px}.card img{width:104px;display:block;box-shadow:0 8px 20px rgba(0,0,0,.5)}
+.card .s{font:14px var(--song);color:var(--ink3);margin-top:8px;white-space:nowrap}
+.typed{position:absolute;left:18px;top:14px;white-space:nowrap}
+.typed b{display:block;font:600 21px/1.4 var(--song)}.typed p{font:16px/1.5 var(--song);color:var(--ink2)}.typed .src{font:14px var(--song);color:var(--ink3);margin-top:6px}
+.mf{position:absolute;right:10px;top:10px;display:flex;pointer-events:none;z-index:1}.mf img,.mf i{width:22px;height:22px;border-radius:50%;box-shadow:0 0 0 2px rgba(20,26,24,1);margin-left:-6px}
+.mf i{display:grid;place-items:center;background:#2b332f;font:500 12px var(--hand);font-style:normal;color:#f4f1e6}
+.cell.sel{background:rgba(79,155,255,.09);box-shadow:inset 0 0 0 1px rgba(79,155,255,.6)}
+.cell.src{background:rgba(237,209,154,.07);box-shadow:inset 0 0 0 1.5px var(--acc)}
+/* 拖格线 */
+.rc{position:absolute;right:0;top:0;bottom:0;width:16px;cursor:col-resize;z-index:5;touch-action:none}
+.rr{position:absolute;left:0;right:0;bottom:0;height:16px;cursor:row-resize;z-index:5;touch-action:none}
+.rc::after{content:"";position:absolute;left:8px;top:18px;width:6px;height:32px;border-radius:3px;background:var(--acc);opacity:0;transition:opacity .15s}
+.rr::after{content:"";position:absolute;left:72px;top:8px;width:32px;height:6px;border-radius:3px;background:var(--acc);opacity:0;transition:opacity .15s}
+.rc:hover::after,.rr:hover::after,.rc.on::after,.rr.on::after{opacity:1}
+/* 工具盘（PKToolPicker 示意） */
+.pk{position:absolute;z-index:30;left:50%;translate:-50% 0;bottom:100px;display:flex;align-items:flex-end;gap:14px;padding:10px 20px 0;height:88px;border-radius:24px;background:rgba(44,44,46,.92);box-shadow:0 10px 40px rgba(0,0,0,.5),inset 0 0 0 .5px rgba(255,255,255,.12)}
+.pk .t{width:26px;height:50px;border-radius:5px 5px 0 0;background:linear-gradient(#e9e9ea,#c9c9cc);position:relative;cursor:pointer;transition:height .15s}
+.pk .t.on{height:64px}
+.pk .t::before{content:"";position:absolute;left:50%;top:-18px;translate:-50% 0;border:13px solid transparent;border-bottom:18px solid #e9e9ea;border-top:0}
+.pk .t.er::before{display:none}.pk .t.er{border-radius:6px 6px 0 0;background:linear-gradient(#f7f7f7,#ddd)}
+.pk .t i{position:absolute;left:4px;right:4px;top:22px;height:8px;border-radius:2px}
+.pk .c{align-self:center;display:grid;grid-template-columns:repeat(3,22px);gap:9px;margin-left:8px}
+.pk .c span{width:22px;height:22px;border-radius:50%;cursor:pointer}.pk .c span.on{box-shadow:0 0 0 2px rgba(44,44,46,1),0 0 0 4px #fff}
+.pk .u{align-self:center;display:flex;gap:16px;margin-right:4px}.pk .u svg{width:24px;stroke:#bbb;fill:none;stroke-width:2;cursor:pointer}
+.pk .u svg.off{opacity:.3}
+/* 菜单、弹层 */
+.menu{position:absolute;z-index:50;display:flex;border-radius:10px;background:rgba(58,58,60,.97);box-shadow:0 8px 30px rgba(0,0,0,.5);font:15px -apple-system,"PingFang SC",system-ui,sans-serif;color:#fff}
+.menu span{padding:11px 15px;white-space:nowrap;cursor:pointer}.menu span:hover{background:rgba(255,255,255,.08)}.menu .r{color:#ff6b5e}
+.menu.v{flex-direction:column;min-width:210px;padding:4px 0}.menu.v span{border-bottom:.5px solid rgba(255,255,255,.1);display:flex;justify-content:space-between;align-items:center;gap:20px}.menu.v span:last-child{border:0}
+.sw{width:46px;height:28px;border-radius:14px;background:rgba(120,120,128,.4);position:relative;transition:background .2s}.sw::after{content:'';position:absolute;left:2px;top:2px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .2s}
+.sw.on{background:#34c759}.sw.on::after{left:20px}
+.pop{position:absolute;z-index:50;width:max-content;padding:16px 18px;border-radius:22px;background:rgba(44,48,46,.95);backdrop-filter:blur(22px);box-shadow:0 10px 40px rgba(0,0,0,.5),inset 0 0 0 .5px rgba(255,255,255,.14);display:flex;gap:18px;align-items:flex-start}
+.pop .f{display:grid;justify-items:center;gap:6px;font:14px var(--song);color:var(--ink2);cursor:pointer}
+.pop .f img,.pop .f i{width:46px;height:46px;border-radius:50%;opacity:.45}
+.pop .f.on img,.pop .f.on i{opacity:1;box-shadow:0 0 0 2px rgba(44,48,46,1),0 0 0 4px var(--acc)}.pop .f.on{color:var(--ink)}
+.pop .f i{display:grid;place-items:center;font:500 22px var(--hand);font-style:normal;color:#f4f1e6;background:rgba(255,255,255,.08)}
+.pop .w{display:flex;align-items:center;gap:8px;height:46px;padding:0 6px;border-bottom:1px solid rgba(236,232,222,.3);font:500 24px var(--hand);color:var(--ink3);cursor:pointer}
+.pop svg{width:20px;stroke:var(--ink2);fill:none;stroke-width:1.8;stroke-linecap:round}
+.toast{position:absolute;z-index:60;left:50%;translate:-50% 0;bottom:200px;display:flex;gap:22px;padding:12px 24px;border-radius:30px;font:500 18px var(--song);background:rgba(40,46,43,.9);backdrop-filter:blur(22px);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.18);white-space:nowrap}
+.toast b{color:var(--acc);cursor:pointer}
+.scrim{position:absolute;inset:0;z-index:40}
+.notes{position:absolute;z-index:41;left:176px;top:100px;bottom:86px;width:470px;background:rgba(28,34,31,.96);backdrop-filter:blur(26px);box-shadow:20px 0 60px rgba(0,0,0,.45);overflow:hidden}
+.notes h3{position:absolute;left:28px;top:24px;display:flex;gap:14px;align-items:center;font:600 22px var(--song);pointer-events:none}.notes h3 img{width:44px;border-radius:50%}
+.notes .pad{position:absolute;left:0;right:0;top:84px;bottom:0;touch-action:none}
+</style>
+</head>
+<body>
+<div class="bar"><b>时间线 · 手写格</b><span>鼠标或笔在格里写 · 右键或长按出菜单 · 拖表头右缘、人名下缘改大小 · Ctrl+滚轮或双指捏合缩小看全局 · 预置的字用楷体代替手写</span><button id="reset">重置稿子</button></div>
+<div class="stage"><div class="dev" id="dev">
+  <div class="top">
+    <div class="me" id="meface"></div>
+    <div class="nm">小野可可</div>
+    <div class="ph"><i>十五</i><span>补充调查</span></div>
+    <div class="cap">
+      <s title="加一个人" id="b-add"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg></s>
+      <s title="框选一段" id="b-crop"><svg viewBox="0 0 24 24"><path d="M5 3a2 2 0 0 0-2 2M19 3a2 2 0 0 1 2 2M21 19a2 2 0 0 1-2 2M5 21a2 2 0 0 1-2-2M9 3h1M9 21h1M14 3h1M14 21h1M3 9v1M21 9v1M3 14v1M21 14v1"/></svg></s>
+      <s title="更多" id="b-more"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></s>
+    </div>
+  </div>
+  <div class="sc" id="sc"><div class="grid" id="grid"></div></div>
+  <div class="pk" id="pk"></div>
+  <div id="ov"></div>
+  <div class="nav"><u>角色本</u><u>线索</u><u>手册</u><u>对话</u><u>私聊</u><u>黑板</u><u class="on">时间线</u></div>
+</div></div>
+<script>
+const IMG={f0:'img/脸-0.webp',f1:'img/脸-1.webp',f2:'img/脸-2.webp',f3:'img/脸-3.webp',f4:'img/脸-4.webp',f5:'img/脸-5.webp',c5:'img/c5-0-f.webp'};
+const CH='#f4f1e6',YE='#f5d76e',RE='#ff8a7a',BL='#7fb4ff',GR='#9be29b';
+const HAND='"Kaiti SC","STKaiti","KaiTi","楷体",serif';
+const NW=176,HH=68,DW=244,MINH=140,MINW=120,DPR=Math.min(2,window.devicePixelRatio||1);
+const ROLES=[{id:'me',name:'我',face:'f0'},{id:'gm',name:'高木折浩',face:'f4'},{id:'sm',name:'森田木果',face:'f1'},{id:'gh',name:'高海敏',face:'f5'},{id:'fz',name:'藤原子蛟',face:'f2'},{id:'jj',name:'酒井艺',face:'f3'}];
+const $=id=>document.getElementById(id);
+const clone=o=>JSON.parse(JSON.stringify(o));
+let seq=Date.now()%100000;const nid=p=>p+(seq++);
+
+// ---------- 预置内容（《请将我深埋》，小野可可记的；楷体代替手写） ----------
+function G(lines,x0=18,y0=40){let y=y0,out=[],n=0;for(const l of lines){if(l==null){y+=12;continue}const [t,o={}]=Array.isArray(l)?l:[l];const sz=o.big?30:25;if(o.big&&out.length)y+=4;out.push({t:'g',text:t,x:x0,y,size:sz,c:o.c||CH,r:[-.012,.009,-.006,.012,-.009][n++%5]});y+=o.big?42:35}return out}
+const tw=g=>{let n=0;for(const ch of g.text)n+=ch.charCodeAt(0)>255?1:.56;return n*g.size*.98};
+function under(g){const w=tw(g);return{t:'s',c:YE,w:2.2,p:[...Array(14)].map((_,i)=>[g.x+w*i/13,g.y+9+Math.sin(i*1.7)*1.3,.5])}}
+function ring(g,c=YE){const w=tw(g),cx=g.x+w/2,cy=g.y-g.size*.33,rx=w/2+13,ry=g.size*.82;return{t:'s',c,w:2.2,p:[...Array(36)].map((_,i)=>{const a=-2.3+i/35*Math.PI*2.18;return[cx+rx*Math.cos(a)+Math.sin(i*1.3)*1.2,cy+ry*Math.sin(a),.5]})}}
+function seed(){
+  const TK=['5/18 下午','5/18 21:30','5/19 下午','5/20 18:30','19:52','20:05','20:08','20:30','21:10'];
+  const ticks=TK.map((t,i)=>({id:'t'+i,items:[{t:'g',text:t,x:18,y:44,size:26,c:CH,r:0}]}));
+  const lanes=[{id:'me',role:'me',self:1},{id:'gm',role:'gm'},{id:'sm',role:'sm'},{id:'gh',role:'gh'},{id:'js',custom:1,nameItems:G([['教授',{big:1}]],26,46)}];
+  lanes.forEach(l=>l.notes=[]);
+  lanes[1].notes=G(['说话时一直看门口',['钉枪哪来的？',{c:YE}]],28,40);
+  const me1=G([['寝室',{big:1}],'拿快递回寝','另两人都不在']);me1.push(under(me1[2]));
+  const gm2=G(['准备了','木工钉枪','防身？']);gm2.push(ring(gm2[1]));
+  const card=[ring({x:44,y:108,size:28,text:'刀口'},RE),...G([['刀口',{c:RE}],['在左边',{c:RE}]],138,92)];
+  const cells={
+    'me|t0':{own:G([['学校',{big:1}],'找高木 他也收到','匿名邮件'])},
+    'me|t1':{own:me1},
+    'me|t2':{own:G([['学校',{big:1}],'和高木碰头','说了偷药的事'])},
+    'me|t3':{own:[],shared:'bar'},'gm|t3':{own:G([['他最先走',{c:YE}]]),shared:'bar'},'sm|t3':{own:[],shared:'bar'},'gh|t3':{own:[],shared:'bar'},
+    'me|t4':{own:G(['醒来',['教授发消息',{c:YE}]])},
+    'me|t5':{own:G([['行政楼五楼',{big:1}],'去校长办公室找教授']),span:2},
+    'me|t7':{own:G([['草坪',{big:1}],'广播响 睡着了'])},
+    'me|t8':{own:G([['寝室',{big:1}],'走回寝室'])},
+    'gm|t0':{own:[],typed:{p:'学校',t:'也收到了匿名邮件',src:'角色本 12'}},
+    'gm|t2':{own:gm2},
+    'sm|t1':{own:[],shared:'q1'},'gh|t1':{own:[],shared:'q1'},
+    'js|t5':{own:G([['校长办公室？',{big:1,c:YE}],'消息里约在这']),span:2},
+    'js|t7':{own:card,card:'c5',src:'线索 · 案发现场'},
+  };
+  const shared={
+    bar:{items:G([['酒吧',{big:1}],'赴约','那五个人也在']),lanes:['me','gm','sm','gh']},
+    q1:{items:G([['不在寝室？',{big:1,c:RE}],'我回去时没人',null,['「我们俩都在」',{c:BL}],['—— 高海敏',{c:BL}]]),lanes:['sm','gh']},
+  };
+  return{ticks,lanes,cells,shared,colW:{},rowH:{},finger:false,clip:{own:[],card:'c5',src:'线索 · 案发现场'}};
+}
+const KEY='localdm-timeline-grid-v3';
+let S;try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+if(!S||!S.ticks)S=seed();
+let zoom=false,mode=null,tool={k:'pen',c:CH},undoS=[],redoS=[];
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+function pushUndo(snap){undoS.push(snap||JSON.stringify(S));if(undoS.length>120)undoS.shift();redoS=[];paintPk()}
+function undo(){if(!undoS.length)return;redoS.push(JSON.stringify(S));S=JSON.parse(undoS.pop());render()}
+function redo(){if(!redoS.length)return;undoS.push(JSON.stringify(S));S=JSON.parse(redoS.pop());render()}
+
+// ---------- 量尺寸 ----------
+const roleOf=l=>ROLES.find(r=>r.id===l.role);
+function ext(arr){let b=0,r=0;for(const it of arr||[]){if(it.t==='g'){b=Math.max(b,it.y+it.size*.3);r=Math.max(r,it.x+tw(it))}else{for(const p of it.p){b=Math.max(b,p[1]+it.w);r=Math.max(r,p[0]+it.w)}}}return{b,r}}
+function cellLayers(c){
+  if(!c)return{layers:[],shH:0,b:0,r:0};
+  // 旧打字事件、线索卡占顶部；共用块排在它们下面，虚线以下是这一格自己的笔迹（线索卡上的圈画仍叠在卡上）
+  const sh=c.shared&&S.shared[c.shared];let shH=0,base=c.typed?(c.typed.src?122:96)+8:c.card?200:0,layers=[];
+  if(sh){const e=ext(sh.items);shH=base+Math.max(56,e.b+14);layers.push({arr:sh.items,oy:base,sh:1})}
+  layers.push({arr:c.own,oy:c.card?0:(sh?shH:base)});
+  let b=base,r=0;for(const L of layers){if(L.arr.length){const e=ext(L.arr);b=Math.max(b,e.b+L.oy);r=Math.max(r,e.r)}}
+  if(sh)b=Math.max(b,shH);
+  const rFix=c.card?130:c.typed?220:0,bFix=sh?shH:base;r=Math.max(r,rFix);
+  return{layers,shH,base,b,r,rFix,bFix};
+}
+function colsPx(){return S.ticks.map(t=>S.colW[t.id]||DW)}
+// 单格锚定（同 Excel「只随单元格移动」/ OneCellAnchor）：每一笔记着落笔的列 col，坐标相对那一列的左上角。
+// 拉长只是不画中间竖线，各列的笔迹仍归各列；列变宽时随列边界平移、字不放大，列变窄时只缩小显示。
+const anc=(it,start)=>it.col||start;
+function cellGeo(ti,c){
+  const sp=c?Math.min(c.span||1,S.ticks.length-ti):1,start=S.ticks[ti]?S.ticks[ti].id:null,L=cellLayers(c),cols=[];let left=0;
+  for(let k=0;k<sp;k++){const t=S.ticks[ti+k];const w=CW[ti+k]||DW;cols.push({id:t?t.id:null,left,w,r:0,b:0});left+=w}
+  for(const{arr,oy}of L.layers)for(const it of arr){const col=cols.find(x=>x.id===anc(it,start))||cols[0];const e=ext([it]);col.r=Math.max(col.r,e.r);col.b=Math.max(col.b,e.b+oy)}
+  if(c){cols[0].r=Math.max(cols[0].r,L.rFix);cols[0].b=Math.max(cols[0].b,L.bFix)}
+  for(const col of cols)col.s=fitS(col.w,col.r);
+  return{cols,L,start,w:left};
+}
+const fitS=(w,r)=>r>0?Math.min(1,(w-14)/r):1;
+// 行高 = max(手动高, 本行最低笔迹 + 留白)
+function rowsPx(){return S.lanes.map(l=>{let h=Math.max(MINH,S.rowH[l.id]||0);for(let i=0;i<S.ticks.length;i++){const c=S.cells[l.id+'|'+S.ticks[i].id];if(!c)continue;const g=cellGeo(i,c);for(const col of g.cols)h=Math.max(h,col.b*col.s+46);i+=g.cols.length-1}return Math.ceil(h)})}
+
+// ---------- 画 ----------
+function drawItem(ctx,it,oy){
+  if(it.t==='g'){ctx.save();ctx.translate(it.x,it.y+oy);ctx.rotate(it.r||0);ctx.font=`500 ${it.size}px ${HAND}`;ctx.fillStyle=it.c;ctx.fillText(it.text,0,0);ctx.restore();return}
+  const p=it.p;ctx.save();ctx.globalAlpha=it.a||1;ctx.strokeStyle=ctx.fillStyle=it.c;ctx.lineCap='round';ctx.lineJoin='round';
+  const pr=p.reduce((s,q)=>s+(q[2]||.5),0)/p.length;ctx.lineWidth=it.w*(.7+pr*.6);
+  if(p.length<2){ctx.beginPath();ctx.arc(p[0][0],p[0][1]+oy,ctx.lineWidth/2,0,7);ctx.fill();ctx.restore();return}
+  ctx.beginPath();ctx.moveTo(p[0][0],p[0][1]+oy);
+  for(let i=1;i<p.length-1;i++){const mx=(p[i][0]+p[i+1][0])/2,my=(p[i][1]+p[i+1][1])/2+oy;ctx.quadraticCurveTo(p[i][0],p[i][1]+oy,mx,my)}
+  const l=p[p.length-1];ctx.lineTo(l[0],l[1]+oy);ctx.stroke();ctx.restore();
+}
+let SF=[],CW=[],RH=[];
+function paint(sf){
+  const{w,h}=sf.size(),cv=sf.cv,W=Math.round(w*DPR),H=Math.round(h*DPR);
+  if(!(W>0&&H>0))return;
+  if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H;cv.style.width=w+'px';cv.style.height=h+'px'}
+  const ctx=cv.getContext('2d');ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,W,H);
+  if(sf.geo){const g=sf.geo(),c0=g.cols[0];
+    for(const{arr,oy}of g.L.layers)for(const it of arr){const col=g.cols.find(x=>x.id===anc(it,g.start))||c0;ctx.setTransform(DPR*col.s,0,0,DPR*col.s,DPR*col.left,0);drawItem(ctx,it,oy)}
+    if(g.L.shH){ctx.save();ctx.setTransform(DPR,0,0,DPR,0,0);ctx.strokeStyle='rgba(236,232,222,.2)';ctx.setLineDash([5,5]);ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(14,g.L.shH*c0.s);ctx.lineTo(w-14,g.L.shH*c0.s);ctx.stroke();ctx.restore()}
+    if(sf.ovEl)sf.ovEl.style.transform=`scale(${c0.s})`;return}
+  const L=sf.layers(),s=sf.scale();ctx.setTransform(DPR*s,0,0,DPR*s,0,0);
+  for(const{arr,oy}of L.layers)for(const it of arr||[])drawItem(ctx,it,oy);
+  if(L.shH){ctx.save();ctx.strokeStyle='rgba(236,232,222,.2)';ctx.setLineDash([5,5]);ctx.lineWidth=1/s;ctx.beginPath();ctx.moveTo(14,L.shH);ctx.lineTo(w/s-14,L.shH);ctx.stroke();ctx.restore()}
+  if(sf.ovEl)sf.ovEl.style.transform=`scale(${s})`;
+}
+function relayout(){
+  CW=colsPx();RH=rowsPx();
+  const g=$('grid');g.style.gridTemplateColumns=`${NW}px ${CW.map(w=>w+'px').join(' ')} ${DW}px`;g.style.gridTemplateRows=`${HH}px ${RH.map(h=>h+'px').join(' ')}`;
+  for(const sf of SF)paint(sf);
+}
+
+// ---------- 表面：格子、表头、手写人名 ----------
+function mkCanvas(el){const cv=document.createElement('canvas');el.appendChild(cv);return cv}
+function cellSurface(el,lane,tick,ti,li){
+  const sf={el,kind:'cell',lane,tick,ti,li,cv:mkCanvas(el)};
+  sf.key=()=>lane.id+'|'+sf.tick.id;
+  sf.cell=()=>sf.tick?S.cells[sf.key()]:null;
+  sf.size=()=>{const c=sf.cell(),sp=c?Math.min(c.span||1,S.ticks.length-ti):1;let w=0;for(let k=0;k<sp;k++)w+=CW[ti+k]||DW;return{w,h:RH[li]||MINH}};
+  sf.layers=()=>cellLayers(sf.cell());
+  sf.geo=()=>cellGeo(ti,sf.cell());
+  sf.pick=y=>{if(!sf.tick){sf.tick={id:nid('t'),items:[]};S.ticks.push(sf.tick);sf.created=1}let c=sf.cell();if(!c)c=S.cells[sf.key()]={own:[]};const L=cellLayers(c);if(c.shared&&y>=L.base&&y<L.shH)return L.layers[0];return L.layers[L.layers.length-1]};
+  const c=sf.cell();
+  if(c&&(c.card||c.typed)){const ov=document.createElement('div');ov.className='ov';
+    if(c.card)ov.innerHTML=`<div class="card"><img src="${IMG[c.card]}"><div class="s">${c.src||''}</div></div>`;
+    else ov.innerHTML=`<div class="typed"><b>${c.typed.p}</b><p>${c.typed.t}</p>${c.typed.src?`<div class="src">${c.typed.src}</div>`:''}</div>`;
+    el.insertBefore(ov,sf.cv);sf.ovEl=ov}
+  if(c&&c.shared&&S.shared[c.shared]){const others=S.shared[c.shared].lanes.filter(x=>x!==lane.id).map(x=>S.lanes.find(l=>l.id===x)).filter(Boolean);
+    if(others.length){const m=document.createElement('span');m.className='mf';m.innerHTML=others.map(l=>{const r=roleOf(l);return r?`<img src="${IMG[r.face]}">`:`<i>·</i>`}).join('');el.appendChild(m)}}
+  return sf;
+}
+function headSurface(el,tick,ti){
+  const sf={el,kind:'head',tick,ti,cv:mkCanvas(el)};
+  sf.size=()=>({w:CW[ti]||DW,h:HH});
+  sf.layers=()=>({layers:sf.tick?[{arr:sf.tick.items,oy:0}]:[],shH:0});
+  sf.scale=()=>{if(!sf.tick)return 1;const e=ext(sf.tick.items);return Math.min(1,e.r?(sf.size().w-10)/e.r:1,e.b?(HH-6)/e.b:1)};
+  sf.pick=()=>{if(!sf.tick){sf.tick={id:nid('t'),items:[]};S.ticks.push(sf.tick);sf.created=1}return{arr:sf.tick.items,oy:0}};
+  return sf;
+}
+function nameSurface(el,lane,li){
+  const sf={el,kind:'name',lane,li,cv:mkCanvas(el)};
+  sf.size=()=>({w:NW,h:RH[li]||MINH});
+  sf.layers=()=>({layers:[{arr:lane.nameItems,oy:0}],shH:0});
+  sf.scale=()=>{const e=ext(lane.nameItems);return Math.min(1,e.r?(NW-16)/e.r:1)};
+  sf.pick=()=>({arr:lane.nameItems,oy:0});
+  return sf;
+}
+
+// ---------- 搭表 ----------
+function render(){
+  closeAll();
+  const g=$('grid');g.innerHTML='';SF=[];
+  $('sc').classList.toggle('fw',!!S.finger);
+  g.style.zoom=zoom?.5:1;
+  CW=colsPx();RH=rowsPx();
+  const add=(cls,r,c,span=1)=>{const d=document.createElement('div');d.className=cls;d.style.gridRow=r;d.style.gridColumn=`${c} / span ${span}`;g.appendChild(d);return d};
+  add('corner',1,1);
+  S.ticks.forEach((t,i)=>{const el=add('hd',1,i+2);const sf=headSurface(el,t,i);SF.push(sf);bindSurface(sf);
+    const h=document.createElement('i');h.className='rc';el.appendChild(h);bindColResize(h,t)});
+  {const el=add('hd',1,S.ticks.length+2);const sf=headSurface(el,null,S.ticks.length);SF.push(sf);bindSurface(sf)}
+  S.lanes.forEach((l,li)=>{
+    const r=roleOf(l);const el=add('nc'+(l.self?' self':'')+(l.custom?' cu':''),li+2,1);
+    if(r){el.innerHTML=`<img src="${IMG[r.face]}">${r.name}`;bindName(el,l)}
+    else{const sf=nameSurface(el,l,li);SF.push(sf);bindSurface(sf)}
+    const h=document.createElement('i');h.className='rr';el.appendChild(h);bindRowResize(h,l);
+    for(let i=0;i<=S.ticks.length;i++){
+      const t=S.ticks[i]||null;const c=t&&S.cells[l.id+'|'+t.id];const sp=c?Math.min(c.span||1,S.ticks.length-i):1;
+      const cel=add('cell',li+2,i+2,sp);cel.dataset.li=li;cel.dataset.ti=i;
+      const sf=cellSurface(cel,l,t,i,li);SF.push(sf);bindSurface(sf);i+=sp-1;
+    }
+  });
+  relayout();paintPk();save();
+}
+
+// ---------- 坐标 ----------
+const devK=()=>$('dev').getBoundingClientRect().width/1366;
+function devXY(e){const r=$('dev').getBoundingClientRect(),k=r.width/1366;return{x:(e.clientX-r.left)/k,y:(e.clientY-r.top)/k}}
+function local(e,sf,colId){const r=sf.el.getBoundingClientRect(),k=r.width/sf.size().w,X=(e.clientX-r.left)/k,Y=(e.clientY-r.top)/k;
+  if(!sf.geo){const s=sf.scale();return{x:X/s,y:Y/s,X,Y}}
+  const g=sf.geo();const col=(colId!==undefined?g.cols.find(c=>c.id===colId):g.cols.find(c=>X<c.left+c.w))||g.cols[g.cols.length-1];
+  return{x:(X-col.left)/col.s,y:Y/col.s,X,Y,col:col.id}}
+
+// ---------- 写字（笔、鼠标；手指要开「手指书写」） ----------
+let cur=null,lp=null,lpStart=null,snap=null;
+function clearLp(){clearTimeout(lp);lp=null}
+function bindSurface(sf){
+  const el=sf.el;
+  el.addEventListener('contextmenu',e=>{e.preventDefault();e.stopPropagation();clearLp();if(cur)abortStroke();openContext(sf,e)});
+  el.addEventListener('pointerdown',e=>{
+    if(e.button===2||e.target.classList.contains('rc')||e.target.classList.contains('rr'))return;
+    e.stopPropagation();
+    if(dismiss())return;
+    if(zoom){zoom=false;const r=sf.el.style.gridRow,c=sf.el.style.gridColumn;render();const x=[...$('grid').children].find(n=>n.style.gridRow===r&&n.style.gridColumn===c);x&&x.scrollIntoView({block:'center',inline:'center'});return}
+    if(mode&&mode.k==='move'){if(sf.kind==='cell')doMove(sf);return}
+    if(mode&&mode.k==='crop')return;
+    lpStart={x:e.clientX,y:e.clientY};clearLp();
+    lp=setTimeout(()=>{lp=null;if(cur)abortStroke();openContext(sf,e)},520);
+    const pen=e.pointerType!=='touch'||S.finger;
+    if(!pen)return;
+    e.preventDefault();el.setPointerCapture(e.pointerId);
+    snap=JSON.stringify(S);
+    const p=local(e,sf);
+    if(tool.k==='eraser'){cur={sf,erase:1};eraseAt(sf,p);return}
+    const L=sf.pick(p.y);
+    const it={t:'s',c:tool.c,w:tool.k==='marker'?13:2.6,a:tool.k==='marker'?.35:1,p:[[p.x,p.y-L.oy,e.pressure||.5]]};
+    if(sf.geo){const col=p.col||sf.tick.id;if(col!==sf.tick.id)it.col=col}
+    L.arr.push(it);cur={sf,L,it};paint(sf);
+  });
+  el.addEventListener('pointermove',e=>{
+    if(lp&&lpStart&&Math.hypot(e.clientX-lpStart.x,e.clientY-lpStart.y)>6)clearLp();
+    if(!cur||cur.sf!==sf)return;
+    const p=sf.geo&&!cur.erase?local(e,sf,anc(cur.it,sf.tick.id)):local(e,sf);
+    if(cur.erase){eraseAt(sf,p);return}
+    cur.it.p.push([p.x,p.y-cur.L.oy,e.pressure||.5]);
+    if(sf.kind==='cell'&&p.Y+46>(RH[sf.li]||0)){relayout();return}
+    paint(sf);
+  });
+  el.addEventListener('pointerup',()=>{clearLp();if(!cur||cur.sf!==sf)return;const created=sf.created;sf.created=0;cur=null;
+    if(snap!==JSON.stringify(S))pushUndo(snap);if(created)render();else{relayout();save()}});
+  el.addEventListener('pointercancel',()=>{clearLp();if(cur&&cur.sf===sf)abortStroke()});
+}
+function abortStroke(){if(!cur)return;cur=null;if(snap)S=JSON.parse(snap);render()}
+function eraseAt(sf,p){
+  if(sf.geo)return eraseCell(sf,p);
+  const L=sf.layers(),s=sf.scale(),R=14/s;let hit=false;
+  for(const{arr,oy}of L.layers){if(!arr)continue;for(let i=arr.length-1;i>=0;i--){const it=arr[i];let on=false;
+    if(it.t==='g')on=p.x>=it.x-4&&p.x<=it.x+tw(it)+4&&p.y>=it.y+oy-it.size&&p.y<=it.y+oy+8;
+    else on=it.p.some(q=>Math.hypot(q[0]-p.x,q[1]+oy-p.y)<R+it.w/2);
+    if(on){arr.splice(i,1);hit=true}}}
+  if(hit)relayout();
+}
+
+function eraseCell(sf,p){const g=sf.geo();let hit=false;
+  for(const{arr,oy}of g.L.layers)for(let i=arr.length-1;i>=0;i--){const it=arr[i];const col=g.cols.find(x=>x.id===anc(it,g.start))||g.cols[0];const x=(p.X-col.left)/col.s,y=p.Y/col.s,R=14/col.s;
+    const on=it.t==='g'?x>=it.x-4&&x<=it.x+tw(it)+4&&y>=it.y+oy-it.size&&y<=it.y+oy+8:it.p.some(q=>Math.hypot(q[0]-x,q[1]+oy-y)<R+it.w/2);
+    if(on){arr.splice(i,1);hit=true}}
+  if(hit)relayout()}
+
+// ---------- 拖格线：表头右缘改整列宽，人名下缘改整行高 ----------
+function dragLine(h,e,apply){
+  e.stopPropagation();e.preventDefault();if(dismiss())return;h.setPointerCapture(e.pointerId);h.classList.add('on');
+  const x0=e.clientX,y0=e.clientY,k=devK()*(zoom?.5:1),sn=JSON.stringify(S);
+  const mv=ev=>{apply((ev.clientX-x0)/k,(ev.clientY-y0)/k);relayout()};
+  const up=()=>{h.classList.remove('on');h.removeEventListener('pointermove',mv);h.removeEventListener('pointerup',up);if(sn!==JSON.stringify(S))pushUndo(sn);save()};
+  h.addEventListener('pointermove',mv);h.addEventListener('pointerup',up);
+}
+function bindColResize(h,t){h.addEventListener('pointerdown',e=>{const w0=S.colW[t.id]||DW;dragLine(h,e,dx=>S.colW[t.id]=Math.max(MINW,Math.round(w0+dx)))})}
+function bindRowResize(h,l){h.addEventListener('pointerdown',e=>{const h0=RH[S.lanes.indexOf(l)];dragLine(h,e,(dx,dy)=>S.rowH[l.id]=Math.max(MINH,Math.round(h0+dy)))})}
+
+// ---------- 菜单 ----------
+const OV=()=>$('ov');
+function closeAll(){OV().innerHTML='';$('b-add').classList.remove('on');$('b-more').classList.remove('on');document.querySelectorAll('.cell.sel,.cell.src').forEach(c=>c.classList.remove('sel','src'))}
+function dismiss(){if(OV().children.length){closeAll();if(mode&&mode.k==='crop'){mode=null;$('b-crop').classList.remove('on')}return true}return false}
+function place(el,x,y){OV().appendChild(el);const w=el.offsetWidth,h=el.offsetHeight;el.style.left=Math.max(12,Math.min(1366-w-12,x-w/2))+'px';el.style.top=Math.max(90,Math.min(1024-100-h,y))+'px'}
+function menu(x,y,items,vert){closeAll();const m=document.createElement('div');m.className='menu'+(vert?' v':'');
+  for(const[t,fn,cls]of items){const s=document.createElement('span');s.innerHTML=t;if(cls)s.className=cls;s.onpointerdown=e=>e.stopPropagation();s.onclick=e=>{e.stopPropagation();fn(e)};m.appendChild(s)}
+  place(m,x,y);return m}
+let toastT;
+function toast(t,undoable,stay){document.querySelector('.toast')?.remove();clearTimeout(toastT);const d=document.createElement('div');d.className='toast';d.innerHTML=t+(undoable?'<b>撤销</b>':'');
+  $('dev').appendChild(d);if(undoable)d.querySelector('b').onpointerdown=e=>{e.stopPropagation();undo();d.remove()};if(!stay)toastT=setTimeout(()=>d.remove(),undoable?4000:1800);return d}
+function openContext(sf,e){
+  const{x,y}=devXY(e);
+  if(sf.kind==='cell'&&sf.tick){
+    const c=sf.cell(),ti=S.ticks.indexOf(sf.tick),k=sf.key();
+    const it=[];
+    if(c&&c.card)it.push(['查看出处',()=>{closeAll();toast('跳到线索页 · '+(c.src||'').replace('线索 · ',''))}]);
+    if(c)it.push(['复制',()=>{S.clip=flatten(c);closeAll();save();toast('已复制，可贴到黑板或时间线')}]);
+    if(S.clip&&(S.clip.own.length||S.clip.card||S.clip.typed))it.push(['粘贴',()=>{pushUndo();paste(sf);render()}]);
+    it.push(['挂到别人',()=>mountPop(k,sf.lane,sf.tick.id,x,y)]);
+    const sp=c?(c.span||1):1;if(ti+sp<S.ticks.length)it.push(['拉长到下一格',()=>{pushUndo();extend(sf);render()}]);
+    if(c&&sp>1)it.push(['缩回一格',()=>{pushUndo();if(sp>2)c.span=sp-1;else delete c.span;splitOut(k,S.ticks.slice(ti,ti+sp-1).map(t=>t.id));render()}]);
+    if(c){it.push(['移动',()=>{closeAll();mode={k:'move',from:k};toast('点一个空格子放过去',false,true)}]);
+      it.push(['清空这格',()=>{pushUndo();clearCell(k);render();toast('已清空这格',true)},'r'])}
+    menu(x,y+18,it);sf.el.classList.add('src');
+  }else if(sf.kind==='head'&&sf.tick){
+    const i=S.ticks.indexOf(sf.tick);
+    menu(x,y+18,[['前面加一格',()=>{pushUndo();S.ticks.splice(i,0,{id:nid('t'),items:[]});render()}],['后面加一格',()=>{pushUndo();S.ticks.splice(i+1,0,{id:nid('t'),items:[]});render()}],
+      ...(i>0?[['左移',()=>{pushUndo();moveTick(i,-1);render()}]]:[]),...(i<S.ticks.length-1?[['右移',()=>{pushUndo();moveTick(i,1);render()}]]:[]),
+      ['删掉',()=>{pushUndo();delTick(i);render();toast('已删掉这个时间点',true)},'r']]);
+  }else if(sf.kind==='name')nameMenu(sf.lane,x,y);
+}
+function nameMenu(l,x,y){const it=[['笔记',()=>openNotes(l)]];if(!l.self)it.push(['移出',()=>{pushUndo();delLane(l);render();toast('已移出',true)},'r']);menu(x+60,y,it)}
+function bindName(el,l){
+  let t0,tm;
+  el.addEventListener('pointerdown',e=>{if(e.button===2||e.target.classList.contains('rr'))return;e.stopPropagation();if(dismiss())return;t0=Date.now();const ev=e;tm=setTimeout(()=>{tm=null;const p=devXY(ev);nameMenu(l,p.x,p.y)},520)});
+  el.addEventListener('pointerup',()=>{if(tm){clearTimeout(tm);tm=null;openNotes(l)}});
+  el.addEventListener('pointercancel',()=>{clearTimeout(tm);tm=null});
+  el.addEventListener('contextmenu',e=>{e.preventDefault();clearTimeout(tm);tm=null;const p=devXY(e);nameMenu(l,p.x,p.y)});
+}
+
+// ---------- 格子操作 ----------
+function flatten(c){const L=cellLayers(c);const own=[];for(const{arr,oy}of L.layers)for(const it of arr){const n=clone(it);if(n.t==='g')n.y+=oy;else n.p.forEach(q=>q[1]+=oy);own.push(n)}return{own,card:c.card||null,src:c.src||null,typed:c.typed?clone(c.typed):null}}
+function dropShared(sid){delete S.shared[sid]}
+// 从共用块里摘下一格：共用的内容拍平成这一格自己的；只剩一人时整块收回成普通格
+function detach(key){const c=S.cells[key];if(!c||!c.shared)return;const sid=c.shared,sh=S.shared[sid],lane=key.split('|')[0],tid=key.split('|')[1];
+  if(!sh){delete c.shared;return}
+  c.own=flatten(c).own;delete c.shared;sh.lanes=sh.lanes.filter(x=>x!==lane);
+  if(sh.lanes.length===1){const c2=S.cells[sh.lanes[0]+'|'+tid];if(c2){c2.own=flatten(c2).own;delete c2.shared}dropShared(sid)}
+  else if(!sh.lanes.length)dropShared(sid)}
+function clearCell(key){detach(key);delete S.cells[key]}
+function paste(sf){let c=S.cells[sf.key()];if(!c)c=S.cells[sf.key()]={own:[]};const cl=clone(S.clip);const L=cellLayers(c);const dy=c.own.length?L.b-L.layers[L.layers.length-1].oy+12:0;
+  if(cl.card&&!c.card&&!c.typed){c.card=cl.card;c.src=cl.src}else if(cl.typed&&!c.card&&!c.typed)c.typed=cl.typed;
+  for(const it of cl.own){if(it.t==='g')it.y+=dy;else it.p.forEach(q=>q[1]+=dy);c.own.push(it)}}
+// 拉长：去掉中间竖线，下一格原有的笔迹留在原位
+function extend(sf){const c=S.cells[sf.key()]||(S.cells[sf.key()]={own:[]});const ti=S.ticks.indexOf(sf.tick),sp=c.span||1;const nk=sf.lane.id+'|'+S.ticks[ti+sp].id,n=S.cells[nk];
+  const nid0=S.ticks[ti+sp].id,nsp=n?(n.span||1):1;
+  if(n){detach(nk);const oyS=cellLayers(n).layers.slice(-1)[0].oy,oyD=cellLayers(c).layers.slice(-1)[0].oy;for(const it of n.own){const m=clone(it);m.col=anc(it,nid0);shiftY(m,oyS-oyD);c.own.push(m)}if(!c.card&&!c.typed&&n.card){c.card=n.card;c.src=n.src}delete S.cells[nk]}
+  c.span=sp+nsp}
+const shiftY=(it,d)=>{if(!d)return;if(it.t==='g')it.y+=d;else it.p.forEach(q=>q[1]+=d)};
+// 拆回：锚在 keep 以外列上的笔迹回到各自那一格（可逆合并）
+function splitOut(key,keep){const c=S.cells[key];if(!c)return;const[lid,start]=key.split('|');const oyS=cellLayers(c).layers.slice(-1)[0].oy;
+  const go=it=>it.col&&it.col!==start&&!keep.includes(it.col);const moved=c.own.filter(go);c.own=c.own.filter(it=>!go(it));
+  for(const it of moved){if(!S.ticks.some(t=>t.id===it.col))continue;const k=lid+'|'+it.col,d=S.cells[k]||(S.cells[k]={own:[]});const m=clone(it);delete m.col;shiftY(m,oyS-cellLayers(d).layers.slice(-1)[0].oy);d.own.push(m)}}
+function doMove(sf){const from=mode.from;mode=null;document.querySelector('.toast')?.remove();if(!sf.tick||sf.key()===from)return;
+  if(S.cells[sf.key()]){toast('那一格已经有内容');return}
+  pushUndo();detach(from);splitOut(from,[]);S.cells[sf.key()]=S.cells[from];S.cells[sf.key()].span=1;delete S.cells[from];render()}
+function moveTick(i,d){for(const k of Object.keys(S.cells))if((S.cells[k].span||1)>1){splitOut(k,[]);S.cells[k].span=1}const t=S.ticks.splice(i,1)[0];S.ticks.splice(i+d,0,t)}
+function delTick(i){const t=S.ticks[i];
+  for(const l of S.lanes)for(let j=0;j<i;j++){const c=S.cells[l.id+'|'+S.ticks[j].id];if(c&&(c.span||1)>i-j)c.span--}
+  for(const k of Object.keys(S.cells)){if(k.endsWith('|'+t.id))clearCell(k);else if(S.cells[k])S.cells[k].own=S.cells[k].own.filter(it=>it.col!==t.id)}S.ticks.splice(i,1);delete S.colW[t.id]}
+function delLane(l){for(const k of Object.keys(S.cells))if(k.startsWith(l.id+'|'))clearCell(k);S.lanes=S.lanes.filter(x=>x!==l);delete S.rowH[l.id]}
+
+// ---------- 挂到别人：点亮挂上，再点取消 ----------
+function mountPop(key,lane,tid,x,y){
+  closeAll();
+  const p=document.createElement('div');p.className='pop';p.onpointerdown=e=>e.stopPropagation();
+  const draw=()=>{const c=S.cells[key];const sh=c&&c.shared&&S.shared[c.shared];
+    p.innerHTML=S.lanes.map(l=>{const on=l.id===lane.id||(sh&&sh.lanes.includes(l.id));const r=roleOf(l);
+      return`<div class="f${on?' on':''}" data-l="${l.id}">${r?`<img src="${IMG[r.face]}">`:`<i>·</i>`}${r?r.name:'手写的人'}</div>`}).join('');
+    p.querySelectorAll('.f').forEach(f=>{f.onclick=()=>{if(f.dataset.l===lane.id)return;pushUndo();toggleMount(key,f.dataset.l,tid);render();OV().appendChild(p);draw()}})};
+  draw();place(p,x,y+20);
+}
+function toggleMount(key,lid,tid){
+  const c=S.cells[key]||(S.cells[key]={own:[]});
+  if(!c.shared){const sid=nid('s');S.shared[sid]={items:c.own,lanes:[key.split('|')[0]]};c.own=[];c.shared=sid}
+  const sh=S.shared[c.shared],k2=lid+'|'+tid;
+  if(sh.lanes.includes(lid)){detach(k2);const c2=S.cells[k2];if(c2&&!c2.own.length&&!c2.card&&!c2.typed)delete S.cells[k2]}
+  else{if(S.cells[k2])detach(k2);const c2=S.cells[k2]||(S.cells[k2]={own:[]});c2.shared=c.shared;sh.lanes.push(lid)}
+}
+
+// ---------- 加人、更多、框选、人物笔记 ----------
+for(const id of['b-add','b-more','b-crop'])$(id).addEventListener('pointerdown',e=>e.stopPropagation());
+$('b-add').onclick=()=>{if(dismiss())return;$('b-add').classList.add('on');const p=document.createElement('div');p.className='pop';p.onpointerdown=e=>e.stopPropagation();
+  const left=ROLES.filter(r=>!S.lanes.some(l=>l.role===r.id));
+  p.innerHTML=left.map(r=>`<div class="f" data-r="${r.id}"><img src="${IMG[r.face]}">${r.name}</div>`).join('')+`<div class="w"><svg viewBox="0 0 24 24"><path d="M21.17 6.81a2.82 2.82 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/></svg>写一个名字</div>`;
+  p.querySelectorAll('.f').forEach(f=>f.onclick=()=>{pushUndo();S.lanes.push({id:nid('l'),role:f.dataset.r,notes:[]});render();$('sc').scrollTop=1e5});
+  p.querySelector('.w').onclick=()=>{pushUndo();S.lanes.push({id:nid('l'),custom:1,nameItems:[],notes:[]});render();$('sc').scrollTop=1e5;toast('在左边新的一格写名字')};
+  OV().appendChild(p);p.style.right='30px';p.style.top='92px'};
+$('b-more').onclick=()=>{if(dismiss())return;const m=menu(0,0,[['撤销',()=>{undo()}],['重做',()=>{redo()}],[zoom?'恢复原大':'缩小看全局',()=>{zoom=!zoom;render()}],
+  [`手指书写<i class="sw${S.finger?' on':''}"></i>`,e=>{S.finger=!S.finger;save();$('sc').classList.toggle('fw',S.finger);e.currentTarget.querySelector('.sw').classList.toggle('on',S.finger)}],
+  ['清空时间线',()=>{pushUndo();Object.assign(S,{ticks:[{id:'t0',items:[]},{id:'t1',items:[]},{id:'t2',items:[]}],lanes:[{id:'me',role:'me',self:1,notes:[]}],cells:{},shared:{},colW:{},rowH:{}});render();toast('已清空时间线',true)},'r']],true);
+  m.style.left='auto';m.style.right='30px';m.style.top='92px';$('b-more').classList.add('on')};
+$('b-crop').onclick=()=>{const on=mode&&mode.k==='crop';closeAll();mode=on?null:{k:'crop'};$('b-crop').classList.toggle('on',!on)};
+// 框选：按整格吸附
+$('grid').addEventListener('pointerdown',e=>{if(!mode||mode.k!=='crop')return;e.stopPropagation();e.preventDefault();closeAll();
+  const at=ev=>{const n=document.elementFromPoint(ev.clientX,ev.clientY)?.closest('.cell');return n&&n.dataset.li!=null?{li:+n.dataset.li,ti:+n.dataset.ti}:null};
+  const a=at(e);if(!a)return;let b=a;$('grid').setPointerCapture(e.pointerId);
+  const hl=()=>document.querySelectorAll('.cell').forEach(n=>{const li=+n.dataset.li,ti=+n.dataset.ti;n.classList.toggle('sel',li>=Math.min(a.li,b.li)&&li<=Math.max(a.li,b.li)&&ti>=Math.min(a.ti,b.ti)&&ti<=Math.max(a.ti,b.ti))});hl();
+  const mv=ev=>{const c=at(ev);if(c){b=c;hl()}};
+  const fin=t=>{mode=null;$('b-crop').classList.remove('on');closeAll();toast(t)};
+  const up=ev=>{$('grid').removeEventListener('pointermove',mv);$('grid').removeEventListener('pointerup',up);const p=devXY(ev);
+    menu(p.x,p.y+16,[['复制',()=>fin('已复制时间线片段')],['贴到共享',()=>fin('已贴到共享黑板')]]);hl()};
+  $('grid').addEventListener('pointermove',mv);$('grid').addEventListener('pointerup',up)},true);
+function openNotes(l){closeAll();const r=roleOf(l);
+  const sc=document.createElement('div');sc.className='scrim';sc.onpointerdown=e=>{e.stopPropagation();closeAll()};OV().appendChild(sc);
+  const p=document.createElement('div');p.className='notes';p.onpointerdown=e=>e.stopPropagation();p.innerHTML=`<h3>${r?`<img src="${IMG[r.face]}">${r.name}`:'手写的人'}</h3><div class="pad"></div>`;OV().appendChild(p);
+  const pad=p.querySelector('.pad');const sf={el:pad,kind:'notes',cv:mkCanvas(pad)};
+  sf.size=()=>({w:470,h:pad.clientHeight});sf.layers=()=>({layers:[{arr:l.notes,oy:0}],shH:0});sf.scale=()=>1;
+  paint(sf);
+  pad.addEventListener('pointerdown',e=>{if(e.pointerType==='touch'&&!S.finger)return;e.preventDefault();pad.setPointerCapture(e.pointerId);snap=JSON.stringify(S);const q=local(e,sf);
+    if(tool.k==='eraser'){cur={sf,erase:1};eraseAt(sf,q);paint(sf);return}const it={t:'s',c:tool.c,w:tool.k==='marker'?13:2.6,a:tool.k==='marker'?.35:1,p:[[q.x,q.y,e.pressure||.5]]};l.notes.push(it);cur={sf,it,L:{oy:0}};paint(sf)});
+  pad.addEventListener('pointermove',e=>{if(!cur||cur.sf!==sf)return;const q=local(e,sf);if(cur.erase){eraseAt(sf,q);paint(sf)}else{cur.it.p.push([q.x,q.y,e.pressure||.5]);paint(sf)}});
+  pad.addEventListener('pointerup',()=>{if(cur&&cur.sf===sf){cur=null;if(snap!==JSON.stringify(S))pushUndo(snap);save()}});
+}
+
+// ---------- 工具盘 ----------
+function paintPk(){
+  const cols=[CH,YE,RE,BL,GR];
+  $('pk').innerHTML=`<div class="u"><svg data-a="u" class="${undoS.length?'':'off'}" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"/></svg><svg data-a="r" class="${redoS.length?'':'off'}" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5M20 9H9a5 5 0 0 0 0 10h3"/></svg></div>`+
+   `<div class="t${tool.k==='pen'?' on':''}" data-k="pen"><i style="background:${tool.k==='pen'?tool.c:CH}"></i></div>`+
+   `<div class="t${tool.k==='marker'?' on':''}" data-k="marker"><i style="background:${tool.k==='marker'?tool.c:YE};height:14px"></i></div>`+
+   `<div class="t er${tool.k==='eraser'?' on':''}" data-k="eraser"></div>`+
+   `<div class="c">${cols.map(c=>`<span data-c="${c}" class="${tool.c===c&&tool.k!=='eraser'?'on':''}" style="background:${c}"></span>`).join('')}</div>`;
+}
+$('pk').addEventListener('pointerdown',e=>{e.stopPropagation();const t=e.target.closest('[data-k],[data-c],[data-a]');if(!t)return;
+  if(t.dataset.k)tool.k=t.dataset.k;if(t.dataset.c){tool.c=t.dataset.c;if(tool.k==='eraser')tool.k='pen'}if(t.dataset.a==='u')undo();if(t.dataset.a==='r')redo();paintPk()});
+
+// ---------- 缩放：Ctrl+滚轮 / 双指捏合 ----------
+$('sc').addEventListener('wheel',e=>{if(!e.ctrlKey)return;e.preventDefault();const z=e.deltaY>0;if(z!==zoom){zoom=z;render()}},{passive:false});
+const tp=new Map();let d0=0;
+$('sc').addEventListener('pointerdown',e=>{if(e.pointerType!=='touch')return;tp.set(e.pointerId,[e.clientX,e.clientY]);if(tp.size===2){const[a,b]=[...tp.values()];d0=Math.hypot(a[0]-b[0],a[1]-b[1]);clearLp();if(cur)abortStroke()}},true);
+$('sc').addEventListener('pointermove',e=>{if(!tp.has(e.pointerId))return;tp.set(e.pointerId,[e.clientX,e.clientY]);if(tp.size===2&&d0){const[a,b]=[...tp.values()];const r=Math.hypot(a[0]-b[0],a[1]-b[1])/d0;if(r<.75&&!zoom){zoom=true;d0=0;render()}else if(r>1.3&&zoom){zoom=false;d0=0;render()}}},true);
+const tpEnd=e=>{tp.delete(e.pointerId);if(tp.size<2)d0=0};
+$('sc').addEventListener('pointerup',tpEnd,true);$('sc').addEventListener('pointercancel',tpEnd,true);
+
+document.addEventListener('pointerdown',()=>dismiss());
+document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo()}
+  if(e.key==='Escape'){dismiss();if(mode){mode=null;$('b-crop').classList.remove('on');document.querySelector('.toast')?.remove()}}});
+$('reset').onclick=()=>{S=seed();undoS=[];redoS=[];zoom=false;render()};
+$('meface').style.backgroundImage=`url(${IMG.f0})`;
+function fit(){const d=$('dev'),s=Math.min(1,(innerWidth-32)/1366);d.style.transform=`scale(${s})`;d.parentElement.style.height=(1024*s+32)+'px'}
+addEventListener('resize',fit);fit();
+render();(document.fonts?document.fonts.ready:Promise.resolve()).then(()=>relayout());
+</script>
+</body>
+</html>
