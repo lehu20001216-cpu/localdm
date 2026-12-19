@@ -115,7 +115,7 @@ describe('平板扫码入座面板', () => {
     snapshot = makeSnapshot(['一号位'], false)
     listeners.forEach(listener => listener())
     await waitFor(() => expect(dialog.querySelectorAll('.fy-pair-slot.is-on')).toHaveLength(1))
-    expect(dialog.querySelector('.fy-pair-slot.is-on')?.textContent).toContain('一号位 的平板')
+    expect(dialog.querySelector('.fy-pair-slot.is-on')?.getAttribute('title')).toContain('一号位 的平板')
     expect(dialog.querySelector('.fy-pair-count')?.textContent).toBe('1 / 6')
 
     snapshot = makeSnapshot(['一号位', '二号位', '三号位', '四号位', '六号位'], true)
@@ -154,7 +154,7 @@ describe('平板扫码入座面板', () => {
     fireEvent.click(screen.getByRole('button', { name: '连接平板' }))
     const dialog = screen.getByRole('dialog', { name: '平板扫码连接' })
     expect(dialog.querySelectorAll('.fy-pair-slot')).toHaveLength(6)
-    fireEvent.click(screen.getByRole('button', { name: '选择本机地址' }))
+    fireEvent.click(screen.getByRole('button', { name: '换本机地址' }))
     await waitFor(() => expect(dialog.querySelectorAll('.p5-nic')).toHaveLength(3))
 
     const wifiBtn = screen.getByTestId('network-nic-wifi')
@@ -182,8 +182,8 @@ describe('平板扫码入座面板', () => {
     await waitFor(() => expect(screen.getByTestId('pairing-pane')).toBeTruthy())
     expect(screen.getByRole('dialog', { name: '平板扫码连接' })).toBeTruthy()
 
-    // 再次进入地址视图，点击「返回入座」同样返回入座面板
-    fireEvent.click(screen.getByRole('button', { name: '选择本机地址' }))
+    // 再次进入地址视图，点击「看谁连上了」同样返回入座面板
+    fireEvent.click(screen.getByRole('button', { name: '换本机地址' }))
     await waitFor(() => expect(screen.getByTestId('network-back')).toBeTruthy())
     fireEvent.click(screen.getByTestId('network-back'))
     await waitFor(() => expect(screen.getByTestId('pairing-pane')).toBeTruthy())
@@ -210,7 +210,7 @@ describe('平板扫码入座面板', () => {
 
     render(<ProductionShell adapter={adapter} />)
     fireEvent.click(screen.getByRole('button', { name: '连接平板' }))
-    fireEvent.click(screen.getByRole('button', { name: '选择本机地址' }))
+    fireEvent.click(screen.getByRole('button', { name: '换本机地址' }))
     const buttons = await waitFor(() => {
       const list = screen.getByRole('dialog').querySelectorAll('.p5-nic')
       expect(list).toHaveLength(3)
@@ -244,7 +244,7 @@ describe('平板扫码入座面板', () => {
     render(<ProductionShell adapter={adapter} />)
     fireEvent.click(screen.getByRole('button', { name: '连接平板' }))
     expect(screen.getByRole('dialog').querySelector('.fy-pair-count')?.textContent).toBe('3 / 4')
-    fireEvent.click(screen.getByRole('button', { name: '选择本机地址' }))
+    fireEvent.click(screen.getByRole('button', { name: '换本机地址' }))
     await waitFor(() => expect(screen.getByTestId('network-pane').textContent).toContain('已连 3 / 4'))
     expect(screen.getByTestId('network-pane').querySelectorAll('.p5-seat-dots .dots i.on')).toHaveLength(3)
   }, 15000)
@@ -489,7 +489,7 @@ describe('平板扫码入座面板', () => {
     render(<ProductionShell adapter={adapter} />)
     fireEvent.click(screen.getByRole('button', { name: '连接平板' }))
 
-    expect(screen.getByTestId('pairing-takeover-pin').textContent).toBe('739104')
+    expect(screen.getByTestId('pairing-takeover-pin').textContent).toBe('739 104')
     expect(screen.getByTestId('pairing-takeover-countdown').textContent).toContain('02:40')
     expect(screen.getByTestId('pairing-firewall-warning').textContent).toContain('防火墙没放行，平板可能连不上')
 
@@ -497,7 +497,7 @@ describe('平板扫码入座面板', () => {
     fireEvent.click(screen.getByTestId('pairing-takeover-revoke'))
     fireEvent.click(screen.getByTestId('pairing-firewall-configure'))
 
-    fireEvent.click(screen.getByRole('button', { name: '选择本机地址' }))
+    fireEvent.click(screen.getByRole('button', { name: '换本机地址' }))
     expect(screen.getByTestId('network-firewall-panel')).toBeTruthy()
     fireEvent.click(screen.getByTestId('network-firewall-check'))
     fireEvent.click(screen.getByTestId('network-firewall-copy'))

@@ -12,8 +12,8 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import { createPortal } from 'react-dom'
 import type { CSSProperties, KeyboardEvent, MouseEvent, MutableRefObject, PointerEvent, ReactNode, RefObject } from 'react'
 import {
-  ArrowLeft, ArrowRight, Check, ChevronDown, Lightbulb, ListChecks, Lock,
-  Mic, Monitor, Network, Pause, Play, RotateCcw, SkipForward, SlidersHorizontal, Square, Unlock, Volume2, VolumeX, Wifi, X
+  ArrowLeft, ArrowRight, Check, ChevronDown, Copy, Lightbulb, ListChecks, Lock,
+  Mic, Pause, Play, RotateCcw, SkipForward, SlidersHorizontal, Square, Unlock, Volume2, VolumeX, X
 } from 'lucide-react'
 import { durationMs, ease as designEase } from './styles/designSpec.generated'
 import { Button, Choice, Hint, HoldButton, SkipLink, Status, TopNavItem, useDocumentTitle } from './components/ui'
@@ -7391,6 +7391,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const [pairView, setPairView] = useState<'seats' | 'address'>('seats')
   const [pairAddress, setPairAddress] = useState(state?.tablet?.selectedAddress ?? state?.tablet?.localUrl ?? '')
   const [pairAddressError, setPairAddressError] = useState<string | null>(null)
+  const [pinPanelPref, setPinPanelPref] = useState<boolean | null>(null)
   const qrCopiedTimerRef = useRef<number | null>(null)
   const [modelOverride, setModelOverride] = useState('')
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
@@ -7453,7 +7454,10 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   },[adapter,connectShell])
 
   useEffect(() => {
-    if (qrOpen) setPairView('seats')
+    if (qrOpen) {
+      setPairView('seats')
+      setPinPanelPref(null)
+    }
   }, [qrOpen])
 
   useEffect(() => {
@@ -8244,279 +8248,359 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
         </div>
         </div>
 
-        {tabletDialogAvailable && state.tablet && (
-          <Dialog open={qrOpen} onOpenChange={setQrOpen}>
-            <DialogContent id={pairView === 'address' ? 'p5s1' : 'sD'} className={'fy-qr-dialog pane is-' + pairView} showCloseButton={false} data-testid={pairView === 'address' ? 'network-pane' : 'pairing-pane'}>
-              <DialogTitle className="sr-only">平板扫码连接</DialogTitle>
-              <DialogDescription className="sr-only">用平板 App 扫描二维码连接本机局域网服务</DialogDescription>
-              <div className="fy-qr-dialog-body">
-                <div className="fy-pair-qrbox qrbox">
-                  <div className={'fy-pair-qr qr' + (pairReady ? ' is-ready' : '')}>
-                    {state.tablet.qrCodeDataUrl
-                      ? <TabletQrCard tablet={{ ...state.tablet, selectedAddress: pairAddress }} size={212} />
-                      : pairAddress
-                        ? <div className="fy-qr-card"><div className="fy-qr-frame" style={{ color: 'var(--v2-day-ink)' }}><QrCodeSvg value={pairAddress} className="fy-qr-img" /></div><div className="fy-qr-url">{pairAddress}</div></div>
-                        : <span className="fy-pair-qr-pending">可复制下方局域网地址连接平板</span>}
+        {tabletDialogAvailable && state.tablet && (() => {
+          const isFirewallBlocked = state.tablet.firewall?.state === 'BlockedOrMissing' || state.tablet.firewall?.state === 'Error'
+          const pinState = state.tablet.takeoverPin
+          const pinOpen = pinPanelPref ?? Boolean(pinState?.isActive || pinState?.isLockedOut)
+          const formattedPin = pinState?.activePin
+            ? pinState.activePin.replace(/^(\d{3})(\d{3})$/, '$1 $2')
+            : ''
+          return (
+            <Dialog open={qrOpen} onOpenChange={setQrOpen}>
+              <DialogContent
+                id={pairView === 'address' ? 'p5s1' : 'sD'}
+                unstyled
+                hideOverlay
+                className={'ov0 fy-qr-ov0 is-' + pairView}
+                showCloseButton={false}
+                data-testid={pairView === 'address' ? 'network-pane' : 'pairing-pane'}
+              >
+                <DialogTitle className="sr-only">平板扫码连接</DialogTitle>
+                <DialogDescription className="sr-only">用平板 App 扫描二维码连接本机局域网服务</DialogDescription>
+
+                <button
+                  type="button"
+                  className="ib fy-ov0-close"
+                  aria-label="关闭平板扫码"
+                  onClick={() => setQrOpen(false)}
+                >
+                  <X size={22} strokeWidth={1.6} aria-hidden="true" />
+                </button>
+
+                <div className="pair">
+                  <div className={'qr fy-pair-qr' + (pairReady ? ' is-ready' : '')}>
+                    {state.tablet.qrCodeDataUrl ? (
+                      <TabletQrCard tablet={{ ...state.tablet, selectedAddress: pairAddress }} size={360} />
+                    ) : pairAddress ? (
+                      <div className="fy-qr-card">
+                        <div className="fy-qr-frame" style={{ color: 'var(--v2-day-ink)' }}>
+                          <QrCodeSvg value={pairAddress} className="fy-qr-img" />
+                        </div>
+                      </div>
+                    ) : (
+                      <span className="fy-pair-qr-pending">暂无可用局域网地址</span>
+                    )}
                     <P5QrGrid address={pairAddress} />
                   </div>
-                  <div className="fy-pair-addr-row">
-                    {pairRoomCode && (
-                      <div className="fy-pair-room-code" data-testid="pairing-room-code" role="group" aria-label={`房间码 ${pairRoomCode}`}>
-                        <span className="fy-pair-room-label">房间码</span>
-                        <strong className="fy-pair-room-digits">{pairRoomCode}</strong>
-                      </div>
-                    )}
-                    <div className="fy-pair-url url" data-testid="pairing-url">
-                      <code data-testid="pairing-url-value">http://{p5AddressHost(pairAddress)}</code>
-                      <button type="button" className={'fy-pair-copy copy' + (qrCopied ? ' ok' : '')} data-testid="pairing-copy" onClick={copyTabletLink}>
-                        {qrCopied ? '已复制' : '复制'}
-                      </button>
-                    </div>
-                  </div>
-                  {pairView === 'address'
-                    ? <div className="fy-pair-qrhint qrhint" data-testid="pairing-qr-hint">同一个局域网，平板扫上方二维码</div>
-                    : <button type="button" className="fy-pair-address-link" onClick={() => { setPairAddressError(null); setPairView('address') }}>选择本机地址</button>}
-                </div>
-                {pairView === 'address' ? (
-                  <div className="fy-pair-right right">
-                    <div className="fy-pair-nav">
+
+                  <div className="fy-ov0-right">
+                    <div
+                      className="cd1"
+                      data-testid="pairing-room-code"
+                      role="group"
+                      aria-label={pairRoomCode ? `房间码 ${pairRoomCode}` : '房间码'}
+                    >
+                      <span className="fy-ov0-code">{pairRoomCode || '----'}</span>
                       <button
                         type="button"
-                        className="fy-pair-back"
-                        data-testid="network-back"
-                        onClick={() => { setPairAddressError(null); setPairView('seats') }}
+                        className={'ib' + (qrCopied ? ' on' : '')}
+                        aria-label={qrCopied ? '已复制' : '复制'}
+                        title={pairAddress ? `复制连接地址 ${p5AddressHost(pairAddress)}` : '复制房间码'}
+                        data-testid="pairing-copy"
+                        onClick={copyTabletLink}
                       >
-                        <ArrowLeft size={15} aria-hidden="true" />
-                        <span>返回入座</span>
-                      </button>
-                      <button type="button" className="fy-pair-close" aria-label="关闭平板扫码" onClick={() => setQrOpen(false)}>
-                        <X size={16} aria-hidden="true" />
+                        {qrCopied ? <Check size={22} strokeWidth={1.8} aria-hidden="true" /> : <Copy size={22} strokeWidth={1.6} aria-hidden="true" />}
                       </button>
                     </div>
-                    <div className="rhead">
-                      <h3 className="disp" data-testid="network-title">选择本机地址</h3>
-                      <span>多网卡环境可手动切换</span>
+
+                    <div className="fy-ov0-sr-meta">
+                      <span className="fy-pair-count" data-testid="pairing-count">{seatCount} / {pairTotalSeats}</span>
+                      <span className="fy-pair-hint" data-testid="pairing-hint">{seatHint}</span>
                     </div>
-                    <div className="p5-nics nics">
-                      {(() => {
-                        const items = resolvePairAddressItems(state.tablet)
-                        const seenKinds = new Set<string>()
-                        return items.map((item, index) => {
-                          const label = addressKindLabel(item.kind, index)
-                          const Icon = item.kind === 'wifi' ? Wifi : item.kind === 'ethernet' ? Monitor : Network
-                          const legacyIndex = state.tablet!.addresses?.indexOf(item.url) ?? -1
-                          const rowIndex = legacyIndex >= 0 ? legacyIndex : index
-                          const kindTestId = item.kind === 'wifi'
-                            ? 'network-nic-wifi'
-                            : item.kind === 'ethernet'
-                              ? 'network-nic-ethernet'
-                              : item.kind === 'virtual'
-                                ? 'network-nic-virtual'
-                                : undefined
-                          const testId = kindTestId && !seenKinds.has(kindTestId) ? kindTestId : undefined
-                          if (kindTestId) seenKinds.add(kindTestId)
-                          return (
-                            <button
-                              key={item.url}
-                              type="button"
-                              className={'p5-nic nic' + (pairAddress === item.url ? ' sel' : '') + (item.kind === 'virtual' ? ' dim' : '')}
-                              data-testid={testId}
-                              onClick={() => choosePairAddress(item.url, rowIndex)}
-                              aria-pressed={pairAddress === item.url}
-                            >
-                              <span className="ico"><Icon size={18} strokeWidth={1.6} aria-hidden="true" /></span>
-                              <span className="meta">
-                                <span className="name">
-                                  {label}
-                                  {item.recommended && <span className="rec"><i />推荐</span>}
-                                </span>
-                                {item.adapterName && <span className="adapter-name">{item.adapterName}</span>}
-                              </span>
-                              <span className="nic-right">
-                                <span className="ip">{p5AddressHost(item.url)}</span>
-                                <i className="dotr" />
-                              </span>
-                            </button>
-                          )
-                        })
-                      })()}
-                    </div>
-                    {pairAddressError && (
-                      <p className="fy-pair-error" role="alert" data-testid="network-error">{pairAddressError}</p>
-                    )}
-                    {state.tablet.firewall && (
-                      <div className="fw0" data-testid="network-firewall-panel">
-                        <b
-                          className={state.tablet.firewall.state === 'BlockedOrMissing' || state.tablet.firewall.state === 'Error' ? 'w' : undefined}
-                          data-testid="network-firewall-status"
-                        >
-                          {state.tablet.firewall.statusText || '等待检测'}
-                        </b>
-                        <button
-                          type="button"
-                          className="tx"
-                          data-testid="network-firewall-check"
-                          disabled={state.tablet.firewall.isBusy}
-                          onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'check-firewall', row: 0, column: 0, desired: true } })}
-                        >
-                          {state.tablet.firewall.isBusy ? '检测中' : '检测'}
-                        </button>
-                        {state.tablet.firewall.canConfigure && (
-                          <button
-                            type="button"
-                            className="tx on"
-                            data-testid="network-firewall-configure"
-                            disabled={state.tablet.firewall.isBusy}
-                            onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'configure-firewall', row: 0, column: 0, desired: true } })}
-                          >
-                            一键放行
-                          </button>
-                        )}
-                        {state.tablet.firewall.commandText && (
-                          <button
-                            type="button"
-                            className="tx"
-                            data-testid="network-firewall-copy"
-                            onClick={() => {
-                              void run({ command: 'tablet.edit', payload: { operation: 'copy-firewall-command', row: 0, column: 0, desired: true } })
-                              if (state.tablet?.firewall?.commandText) {
-                                void navigator.clipboard?.writeText(state.tablet.firewall.commandText).catch(() => {})
-                              }
-                            }}
-                          >
-                            复制命令
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="tx"
-                          data-testid="network-firewall-open-settings"
-                          onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'open-firewall-settings', row: 0, column: 0, desired: true } })}
-                        >
-                          系统设置
-                        </button>
-                      </div>
-                    )}
-                    <div className="p5-pair-foot foot">
-                      <div className="p5-seat-dots seatsmini">
-                        <div className="dots">{Array.from({ length: pairTotalSeats }, (_, index) => <i key={index} className={index < seatCount ? 'on' : ''} />)}</div>
-                        <span>已连 {seatCount} / {pairTotalSeats}</span>
-                      </div>
-                      <Button className="fy-pair-done" variant="outline" data-testid="network-done" onClick={() => { setPairAddressError(null); setPairView('seats') }}>完成</Button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="fy-pair-right">
-                    <button type="button" className="fy-pair-close" aria-label="关闭平板扫码" onClick={() => setQrOpen(false)}>
-                      <X size={16} aria-hidden="true" />
-                    </button>
-                    <div className="fy-pair-count cnt">
-                      <span key={seatCount} className="fy-pair-count-value">{seatCount}</span>
-                      <small> / {pairTotalSeats}</small>
-                    </div>
-                    <div className="fy-pair-hint hint" data-testid="pairing-hint">{seatHint}</div>
-                    <div className="fy-pair-slots slots">
-                      {seatNames.map((name,i) => {
-                        const device = roster[i] ? roster[i].device : seatDevices.get(name)
-                        const joined = roster[i]?.joined ?? state.tablet!.joinedRoles.includes(name)
-                        return (
-                          <div key={roster[i]?.roleId ?? name} className={'fy-pair-slot slot' + (joined ? ' is-on on' : '')} data-testid={`pairing-slot-${i + 1}`}>
-                            <span className="fy-pair-av av" aria-hidden="true">{pairImages[i] ? <img alt="" src={pairImages[i]} onError={roster[i]?.image ? () => setFailedPairKey(pairKey) : undefined}/> : Array.from(name)[0]}</span>
-                            <span className="fy-pair-nm nm"><span>{name}</span><small>{joined ? device ?? '已接入' : ''}</small></span>
-                          </div>
-                        )
-                      })}
-                    </div>
-                    {state.tablet.takeoverPin && (
-                      <div className="pin0" data-testid="pairing-takeover-panel" aria-label="管理员接管码">
-                        {state.tablet.takeoverPin.isActive && state.tablet.takeoverPin.activePin ? (
-                          <b data-testid="pairing-takeover-pin">{state.tablet.takeoverPin.activePin}</b>
-                        ) : (
-                          <small data-testid="pairing-takeover-status">{state.tablet.takeoverPin.statusText}</small>
-                        )}
-                        {state.tablet.takeoverPin.isActive && state.tablet.takeoverPin.countdown && (
-                          <small data-testid="pairing-takeover-countdown">
-                            剩余 {state.tablet.takeoverPin.countdown}
-                          </small>
-                        )}
-                        <button
-                          type="button"
-                          className="tx"
-                          data-testid="pairing-takeover-generate"
-                          onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'generate-takeover-pin', row: 0, column: 0, desired: true } })}
-                        >
-                          {state.tablet.takeoverPin.isActive ? '重新生成' : '管理员接管码'}
-                        </button>
-                        {(state.tablet.takeoverPin.isActive || state.tablet.takeoverPin.isLockedOut) && (
-                          <button
-                            type="button"
-                            className="tx"
-                            data-testid="pairing-takeover-revoke"
-                            onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'revoke-takeover-pin', row: 0, column: 0, desired: false } })}
-                          >
-                            作废
-                          </button>
-                        )}
-                      </div>
-                    )}
-                    {showPairingStartCta ? (
+
+                    {pairView === 'address' ? (
                       <>
-                        {pairRequiresAdmin && (
-                          <p className="fy-pair-admin-note" role="status" data-testid="pairing-admin-hint">
-                            需至少一位在线管理员才能开局
-                          </p>
+                        <div className="nic">
+                          {(() => {
+                            const items = resolvePairAddressItems(state.tablet)
+                            const seenKinds = new Set<string>()
+                            return items.map((item, index) => {
+                              const label = addressKindLabel(item.kind, index)
+                              const legacyIndex = state.tablet!.addresses?.indexOf(item.url) ?? -1
+                              const rowIndex = legacyIndex >= 0 ? legacyIndex : index
+                              const kindTestId = item.kind === 'wifi'
+                                ? 'network-nic-wifi'
+                                : item.kind === 'ethernet'
+                                  ? 'network-nic-ethernet'
+                                  : item.kind === 'virtual'
+                                    ? 'network-nic-virtual'
+                                    : undefined
+                              const testId = kindTestId && !seenKinds.has(kindTestId) ? kindTestId : undefined
+                              if (kindTestId) seenKinds.add(kindTestId)
+                              return (
+                                <button
+                                  key={item.url}
+                                  type="button"
+                                  className={'p5-nic' + (pairAddress === item.url ? ' on sel' : '') + (item.kind === 'virtual' ? ' dim' : '')}
+                                  data-testid={testId}
+                                  onClick={() => choosePairAddress(item.url, rowIndex)}
+                                  aria-pressed={pairAddress === item.url}
+                                >
+                                  <span>{label}</span>
+                                  {item.recommended && <span className="fy-nic-rec">推荐</span>}
+                                  {item.adapterName && <small className="fy-nic-adapter">{item.adapterName}</small>}
+                                  <em>{p5AddressHost(item.url)}</em>
+                                </button>
+                              )
+                            })
+                          })()}
+                        </div>
+
+                        <div className="fy-nic-url-row" data-testid="pairing-url">
+                          <code data-testid="pairing-url-value">http://{p5AddressHost(pairAddress)}</code>
+                          <button type="button" className={'tx' + (qrCopied ? ' on' : '')} onClick={copyTabletLink}>
+                            {qrCopied ? '已复制' : '复制地址'}
+                          </button>
+                        </div>
+
+                        {pairAddressError && (
+                          <p className="fy-pair-error" role="alert" data-testid="network-error">{pairAddressError}</p>
                         )}
-                        <Button
-                          className={'fy-pair-start go' + (!pairStartDisabled ? ' is-ready ready' : '')}
-                          variant="default"
-                          data-testid="pairing-cta"
-                          disabled={pairStartDisabled}
-                          aria-busy={isShellPending('session.start') || undefined}
-                          onClick={() => {
-                            if (pairCanStart && startAction && isEmptyCommand(startAction.command)) {
-                              fireShellLocked('session.start', () =>
-                                run({ command: 'session.start', payload: {} }).then(accepted => {
-                                  if (accepted) setQrOpen(false)
-                                  return accepted
-                                }))
-                            }
-                          }}
-                        >
-                          开始本局
-                        </Button>
+
+                        {state.tablet.firewall && (
+                          <div className="fw0" data-testid="network-firewall-panel">
+                            <b
+                              className={isFirewallBlocked ? 'w' : undefined}
+                              data-testid="network-firewall-status"
+                            >
+                              {state.tablet.firewall.statusText || '等待检测'}
+                            </b>
+                            <button
+                              type="button"
+                              className="tx"
+                              data-testid="network-firewall-check"
+                              disabled={state.tablet.firewall.isBusy}
+                              onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'check-firewall', row: 0, column: 0, desired: true } })}
+                            >
+                              {state.tablet.firewall.isBusy ? '检测中' : '检测'}
+                            </button>
+                            {state.tablet.firewall.canConfigure && (
+                              <button
+                                type="button"
+                                className="tx on"
+                                data-testid="network-firewall-configure"
+                                disabled={state.tablet.firewall.isBusy}
+                                onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'configure-firewall', row: 0, column: 0, desired: true } })}
+                              >
+                                一键放行
+                              </button>
+                            )}
+                            {state.tablet.firewall.commandText && (
+                              <button
+                                type="button"
+                                className="tx"
+                                data-testid="network-firewall-copy"
+                                onClick={() => {
+                                  void run({ command: 'tablet.edit', payload: { operation: 'copy-firewall-command', row: 0, column: 0, desired: true } })
+                                  if (state.tablet?.firewall?.commandText) {
+                                    void navigator.clipboard?.writeText(state.tablet.firewall.commandText).catch(() => {})
+                                  }
+                                }}
+                              >
+                                复制命令
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="tx"
+                              data-testid="network-firewall-open-settings"
+                              onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'open-firewall-settings', row: 0, column: 0, desired: true } })}
+                            >
+                              系统设置
+                            </button>
+                          </div>
+                        )}
+
+                        <div className="fy-ov0-switch">
+                          <button
+                            type="button"
+                            className="tx"
+                            data-testid="network-back"
+                            onClick={() => { setPairAddressError(null); setPairView('seats') }}
+                          >
+                            看谁连上了
+                          </button>
+                          <span className="p5-seat-dots fy-ov0-dots">
+                            <span className="dots">{Array.from({ length: pairTotalSeats }, (_, index) => <i key={index} className={index < seatCount ? 'on' : ''} />)}</span>
+                            <span>已连 {seatCount} / {pairTotalSeats}</span>
+                          </span>
+                        </div>
                       </>
                     ) : (
-                      <Button className="fy-pair-close-btn" variant="outline" data-testid="pairing-close" onClick={() => setQrOpen(false)}>关闭</Button>
+                      <>
+                        <div className="ho" data-testid="pairing-slots">
+                          {seatNames.map((name, i) => {
+                            const device = roster[i] ? roster[i].device : seatDevices.get(name)
+                            const joined = roster[i]?.joined ?? state.tablet!.joinedRoles.includes(name)
+                            return (
+                              <div
+                                key={roster[i]?.roleId ?? name}
+                                className={'fy-pair-slot' + (joined ? ' is-on' : ' no')}
+                                data-testid={`pairing-slot-${i + 1}`}
+                                title={joined ? (device ? `${name} · ${device}` : `${name} · 已接入`) : `${name} · 未连接`}
+                              >
+                                <span className="fy-ho-av" aria-hidden="true">
+                                  {pairImages[i]
+                                    ? <img alt="" src={pairImages[i]} onError={roster[i]?.image ? () => setFailedPairKey(pairKey) : undefined} />
+                                    : Array.from(name)[0]}
+                                </span>
+                                <span className="fy-ho-nm">{name}</span>
+                              </div>
+                            )
+                          })}
+                        </div>
+
+                        <div className="fy-ov0-switch">
+                          <button
+                            type="button"
+                            className="tx"
+                            onClick={() => { setPairAddressError(null); setPairView('address') }}
+                          >
+                            换本机地址
+                          </button>
+                          {pinState && (
+                            <button
+                              type="button"
+                              className={'tx' + (pinOpen ? ' on' : '')}
+                              data-testid="pairing-takeover-toggle"
+                              aria-pressed={pinOpen}
+                              onClick={() => {
+                                if (pinOpen) {
+                                  setPinPanelPref(false)
+                                } else {
+                                  setPinPanelPref(true)
+                                  if (!pinState.isActive && !pinState.isLockedOut) {
+                                    void run({ command: 'tablet.edit', payload: { operation: 'generate-takeover-pin', row: 0, column: 0, desired: true } })
+                                  }
+                                }
+                              }}
+                            >
+                              管理员接管码
+                            </button>
+                          )}
+                        </div>
+
+                        {pinState && pinOpen && (
+                          <div className="pin0" data-testid="pairing-takeover-panel" aria-label="管理员接管码">
+                            {pinState.isActive && formattedPin ? (
+                              <b data-testid="pairing-takeover-pin">{formattedPin}</b>
+                            ) : (
+                              <small data-testid="pairing-takeover-status">{pinState.statusText}</small>
+                            )}
+                            {pinState.isActive && pinState.countdown && (
+                              <small data-testid="pairing-takeover-countdown">剩余 {pinState.countdown}</small>
+                            )}
+                            <button
+                              type="button"
+                              className="tx"
+                              data-testid="pairing-takeover-generate"
+                              onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'generate-takeover-pin', row: 0, column: 0, desired: true } })}
+                            >
+                              重新生成
+                            </button>
+                            {(pinState.isActive || pinState.isLockedOut) && (
+                              <button
+                                type="button"
+                                className="tx"
+                                data-testid="pairing-takeover-revoke"
+                                onClick={() => {
+                                  setPinPanelPref(false)
+                                  void run({ command: 'tablet.edit', payload: { operation: 'revoke-takeover-pin', row: 0, column: 0, desired: false } })
+                                }}
+                              >
+                                作废
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
-                )}
-              </div>
-              {pairView !== 'address' && state.tablet.firewall && (state.tablet.firewall.state === 'BlockedOrMissing' || state.tablet.firewall.state === 'Error') && (
-                <p className="tip fwt" role="status" data-testid="pairing-firewall-warning">
-                  <span>防火墙没放行，平板可能连不上</span>
-                  {state.tablet.firewall.canConfigure && (
+                </div>
+
+                {pairView !== 'address' && isFirewallBlocked ? (
+                  <p className="tip fwt" role="status" data-testid="pairing-firewall-warning">
+                    <span>防火墙没放行，平板可能连不上</span>
+                    {state.tablet.firewall?.canConfigure && (
+                      <button
+                        type="button"
+                        className="tx on"
+                        data-testid="pairing-firewall-configure"
+                        disabled={state.tablet.firewall.isBusy}
+                        onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'configure-firewall', row: 0, column: 0, desired: true } })}
+                      >
+                        一键放行
+                      </button>
+                    )}
                     <button
                       type="button"
-                      className="tx on"
-                      data-testid="pairing-firewall-configure"
-                      disabled={state.tablet.firewall.isBusy}
-                      onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'configure-firewall', row: 0, column: 0, desired: true } })}
+                      className="tx"
+                      onClick={() => { setPairAddressError(null); setPairView('address') }}
                     >
-                      一键放行
+                      网络
                     </button>
+                  </p>
+                ) : (
+                  <p className="tip" data-testid="pairing-qr-hint">同一个 Wi-Fi，平板扫码加入</p>
+                )}
+
+                <div className="ft2">
+                  {showPairingStartCta && pairRequiresAdmin && (
+                    <span className="fy-pair-admin-note" role="status" data-testid="pairing-admin-hint">
+                      需至少一位在线管理员才能开局
+                    </span>
                   )}
                   <button
                     type="button"
                     className="tx"
-                    onClick={() => { setPairAddressError(null); setPairView('address') }}
+                    data-testid={pairView === 'address' ? 'network-done' : 'pairing-close'}
+                    onClick={() => {
+                      if (pairView === 'address') {
+                        setPairAddressError(null)
+                        setPairView('seats')
+                      } else {
+                        setQrOpen(false)
+                      }
+                    }}
                   >
-                    网络
+                    完成
                   </button>
-                </p>
-              )}
-            </DialogContent>
-          </Dialog>
-        )}
+                  {showPairingStartCta && (
+                    <button
+                      type="button"
+                      className={'cta' + (!pairStartDisabled ? ' is-ready' : '')}
+                      data-testid="pairing-cta"
+                      aria-label="开始本局"
+                      disabled={pairStartDisabled}
+                      aria-busy={isShellPending('session.start') || undefined}
+                      onClick={() => {
+                        if (pairCanStart && startAction && isEmptyCommand(startAction.command)) {
+                          fireShellLocked('session.start', () =>
+                            run({ command: 'session.start', payload: {} }).then(accepted => {
+                              if (accepted) setQrOpen(false)
+                              return accepted
+                            }))
+                        }
+                      }}
+                    >
+                      开始
+                    </button>
+                  )}
+                </div>
+              </DialogContent>
+            </Dialog>
+          )
+        })()}
       </div>
   )
 
