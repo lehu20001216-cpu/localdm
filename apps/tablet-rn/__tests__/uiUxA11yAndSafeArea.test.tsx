@@ -555,7 +555,7 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
     expect(Number(dlActions.bottom)).toBeGreaterThanOrEqual(46);
     const skipBtn = container.querySelector<HTMLButtonElement>('[data-testid="download-enter-btn"]')!;
     expect(skipBtn.getAttribute('role')).toBe('button');
-    expect(skipBtn.getAttribute('aria-label')).toBe('先进去玩');
+    expect(skipBtn.getAttribute('aria-label')).toBe('等待下载完成');
 
     mockApp = makeBaseApp({
       catalog: {

@@ -1275,6 +1275,7 @@ export function ReaderScreen({
     </>
   );
   if (renderFrame) {
+    if (viewerPage !== null && !app.personalBoardOpen) return zoomLayer;
     const go = (n: number) => {
       if (n < minPage || n > pageCount || n > openedPages + 1) return;
       if (n === 0) {
@@ -1288,10 +1289,8 @@ export function ReaderScreen({
         else showToast('离线未下载这一页');
       }
     };
-    const frameNode = renderFrame({
-      pageKind,
-      stage: viewerPage !== null && app.personalBoardOpen ? zoomLayer : readingStage,
-      hideChrome, pageCount, displayPage, hasCover: hasRoleCover, cover: typeof coverSrc === 'number' ? null : coverSrc,
+    return renderFrame({
+      pageKind, stage: viewerPage !== null ? zoomLayer : readingStage, hideChrome, pageCount, displayPage, hasCover: hasRoleCover, cover: typeof coverSrc === 'number' ? null : coverSrc,
       pageAspectRatio: activeManualAspect,
       onNavigate: go,
       onUnseal: n => {
@@ -1321,19 +1320,6 @@ export function ReaderScreen({
       },
       tip: toastMsg, dismiss: () => setToastMsg(null),
     });
-    if (viewerPage !== null && !app.personalBoardOpen) {
-      return (
-        <View style={styles.root}>
-          <View style={StyleSheet.absoluteFill} pointerEvents="none">
-            {frameNode}
-          </View>
-          <View style={[StyleSheet.absoluteFill, { zIndex: 50 }]}>
-            {zoomLayer}
-          </View>
-        </View>
-      );
-    }
-    return frameNode;
   }
 
   return (
@@ -2843,47 +2829,6 @@ function FullscreenReaderOverlay({
 
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  const fsEnterOpacity = useSharedValue(reducedMotion ? 1 : 0);
-  const fsEnterScale = useSharedValue(reducedMotion ? 1 : 0.94);
-  const fsClosingRef = useRef(false);
-  useEffect(() => {
-    fsClosingRef.current = false;
-    if (reducedMotion) {
-      fsEnterOpacity.value = 1;
-      fsEnterScale.value = 1;
-      return;
-    }
-    const enterEasing = Easing.bezier(0.22, 1, 0.36, 1);
-    fsEnterOpacity.value = withTiming(1, { duration: 220, easing: enterEasing });
-    fsEnterScale.value = withTiming(1, { duration: 240, easing: enterEasing });
-  }, [fsEnterOpacity, fsEnterScale, reducedMotion]);
-  const finishClose = useCallback(() => {
-    onCloseRef.current();
-  }, []);
-  const requestClose = useCallback(() => {
-    if (fsClosingRef.current) return;
-    fsClosingRef.current = true;
-    if (reducedMotion) {
-      onCloseRef.current();
-      return;
-    }
-    const exitEasing = Easing.bezier(0.4, 0, 1, 1);
-    fsEnterScale.value = withTiming(0.95, { duration: 160, easing: exitEasing });
-    fsEnterOpacity.value = withTiming(
-      0,
-      { duration: 160, easing: exitEasing },
-      (finished) => {
-        'worklet';
-        if (finished) runOnJS(finishClose)();
-      },
-    );
-  }, [finishClose, fsEnterOpacity, fsEnterScale, reducedMotion]);
-  const fsRootAnim = useAnimatedStyle(() => ({
-    opacity: fsEnterOpacity.value,
-  }));
-  const fsEnterStageAnim = useAnimatedStyle(() => ({
-    transform: [{ scale: fsEnterScale.value }],
-  }));
   const stepPageRef = useRef(stepPage);
   stepPageRef.current = stepPage;
   const commitFsPageRef = useRef((target: number) => {
@@ -2900,8 +2845,8 @@ function FullscreenReaderOverlay({
   redoFallbackRef.current = () => app.readerNotes?.redoStroke?.(inkPage);
 
   const handleCloseFromGesture = useCallback(() => {
-    requestClose();
-  }, [requestClose]);
+    onCloseRef.current();
+  }, []);
   const handleStepFromGesture = useCallback((dir: number) => {
     stepPageRef.current(dir);
   }, []);
@@ -3199,29 +3144,15 @@ function FullscreenReaderOverlay({
         if (ok === false) return;
         if (e.pointerType === STYLUS_POINTER_TYPE) return;
         if (fingerActiveSV.value === 1) return;
-        const baseLeft = pageHitLeftSV.value;
-        const baseTop = pageHitTopSV.value;
-        const baseRight = pageHitRightSV.value;
-        const baseBottom = pageHitBottomSV.value;
-        const cx = (baseLeft + baseRight) / 2;
-        const cy = (baseTop + baseBottom) / 2;
-        const s = scale.value;
-        const curLeft = cx + (baseLeft - cx) * s + tx.value;
-        const curRight = cx + (baseRight - cx) * s + tx.value;
-        const curTop = cy + (baseTop - cy) * s + ty.value;
-        const curBottom = cy + (baseBottom - cy) * s + ty.value;
-        const inPage =
-          e.x >= curLeft &&
-          e.x <= curRight &&
-          e.y >= curTop &&
-          e.y <= curBottom;
-        // 放大态轻点纸面内不复位缩放、不误退出；点按纸面外空白区域直接退出
+        // 放大态轻点不复位缩放、不误退出
         if (scale.value > 1.05) {
-          if (!inPage) {
-            runOnJS(handleCloseFromGesture)();
-          }
           return;
         }
+        const inPage =
+          e.x >= pageHitLeftSV.value &&
+          e.x <= pageHitRightSV.value &&
+          e.y >= pageHitTopSV.value &&
+          e.y <= pageHitBottomSV.value;
         // 未开启书写模式且未放大时，点按空白区域（或分屏左侧轻点退出放大）即可退出
         if (!inPage || fromSplitSV.value === 1 || supportsInkSV.value === 0) {
           runOnJS(handleCloseFromGesture)();
@@ -3229,7 +3160,7 @@ function FullscreenReaderOverlay({
       }),
     );
   }, [
-    decision.tap, doubleTap, fingerActiveSV, scale, tx, ty,
+    decision.tap, doubleTap, fingerActiveSV, scale,
     pageHitLeftSV, pageHitRightSV, pageHitTopSV, pageHitBottomSV,
     fromSplitSV, supportsInkSV, handleCloseFromGesture,
   ]);
@@ -3372,7 +3303,7 @@ function FullscreenReaderOverlay({
     if (isZoomed) {
       resetZoomAll();
     } else if (!fingerActive) {
-      requestClose();
+      onClose();
     }
   };
 
@@ -3402,7 +3333,7 @@ function FullscreenReaderOverlay({
     <WebDialogContainer
       visible
       accessibilityLabel="全屏阅读"
-      onClose={requestClose}
+      onClose={onClose}
       style={
         splitBoard
           ? [{ position: 'absolute', left: 0, top: 0, bottom: 0, width: fsAvailW, zIndex: 40 }]
@@ -3411,28 +3342,26 @@ function FullscreenReaderOverlay({
             : undefined
       }
     >
-      <Animated.View
+      <View
         style={[
           styles.fsRoot,
           { backgroundColor: designAlpha(palette.deep, 0.97) },
           splitBoard ? { width: fsAvailW } : null,
-          fsRootAnim,
         ]}
         testID="fullscreen-reader-overlay"
-        onAccessibilityEscape={requestClose}
+        onAccessibilityEscape={onClose}
         accessibilityActions={[{ name: 'escape', label: '关闭全屏阅读' }]}
         onAccessibilityAction={(event) => {
           if (event.nativeEvent.actionName === 'escape') {
-            requestClose();
+            onClose();
           }
         }}
       >
-      <Animated.View
+      <View
         ref={stageContainerRef}
         style={[
           styles.fsStageContainer,
           StyleSheet.absoluteFill,
-          fsEnterStageAnim,
         ]}
       >
         {sealed ? (
@@ -3495,7 +3424,7 @@ function FullscreenReaderOverlay({
                 }}
                 onDismissDragEnd={(vy) => {
                   if (dismissY.value > 110 || vy > 800) {
-                    requestClose();
+                    onClose();
                   } else {
                     dismissY.value = withSpring(0, MOTION.springConfig);
                   }
@@ -3654,7 +3583,7 @@ function FullscreenReaderOverlay({
             />
           </View>
         ) : null}
-      </Animated.View>
+      </View>
 
       {/* 右下角极小半透明悬浮笔按钮 + 紧凑展开工具面板（默认收起，不自动弹出顶部横条） */}
       <View
@@ -3863,7 +3792,7 @@ function FullscreenReaderOverlay({
                 </>
               ) : null}
               <ActionPressable testID="fs-close-btn" accessibilityRole="button" accessibilityLabel="关闭全屏阅读"
-                hitSlop={5} onPress={requestClose}>
+                hitSlop={5} onPress={onClose}>
                 <GlassSurface borderRadius={18} style={[styles.fsToolBtn, { width: 36, height: 36 }]}>
                   <AppIcon name="x" size={15} color="#f5f2eb" />
                 </GlassSurface>
@@ -3918,7 +3847,7 @@ function FullscreenReaderOverlay({
           }}
         />
       ) : null}
-      </Animated.View>
+      </View>
     </WebDialogContainer>
   );
 }

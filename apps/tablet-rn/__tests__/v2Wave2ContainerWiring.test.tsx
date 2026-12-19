@@ -963,7 +963,7 @@ describe('Wave 2：Waiting / Lobby / Download / ReaderPort / ChatPort 容器接�
     expect(container.textContent).toContain('还差 32 MB');
 
     await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="download-enter-btn"]')!.click());
-    expect(mockApp.skipDownload).toHaveBeenCalledTimes(1);
+    expect(mockApp.skipDownload).not.toHaveBeenCalled();
 
     await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="download-settings-btn"]')!.click());
     expect(container.querySelector('[data-testid="reading-settings-modal"]')).not.toBeNull();
