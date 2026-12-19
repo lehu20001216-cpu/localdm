@@ -4,6 +4,8 @@ import path from 'node:path'
 import { waitForLayoutSettle } from './helpers/geometry'
 
 const BURYME_PKG_PATH = 'C:/Users/ASUS/AppData/Local/LocalDm/packages/pkg-37327a10beae-1.json'
+const BURYME_ASSETS_ROOT = 'C:/Users/ASUS/AppData/Local/LocalDm/assets/b2e11e139138101fabedb7cc9ca6af5fe3de3ad14d4df8084afb6e9bfe5a27e7'
+const BURYME_COVER_PATH = `${BURYME_ASSETS_ROOT}/cover-candidates/47f043802602427aad4e797110c45077c82c0f0b65976dce5dc5dbc29610699e.jpg`
 const COMPARE_OUT_DIR = 'D:/2/dev/dm/.local/design/第二版/实现对照-详情'
 
 const DISPOSITION_NAMES = [
@@ -102,6 +104,28 @@ function loadBuryMePreview() {
   }
 }
 
+function loadBuryMeRoleImageRelPaths(): (string | null)[] {
+  const raw = JSON.parse(fs.readFileSync(BURYME_PKG_PATH, 'utf-8'))
+  const tabletAssets = (raw.Tablet?.Assets ?? {}) as Record<string, { RelativePath?: string }>
+  return (raw.Roles ?? []).map((r: Record<string, unknown>, idx: number) => {
+    const roleId = String(r.RoleId ?? `角色 ${idx + 1}`)
+    const intro = raw.Tablet?.PublicRoleIntroductions?.[roleId]
+    const imageAssetId = typeof intro?.ImageAssetId === 'string' ? intro.ImageAssetId : ''
+    return imageAssetId ? tabletAssets[imageAssetId]?.RelativePath ?? null : null
+  })
+}
+
+let cachedCoverDataUrl: string | null = null
+function loadBuryMeCoverDataUrl(): string {
+  if (cachedCoverDataUrl) return cachedCoverDataUrl
+  if (!fs.existsSync(BURYME_COVER_PATH)) {
+    throw new Error(`未找到真实封面图：${BURYME_COVER_PATH}`)
+  }
+  const buf = fs.readFileSync(BURYME_COVER_PATH)
+  cachedCoverDataUrl = `data:image/jpeg;base64,${buf.toString('base64')}`
+  return cachedCoverDataUrl
+}
+
 async function bootDetailHarness(
   page: Page,
   previewData: ReturnType<typeof loadBuryMePreview>,
@@ -115,9 +139,28 @@ async function bootDetailHarness(
     withFirewallBlocked?: boolean
   },
 ) {
+  const roleImageRelPaths = loadBuryMeRoleImageRelPaths()
+  const roleHashes = roleImageRelPaths.map((rel, idx) =>
+    rel ? `b00000000000000000000000000000000000000000000000000000000000000${idx}` : null,
+  )
+  const hashToPath = new Map<string, string>()
+  roleImageRelPaths.forEach((rel, idx) => {
+    const h = roleHashes[idx]
+    if (rel && h) hashToPath.set(h, path.join(BURYME_ASSETS_ROOT, rel))
+  })
+  const coverDataUrl = loadBuryMeCoverDataUrl()
+
   await page.route('**/*', async route => {
     const u = new URL(route.request().url())
-    if (u.origin === 'https://paletale.local') {
+    if (u.origin === 'https://paletale.local' && u.pathname.startsWith('/seat-image/')) {
+      const hash = u.pathname.slice('/seat-image/'.length)
+      const fullPath = hashToPath.get(hash) ?? ''
+      if (fullPath && fs.existsSync(fullPath)) {
+        await route.fulfill({ status: 200, contentType: 'image/png', body: fs.readFileSync(fullPath) })
+      } else {
+        await route.abort()
+      }
+    } else if (u.origin === 'https://paletale.local') {
       const target = 'http://127.0.0.1:4173' + u.pathname + u.search
       const res = await page.request.get(target)
       await route.fulfill({ status: res.status(), headers: res.headers(), body: await res.body() })
@@ -133,7 +176,7 @@ async function bootDetailHarness(
     bgmSummary: options?.bgmSummary ?? previewData.bgmSummary,
   }
 
-  await page.addInitScript(({ preview, opts }) => {
+  await page.addInitScript(({ preview, opts, coverUrl, hashes }) => {
     const epoch = '77777777-7777-4777-8777-777777777777'
     let revision = 1
     const roleNames = preview.roles.map((r: { name: string }) => r.name)
@@ -143,7 +186,7 @@ async function bootDetailHarness(
       playerCount: preview.playerCount,
       canStart: preview.canStart,
       lastPlayedAt: null,
-      coverUrl: null,
+      coverUrl,
       accentColor: null,
     }
     const introReview = {
@@ -152,12 +195,12 @@ async function bootDetailHarness(
       synopsisStatus: 'confirmed',
       synopsisSources: [],
       clueSources: [],
-      roles: preview.roles.map((r: { name: string; description: string | null }) => ({
+      roles: preview.roles.map((r: { name: string; description: string | null }, idx: number) => ({
         roleId: r.name,
         displayName: r.name,
         description: r.description,
         status: 'confirmed',
-        imageUrl: null,
+        imageUrl: hashes[idx] ? `/seat-image/${hashes[idx]}` : null,
         sources: [],
       })),
     }
@@ -177,6 +220,17 @@ async function bootDetailHarness(
           ],
           selectedAddress: 'http://192.168.1.20:5188/',
           roles: roleNames.map((label: string, idx: number) => ({ label, admin: idx === 0, cards: [] })),
+          seats: roleNames.map((name: string, idx: number) => ({
+            roleId: name,
+            name,
+            image: hashes[idx] ?? null,
+            joined: idx < 4,
+            holding: false,
+            device: idx < 4 ? `${name} 的平板` : null,
+            deviceId: idx < 4 ? `dev-${idx}` : null,
+            admin: idx === 0,
+            online: idx < 4,
+          })),
           grantStatus: '',
           qrCodeDataUrl: null,
           devices: roleNames.slice(0, 4).map((roleName: string, idx: number) => ({
@@ -273,7 +327,7 @@ async function bootDetailHarness(
     Object.defineProperty(window, '__paletaleMode', { value: 'shell', writable: false })
     Object.defineProperty(window, '__paletaleContext', { value: Object.freeze({ epoch, revision }), writable: false })
     Object.defineProperty(window, 'chrome', { value: { webview: wv }, configurable: true })
-  }, { preview: previewPayload, opts: options ?? {} })
+  }, { preview: previewPayload, opts: options ?? {}, coverUrl: coverDataUrl, hashes: roleHashes })
 
   await page.goto('https://paletale.local/')
   await page.waitForSelector('[data-testid="shelf-detail-source"]', { timeout: 10000 })
@@ -292,6 +346,18 @@ test.describe('详情页与连接平板已签字设计稿验收（请将我深�
     await bootDetailHarness(page, preview, { withTablet: true, withTakeoverPin: true, withFirewallBlocked: true })
     await page.getByTestId('shelf-detail-source').click()
     await waitForLayoutSettle(page)
+    await page.evaluate(async () => {
+      await Promise.all(
+        Array.from(document.querySelectorAll('.dt img')).map(img =>
+          (img as HTMLImageElement).complete
+            ? Promise.resolve()
+            : new Promise(resolve => {
+                img.addEventListener('load', resolve, { once: true })
+                img.addEventListener('error', resolve, { once: true })
+              }),
+        ),
+      )
+    })
 
     // 校验概览简介完整显示（无溢出截断）
     const synBox = await page.getByTestId('preview-intro-text-synopsis').evaluate(el => ({
@@ -342,13 +408,48 @@ test.describe('详情页与连接平板已签字设计稿验收（请将我深�
     await page.getByTestId('shelf-detail-source').click()
     await page.getByRole('tab', { name: 'BGM' }).click()
     await waitForLayoutSettle(page)
+    await page.evaluate(async () => {
+      await Promise.all(
+        Array.from(document.querySelectorAll('.dt img')).map(img =>
+          (img as HTMLImageElement).complete
+            ? Promise.resolve()
+            : new Promise(resolve => {
+                img.addEventListener('load', resolve, { once: true })
+                img.addEventListener('error', resolve, { once: true })
+              }),
+        ),
+      )
+    })
     await page.screenshot({ path: path.join(COMPARE_OUT_DIR, 'impl-bgm.png') })
     await expect(page.getByTestId('bgm-panel')).toHaveScreenshot('detail-bgm.png', { animations: 'disabled' })
   })
 
-  test('采集连接平板弹层（二维码、单行防火墙提示、接管码）截图', async ({ page }) => {
+  test('采集连接平板整屏扫码层：正常态', async ({ page }) => {
     const preview = loadBuryMePreview()
-    await bootDetailHarness(page, preview, { withTablet: true, withTakeoverPin: true, withFirewallBlocked: true })
+    await bootDetailHarness(page, preview, { withTablet: true, withTakeoverPin: false, withFirewallBlocked: false })
+    await page.getByRole('button', { name: '连接平板' }).click()
+    await waitForLayoutSettle(page)
+    await expect(page.getByTestId('pairing-room-code')).toBeVisible()
+    await expect(page.getByTestId('pairing-slots').locator('.fy-pair-slot')).toHaveCount(6)
+    await page.evaluate(async () => {
+      await Promise.all(
+        Array.from(document.querySelectorAll('.ov0 img')).map(img =>
+          (img as HTMLImageElement).complete
+            ? Promise.resolve()
+            : new Promise(resolve => {
+                img.addEventListener('load', resolve, { once: true })
+                img.addEventListener('error', resolve, { once: true })
+              }),
+        ),
+      )
+    })
+    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, 'impl-pairing.png') })
+    await expect(page.getByTestId('pairing-pane')).toHaveScreenshot('pairing-default.png', { animations: 'disabled' })
+  })
+
+  test('采集连接平板整屏扫码层：防火墙没放行', async ({ page }) => {
+    const preview = loadBuryMePreview()
+    await bootDetailHarness(page, preview, { withTablet: true, withTakeoverPin: false, withFirewallBlocked: true })
     await page.getByRole('button', { name: '连接平板' }).click()
     await waitForLayoutSettle(page)
     const fwWrap = await page.getByTestId('pairing-firewall-warning').evaluate(el => {
@@ -363,8 +464,40 @@ test.describe('详情页与连接平板已签字设计稿验收（请将我深�
     })
     expect(fwWrap.lines).toBe(1)
     expect(fwWrap.clipped).toBe(false)
+    await page.evaluate(async () => {
+      await Promise.all(
+        Array.from(document.querySelectorAll('.ov0 img')).map(img =>
+          (img as HTMLImageElement).complete
+            ? Promise.resolve()
+            : new Promise(resolve => {
+                img.addEventListener('load', resolve, { once: true })
+                img.addEventListener('error', resolve, { once: true })
+              }),
+        ),
+      )
+    })
+    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, 'impl-pairing-firewall.png') })
+  })
+
+  test('采集连接平板整屏扫码层：管理员接管码', async ({ page }) => {
+    const preview = loadBuryMePreview()
+    await bootDetailHarness(page, preview, { withTablet: true, withTakeoverPin: true, withFirewallBlocked: true })
+    await page.getByRole('button', { name: '连接平板' }).click()
+    await waitForLayoutSettle(page)
     await expect(page.getByTestId('pairing-takeover-pin')).toBeVisible()
-    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, 'impl-pairing.png') })
+    await page.evaluate(async () => {
+      await Promise.all(
+        Array.from(document.querySelectorAll('.ov0 img')).map(img =>
+          (img as HTMLImageElement).complete
+            ? Promise.resolve()
+            : new Promise(resolve => {
+                img.addEventListener('load', resolve, { once: true })
+                img.addEventListener('error', resolve, { once: true })
+              }),
+        ),
+      )
+    })
+    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, 'impl-pairing-pin.png') })
     await expect(page.getByTestId('pairing-pane')).toHaveScreenshot('pairing-firewall-pin.png', { animations: 'disabled' })
   })
 })

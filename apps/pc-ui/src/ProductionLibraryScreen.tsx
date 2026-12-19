@@ -8,6 +8,7 @@ import {
   readLocalLastPlayed,
   readPersistedSelection,
   recordLocalLastPlayed,
+  shelfCoverUrl as resolveDetailCoverUrl,
   sortShelfRows,
   writePersistedSelection,
 } from './shelf-layout'
@@ -651,9 +652,9 @@ export function ProductionLibrary({
     })
   }
 
-  function renderCover(row: PcLibraryRow) {
+  function renderCover(row: PcLibraryRow, allowDetailCover = false) {
     const key = libraryRowKey(row.key)
-    const url = shelfCoverUrl(row.coverUrl)
+    const url = allowDetailCover ? resolveDetailCoverUrl(row.coverUrl) : shelfCoverUrl(row.coverUrl)
     const accent = row.accentColor && /^#[a-f0-9]{6}$/i.test(row.accentColor) ? row.accentColor : null
     if (url && !failedCovers[key]) {
       return (
@@ -1076,7 +1077,7 @@ export function ProductionLibrary({
                 onValueChange={next => { if (next) changeView(next as DrawerView) }}
               >
                 <div className="dt-aside">
-                  <div className="cover">{renderCover(selected)}</div>
+                  <div className="cover">{renderCover(selected, true)}</div>
                   <h2 className="nm0" data-testid="shelf-detail-title" title={selected.title}>{selected.title}</h2>
                   <p className="fa" data-testid="shelf-detail-meta">{drawerSubtitle}</p>
                   {selected.canStart && (
