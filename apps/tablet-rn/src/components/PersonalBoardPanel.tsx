@@ -130,7 +130,7 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
     setComposerOpen(false);
   };
 
-  const topBarOffset = props.embeddedInReader ? dt + 64 : dt;
+  const topBarOffset = props.embeddedInReader ? dt + 4 : dt;
   const bottomBarOffset = props.embeddedInReader ? 72 + db : 16 + db;
 
   return (
@@ -366,7 +366,7 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
         style={[
           styles.header,
           {
-            top: topBarOffset + (props.embeddedInReader ? 12 : 10),
+            top: topBarOffset + (props.embeddedInReader ? 10 : 10),
           },
         ]}
       >

@@ -771,7 +771,6 @@ export function ReaderView(p: ReaderViewProps) {
   const [internalTip, setInternalTip] = useState<string | null>(null);
   const [pillVisible, setPillVisible] = useState(false);
   const prevIdxRef = useRef<number | null>(null);
-  const restoreSpreadOnBoardCloseRef = useRef(false);
   const pillTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const windowHeightRef = useRef(h);
@@ -803,18 +802,14 @@ export function ReaderView(p: ReaderViewProps) {
     setPersonalBoardMounted(false);
   }, []);
 
-  // 统一由 personalBoardOpen 状态变化驱动双页跨页自动收起与关闭恢复（覆盖顶栏按钮与「贴到我的」直开）
+  // 打开个人黑板时自动将双页跨页收起为单页；关闭个人黑板时不得自动切回跨页（R-01 / SH-01 / K-01）
   const { layout: readerLayout, onChangeLayout } = p;
   useEffect(() => {
     const prev = prevPersonalBoardOpenRef.current;
     prevPersonalBoardOpenRef.current = personalBoardOpen;
     if (!hasPersonalBoard || prev === personalBoardOpen) return;
     if (personalBoardOpen && readerLayout === 'two') {
-      restoreSpreadOnBoardCloseRef.current = true;
       onChangeLayout('orig');
-    } else if (!personalBoardOpen && restoreSpreadOnBoardCloseRef.current) {
-      restoreSpreadOnBoardCloseRef.current = false;
-      onChangeLayout('two');
     }
   }, [hasPersonalBoard, personalBoardOpen, readerLayout, onChangeLayout]);
 
@@ -865,12 +860,8 @@ export function ReaderView(p: ReaderViewProps) {
   const setPersonalBoardVisible = useCallback(
     (nextOpen: boolean) => {
       if (!p.personalBoard) return;
-      if (nextOpen && !p.personalBoard.open && p.layout === 'two' && !restoreSpreadOnBoardCloseRef.current) {
-        restoreSpreadOnBoardCloseRef.current = true;
+      if (nextOpen && !p.personalBoard.open && p.layout === 'two') {
         p.onChangeLayout('orig');
-      } else if (!nextOpen && p.personalBoard.open && restoreSpreadOnBoardCloseRef.current) {
-        restoreSpreadOnBoardCloseRef.current = false;
-        p.onChangeLayout('two');
       }
       p.personalBoard.onChangeOpen(nextOpen);
     },
@@ -1743,7 +1734,7 @@ export function ReaderView(p: ReaderViewProps) {
                 <DeckLeafSlot
                   key={`${pageKeyFor(item)}-${k}`}
                   testID={on ? `reader-stage-leaf-${k}` : undefined}
-                  w={w}
+                  w={readerPaneWidth}
                   pw={leafW}
                   ph={leafH}
                   pageTop={leafTop}
@@ -2579,6 +2570,7 @@ export function ReaderView(p: ReaderViewProps) {
         {...safeFrame}
         section={p.section}
         hideChrome={hideChrome}
+        bannerRightOffset={splitLandscape && personalBoardOpen ? personalBoardWidth : 0}
         tools={
           <>
             <IconButton
@@ -2830,8 +2822,7 @@ export function ReaderView(p: ReaderViewProps) {
           style={[
             styles.manualTabsWrap,
             {
-              top: 14 + dt,
-              transform: [{ translateX: tall ? Math.round(w * 0.02) : 0 }],
+              top: tall ? 14 + dt + 56 : 14 + dt,
             },
           ]}
         >

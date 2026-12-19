@@ -1012,7 +1012,16 @@ export class AppState {
   handbookPage = 1;
   openedPages = 0;
   immersive = false;
-  bookViewOpen = false;
+  get bookViewOpen(): boolean {
+    return this.readingLayout === 'spread';
+  }
+  set bookViewOpen(open: boolean) {
+    if (open) {
+      this.readingLayout = 'spread';
+    } else if (this.readingLayout === 'spread') {
+      this.readingLayout = 'orig';
+    }
+  }
   bookMorphProgress = 0;
   readerJumpOpen = false;
   readerPenOpen = false;
@@ -4388,7 +4397,15 @@ export class AppState {
   }
 
   setReadingLayout(layout: 'orig' | 'fit' | 'spread'): void {
+    const prevSpread = this.readingLayout === 'spread';
     this.readingLayout = layout;
+    const nextSpread = layout === 'spread';
+    if (prevSpread !== nextSpread) {
+      friction.mode('book', nextSpread);
+      if (!nextSpread && this.bookMorphProgress !== 0) {
+        this.setBookMorphProgress(0);
+      }
+    }
     if (!this.showDemoMode) void setPref('localdm.readingLayout', layout);
     this.notify();
   }
@@ -4416,12 +4433,7 @@ export class AppState {
 
   setBookViewOpen(open: boolean): void {
     if (this.bookViewOpen === open) return;
-    friction.mode('book', open);
-    this.bookViewOpen = open;
-    if (!open && this.bookMorphProgress !== 0) {
-      this.setBookMorphProgress(0);
-    }
-    this.notify();
+    this.setReadingLayout(open ? 'spread' : 'orig');
   }
 
   setBookMorphProgress(progress: number): void {
