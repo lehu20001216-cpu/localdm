@@ -20,6 +20,16 @@ export default defineConfig({
       use: { viewport: { width: 1440, height: 820 } },
     },
     {
+      name: 'desktop-1920x1032',
+      testMatch: /detail-signed-drafts\.spec\.ts/,
+      use: { viewport: { width: 1920, height: 1032 } },
+    },
+    {
+      name: 'desktop-1536x816',
+      testMatch: /detail-signed-drafts\.spec\.ts/,
+      use: { viewport: { width: 1536, height: 816 } },
+    },
+    {
       name: 'ipad-portrait-768x1024',
       use: { viewport: { width: 768, height: 1024 } },
       testIgnore: /widescreen-invariants\.spec\.ts/,

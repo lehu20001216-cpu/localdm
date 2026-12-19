@@ -333,13 +333,20 @@ async function bootDetailHarness(
   await page.waitForSelector('[data-testid="shelf-detail-source"]', { timeout: 10000 })
 }
 
+const TARGET_PROJECTS = new Set(['desktop-1920x1032', 'desktop-1536x816'])
+
+function sizeTagForProject(projectName: string): string {
+  return projectName.replace(/^desktop-/, '')
+}
+
 test.describe('详情页与连接平板已签字设计稿验收（请将我深埋）', () => {
   test.beforeEach(({ }, testInfo) => {
-    test.skip(testInfo.project.name !== 'desktop-1440x820', '仅在桌面 1440x820 采集签字稿对照图')
+    test.skip(!TARGET_PROJECTS.has(testInfo.project.name), '仅在 desktop-1920x1032 与 desktop-1536x816 采集签字稿双尺寸对照图')
     fs.mkdirSync(COMPARE_OUT_DIR, { recursive: true })
   })
 
-  test('采集概览、勘误、BGM、导入清单与连接平板截图并核对不换行/无截断', async ({ page }) => {
+  test('采集概览、勘误、BGM、导入清单与连接平板截图并核对不换行/无截断', async ({ page }, testInfo) => {
+    const tag = sizeTagForProject(testInfo.project.name)
     const preview = loadBuryMePreview()
 
     // 1. 概览 + 官方勘误阅读层 + 导入清单 + BGM 空态
@@ -375,24 +382,25 @@ test.describe('详情页与连接平板已签字设计稿验收（请将我深�
     // 打开官方勘误阅读层并截图
     await page.getByTestId('errata-trigger').click()
     await waitForLayoutSettle(page)
-    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, 'impl-errata.png') })
+    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, `impl-errata-${tag}.png`) })
     await expect(page.getByTestId('errata-section')).toHaveScreenshot('detail-errata.png', { animations: 'disabled' })
     await page.getByRole('button', { name: '关闭勘误' }).click()
 
     // 导入清单（真实《请将我深埋》151 条数据）
     await page.getByRole('tab', { name: '导入清单' }).click()
     await waitForLayoutSettle(page)
-    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, 'impl-inventory.png') })
+    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, `impl-inventory-${tag}.png`) })
     await expect(page.getByTestId('inventory-panel')).toHaveScreenshot('detail-inventory.png', { animations: 'disabled' })
 
     // BGM 空态（真实包 Tracks 为空）
     await page.getByRole('tab', { name: 'BGM' }).click()
     await waitForLayoutSettle(page)
-    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, 'impl-bgm-empty.png') })
+    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, `impl-bgm-empty-${tag}.png`) })
     await expect(page.getByTestId('bgm-panel')).toHaveScreenshot('detail-bgm-empty.png', { animations: 'disabled' })
   })
 
-  test('采集 BGM 含曲目与「没有音频」「没用上」状态截图', async ({ page }) => {
+  test('采集 BGM 含曲目与「没有音频」「没用上」状态截图', async ({ page }, testInfo) => {
+    const tag = sizeTagForProject(testInfo.project.name)
     const preview = loadBuryMePreview()
     await bootDetailHarness(page, preview, {
       bgmSummary: {
@@ -420,11 +428,12 @@ test.describe('详情页与连接平板已签字设计稿验收（请将我深�
         ),
       )
     })
-    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, 'impl-bgm.png') })
+    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, `impl-bgm-${tag}.png`) })
     await expect(page.getByTestId('bgm-panel')).toHaveScreenshot('detail-bgm.png', { animations: 'disabled' })
   })
 
-  test('采集连接平板整屏扫码层：正常态', async ({ page }) => {
+  test('采集连接平板整屏扫码层：正常态', async ({ page }, testInfo) => {
+    const tag = sizeTagForProject(testInfo.project.name)
     const preview = loadBuryMePreview()
     await bootDetailHarness(page, preview, { withTablet: true, withTakeoverPin: false, withFirewallBlocked: false })
     await page.getByRole('button', { name: '连接平板' }).click()
@@ -443,11 +452,12 @@ test.describe('详情页与连接平板已签字设计稿验收（请将我深�
         ),
       )
     })
-    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, 'impl-pairing.png') })
+    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, `impl-pairing-${tag}.png`) })
     await expect(page.getByTestId('pairing-pane')).toHaveScreenshot('pairing-default.png', { animations: 'disabled' })
   })
 
-  test('采集连接平板整屏扫码层：防火墙没放行', async ({ page }) => {
+  test('采集连接平板整屏扫码层：防火墙没放行', async ({ page }, testInfo) => {
+    const tag = sizeTagForProject(testInfo.project.name)
     const preview = loadBuryMePreview()
     await bootDetailHarness(page, preview, { withTablet: true, withTakeoverPin: false, withFirewallBlocked: true })
     await page.getByRole('button', { name: '连接平板' }).click()
@@ -476,10 +486,11 @@ test.describe('详情页与连接平板已签字设计稿验收（请将我深�
         ),
       )
     })
-    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, 'impl-pairing-firewall.png') })
+    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, `impl-pairing-firewall-${tag}.png`) })
   })
 
-  test('采集连接平板整屏扫码层：管理员接管码', async ({ page }) => {
+  test('采集连接平板整屏扫码层：管理员接管码', async ({ page }, testInfo) => {
+    const tag = sizeTagForProject(testInfo.project.name)
     const preview = loadBuryMePreview()
     await bootDetailHarness(page, preview, { withTablet: true, withTakeoverPin: true, withFirewallBlocked: true })
     await page.getByRole('button', { name: '连接平板' }).click()
@@ -497,7 +508,7 @@ test.describe('详情页与连接平板已签字设计稿验收（请将我深�
         ),
       )
     })
-    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, 'impl-pairing-pin.png') })
+    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, `impl-pairing-pin-${tag}.png`) })
     await expect(page.getByTestId('pairing-pane')).toHaveScreenshot('pairing-firewall-pin.png', { animations: 'disabled' })
   })
 })
