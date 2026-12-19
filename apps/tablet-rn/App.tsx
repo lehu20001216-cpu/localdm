@@ -83,9 +83,9 @@ function applyWebQueryShowcase(app: AppState): { forceCameraUnavailable: boolean
   };
 
   if (params.get('lobby') === '1') {
-    app.stage = 'waitingStory';
     app.online = true;
     if (params.get('admin') !== '0') app.isAdmin = true;
+    app.stage = app.isAdmin ? 'lobby' : 'waitingStory';
     const isLobbyEmpty = params.get('empty') === '1';
     app.catalog = {
       ...app.catalog,
@@ -215,16 +215,14 @@ function MainAppContentContainer({ children }: { children: React.ReactNode }) {
 
 export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable: boolean }) {
   const app = useAppState();
-  const prevStageRef = useRef<Stage>(app.stage);
-  const [cacheWaitTimedOut, setCacheWaitTimedOut] = useState(false);
   const [adminNotice, setAdminNotice] = useState(false);
   const prevIsAdminRef = useRef<boolean>(Boolean(app.isAdmin));
   const [disconnectConfirmOpen, setDisconnectConfirmOpen] = useState(false);
   const isSetupStage =
+    app.stage === 'lobby' ||
     app.stage === 'waitingStory' ||
-    app.stage === 'preparing' ||
-    app.stage === 'pickRole' ||
-    app.stage === 'waitingSeats';
+    app.stage === 'opened' ||
+    app.stage === 'pickRole';
 
   useEffect(() => {
     if (!isSetupStage) setDisconnectConfirmOpen(false);
@@ -254,39 +252,8 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
     return true;
   });
 
-  const shouldWaitCacheIdentity =
-    app.stage === 'inGame' &&
-    !app.readerCacheAvailable &&
-    !app.downloadSkipped &&
-    !app.downloadDisabled &&
-    app.online &&
-    app.api !== null &&
-    !app.showDemoMode;
-
-  useEffect(() => {
-    if (!shouldWaitCacheIdentity) {
-      setCacheWaitTimedOut(false);
-      return;
-    }
-    const timer = setTimeout(() => setCacheWaitTimedOut(true), 4000);
-    return () => clearTimeout(timer);
-  }, [shouldWaitCacheIdentity]);
-
-  const waitingForCache = shouldWaitCacheIdentity && !cacheWaitTimedOut;
-  const showLobby = app.stage === 'waitingStory' && app.online && !!app.api && app.catalog.storyState !== 'Ready';
-  const showDownload =
-    app.stage === 'inGame' &&
-    app.readerCacheAvailable &&
-    !app.downloadSkipped &&
-    !app.downloadDisabled;
-  const inShell = app.stage === 'inGame' && !waitingForCache && !showDownload;
-  useEffect(() => {
-    // 下载期间仍保留原选角过渡；真正进入书本后，退场清缓存不再重新挂出旧座位图。
-    if (app.stage !== 'inGame' || (!waitingForCache && !showDownload)) {
-      prevStageRef.current = app.stage;
-    }
-  }, [app.stage, waitingForCache, showDownload]);
-
+  const inLobby = app.stage === 'lobby';
+  const inShell = app.stage === 'inGame';
   const palette = useTheme();
   return (
     <MiniGameProvider>
@@ -295,21 +262,21 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
         {Platform.OS !== 'web' && app.stage === 'inGame' && !app.showDemoMode && friction.epoch > 0
           ? <ExperienceSampler epoch={friction.epoch} /> : null}
         <MainAppContentContainer>
-          {app.stage !== 'inGame' || showDownload || waitingForCache ? <AmbientBackdrop /> : null}
+          {app.stage !== 'inGame' ? <AmbientBackdrop /> : null}
           {app.stage === 'connect' ? (
             <ConnectScreen forceCameraUnavailable={forceCameraUnavailable} />
-          ) : app.stage === 'waitingStory' || app.stage === 'preparing' ? (
-            showLobby ? <LobbyScreen adminNotice={adminNotice && app.isAdmin} /> : <WaitingScreen />
-          ) : app.stage === 'pickRole' || app.stage === 'waitingSeats' ? (
+          ) : app.stage === 'lobby' ? (
+            <LobbyScreen adminNotice={adminNotice && app.isAdmin} />
+          ) : app.stage === 'waitingStory' || app.stage === 'opened' ? (
+            <WaitingScreen />
+          ) : app.stage === 'pickRole' ? (
             <RolePickScreen />
-          ) : waitingForCache ? (
-            prevStageRef.current === 'pickRole' || prevStageRef.current === 'waitingSeats' ? <RolePickScreen /> : <View style={styles.root} />
-          ) : showDownload ? (
+          ) : app.stage === 'downloading' ? (
             <DownloadScreen />
           ) : (
             <Shell adminNotice={adminNotice && app.isAdmin} />
           )}
-          {adminNotice && app.isAdmin && !showLobby && !inShell && !disconnectConfirmOpen && !app.readingSheetOpen && !app.phaseSheetOpen && !app.roleSheetOpen && (
+          {adminNotice && app.isAdmin && !inLobby && !inShell && !disconnectConfirmOpen && !app.readingSheetOpen && !app.phaseSheetOpen && !app.roleSheetOpen && (
             <View pointerEvents="none" style={[StyleSheet.absoluteFill, { zIndex: 45 }]}>
               <V2Screen>
                 <AdminNoticeBanner visible />

@@ -392,7 +392,7 @@ afterEach(() => {
 });
 
 describe('Fix 1: Android Back disconnect confirmation dialog & typed modal contracts', () => {
-  test.each<Stage>(['waitingStory', 'preparing', 'pickRole', 'waitingSeats'])(
+  test.each<Stage>(['lobby', 'waitingStory', 'opened', 'pickRole'])(
     'Android Back in %s opens confirmation dialog, second Back / stay dismisses, leave calls disconnect',
     stage => {
       mockApp = makeBaseApp({ stage });

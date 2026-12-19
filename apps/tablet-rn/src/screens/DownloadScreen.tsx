@@ -106,7 +106,7 @@ function DownloadPanel() {
       progress: !total || ready <= 0 ? 0 : ready >= total ? 100 : Math.max(1, Math.min(99, Math.round(100 * ready / total))),
       image: key !== 'role' ? covers[key] : memoizedRoleCover };
   });
-  const sessionIsCurrent = () => app.stage === 'inGame' && app.catalog.generation === generation &&
+  const sessionIsCurrent = () => (app.stage === 'downloading' || app.stage === 'inGame') && app.catalog.generation === generation &&
     app.catalog.sessionId === sessionId && app.catalog.mine === mine;
   const restart = async () => {
     if (controls.settings.visible) return;
