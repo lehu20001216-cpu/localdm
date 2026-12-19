@@ -259,14 +259,14 @@ public sealed class TabletEventStreamTests
         try
         {
             using var subCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            using var body = new MemoryStream();
+            using var body = new ObservableResponseStream();
             var httpContext = new DefaultHttpContext { RequestAborted = subCts.Token };
             httpContext.Items[TabletSessions.CookieName] = "dev-1";
             httpContext.Response.Body = body;
 
-            var firstRead = ui.WaitForReadCountAsync(1, ct);
             var streamTask = stream.StreamAsync(httpContext);
-            await firstRead.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            await body.WaitForStateEventCountAsync(1, ct).WaitAsync(TimeSpan.FromSeconds(5), ct);
+            var eventsBeforeMutation = body.StateEventCount;
 
             var currentActions = ui.Snapshot.HostActions!;
             switch (changedField)
@@ -293,13 +293,19 @@ public sealed class TabletEventStreamTests
                     throw new ArgumentOutOfRangeException(nameof(changedField), changedField, null);
             }
 
-            var readAfterMutation = ui.WaitForReadCountAsync(ui.ReadCount + 2, ct);
-            await readAfterMutation.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            try
+            {
+                await body.WaitForStateEventCountAsync(eventsBeforeMutation + 1, ct).WaitAsync(TimeSpan.FromSeconds(5), ct);
+            }
+            catch (TimeoutException)
+            {
+                // Fall through so the assertion reports the actual state event count.
+            }
 
             subCts.Cancel();
             try { await streamTask; } catch (OperationCanceledException) { }
 
-            var sseOutput = Encoding.UTF8.GetString(body.ToArray());
+            var sseOutput = body.GetUtf8String();
             var stateEvents = sseOutput.Split("event: state", StringSplitOptions.None).Length - 1;
             Assert.True(stateEvents >= 2, $"Expected fallback poll to emit state event after changing {changedField}, got {stateEvents}.");
         }
@@ -579,5 +585,147 @@ public sealed class TabletEventStreamTests
     {
         public Task<PublicFeedSnapshot> ReadAsync(long after, CancellationToken cancellationToken) =>
             Task.FromResult(new PublicFeedSnapshot { SessionId = "s-test", Messages = [], NextSequence = 0 });
+    }
+
+    private sealed class ObservableResponseStream : Stream
+    {
+        private readonly object _gate = new();
+        private readonly MemoryStream _inner = new();
+        private readonly List<(int TargetCount, TaskCompletionSource Signal)> _waiters = [];
+
+        public int StateEventCount
+        {
+            get
+            {
+                lock (_gate) return CountStateEventsLocked();
+            }
+        }
+
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length
+        {
+            get
+            {
+                lock (_gate) return _inner.Length;
+            }
+        }
+
+        public override long Position
+        {
+            get
+            {
+                lock (_gate) return _inner.Position;
+            }
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush()
+        {
+            lock (_gate) _inner.Flush();
+        }
+
+        public override Task FlushAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_gate) _inner.Flush();
+            return Task.CompletedTask;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            lock (_gate)
+            {
+                _inner.Write(buffer, offset, count);
+                NotifyWaitersLocked();
+            }
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            lock (_gate)
+            {
+                _inner.Write(buffer);
+                NotifyWaitersLocked();
+            }
+        }
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Write(buffer, offset, count);
+            return Task.CompletedTask;
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Write(buffer.Span);
+            return ValueTask.CompletedTask;
+        }
+
+        public Task WaitForStateEventCountAsync(int targetCount, CancellationToken cancellationToken)
+        {
+            lock (_gate)
+            {
+                if (CountStateEventsLocked() >= targetCount)
+                {
+                    return Task.CompletedTask;
+                }
+
+                var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _waiters.Add((targetCount, tcs));
+                return tcs.Task.WaitAsync(cancellationToken);
+            }
+        }
+
+        public string GetUtf8String()
+        {
+            lock (_gate)
+            {
+                return Encoding.UTF8.GetString(_inner.ToArray());
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                lock (_gate)
+                {
+                    _inner.Dispose();
+                }
+            }
+            base.Dispose(disposing);
+        }
+
+        private int CountStateEventsLocked()
+        {
+            var text = Encoding.UTF8.GetString(_inner.GetBuffer(), 0, (int)_inner.Length);
+            return text.Split("event: state", StringSplitOptions.None).Length - 1;
+        }
+
+        private void NotifyWaitersLocked()
+        {
+            if (_waiters.Count == 0)
+            {
+                return;
+            }
+
+            var count = CountStateEventsLocked();
+            for (var i = _waiters.Count - 1; i >= 0; i--)
+            {
+                if (count >= _waiters[i].TargetCount)
+                {
+                    _waiters[i].Signal.TrySetResult();
+                    _waiters.RemoveAt(i);
+                }
+            }
+        }
     }
 }
