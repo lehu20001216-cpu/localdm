@@ -18,11 +18,14 @@ public enum PcCommand
     WindowZoom, WindowMinimize, WindowMaximize, WindowClose, WindowDrag,
     SettingsRecordVoice, SettingsCancelVoice, SettingsFindVoice, SettingsDeleteVoice, SettingsFeedback, SettingsExperience, SettingsExportExperience, LibraryCover,
     SettingsCheckDiagnostics, SettingsOpenDictationFolder, LibraryResume,
-    HostCountdownStart, HostCountdownPause, HostCountdownResume, HostCountdownExtend, HostCountdownCancel, HostSetSpeechSpeed
+    HostCountdownStart, HostCountdownPause, HostCountdownResume, HostCountdownExtend, HostCountdownCancel, HostSetSpeechSpeed,
+    LibrarySaveStopPoints, LibraryReanalyzeStopPoints, LibraryReplaceRoleAvatar
 }
 public sealed record PcPackageKey(string PackageId, string PackageVersion, string Identity);
 public sealed record PcSourcePreviewInput(PcPackageKey Package, string FileId, int PageNumber);
 public sealed record PcConfirmIntroInput(PcPackageKey Package, string Kind, string RoleId, string Text, bool ClearImage);
+public sealed record PcSaveStopPointsInput(PcPackageKey Package, string RoleId, IReadOnlyList<int> EndPages);
+public sealed record PcReplaceRoleAvatarInput(PcPackageKey Package, string RoleId, string DataUrl);
 public sealed record PcSettingsInput(string ModelId, string VoiceId, bool AutoRead, bool LightTheme, double Zoom, int ContextTokens,
     string? ChatWidth = null, string? DictationMode = null, int? DictationVadSilenceMs = null, string? DictationDevice = null,
     bool? Motion = null);
@@ -31,7 +34,7 @@ public sealed record PcSetCheckpointInput(int Index, string Topic, bool Solved);
 public sealed record PcWizardEdit(string Operation, int Row, int Column, int Cell, string Value);
 public sealed record PcRequest(Guid RequestId, Guid Epoch, long Revision, PcCommand Command, PcPackageKey? Package,
     string? Text = null, string? ModelId = null, string? Effort = null, double? Zoom = null, PcSettingsInput? Settings = null, PcWizardEdit? Edit = null, PcTabletEdit? TabletEdit = null,
-    PcSourcePreviewInput? SourcePreview = null, PcConfirmIntroInput? ConfirmIntro = null, bool? LightTheme = null,
+    PcSourcePreviewInput? SourcePreview = null, PcConfirmIntroInput? ConfirmIntro = null, PcSaveStopPointsInput? SaveStopPoints = null, PcReplaceRoleAvatarInput? ReplaceRoleAvatar = null, bool? LightTheme = null,
     string? SubmissionId = null, IReadOnlyList<string>? MaterialIds = null, bool OverrideCheckpointGate = false,
     string? RoleId = null, string? CardId = null, int? BgmVolume = null, PcSetCheckpointInput? CheckpointUpdate = null, bool? ProactiveEnabled = null, bool? MentionOnly = null, PcCoverInput? Cover = null, bool KeepSeats = false,
     int? CountdownMinutes = null, bool AllowPartial = false, float? SpeechSpeed = null);
@@ -172,6 +175,8 @@ public sealed class PcIpcGuard
             PcTabletEdit? tabletEdit = null;
             PcSourcePreviewInput? sourcePreview = null;
             PcConfirmIntroInput? confirmIntro = null;
+            PcSaveStopPointsInput? saveStopPoints = null;
+            PcReplaceRoleAvatarInput? replaceRoleAvatar = null;
             PcCoverInput? coverInput = null;
             string? submissionId = null;
             IReadOnlyList<string>? materialIds = null;
@@ -244,6 +249,43 @@ public sealed class PcIpcGuard
                     if (roleId.Length > 256 || roleId.Any(char.IsControl) || (introKind == "role" && string.IsNullOrWhiteSpace(roleId)))
                         return false;
                     confirmIntro = new PcConfirmIntroInput(confirmPkg!, introKind, roleId, introText, clearImage);
+                    break;
+                case "library.save-stop-points":
+                    command = PcCommand.LibrarySaveStopPoints;
+                    if (!ExactKeys(payload, "package", "roleId", "endPages") ||
+                        !ReadPackageKey(payload.GetProperty("package"), out var stopPkg) ||
+                        !ReadText(payload.GetProperty("roleId"), 256, out var stopRoleId) ||
+                        string.IsNullOrWhiteSpace(stopRoleId) ||
+                        payload.GetProperty("endPages").ValueKind != JsonValueKind.Array)
+                        return false;
+                    var endPages = new List<int>();
+                    foreach (var el in payload.GetProperty("endPages").EnumerateArray())
+                    {
+                        if (!el.TryGetInt32(out var ep) || ep < 1 || ep > 10000) return false;
+                        endPages.Add(ep);
+                    }
+                    if (endPages.Count == 0 || endPages.Count > 50) return false;
+                    saveStopPoints = new PcSaveStopPointsInput(stopPkg!, stopRoleId, endPages);
+                    break;
+                case "library.reanalyze-stop-points":
+                    command = PcCommand.LibraryReanalyzeStopPoints;
+                    if (!ExactKeys(payload, "package") ||
+                        !ReadPackageKey(payload.GetProperty("package"), out key))
+                        return false;
+                    break;
+                case "library.replace-role-avatar":
+                    command = PcCommand.LibraryReplaceRoleAvatar;
+                    if (!ExactKeys(payload, "package", "roleId", "dataUrl") ||
+                        !ReadPackageKey(payload.GetProperty("package"), out var avPkg) ||
+                        !ReadText(payload.GetProperty("roleId"), 256, out var avRoleId) ||
+                        string.IsNullOrWhiteSpace(avRoleId) ||
+                        payload.GetProperty("dataUrl").ValueKind != JsonValueKind.String)
+                        return false;
+                    var dataUrl = payload.GetProperty("dataUrl").GetString() ?? "";
+                    if (dataUrl.Length == 0 || dataUrl.Length > 10_000_000 ||
+                        !dataUrl.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
+                        return false;
+                    replaceRoleAvatar = new PcReplaceRoleAvatarInput(avPkg!, avRoleId, dataUrl);
                     break;
                 case "host.send":
                     command = PcCommand.HostSend;
@@ -491,7 +533,7 @@ public sealed class PcIpcGuard
                 if (_accepted.Count >= ReplayCapacity || !_accepted.Add(id)) return false;
             }
             request = new PcRequest(id, epoch, revision, command, key, text, modelId, effort, zoom, settings, edit,
-                tabletEdit, sourcePreview, confirmIntro, themeLight, submissionId, materialIds, overrideCheckpointGate,
+                tabletEdit, sourcePreview, confirmIntro, saveStopPoints, replaceRoleAvatar, themeLight, submissionId, materialIds, overrideCheckpointGate,
                 targetRoleId, targetCardId, bgmVolume, checkpointUpdate, proactiveEnabled, mentionOnly, coverInput, keepSeats,
                 countdownMinutes, allowPartial, speechSpeed);
             error = "";

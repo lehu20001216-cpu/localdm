@@ -24,6 +24,7 @@ public sealed partial class SetupViewModel : ObservableObject
 {
     private readonly SettingsStore _settingsStore;
     private readonly IMagpieGateway _gateway;
+    internal IMagpieGateway Gateway => _gateway;
     private readonly ITtsService _tts;
     private readonly HostDirector _director;
     private readonly IDictationService? _dictation;

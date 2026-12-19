@@ -575,6 +575,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         if (request.Command == PcCommand.StateGet) return Snapshot();
         if (request.Command == PcCommand.HostFlowState) return FlowSnapshot();
         if (request.Command == PcCommand.LibraryConfirmIntro) return ConfirmIntro(request.ConfirmIntro);
+        if (request.Command == PcCommand.LibrarySaveStopPoints) return SaveStopPoints(request.SaveStopPoints);
+        if (request.Command == PcCommand.LibraryReanalyzeStopPoints) return ReanalyzeStopPoints(request.Package);
+        if (request.Command == PcCommand.LibraryReplaceRoleAvatar) return ReplaceRoleAvatar(request.ReplaceRoleAvatar);
         if (request.Command == PcCommand.LibraryCover)
             return owner is not null && shell.IsLibraryActive && !host.IsBusy && wizard?.Busy != true && request.Cover is { } cover
                 ? _covers.Run(shell.Library, cover, PickCover) : null;
@@ -748,6 +751,111 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         var updated = input.Kind == "synopsis"
             ? PublicIntroService.ConfirmSynopsis(match.Package, input.Text)
             : PublicIntroService.ConfirmRoleIntroduction(match.Package, input.RoleId, input.Text, input.ClearImage);
+        PublicIntroService.SavePackageAndSyncSidecar(updated, match.FilePath);
+        var updatedRow = match with { Package = updated };
+        shell.Library.ReplacePackageRow(updatedRow);
+        return LibraryPreviewProjection.CreateIntroReview(updatedRow);
+    }
+
+    private PcLibraryIntroReview? SaveStopPoints(PcSaveStopPointsInput? input)
+    {
+        if (input is null || shell.Host.IsBusy || shell.Import?.Busy == true) return null;
+        var match = LibraryPreviewProjection.MatchSingle(shell.Library.Packages, input.Package);
+        if (match is null || string.IsNullOrWhiteSpace(match.FilePath) || match.Package.Tablet is not { AssetRootFingerprint.Length: > 0 } manifest) return null;
+        var rolePages = RoleBookSourceIndex.For(match.Package).Pages;
+        if (!rolePages.TryGetValue(input.RoleId, out var pages) || pages.Count == 0) return null;
+
+        var spanById = match.Package.Spans.ToDictionary(s => s.SpanId, StringComparer.Ordinal);
+        var pageInputs = new List<RoleStopPointPageInput>(pages.Count);
+        for (var i = 0; i < pages.Count; i++)
+        {
+            var pageText = string.Join("\n", pages[i].SpanIds
+                .Select(id => spanById.TryGetValue(id, out var span) ? span.OriginalText : string.Empty)
+                .Where(t => !string.IsNullOrWhiteSpace(t)));
+            pageInputs.Add(new RoleStopPointPageInput(i + 1, pageText));
+        }
+
+        var assetsDir = TabletMaterials.AssetsDirectory(match.FilePath);
+        var assetRoot = TabletPathValidation.ResolveAssetRoot(assetsDir, manifest.AssetRootFingerprint);
+        var cachePath = Path.Combine(assetRoot, "stop-points.json");
+        var fingerprint = RoleStopPointAnalyzer.ComputeContentFingerprint(match.Package.Identity, input.RoleId, pageInputs);
+        var previous = RoleStopPointAnalyzer.TryLoadFromCache(cachePath, input.RoleId, fingerprint);
+        var plan = RoleStopPointAnalyzer.BuildReviewedPlan(input.RoleId, pages.Count, fingerprint, input.EndPages, previous?.Stages);
+        RoleStopPointAnalyzer.SaveToCache(cachePath, plan);
+        return LibraryPreviewProjection.CreateIntroReview(match);
+    }
+
+    private PcLibraryIntroReview? ReanalyzeStopPoints(PcPackageKey? key)
+    {
+        if (key is null || shell.Host.IsBusy || shell.Import?.Busy == true) return null;
+        var match = LibraryPreviewProjection.MatchSingle(shell.Library.Packages, key);
+        if (match is null || string.IsNullOrWhiteSpace(match.FilePath) || match.Package.Tablet is not { AssetRootFingerprint.Length: > 0 } manifest) return null;
+        var assetsDir = TabletMaterials.AssetsDirectory(match.FilePath);
+        var assetRoot = TabletPathValidation.ResolveAssetRoot(assetsDir, manifest.AssetRootFingerprint);
+        var cachePath = Path.Combine(assetRoot, "stop-points.json");
+        var modelId = shell.Setup.SelectedNativeModel?.ModelId ?? shell.Setup.ModelId;
+        var provider = shell.Setup.SelectedNativeModel?.Provider.ToString();
+        if (!string.IsNullOrWhiteSpace(modelId))
+        {
+            var gateway = shell.Setup.Gateway;
+            if (gateway is not null)
+            {
+                var analyzer = new RoleStopPointAnalyzer(gateway);
+                var spanById = match.Package.Spans.ToDictionary(s => s.SpanId, StringComparer.Ordinal);
+                var rolePageInputs = RoleBookSourceIndex.For(match.Package).Pages
+                    .Where(kv => kv.Value.Count > 0)
+                    .Select(kv => (RoleId: kv.Key, Inputs: kv.Value.Select((pg, i) => new RoleStopPointPageInput(
+                        i + 1,
+                        string.Join("\n", pg.SpanIds
+                            .Select(id => spanById.TryGetValue(id, out var span) ? span.OriginalText : string.Empty)
+                            .Where(t => !string.IsNullOrWhiteSpace(t))))).ToArray()))
+                    .ToArray();
+                var identity = match.Package.Identity;
+                _ = Task.Run(async () =>
+                {
+                    foreach (var (roleId, pageInputs) in rolePageInputs)
+                    {
+                        try
+                        {
+                            _ = await analyzer.AnalyzeAsync(roleId, pageInputs, identity, modelId, provider, cachePath, forceReanalyze: true).ConfigureAwait(false);
+                        }
+                        catch (Exception)
+                        {
+                            // 单角色失败不中断其余角色分析。
+                        }
+                    }
+                });
+            }
+        }
+        return LibraryPreviewProjection.CreateIntroReview(match);
+    }
+
+    private PcLibraryIntroReview? ReplaceRoleAvatar(PcReplaceRoleAvatarInput? input)
+    {
+        if (input is null || shell.Host.IsBusy || shell.Import?.Busy == true) return null;
+        var match = LibraryPreviewProjection.MatchSingle(shell.Library.Packages, input.Package);
+        if (match is null || string.IsNullOrWhiteSpace(match.FilePath)) return null;
+        var comma = input.DataUrl.IndexOf(',');
+        if (comma <= 0) return null;
+        var header = input.DataUrl[..comma];
+        if (!header.EndsWith(";base64", StringComparison.OrdinalIgnoreCase)) return null;
+        var ext = header.Contains("jpeg", StringComparison.OrdinalIgnoreCase) || header.Contains("jpg", StringComparison.OrdinalIgnoreCase)
+            ? ".jpg"
+            : header.Contains("webp", StringComparison.OrdinalIgnoreCase)
+                ? ".webp"
+                : ".png";
+        byte[] bytes;
+        try
+        {
+            bytes = Convert.FromBase64String(input.DataUrl[(comma + 1)..]);
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+        if (bytes.Length == 0 || bytes.Length > 7_000_000) return null;
+        var assetsDir = TabletMaterials.AssetsDirectory(match.FilePath);
+        var updated = PublicIntroService.ReplaceRoleAvatar(match.Package, input.RoleId, bytes, ext, assetsDir);
         PublicIntroService.SavePackageAndSyncSidecar(updated, match.FilePath);
         var updatedRow = match with { Package = updated };
         shell.Library.ReplacePackageRow(updatedRow);

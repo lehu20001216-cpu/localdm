@@ -698,3 +698,73 @@
   cursor: not-allowed;
   box-shadow: 0 0 0 1px var(--hair);
 }
+
+/* 角色停读阶段表与手动换头像（极简三线表，无多余边框） */
+.v2-stage-table-wrap,
+.v2-stage-editor {
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hair);
+}
+.v2-stage-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+.v2-stage-head h3 {
+  margin: 0;
+  font: 600 18px var(--song);
+  color: var(--ink);
+}
+.v2-stage-source {
+  font: 500 14px var(--song);
+  color: var(--ink3);
+}
+.v2-stage-table {
+  width: 100%;
+  border-collapse: collapse;
+  font: 400 15px/1.5 var(--song);
+  color: var(--ink2);
+}
+.v2-stage-table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--ink3);
+  padding: 6px 12px 8px 0;
+  border-bottom: 1px solid var(--hair);
+}
+.v2-stage-table td {
+  padding: 8px 12px 8px 0;
+  border-bottom: 1px solid var(--hair);
+  vertical-align: top;
+}
+.v2-stage-undetermined {
+  color: var(--ink3);
+}
+.v2-stage-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.v2-stage-edit-row input {
+  flex: 1;
+  min-width: 180px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--hair);
+  color: var(--ink);
+  font: 500 16px var(--song);
+  padding: 6px 0;
+}
+.v2-stage-msg {
+  margin: 8px 0 0;
+  font: 400 14px var(--song);
+  color: var(--acc);
+}
+.v2-avatar-upload {
+  display: inline-block;
+  margin-top: 10px;
+  cursor: pointer;
+}
