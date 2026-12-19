@@ -41,19 +41,23 @@ public sealed record RoleStopPointPlan
 
     public required string ContentFingerprint { get; init; }
 
-    /// <summary>来源：ai / heuristic / reviewed。</summary>
+    /// <summary>来源：ai / reviewed / undetermined。</summary>
     public required string Source { get; init; }
 
     public required IReadOnlyList<RoleReadingStage> Stages { get; init; }
 }
 
 /// <summary>
-/// 角色本停读点识别器：优先调用现有 <see cref="IMagpieGateway"/> 结构化 JSON 识别，
-/// 绑定内容指纹写入本地缓存；无可用 AI 或返回异常时自动退回确定性规则识别。
-/// 所有输出区间保证连续、不重叠、严格单调递增，并完整覆盖 1..TotalPages。
+/// 角色本停读点识别器：只通过 <see cref="IMagpieGateway"/> 调用模型进行结构化 JSON 识别，
+/// 绑定内容指纹写入本地缓存；无可用 AI、离线或返回异常时标为「阶段未定」（undetermined，Stages 为空），
+/// 绝不退回程序规则硬猜。管理员手动修改的页码以 Source = "reviewed" 持久化并优先保留。
 /// </summary>
 public sealed class RoleStopPointAnalyzer
 {
+    public const string SourceAi = "ai";
+    public const string SourceReviewed = "reviewed";
+    public const string SourceUndetermined = "undetermined";
+
     public const string SystemPrompt =
         """
         你在为一个线下剧本杀阅读器识别角色本中的「阶段停读点」。
@@ -83,19 +87,6 @@ public sealed class RoleStopPointAnalyzer
         PropertyNameCaseInsensitive = true,
         WriteIndented = true,
     };
-
-    private static readonly Regex[] StopMarkerPatterns =
-    [
-        new(@"(?:请|到此|此处|这里|本阶段|本幕)?\s*(?:停止阅读|暂停阅读|停读|停止翻页|勿翻页|请勿继续翻页|不要继续翻页|请勿翻页|不要翻页|切勿翻页|不可继续阅读|禁止继续阅读)", RegexOptions.Compiled),
-        new(@"等待\s*(?:主持人|主持|DM|dm|组织者)\s*(?:指令|通知|口令|发话|安排|继续)", RegexOptions.Compiled),
-        new(@"第?[零〇一二两三四五六七八九十\d]+\s*[幕轮回合章阶段部分]\s*(?:结束|到此结束|完|阅读完毕|阅读结束)", RegexOptions.Compiled),
-        new(@"(?:本幕|本轮|本阶段|本回合|上半场|下半场)\s*(?:结束|到此结束|阅读结束|停读)", RegexOptions.Compiled),
-        new(@"(?:请合上剧本|合上剧本|以下内容请勿提前阅读|后面的内容请勿提前查看|未经允许请勿翻页)", RegexOptions.Compiled),
-    ];
-
-    private static readonly Regex StageLabelPattern = new(
-        @"(第[零〇一二两三四五六七八九十\d]+[幕轮回合阶段章]|序幕|尾声|终章)",
-        RegexOptions.Compiled);
 
     private readonly IMagpieGateway? _gateway;
 
@@ -127,6 +118,7 @@ public sealed class RoleStopPointAnalyzer
         string? modelId = null,
         string? modelProvider = null,
         string? cachePath = null,
+        bool forceReanalyze = false,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(roleId);
@@ -137,22 +129,22 @@ public sealed class RoleStopPointAnalyzer
 
         if (orderedPages.Count == 0)
         {
-            return new RoleStopPointPlan
-            {
-                RoleId = roleId,
-                TotalPages = 0,
-                ContentFingerprint = fingerprint,
-                Source = "heuristic",
-                Stages = [],
-            };
+            return BuildUndetermined(roleId, 0, fingerprint);
         }
 
         if (!string.IsNullOrWhiteSpace(cachePath) &&
-            TryLoadFromCache(cachePath, roleId, fingerprint) is { } cached &&
-            (_gateway is null || string.IsNullOrWhiteSpace(modelId) ||
-             !string.Equals(cached.Source, "heuristic", StringComparison.OrdinalIgnoreCase)))
+            TryLoadFromCache(cachePath, roleId, fingerprint) is { } cached)
         {
-            return cached;
+            // 管理员手动修改过的页码始终优先保留；强制重新分析也不覆盖 reviewed，除非用户显式修改。
+            if (string.Equals(cached.Source, SourceReviewed, StringComparison.OrdinalIgnoreCase))
+            {
+                return cached;
+            }
+
+            if (!forceReanalyze && string.Equals(cached.Source, SourceAi, StringComparison.OrdinalIgnoreCase))
+            {
+                return cached;
+            }
         }
 
         RoleStopPointPlan? plan = null;
@@ -177,7 +169,12 @@ public sealed class RoleStopPointAnalyzer
             }
         }
 
-        plan ??= AnalyzeFallback(roleId, orderedPages, packageIdentity);
+        if (plan is null)
+        {
+            // AI 不可用 / 离线 / 返回异常时：不猜，标为「阶段未定」。
+            // 如果之前已有有效的 AI 缓存且这次只是临时失败，保留未定还是旧值？不覆盖已有 reviewed；若非强制且无缓存直接返回 undetermined。
+            return BuildUndetermined(roleId, orderedPages.Count, fingerprint);
+        }
 
         if (!string.IsNullOrWhiteSpace(cachePath))
         {
@@ -187,55 +184,71 @@ public sealed class RoleStopPointAnalyzer
         return plan;
     }
 
-    public static RoleStopPointPlan AnalyzeFallback(
+    public static RoleStopPointPlan BuildUndetermined(
         string roleId,
-        IReadOnlyList<RoleStopPointPageInput> pages,
-        string packageIdentity = "")
+        int totalPages,
+        string contentFingerprint) =>
+        new()
+        {
+            RoleId = roleId,
+            TotalPages = totalPages,
+            ContentFingerprint = contentFingerprint,
+            Source = SourceUndetermined,
+            Stages = [],
+        };
+
+    /// <summary>
+    /// 管理员手动修改阶段停读页码：校验严格单调递增并完整覆盖 1..totalPages，
+    /// 标记为 Source = "reviewed" 并保留原有阶段标签与依据。
+    /// </summary>
+    public static RoleStopPointPlan BuildReviewedPlan(
+        string roleId,
+        int totalPages,
+        string contentFingerprint,
+        IReadOnlyList<int> stageEndPages,
+        IReadOnlyList<RoleReadingStage>? previousStages = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(roleId);
-        ArgumentNullException.ThrowIfNull(pages);
-
-        var orderedPages = NormalizeInputPages(pages);
-        var fingerprint = ComputeContentFingerprint(packageIdentity, roleId, orderedPages);
-        if (orderedPages.Count == 0)
+        ArgumentNullException.ThrowIfNull(stageEndPages);
+        if (totalPages < 1)
         {
-            return new RoleStopPointPlan
-            {
-                RoleId = roleId,
-                TotalPages = 0,
-                ContentFingerprint = fingerprint,
-                Source = "heuristic",
-                Stages = [],
-            };
+            throw new ArgumentOutOfRangeException(nameof(totalPages), "总页数必须大于 0。");
         }
 
-        var totalPages = orderedPages.Count;
-        var rawStops = new List<(int EndPage, string? Label, string? Evidence)>();
-
-        for (var i = 0; i < orderedPages.Count; i++)
+        if (stageEndPages.Count == 0)
         {
-            var pageNum = i + 1;
-            var text = orderedPages[i].Text ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(text))
-            {
-                continue;
-            }
-
-            if (TryFindStopMarker(text, out var evidence))
-            {
-                var detectedLabel = ExtractStageLabel(text);
-                rawStops.Add((pageNum, detectedLabel, evidence));
-            }
+            throw new ArgumentException("至少需要一个阶段停读页。", nameof(stageEndPages));
         }
 
-        // 兜底：若没有任何停读标记，整本作为单一阶段 1..totalPages。
-        var stages = BuildContiguousStages(totalPages, rawStops, orderedPages);
+        var stops = new List<(int EndPage, string? Label, string? Evidence)>(stageEndPages.Count);
+        var lastEnd = 0;
+        for (var i = 0; i < stageEndPages.Count; i++)
+        {
+            var end = stageEndPages[i];
+            if (end <= lastEnd || end > totalPages)
+            {
+                throw new ArgumentException(
+                    $"第 {i + 1} 阶段的停读页（{end}）必须严格大于上一阶段（{lastEnd}）且不超过总页数（{totalPages}）。",
+                    nameof(stageEndPages));
+            }
+
+            var prev = previousStages is not null && i < previousStages.Count ? previousStages[i] : null;
+            stops.Add((end, prev?.Label, prev?.StopEvidence));
+            lastEnd = end;
+        }
+
+        var stages = BuildContiguousStages(totalPages, stops);
+        if (!ValidateContiguousStages(stages, totalPages))
+        {
+            throw new InvalidOperationException("生成的阶段区间未完整覆盖角色本页码。");
+        }
+
         return new RoleStopPointPlan
         {
             RoleId = roleId,
             TotalPages = totalPages,
-            ContentFingerprint = fingerprint,
-            Source = "heuristic",
+            ContentFingerprint = contentFingerprint,
+            Source = SourceReviewed,
             Stages = stages,
         };
     }
@@ -261,6 +274,23 @@ public sealed class RoleStopPointAnalyzer
                 return null;
             }
 
+            // 忽略旧版程序硬猜的 heuristic 缓存，不再信任。
+            if (!IsTrustedSource(plan.Source))
+            {
+                return null;
+            }
+
+            if (string.Equals(plan.Source, SourceReviewed, StringComparison.OrdinalIgnoreCase))
+            {
+                // 管理员手动改过的页码在页数一致时始终有效（即使指纹算法微调也不丢失人工结果）。
+                if (plan.TotalPages <= 0 || !ValidateContiguousStages(plan.Stages, plan.TotalPages))
+                {
+                    return null;
+                }
+
+                return plan;
+            }
+
             if (!string.Equals(plan.ContentFingerprint, expectedFingerprint, StringComparison.Ordinal) ||
                 !ValidateContiguousStages(plan.Stages, plan.TotalPages))
             {
@@ -272,6 +302,45 @@ public sealed class RoleStopPointAnalyzer
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             return null;
+        }
+    }
+
+    public static bool IsTrustedSource(string? source) =>
+        string.Equals(source, SourceAi, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(source, SourceReviewed, StringComparison.OrdinalIgnoreCase);
+
+    public static IReadOnlyDictionary<string, RoleStopPointPlan> LoadAllFromCache(string cachePath)
+    {
+        if (string.IsNullOrWhiteSpace(cachePath) || !File.Exists(cachePath))
+        {
+            return new Dictionary<string, RoleStopPointPlan>(StringComparer.Ordinal);
+        }
+
+        try
+        {
+            var json = File.ReadAllText(cachePath, Encoding.UTF8);
+            var doc = JsonSerializer.Deserialize<StopPointCacheDocument>(json, CacheJsonOptions);
+            if (doc is null || doc.SchemaVersion != RoleStopPointPlan.CurrentSchemaVersion || doc.Roles is null)
+            {
+                return new Dictionary<string, RoleStopPointPlan>(StringComparer.Ordinal);
+            }
+
+            var result = new Dictionary<string, RoleStopPointPlan>(StringComparer.Ordinal);
+            foreach (var (roleId, plan) in doc.Roles)
+            {
+                if (plan is null || !IsTrustedSource(plan.Source) || !ValidateContiguousStages(plan.Stages, plan.TotalPages))
+                {
+                    continue;
+                }
+
+                result[roleId] = plan;
+            }
+
+            return result;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return new Dictionary<string, RoleStopPointPlan>(StringComparer.Ordinal);
         }
     }
 
@@ -425,7 +494,7 @@ public sealed class RoleStopPointAnalyzer
             lastEnd = item.EndPage;
         }
 
-        var stages = BuildContiguousStages(totalPages, stops, null);
+        var stages = BuildContiguousStages(totalPages, stops);
         if (!ValidateContiguousStages(stages, totalPages))
         {
             return null;
@@ -436,15 +505,14 @@ public sealed class RoleStopPointAnalyzer
             RoleId = roleId,
             TotalPages = totalPages,
             ContentFingerprint = fingerprint,
-            Source = "ai",
+            Source = SourceAi,
             Stages = stages,
         };
     }
 
     private static IReadOnlyList<RoleReadingStage> BuildContiguousStages(
         int totalPages,
-        IReadOnlyList<(int EndPage, string? Label, string? Evidence)> stops,
-        IReadOnlyList<RoleStopPointPageInput>? orderedPages)
+        IReadOnlyList<(int EndPage, string? Label, string? Evidence)> stops)
     {
         var stages = new List<RoleReadingStage>();
         var start = 1;
@@ -457,7 +525,7 @@ public sealed class RoleStopPointAnalyzer
                 continue;
             }
 
-            var label = ResolveStageLabel(stageIndex, stop.Label, orderedPages, start, stop.EndPage);
+            var label = string.IsNullOrWhiteSpace(stop.Label) ? $"第 {stageIndex} 阶段" : stop.Label.Trim();
             stages.Add(new RoleReadingStage
             {
                 StageIndex = stageIndex,
@@ -473,12 +541,11 @@ public sealed class RoleStopPointAnalyzer
 
         if (start <= totalPages)
         {
-            var label = ResolveStageLabel(stageIndex, null, orderedPages, start, totalPages);
             stages.Add(new RoleReadingStage
             {
                 StageIndex = stageIndex,
                 StageId = $"stage-{stageIndex}",
-                Label = label,
+                Label = $"第 {stageIndex} 阶段",
                 StartPage = start,
                 EndPage = totalPages,
                 StopEvidence = null,
@@ -486,81 +553,6 @@ public sealed class RoleStopPointAnalyzer
         }
 
         return stages.AsReadOnly();
-    }
-
-    private static string ResolveStageLabel(
-        int stageIndex,
-        string? explicitLabel,
-        IReadOnlyList<RoleStopPointPageInput>? pages,
-        int startPage,
-        int endPage)
-    {
-        if (!string.IsNullOrWhiteSpace(explicitLabel))
-        {
-            return explicitLabel.Trim();
-        }
-
-        if (pages is not null && startPage >= 1 && startPage <= pages.Count)
-        {
-            // 优先在区间首页找幕次标题。
-            var headLabel = ExtractStageLabel(pages[startPage - 1].Text);
-            if (!string.IsNullOrWhiteSpace(headLabel))
-            {
-                return headLabel;
-            }
-
-            if (endPage >= startPage && endPage <= pages.Count)
-            {
-                var tailLabel = ExtractStageLabel(pages[endPage - 1].Text);
-                if (!string.IsNullOrWhiteSpace(tailLabel))
-                {
-                    return tailLabel;
-                }
-            }
-        }
-
-        return $"第 {stageIndex} 阶段";
-    }
-
-    private static bool TryFindStopMarker(string text, out string? evidence)
-    {
-        foreach (var pattern in StopMarkerPatterns)
-        {
-            var match = pattern.Match(text);
-            if (match.Success)
-            {
-                evidence = ExtractEvidenceSentence(text, match.Index, match.Length);
-                return true;
-            }
-        }
-
-        evidence = null;
-        return false;
-    }
-
-    private static string? ExtractStageLabel(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return null;
-        }
-
-        var match = StageLabelPattern.Match(text);
-        return match.Success ? match.Groups[1].Value : null;
-    }
-
-    private static string ExtractEvidenceSentence(string text, int matchIndex, int matchLength)
-    {
-        var lineStart = text.LastIndexOf('\n', Math.Max(0, matchIndex));
-        lineStart = lineStart < 0 ? 0 : lineStart + 1;
-        var lineEnd = text.IndexOf('\n', Math.Min(text.Length, matchIndex + matchLength));
-        if (lineEnd < 0)
-        {
-            lineEnd = text.Length;
-        }
-
-        var line = text[lineStart..lineEnd].Trim();
-        return TrimEvidence(string.IsNullOrWhiteSpace(line) ? text.Substring(matchIndex, matchLength) : line);
     }
 
     private static string TrimEvidence(string raw)

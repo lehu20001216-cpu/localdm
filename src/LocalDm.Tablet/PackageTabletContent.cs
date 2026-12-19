@@ -87,7 +87,7 @@ public sealed partial class PackageTabletContent : ITabletContent
     /// <summary>
     /// 异步构造平板内容：当注入可用 <see cref="IMagpieGateway"/> 且未命中本地指纹缓存时，
     /// 真实调用 <see cref="ClueGroupOrganizer.OrganizeAsync"/> 与 <see cref="RoleStopPointAnalyzer.AnalyzeAsync"/> 并落盘缓存；
-    /// 无可用模型或离线时自动降级至确定性规则兜底。
+    /// 无可用模型或离线时，角色停读点标为「阶段未定」，不再使用程序规则硬猜。
     /// </summary>
     public static async Task<PackageTabletContent> CreateAsync(
         ScriptPackage package,
@@ -157,7 +157,7 @@ public sealed partial class PackageTabletContent : ITabletContent
                         modelProvider: modelProvider,
                         cachePath: stopPointsCachePath,
                         cancellationToken: cancellationToken).ConfigureAwait(false);
-                    if (plan.Stages.Count > 0)
+                    if (plan.Stages.Count > 0 && RoleStopPointAnalyzer.IsTrustedSource(plan.Source))
                     {
                         precomputedStages[roleId] = plan.Stages;
                     }
@@ -341,10 +341,11 @@ public sealed partial class PackageTabletContent : ITabletContent
 
             var pageInputs = BuildStopPointPageInputs(pages, spanById);
             var fingerprint = RoleStopPointAnalyzer.ComputeContentFingerprint(package.Identity, roleId, pageInputs);
-            var plan = RoleStopPointAnalyzer.TryLoadFromCache(cachePath, roleId, fingerprint)
-                ?? RoleStopPointAnalyzer.AnalyzeFallback(roleId, pageInputs, package.Identity);
+            var plan = RoleStopPointAnalyzer.TryLoadFromCache(cachePath, roleId, fingerprint);
 
-            if (plan.Stages.Count > 0)
+            // 只接受 AI 识别（ai）或管理员修改（reviewed）的停读点方案；
+            // 未分析或旧版硬猜（heuristic）一律留空（阶段未定），平板只允许逐页翻开。
+            if (plan is not null && plan.Stages.Count > 0 && RoleStopPointAnalyzer.IsTrustedSource(plan.Source))
             {
                 _readingStages[roleId] = plan.Stages;
             }

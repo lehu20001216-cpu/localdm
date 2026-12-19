@@ -122,45 +122,83 @@ public sealed class RoleStopPointAnalyzerTests : IDisposable
     }
 
     [Fact]
-    public async Task AnalyzeAsync_falls_back_to_deterministic_rules_when_AI_unavailable_or_malformed()
+    public async Task AnalyzeAsync_returns_undetermined_without_guessing_when_AI_unavailable_or_malformed()
     {
         var ct = TestContext.Current.CancellationToken;
-        var cachePath = Path.Combine(_root, "fallback.stop-points.json");
+        var cachePath = Path.Combine(_root, "undetermined.stop-points.json");
         var failingGateway = new StubMagpieGateway(_ => "not valid json at all");
         var analyzer = new RoleStopPointAnalyzer(failingGateway);
 
         var plan = await analyzer.AnalyzeAsync(
             roleId: "role-1",
             pages: SamplePages(),
-            packageIdentity: "pkg-fallback",
+            packageIdentity: "pkg-undetermined",
             modelId: "qwen2.5-7b",
             cachePath: cachePath,
             cancellationToken: ct);
 
-        Assert.Equal("heuristic", plan.Source);
-        Assert.Equal(3, plan.Stages.Count);
-        AssertStageRange(plan.Stages[0], 1, "stage-1", "第一幕", 1, 3);
-        AssertStageRange(plan.Stages[1], 2, "stage-2", "第 2 阶段", 4, 5);
-        AssertStageRange(plan.Stages[2], 3, "stage-3", "第 3 阶段", 6, 6);
-        Assert.False(string.IsNullOrWhiteSpace(plan.Stages[0].StopEvidence));
-        Assert.False(string.IsNullOrWhiteSpace(plan.Stages[1].StopEvidence));
+        Assert.Equal(RoleStopPointAnalyzer.SourceUndetermined, plan.Source);
+        Assert.Empty(plan.Stages);
+        Assert.Equal(6, plan.TotalPages);
+        Assert.False(File.Exists(cachePath));
+
+        // 完全无网关 / 离线时同样标为阶段未定，绝不使用程序规则硬猜。
+        var offlinePlan = await new RoleStopPointAnalyzer(gateway: null).AnalyzeAsync(
+            roleId: "role-1",
+            pages: SamplePages(),
+            packageIdentity: "pkg-undetermined",
+            modelId: null,
+            cachePath: cachePath,
+            cancellationToken: ct);
+
+        Assert.Equal(RoleStopPointAnalyzer.SourceUndetermined, offlinePlan.Source);
+        Assert.Empty(offlinePlan.Stages);
     }
 
     [Fact]
-    public void AnalyzeFallback_produces_single_stage_when_no_stop_markers_exist()
+    public async Task AnalyzeAsync_preserves_admin_reviewed_pages_over_AI_and_persists_them()
     {
-        var pages = new List<RoleStopPointPageInput>
-        {
-            new(1, "普通剧情第一页"),
-            new(2, "普通剧情第二页"),
-            new(3, "普通剧情第三页"),
-        };
+        var ct = TestContext.Current.CancellationToken;
+        var cachePath = Path.Combine(_root, "reviewed.stop-points.json");
+        var pages = SamplePages();
+        var fingerprint = RoleStopPointAnalyzer.ComputeContentFingerprint("pkg-review", "role-1", pages);
 
-        var plan = RoleStopPointAnalyzer.AnalyzeFallback("role-plain", pages, "pkg-plain");
+        var reviewed = RoleStopPointAnalyzer.BuildReviewedPlan(
+            roleId: "role-1",
+            totalPages: pages.Count,
+            contentFingerprint: fingerprint,
+            stageEndPages: [2, 4, 6]);
+        RoleStopPointAnalyzer.SaveToCache(cachePath, reviewed);
 
-        Assert.Equal("heuristic", plan.Source);
-        var stage = Assert.Single(plan.Stages);
-        AssertStageRange(stage, 1, "stage-1", "第 1 阶段", 1, 3);
+        var aiGateway = new StubMagpieGateway(_ =>
+            """
+            {
+              "stages": [
+                { "label": "AI第一幕", "endPage": 3, "stopEvidence": "第一幕结束" },
+                { "label": "AI第二幕", "endPage": 6, "stopEvidence": null }
+              ]
+            }
+            """);
+
+        // 即使传入可用 AI 且 forceReanalyze=true，管理员手动改过的页码仍然优先。
+        var loaded = await new RoleStopPointAnalyzer(aiGateway).AnalyzeAsync(
+            roleId: "role-1",
+            pages: pages,
+            packageIdentity: "pkg-review",
+            modelId: "qwen2.5-7b",
+            cachePath: cachePath,
+            forceReanalyze: true,
+            cancellationToken: ct);
+
+        Assert.Equal(RoleStopPointAnalyzer.SourceReviewed, loaded.Source);
+        Assert.Equal(0, aiGateway.CompleteCallCount);
+        Assert.Equal([2, 4, 6], loaded.Stages.Select(s => s.EndPage).ToArray());
+
+        // 重新从磁盘读取仍保持管理员修改。
+        var fromDisk = RoleStopPointAnalyzer.TryLoadFromCache(cachePath, "role-1", fingerprint);
+        Assert.NotNull(fromDisk);
+        Assert.Equal(RoleStopPointAnalyzer.SourceReviewed, fromDisk!.Source);
+        Assert.Equal([2, 4, 6], fromDisk.Stages.Select(s => s.EndPage).ToArray());
     }
 
     [Fact]
@@ -188,14 +226,13 @@ public sealed class RoleStopPointAnalyzerTests : IDisposable
             cachePath: null,
             cancellationToken: ct);
 
-        Assert.Equal("ai", plan.Source);
+        Assert.Equal(RoleStopPointAnalyzer.SourceAi, plan.Source);
         Assert.Equal(3, plan.Stages.Count);
-        // 区间必须连续、不重叠、严格递增并完整覆盖 1..6。
         AssertStageRange(plan.Stages[0], 1, "stage-1", "第一幕", 1, 2);
         AssertStageRange(plan.Stages[1], 2, "stage-2", "第二幕", 3, 4);
         AssertStageRange(plan.Stages[2], 3, "stage-3", "第 3 阶段", 5, 6);
 
-        // 非严格递增的 AI 输出会被拒绝并安全退回规则兜底。
+        // 非严格递增的 AI 输出会被拒绝并标为阶段未定，绝不硬猜。
         var nonMonotonicGateway = new StubMagpieGateway(_ =>
             """
             {
@@ -205,7 +242,7 @@ public sealed class RoleStopPointAnalyzerTests : IDisposable
               ]
             }
             """);
-        var fallbackPlan = await new RoleStopPointAnalyzer(nonMonotonicGateway).AnalyzeAsync(
+        var rejectedPlan = await new RoleStopPointAnalyzer(nonMonotonicGateway).AnalyzeAsync(
             roleId: "role-norm",
             pages: SamplePages(),
             packageIdentity: "pkg-norm",
@@ -213,30 +250,35 @@ public sealed class RoleStopPointAnalyzerTests : IDisposable
             cachePath: null,
             cancellationToken: ct);
 
-        Assert.Equal("heuristic", fallbackPlan.Source);
-        Assert.True(RoleStopPointAnalyzer.ValidateContiguousStages(fallbackPlan.Stages, 6));
+        Assert.Equal(RoleStopPointAnalyzer.SourceUndetermined, rejectedPlan.Source);
+        Assert.Empty(rejectedPlan.Stages);
     }
 
     [Fact]
-    public async Task AnalyzeAsync_upgrades_heuristic_cache_to_AI_when_gateway_becomes_available()
+    public async Task AnalyzeAsync_ignores_legacy_heuristic_cache_and_upgrades_to_AI_when_available()
     {
         var ct = TestContext.Current.CancellationToken;
-        var cachePath = Path.Combine(_root, "upgrade.stop-points.json");
+        var cachePath = Path.Combine(_root, "legacy-heuristic.stop-points.json");
         var pages = SamplePages();
+        var fingerprint = RoleStopPointAnalyzer.ComputeContentFingerprint("pkg-upgrade", "role-upgrade", pages);
 
-        // 1. 离线阶段先写入 heuristic 缓存。
-        var offlineAnalyzer = new RoleStopPointAnalyzer(gateway: null);
-        var offlinePlan = await offlineAnalyzer.AnalyzeAsync(
-            roleId: "role-upgrade",
-            pages: pages,
-            packageIdentity: "pkg-upgrade",
-            modelId: null,
-            cachePath: cachePath,
-            cancellationToken: ct);
-        Assert.Equal("heuristic", offlinePlan.Source);
-        Assert.True(File.Exists(cachePath));
+        // 模拟旧版写入的 heuristic 缓存。
+        RoleStopPointAnalyzer.SaveToCache(cachePath, new RoleStopPointPlan
+        {
+            RoleId = "role-upgrade",
+            TotalPages = pages.Count,
+            ContentFingerprint = fingerprint,
+            Source = "heuristic",
+            Stages =
+            [
+                new RoleReadingStage { StageIndex = 1, StageId = "stage-1", Label = "第 1 阶段", StartPage = 1, EndPage = pages.Count },
+            ],
+        });
 
-        // 2. 在线有可用模型后，不直接返回离线 heuristic 缓存，而是调用 AI 升级并覆盖缓存。
+        // TryLoadFromCache 必须忽略旧版 heuristic 缓存。
+        Assert.Null(RoleStopPointAnalyzer.TryLoadFromCache(cachePath, "role-upgrade", fingerprint));
+
+        // 在线有可用模型后调用 AI 并覆盖缓存。
         var gateway = new StubMagpieGateway(_ =>
             """
             {
@@ -256,11 +298,11 @@ public sealed class RoleStopPointAnalyzerTests : IDisposable
             cachePath: cachePath,
             cancellationToken: ct);
 
-        Assert.Equal("ai", upgraded.Source);
+        Assert.Equal(RoleStopPointAnalyzer.SourceAi, upgraded.Source);
         Assert.Equal(1, gateway.CompleteCallCount);
         Assert.Equal("第一幕（AI）", upgraded.Stages[0].Label);
 
-        // 3. 再次调用相同指纹应直接命中已升级的 AI 缓存，不再重复请求 AI。
+        // 再次调用相同指纹应直接命中已升级的 AI 缓存。
         var cachedAi = await onlineAnalyzer.AnalyzeAsync(
             roleId: "role-upgrade",
             pages: pages,
@@ -268,7 +310,7 @@ public sealed class RoleStopPointAnalyzerTests : IDisposable
             modelId: "qwen2.5-7b",
             cachePath: cachePath,
             cancellationToken: ct);
-        Assert.Equal("ai", cachedAi.Source);
+        Assert.Equal(RoleStopPointAnalyzer.SourceAi, cachedAi.Source);
         Assert.Equal(1, gateway.CompleteCallCount);
         Assert.Equal("第一幕（AI）", cachedAi.Stages[0].Label);
     }
