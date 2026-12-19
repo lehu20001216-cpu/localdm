@@ -164,11 +164,7 @@ public sealed record PcTabletState(bool Running, string Summary, string Status, 
     IReadOnlyList<PcTabletDevice>? Devices = null, IReadOnlyList<PcSeat>? Seats = null,
     IReadOnlyList<PcTabletAddress>? AddressItems = null,
     PcTabletTakeoverPin? TakeoverPin = null,
-    PcTabletFirewall? Firewall = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? StoryControlMode = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SyncState = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SyncedStoryTitle = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SyncedPhaseTitle = null);
+    PcTabletFirewall? Firewall = null);
 public sealed record PcShellSnapshot(string Page, PcSessionState Session, PcHostState Host, PcSetupState Setup,
     PcWizardState? Wizard, PcTabletState? Tablet);
 public sealed record PcCommandReceipt(bool Accepted, string Command);
@@ -388,8 +384,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             Add(actions, wizard.IsFlowStep, !wizard.Busy, "wizard.add-step", "添加环节");
             Add(actions, wizard.IsFlowStep, wizard.RedraftSelectedPagesCommand.CanExecute(null), "wizard.redraft", "按选页重新起草");
             Add(actions, wizard.IsFlowStep, wizard.ConfirmPublicLayerReviewCommand.CanExecute(null), "wizard.confirm-public", "确认公共层审核");
-            Add(actions, wizard.IsDoneStep, wizard.OpenBuiltCommand.CanExecute(null), "wizard.finish",
-                IsTabletPrimaryControlLocked ? "返回书架" : "打开已导入剧本");
+            Add(actions, wizard.IsDoneStep, wizard.OpenBuiltCommand.CanExecute(null), "wizard.finish", "打开已导入剧本");
             Add(actions, wizard.IsDoneStep && wizard.HasCardGroups, wizard.SaveCardsCommand.CanExecute(null), "wizard.save-cards", "保存额外材料");
             wizardState = new(wizard.Step.ToString(), wizard.StepLabel, !string.IsNullOrWhiteSpace(wizard.FolderPath),
                 wizard.Title, wizard.PlayerCount, wizard.Status, wizard.ProgressText, wizard.ReadinessText,
@@ -491,36 +486,14 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 setup.CurrentSettings.Experience?.Export(), setup.ExperienceStatus,
                 ExportedExperiencePresets, diagnostics, setup.SpeechSpeed),
             wizardState,
-            tablet is null ? null : BuildTabletState(tablet, seats, session));
+            tablet is null ? null : BuildTabletState(tablet, seats));
     }
 
-    /// <summary>平板服务运行期间确立「平板单向主控，PC 被动跟随」：锁定 PC 端主动开局/切本。</summary>
-    internal bool IsTabletPrimaryControlLocked => shell.Library.Tablet is { IsRunning: true };
-
-    private static PcTabletState BuildTabletState(TabletJoinViewModel tablet, TabletSpikeState? seats, SessionViewModel session)
+    private static PcTabletState BuildTabletState(TabletJoinViewModel tablet, TabletSpikeState? seats)
     {
         var devices = tablet.ConnectedDevices
             .Select(d => new PcTabletDevice(d.Id, d.Label, d.RoleName, d.IsAdmin, d.Online))
             .ToArray();
-        var onlineCount = devices.Count(d => d.Online);
-        var storyState = tablet.TabletContent.StoryState;
-        var hasSyncedStory = storyState == TabletStoryState.Ready || session.Projection is not null;
-        var storyControlMode = tablet.IsRunning ? "tablet-primary" : "pc-local";
-        var syncState = !tablet.IsRunning
-            ? null
-            : storyState == TabletStoryState.Preparing
-                ? "preparing"
-                : hasSyncedStory
-                    ? "synced"
-                    : onlineCount > 0
-                        ? "waiting-story"
-                        : "waiting-tablet";
-        var syncedStoryTitle = hasSyncedStory
-            ? (!string.IsNullOrWhiteSpace(session.PublicTitle) ? session.PublicTitle : tablet.TabletContent.StoryTitle)
-            : null;
-        var syncedPhaseTitle = hasSyncedStory && !string.IsNullOrWhiteSpace(session.PhaseTitle)
-            ? session.PhaseTitle
-            : null;
 
         return new PcTabletState(
             tablet.IsRunning,
@@ -553,11 +526,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 tablet.FirewallHintText,
                 tablet.FirewallCommandText,
                 tablet.IsFirewallBusy,
-                tablet.CanConfigureFirewall),
-            storyControlMode,
-            syncState,
-            string.IsNullOrWhiteSpace(syncedStoryTitle) ? null : syncedStoryTitle,
-            syncedPhaseTitle);
+                tablet.CanConfigureFirewall));
     }
 
     /// <summary>返回向后兼容的混合控流补充快照（供 host.flow-state 查询）。</summary>
@@ -747,7 +716,6 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
 
     private bool OpenPackage(PcPackageKey? key)
     {
-        if (IsTabletPrimaryControlLocked) return false;
         if (key is null || shell.Host.IsBusy || shell.Import?.Busy == true) return false;
         var matches = shell.Library.Packages.Where(r => r.Package.PackageId == key.PackageId &&
             r.Package.Version == key.PackageVersion && r.Package.Identity == key.Identity && r.CanStart).Take(2).ToArray();
