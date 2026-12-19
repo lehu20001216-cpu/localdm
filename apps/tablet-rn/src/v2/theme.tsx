@@ -1,9 +1,23 @@
 import React, { createContext, useContext, useEffect, useMemo } from 'react';
 import { Platform, useWindowDimensions } from 'react-native';
-import { Easing } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FONT } from '../theme/fonts';
 import type { Palette } from '../theme/tokens';
+
+const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
+type InsetsHook = () => { top: number; right: number; bottom: number; left: number };
+let safeAreaInsetsHook: InsetsHook | null | undefined;
+function useSafeAreaInsetsSafe() {
+  if (safeAreaInsetsHook === undefined) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const mod = require('react-native-safe-area-context') as { useSafeAreaInsets?: InsetsHook };
+      safeAreaInsetsHook = typeof mod?.useSafeAreaInsets === 'function' ? mod.useSafeAreaInsets : null;
+    } catch {
+      safeAreaInsetsHook = null;
+    }
+  }
+  return safeAreaInsetsHook ? safeAreaInsetsHook() : ZERO_INSETS;
+}
 
 export const V2_PEN = {
   ink: '#121715',
@@ -72,21 +86,6 @@ export const SHADOW = {
   toast: '0 12px 40px rgba(0,0,0,.4), inset 0 0 0 0.5px rgba(255,255,255,.2)',
   dot: '0 0 0 2px rgba(0,0,0,.35)',
 };
-const OUT = Easing.bezier(0.2, 0.8, 0.2, 1);
-const DEAL = Easing.bezier(0.2, 0.85, 0.25, 1);
-/** 设计稿的动效。改快慢只改这里。 */
-export const MOTION = {
-  /** 浮起入场，时长由 Rise 的 duration 给 */
-  rise: { easing: OUT },
-  zoomIn: { duration: 340, easing: OUT },
-  zoomOut: { duration: 260, easing: OUT },
-  flip: { duration: 600, easing: Easing.bezier(0.3, 0.85, 0.3, 1) },
-  deal: { duration: 500, easing: DEAL },
-  /** 空手牌的上下浮动 */
-  float: { duration: 2600 },
-  /** 没按满松手，圆环退回 */
-  holdBack: { duration: 180 },
-};
 
 export const SONG = FONT.serif;
 /** 给 #rrggbb 加透明度。 */
@@ -153,7 +152,7 @@ export function useV2() {
   const look = useContext(Appearance);
   if (!look) throw new Error('第二版界面要包在 V2Provider 里');
   const { width: w, height: h } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
+  const insets = useSafeAreaInsetsSafe();
   const tall = h > w;
   const fit = tall ? Math.min(w / 834, h / 1194) : Math.min(w / 1194, h / 834);
   return {

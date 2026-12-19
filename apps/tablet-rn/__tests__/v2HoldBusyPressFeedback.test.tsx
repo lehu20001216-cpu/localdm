@@ -1,7 +1,8 @@
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
 import { HoldDial, V2Pressable } from '../src/v2/kit';
-import { MOTION, V2Provider } from '../src/v2/theme';
+import { MOTION } from '../src/v2/motion';
+import { V2Provider } from '../src/v2/theme';
 import { HoldIconButton, HoldRingInline, HoldUnderlineText, V2RoundButton } from '../src/v2-pages/kitExtra';
 import { PdfExportModal, type PdfExportModalProps } from '../src/v2-pages/PdfExportModal';
 import { PenToolbar } from '../src/v2-pages/PenToolbar';

@@ -13,7 +13,8 @@ import { FadeMask } from './FadeMask';
 import { Frame, type FrameProps } from './Frame';
 import { FAN_STATIC_MAX, slidingFan, slidingSlot, staticFan, type FanSlot } from './fanLayout';
 import { Icon, IconButton, Rise, ScreenHeading, Tabs, TextButton, Toast, V2Pressable, V2TextInput } from './kit';
-import { MOTION, SONG, mix, useV2 } from './theme';
+import { MOTION } from './motion';
+import { SONG, mix, useV2 } from './theme';
 
 export type ClueFilter = 'all' | 'new' | 'opened';
 const FILTERS = [['all', '全部'], ['new', '没翻开过'], ['opened', '已翻开过']] as const;

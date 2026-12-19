@@ -17,7 +17,8 @@ import type { NotebookEntry } from '../data/readerNotes';
 import { rubberPosition, swipeSpring, swipeTarget, usePagedPosition } from '../utils/pagedPosition';
 import { ClueFace, faceRatio, faceSide, type ClueImage, type V2Clue } from './ClueCard';
 import { Capsule, IconButton, Rise, TextButton } from './kit';
-import { MOTION, SHADOW, SONG, useV2 } from './theme';
+import { MOTION } from './motion';
+import { SHADOW, SONG, useV2 } from './theme';
 
 export interface Box { x: number; y: number; w: number; h: number }
 
