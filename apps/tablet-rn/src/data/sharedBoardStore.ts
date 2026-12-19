@@ -1,5 +1,11 @@
 import { getPref, setPref } from './storage';
-import { buildIsolationScopeKey, type AppClipboardItem, type BoardIsolationScope } from './appClipboard';
+import {
+  buildIsolationScopeKey,
+  type AppClipboardItem,
+  type BoardClipboardElementPayload,
+  type BoardClipboardStrokePayload,
+  type BoardIsolationScope,
+} from './appClipboard';
 import {
   isStrokeFullyInsideRect,
   translateBoardStroke,
@@ -19,6 +25,7 @@ export interface SharedBoardElement {
   y: number;
   width: number;
   height: number;
+  autoWidth?: boolean;
   text?: string | null;
   imageDataUri?: string | null;
   cardId?: string | null;
@@ -95,6 +102,17 @@ type OwnUndoEntry =
   | { kind: 'add_element'; element: SharedBoardElement }
   | { kind: 'move_element'; elementId: string; fromX: number; fromY: number; toX: number; toY: number }
   | { kind: 'update_element'; elementId: string; fromText: string; toText: string }
+  | {
+      kind: 'resize_element';
+      elementId: string;
+      from: BoardRect & { autoWidth?: boolean };
+      to: BoardRect & { autoWidth?: boolean };
+    }
+  | {
+      kind: 'batch_paste';
+      elementIds: string[];
+      strokeIds: string[];
+    }
   | { kind: 'delete_element'; elementId: string; deletedStrokeIds: string[] }
   | { kind: 'transform_strokes'; strokeIds: string[]; dx: number; dy: number }
   | { kind: 'batch_lasso_move'; elementMoves: Array<{ elementId: string; fromX: number; fromY: number; toX: number; toY: number }>; strokeIds: string[]; dx: number; dy: number }
@@ -207,6 +225,7 @@ function parseElementFromPayload(raw: unknown, fallbackAuthor: string): SharedBo
     y: typeof raw.y === 'number' && Number.isFinite(raw.y) ? raw.y : 160,
     width: typeof raw.width === 'number' && Number.isFinite(raw.width) && raw.width > 40 ? raw.width : 220,
     height: typeof raw.height === 'number' && Number.isFinite(raw.height) && raw.height > 32 ? raw.height : 120,
+    autoWidth: raw.autoWidth === true,
     text: typeof raw.text === 'string' ? raw.text : null,
     imageDataUri: typeof raw.imageDataUri === 'string' ? raw.imageDataUri : null,
     cardId: typeof raw.cardId === 'string' ? raw.cardId : null,
@@ -593,7 +612,28 @@ export class SharedBoardStore {
           const el = elementsById.get(elId);
           if (!el || deletedElements.has(elId)) return;
           const nextText = typeof payload.text === 'string' ? payload.text : el.text;
-          elementsById.set(elId, { ...el, text: nextText, updatedAt: Date.now() });
+          const nextX = typeof payload.x === 'number' && Number.isFinite(payload.x) ? payload.x : el.x;
+          const nextY = typeof payload.y === 'number' && Number.isFinite(payload.y) ? payload.y : el.y;
+          const nextW =
+            typeof payload.width === 'number' && Number.isFinite(payload.width) && payload.width >= 40
+              ? payload.width
+              : el.width;
+          const nextH =
+            typeof payload.height === 'number' && Number.isFinite(payload.height) && payload.height >= 32
+              ? payload.height
+              : el.height;
+          const nextAutoWidth =
+            typeof payload.autoWidth === 'boolean' ? payload.autoWidth : el.autoWidth;
+          elementsById.set(elId, {
+            ...el,
+            text: nextText,
+            x: nextX,
+            y: nextY,
+            width: nextW,
+            height: nextH,
+            autoWidth: nextAutoWidth,
+            updatedAt: Date.now(),
+          });
           break;
         }
         case 'delete_element': {
@@ -857,6 +897,7 @@ export class SharedBoardStore {
     y?: number;
     width?: number;
     height?: number;
+    autoWidth?: boolean;
     sourceLabel?: string | null;
     sourcePage?: number | null;
   }): SharedBoardElement | null {
@@ -869,8 +910,9 @@ export class SharedBoardStore {
       authorRoleId: roleId,
       x: params.x ?? 220 + (this.elementsList.length % 4) * 44,
       y: params.y ?? 220 + (this.elementsList.length % 5) * 36,
-      width: params.width ?? 240,
-      height: params.height ?? 110,
+      width: params.width ?? (params.autoWidth ? 160 : 240),
+      height: params.height ?? (params.autoWidth ? 56 : 110),
+      autoWidth: params.autoWidth ?? false,
       text: params.text ?? '新想法',
       sourceLabel: params.sourceLabel ?? null,
       sourcePage: params.sourcePage ?? null,
@@ -972,7 +1014,144 @@ export class SharedBoardStore {
     });
   }
 
+  buildClipboardBundle(selection: SharedBoardLassoSelection): Omit<AppClipboardItem, 'id' | 'createdAt'> | null {
+    const roleId = this.currentRoleId;
+    const elSet = new Set(selection.elementIds);
+    const strokeIds = selection.strokeIds ?? selection.ownStrokeIds ?? [];
+    const strokeSet = new Set(strokeIds);
+    const selectedEls = this.elementsList.filter((e) => elSet.has(e.id));
+    const selectedStrokes = this.strokesList.filter((s) => strokeSet.has(s.id));
+    if (selectedEls.length === 0 && selectedStrokes.length === 0) return null;
+
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    for (const el of selectedEls) {
+      if (el.x < minX) minX = el.x;
+      if (el.y < minY) minY = el.y;
+    }
+    for (const s of selectedStrokes) {
+      for (const pt of s.points) {
+        if (pt.x < minX) minX = pt.x;
+        if (pt.y < minY) minY = pt.y;
+      }
+    }
+    if (!Number.isFinite(minX)) minX = 0;
+    if (!Number.isFinite(minY)) minY = 0;
+
+    const elements: BoardClipboardElementPayload[] = selectedEls.map((el) => ({
+      kind: el.kind,
+      offsetX: el.x - minX,
+      offsetY: el.y - minY,
+      width: el.width,
+      height: el.height,
+      autoWidth: el.autoWidth ?? false,
+      text: el.text ?? null,
+      imageDataUri: el.imageDataUri ?? null,
+      cardId: el.cardId ?? null,
+      sourceLabel: el.sourceLabel ?? null,
+      sourcePage: el.sourcePage ?? null,
+      sourceRoleId: el.sourceRoleId ?? el.authorRoleId,
+    }));
+
+    const strokes: BoardClipboardStrokePayload[] = selectedStrokes.map((s) => ({
+      color: s.color,
+      width: s.width,
+      highlighter: s.highlighter,
+      points: s.points.map((pt) => ({
+        x: pt.x - minX,
+        y: pt.y - minY,
+        width: pt.width,
+        opacity: pt.opacity,
+        timeOffset: pt.timeOffset,
+      })),
+    }));
+
+    return {
+      kind: 'board-selection',
+      sourcePage: 0,
+      sourceRoleId: roleId,
+      sourceLabel: '共享黑板选中内容',
+      selection: { elements, strokes },
+    };
+  }
+
+  pasteFromClipboardBundle(
+    item: Pick<AppClipboardItem, 'selection'>,
+    targetX: number,
+    targetY: number,
+  ): { elements: SharedBoardElement[]; strokes: SharedBoardStroke[] } {
+    const roleId = this.currentRoleId;
+    const bundle = item.selection;
+    if (!roleId || !bundle) return { elements: [], strokes: [] };
+
+    const now = Date.now();
+    const createdElements: SharedBoardElement[] = [];
+    const createdStrokes: SharedBoardStroke[] = [];
+
+    for (const el of bundle.elements) {
+      const id = makeObjectId(el.kind === 'card' ? 'sb-card' : el.kind === 'sticker' ? 'sb-sticker' : 'sb-text');
+      const element: SharedBoardElement = {
+        id,
+        kind: el.kind,
+        authorRoleId: roleId,
+        x: Math.round(targetX + el.offsetX),
+        y: Math.round(targetY + el.offsetY),
+        width: Math.max(48, el.width),
+        height: Math.max(36, el.height),
+        autoWidth: el.autoWidth ?? false,
+        text: el.text ?? null,
+        imageDataUri: el.imageDataUri ?? null,
+        cardId: el.cardId ?? null,
+        sourceLabel: el.sourceLabel ?? null,
+        sourcePage: el.sourcePage ?? null,
+        sourceRoleId: el.sourceRoleId ?? roleId,
+        createdAt: now,
+        updatedAt: now,
+      };
+      createdElements.push(element);
+    }
+
+    for (const s of bundle.strokes) {
+      if (!s.points.length) continue;
+      const stroke: SharedBoardStroke = {
+        id: makeObjectId('sb-stroke'),
+        color: s.color,
+        width: s.width,
+        highlighter: s.highlighter === true,
+        points: s.points.map((pt) => ({
+          ...pt,
+          x: Math.round(targetX + pt.x),
+          y: Math.round(targetY + pt.y),
+        })),
+        boundElementId: null,
+        boundEntryId: null,
+        authorRoleId: roleId,
+      };
+      createdStrokes.push(stroke);
+    }
+
+    if (createdElements.length > 0 || createdStrokes.length > 0) {
+      this.pushUndo({
+        kind: 'batch_paste',
+        elementIds: createdElements.map((e) => e.id),
+        strokeIds: createdStrokes.map((s) => s.id),
+      });
+      for (const element of createdElements) {
+        this.enqueueLocalOp('add_element', { element });
+      }
+      for (const stroke of createdStrokes) {
+        this.enqueueLocalOp('add_stroke', { stroke });
+      }
+    }
+
+    return { elements: createdElements, strokes: createdStrokes };
+  }
+
   pasteFromClipboard(item: AppClipboardItem, x: number, y: number): SharedBoardElement | null {
+    if (item.kind === 'board-selection' && item.selection) {
+      const res = this.pasteFromClipboardBundle(item, x, y);
+      return res.elements[0] ?? null;
+    }
     if (item.kind === 'reader-capture' && item.imageDataUri) {
       return this.addSticker({
         imageDataUri: item.imageDataUri,
@@ -993,6 +1172,8 @@ export class SharedBoardStore {
           sourceLabel: item.sourceLabel,
           x,
           y,
+          width: item.width,
+          height: item.height,
         });
       }
     }
@@ -1002,32 +1183,62 @@ export class SharedBoardStore {
       sourcePage: item.sourcePage > 0 ? item.sourcePage : null,
       x,
       y,
-      width: item.width ? Math.min(380, Math.max(220, item.width)) : undefined,
-      height: item.height ? Math.min(340, Math.max(110, item.height)) : undefined,
+      width: item.width ? Math.min(380, Math.max(160, item.width)) : undefined,
+      height: item.height ? Math.min(340, Math.max(56, item.height)) : undefined,
+      autoWidth: item.autoWidth ?? false,
     });
+  }
+
+  resizeElement(elementId: string, nextFrame: BoardRect, autoWidth = false): boolean {
+    const existing = this.elementsList.find((e) => e.id === elementId);
+    if (!existing) return false;
+    const from = {
+      x: existing.x,
+      y: existing.y,
+      width: existing.width,
+      height: existing.height,
+      autoWidth: existing.autoWidth ?? false,
+    };
+    const to = {
+      x: Math.round(nextFrame.x),
+      y: Math.round(nextFrame.y),
+      width: Math.max(72, Math.round(nextFrame.width)),
+      height: Math.max(40, Math.round(nextFrame.height)),
+      autoWidth,
+    };
+    this.pushUndo({ kind: 'resize_element', elementId, from, to });
+    this.enqueueLocalOp('update_element', {
+      elementId,
+      x: to.x,
+      y: to.y,
+      width: to.width,
+      height: to.height,
+      autoWidth: to.autoWidth,
+    });
+    return true;
   }
 
   moveElement(elementId: string, toX: number, toY: number): boolean {
     const existing = this.elementsList.find((e) => e.id === elementId);
     if (!existing) return false;
-    const clampedX = Math.max(12, Math.round(toX));
-    const clampedY = Math.max(12, Math.round(toY));
-    if (clampedX === existing.x && clampedY === existing.y) return false;
+    const nextX = Math.round(toX);
+    const nextY = Math.round(toY);
+    if (nextX === existing.x && nextY === existing.y) return false;
 
     this.pushUndo({
       kind: 'move_element',
       elementId,
       fromX: existing.x,
       fromY: existing.y,
-      toX: clampedX,
-      toY: clampedY,
+      toX: nextX,
+      toY: nextY,
     });
     this.enqueueLocalOp('move_element', {
       elementId,
-      toX: clampedX,
-      toY: clampedY,
-      dx: clampedX - existing.x,
-      dy: clampedY - existing.y,
+      toX: nextX,
+      toY: nextY,
+      dx: nextX - existing.x,
+      dy: nextY - existing.y,
     });
     return true;
   }
@@ -1125,8 +1336,8 @@ export class SharedBoardStore {
         elementId: elId,
         fromX: el.x,
         fromY: el.y,
-        toX: Math.max(12, el.x + rdx),
-        toY: Math.max(12, el.y + rdy),
+        toX: el.x + rdx,
+        toY: el.y + rdy,
       });
     }
     if (elementMoves.length === 0 && strokeIds.length === 0) return false;
@@ -1184,6 +1395,24 @@ export class SharedBoardStore {
         break;
       case 'update_element':
         this.enqueueLocalOp('update_element', { elementId: entry.elementId, text: entry.fromText });
+        break;
+      case 'resize_element':
+        this.enqueueLocalOp('update_element', {
+          elementId: entry.elementId,
+          x: entry.from.x,
+          y: entry.from.y,
+          width: entry.from.width,
+          height: entry.from.height,
+          autoWidth: entry.from.autoWidth ?? false,
+        });
+        break;
+      case 'batch_paste':
+        for (const elId of entry.elementIds) {
+          this.enqueueLocalOp('delete_element', { elementId: elId, deletedStrokeIds: [] });
+        }
+        if (entry.strokeIds.length > 0) {
+          this.enqueueLocalOp('delete_stroke', { strokeIds: entry.strokeIds });
+        }
         break;
       case 'delete_element':
         this.enqueueLocalOp('restore_element', {
@@ -1251,6 +1480,24 @@ export class SharedBoardStore {
         break;
       case 'update_element':
         this.enqueueLocalOp('update_element', { elementId: entry.elementId, text: entry.toText });
+        break;
+      case 'resize_element':
+        this.enqueueLocalOp('update_element', {
+          elementId: entry.elementId,
+          x: entry.to.x,
+          y: entry.to.y,
+          width: entry.to.width,
+          height: entry.to.height,
+          autoWidth: entry.to.autoWidth ?? false,
+        });
+        break;
+      case 'batch_paste':
+        for (const elId of entry.elementIds) {
+          this.enqueueLocalOp('restore_element', { elementId: elId, restoredStrokeIds: [] });
+        }
+        if (entry.strokeIds.length > 0) {
+          this.enqueueLocalOp('restore_stroke', { strokeIds: entry.strokeIds });
+        }
         break;
       case 'delete_element':
         this.enqueueLocalOp('delete_element', {

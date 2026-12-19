@@ -1,5 +1,11 @@
 import { getPref, removePref, setPref } from './storage';
-import { buildIsolationScopeKey, type BoardIsolationScope } from './appClipboard';
+import {
+  buildIsolationScopeKey,
+  type AppClipboardItem,
+  type BoardClipboardElementPayload,
+  type BoardClipboardStrokePayload,
+  type BoardIsolationScope,
+} from './appClipboard';
 import {
   defaultBoardFrameForEntry,
   formatRolePageSourceLabel,
@@ -56,6 +62,17 @@ export type PersonalBoardCommand =
       toX: number;
       toY: number;
       boundStrokeIds: string[];
+    }
+  | {
+      kind: 'resize-entry';
+      entryId: string;
+      from: BoardRect & { autoWidth?: boolean | null };
+      to: BoardRect & { autoWidth?: boolean | null };
+    }
+  | {
+      kind: 'batch-paste';
+      entries: NotebookEntry[];
+      strokes: BoardStroke[];
     }
   | { kind: 'update-entry-text'; entryId: string; fromText: string; toText: string }
   | {
@@ -620,21 +637,284 @@ export class PersonalBoardStore {
     y?: number;
     width?: number;
     height?: number;
+    autoWidth?: boolean;
+    allowEmpty?: boolean;
   }): NotebookEntry | null {
     const trimmed = options.text.trim();
-    if (!trimmed) return null;
+    if (!options.allowEmpty && !trimmed) return null;
     const count = this.readerNotes.entries.length;
     const entry = this.readerNotes.addText(trimmed, options.page, options.phaseTitle ?? null, {
       sourceRoleId: options.sourceRoleId ?? this.scope.roleId,
       sourceLabel: options.sourceLabel ?? (options.page > 0 ? formatRolePageSourceLabel(options.page) : null),
       boardX: options.x ?? 40 + (count % 2) * 24,
       boardY: options.y ?? 48 + (count % 6) * 220,
-      boardW: options.width ?? 272,
-      boardH: options.height ?? 108,
+      boardW: options.width ?? (options.autoWidth ? 180 : 272),
+      boardH: options.height ?? (options.autoWidth ? 60 : 108),
+      boardAutoWidth: options.autoWidth ?? false,
+      allowEmpty: options.allowEmpty,
     });
     if (!entry) return null;
     this.pushCommand({ kind: 'add-entry', entry: { ...entry } });
     return entry;
+  }
+
+  pasteCard(options: {
+    cardId: string;
+    sourceLabel?: string | null;
+    sourcePage?: number;
+    sourceRoleId?: string | null;
+    phaseTitle?: string | null;
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+  }): NotebookEntry | null {
+    const count = this.readerNotes.entries.length;
+    const entry = this.readerNotes.addBoardCardEntry({
+      cardId: options.cardId,
+      sourceLabel: options.sourceLabel ?? options.cardId,
+      sourcePage: options.sourcePage ?? 0,
+      sourceRoleId: options.sourceRoleId ?? this.scope.roleId,
+      phaseTitle: options.phaseTitle ?? null,
+      boardX: options.x ?? 40 + (count % 2) * 24,
+      boardY: options.y ?? 48 + (count % 6) * 220,
+      boardW: options.width ?? 186,
+      boardH: options.height ?? 240,
+    });
+    if (!entry) return null;
+    this.pushCommand({ kind: 'add-entry', entry: { ...entry } });
+    return entry;
+  }
+
+  resizeEntry(entryId: string, nextFrame: BoardRect, autoWidth = false): boolean {
+    const laidOut = resolveBoardEntriesWithLayout(this.readerNotes.entries);
+    const found = laidOut.find((item) => item.entry.id === entryId);
+    if (!found) return false;
+    const from = {
+      ...found.frame,
+      autoWidth: found.entry.boardAutoWidth ?? false,
+    };
+    const to = {
+      x: Math.round(nextFrame.x),
+      y: Math.round(nextFrame.y),
+      width: Math.max(72, Math.round(nextFrame.width)),
+      height: Math.max(40, Math.round(nextFrame.height)),
+      autoWidth,
+    };
+    this.readerNotes.updateEntry(entryId, {
+      boardX: to.x,
+      boardY: to.y,
+      boardW: to.width,
+      boardH: to.height,
+      boardAutoWidth: to.autoWidth,
+    });
+    this.pushCommand({ kind: 'resize-entry', entryId, from, to });
+    return true;
+  }
+
+  buildClipboardBundle(selection: {
+    entryIds: readonly string[];
+    strokeIds: readonly string[];
+  }): Omit<AppClipboardItem, 'id' | 'createdAt'> | null {
+    const laidOut = resolveBoardEntriesWithLayout(this.readerNotes.entries);
+    const entrySet = new Set(selection.entryIds);
+    const strokeSet = new Set(selection.strokeIds);
+    const selectedEntries = laidOut.filter((item) => entrySet.has(item.entry.id));
+    const selectedStrokes = this._strokes.filter((s) => strokeSet.has(s.id));
+    if (selectedEntries.length === 0 && selectedStrokes.length === 0) return null;
+
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    for (const item of selectedEntries) {
+      if (item.frame.x < minX) minX = item.frame.x;
+      if (item.frame.y < minY) minY = item.frame.y;
+    }
+    for (const s of selectedStrokes) {
+      for (const pt of s.points) {
+        if (pt.x < minX) minX = pt.x;
+        if (pt.y < minY) minY = pt.y;
+      }
+    }
+    if (!Number.isFinite(minX)) minX = 0;
+    if (!Number.isFinite(minY)) minY = 0;
+
+    const elements: BoardClipboardElementPayload[] = selectedEntries.map(({ entry, frame }) => {
+      const kind: 'text' | 'sticker' | 'card' =
+        entry.kind === 'card' && entry.cardId
+          ? 'card'
+          : entry.kind === 'capture' || Boolean(entry.imageDataUri)
+            ? 'sticker'
+            : 'text';
+      return {
+        kind,
+        offsetX: frame.x - minX,
+        offsetY: frame.y - minY,
+        width: frame.width,
+        height: frame.height,
+        autoWidth: Boolean(entry.boardAutoWidth),
+        text: entry.text || null,
+        imageDataUri: entry.imageDataUri ?? null,
+        cardId: entry.cardId ?? null,
+        sourceLabel: entry.sourceLabel ?? null,
+        sourcePage: entry.page > 0 ? entry.page : null,
+        sourceRoleId: entry.sourceRoleId ?? null,
+      };
+    });
+
+    const strokes: BoardClipboardStrokePayload[] = selectedStrokes.map((s) => ({
+      color: s.color,
+      width: s.width,
+      highlighter: s.highlighter,
+      points: s.points.map((pt) => ({
+        x: pt.x - minX,
+        y: pt.y - minY,
+        width: pt.width,
+        opacity: pt.opacity,
+        timeOffset: pt.timeOffset,
+      })),
+    }));
+
+    return {
+      kind: 'board-selection',
+      sourcePage: 0,
+      sourceRoleId: this.scope.roleId,
+      sourceLabel: '个人黑板选中内容',
+      selection: { elements, strokes },
+    };
+  }
+
+  pasteFromClipboard(
+    item: AppClipboardItem,
+    targetX = 48,
+    targetY = 64,
+    phaseTitle?: string | null,
+  ): { entries: NotebookEntry[]; strokes: BoardStroke[] } {
+    if (item.kind === 'board-selection' && item.selection) {
+      const createdEntries: NotebookEntry[] = [];
+      const createdStrokes: BoardStroke[] = [];
+      for (const el of item.selection.elements) {
+        const px = Math.round(targetX + el.offsetX);
+        const py = Math.round(targetY + el.offsetY);
+        let created: NotebookEntry | null = null;
+        if (el.kind === 'card' && el.cardId) {
+          created = this.readerNotes.addBoardCardEntry({
+            cardId: el.cardId,
+            sourceLabel: el.sourceLabel ?? el.cardId,
+            sourcePage: el.sourcePage ?? 0,
+            sourceRoleId: el.sourceRoleId ?? this.scope.roleId,
+            phaseTitle: phaseTitle ?? null,
+            boardX: px,
+            boardY: py,
+            boardW: el.width,
+            boardH: el.height,
+          });
+        } else if (el.kind === 'sticker' && el.imageDataUri) {
+          created = this.readerNotes.addCaptureNote({
+            page: el.sourcePage ?? 0,
+            imageDataUri: el.imageDataUri,
+            sourceRoleId: el.sourceRoleId ?? this.scope.roleId,
+            sourceLabel: el.sourceLabel ?? '粘贴贴图',
+            phaseTitle: phaseTitle ?? null,
+            boardX: px,
+            boardY: py,
+            boardW: el.width,
+            boardH: el.height,
+          });
+        } else if (el.text && el.text.trim()) {
+          created = this.readerNotes.addText(el.text, el.sourcePage ?? 0, phaseTitle ?? null, {
+            sourceRoleId: el.sourceRoleId ?? this.scope.roleId,
+            sourceLabel: el.sourceLabel ?? null,
+            boardX: px,
+            boardY: py,
+            boardW: el.width,
+            boardH: el.height,
+            boardAutoWidth: el.autoWidth ?? false,
+          });
+        }
+        if (created) createdEntries.push(created);
+      }
+      for (const s of item.selection.strokes) {
+        if (!s.points.length) continue;
+        const stroke: BoardStroke = {
+          id: `bs-${Date.now()}-${++nextBoardStrokeSeq}`,
+          color: s.color,
+          width: s.width,
+          highlighter: s.highlighter,
+          points: s.points.map((pt) => ({
+            ...pt,
+            x: Math.round(targetX + pt.x),
+            y: Math.round(targetY + pt.y),
+          })),
+          boundEntryId: null,
+          authorRoleId: this.scope.roleId,
+        };
+        createdStrokes.push(stroke);
+      }
+      if (createdStrokes.length > 0) {
+        this._strokes = [...this._strokes, ...createdStrokes];
+        this.persistStrokes();
+      }
+      if (createdEntries.length > 0 || createdStrokes.length > 0) {
+        this.pushCommand({
+          kind: 'batch-paste',
+          entries: createdEntries.map((e) => ({ ...e })),
+          strokes: createdStrokes.map(cloneStroke),
+        });
+      }
+      return { entries: createdEntries, strokes: createdStrokes };
+    }
+
+    if (item.kind === 'card') {
+      const cardId = item.cardId?.trim() || item.text?.trim() || '';
+      if (cardId) {
+        const entry = this.pasteCard({
+          cardId,
+          sourceLabel: item.sourceLabel || cardId,
+          sourcePage: item.sourcePage,
+          sourceRoleId: item.sourceRoleId,
+          phaseTitle: phaseTitle ?? null,
+          x: targetX,
+          y: targetY,
+          width: item.width,
+          height: item.height,
+        });
+        return { entries: entry ? [entry] : [], strokes: [] };
+      }
+    }
+
+    if (item.imageDataUri) {
+      const entry = this.pasteSticker({
+        page: item.sourcePage,
+        imageDataUri: item.imageDataUri,
+        cropRect: item.cropRect ?? null,
+        sourceRoleId: item.sourceRoleId,
+        sourceLabel: item.sourceLabel,
+        phaseTitle: phaseTitle ?? null,
+        x: targetX,
+        y: targetY,
+        width: item.width,
+        height: item.height,
+      });
+      return { entries: entry ? [entry] : [], strokes: [] };
+    }
+
+    if (item.text) {
+      const entry = this.addTextBox({
+        text: item.text,
+        page: item.sourcePage,
+        sourceLabel: item.sourceLabel,
+        sourceRoleId: item.sourceRoleId,
+        phaseTitle: phaseTitle ?? null,
+        x: targetX,
+        y: targetY,
+        width: item.width ? Math.min(380, Math.max(180, item.width)) : undefined,
+        height: item.height ? Math.min(340, Math.max(60, item.height)) : undefined,
+        autoWidth: item.autoWidth ?? false,
+      });
+      return { entries: entry ? [entry] : [], strokes: [] };
+    }
+
+    return { entries: [], strokes: [] };
   }
 
   pasteSticker(options: {
@@ -816,6 +1096,27 @@ export class PersonalBoardStore {
         }
         break;
       }
+      case 'resize-entry': {
+        this.readerNotes.updateEntry(cmd.entryId, {
+          boardX: cmd.from.x,
+          boardY: cmd.from.y,
+          boardW: cmd.from.width,
+          boardH: cmd.from.height,
+          boardAutoWidth: cmd.from.autoWidth ?? false,
+        });
+        break;
+      }
+      case 'batch-paste': {
+        for (const e of cmd.entries) {
+          this.readerNotes.removeEntry(e.id);
+        }
+        if (cmd.strokes.length > 0) {
+          const removeIds = new Set(cmd.strokes.map((s) => s.id));
+          this._strokes = this._strokes.filter((s) => !removeIds.has(s.id));
+          this.persistStrokes();
+        }
+        break;
+      }
       case 'update-entry-text': {
         this.readerNotes.updateEntry(cmd.entryId, { text: cmd.fromText });
         break;
@@ -880,6 +1181,26 @@ export class PersonalBoardStore {
         if (cmd.boundStrokeIds.length > 0) {
           const idSet = new Set(cmd.boundStrokeIds);
           this._strokes = this._strokes.map((s) => (idSet.has(s.id) ? translateBoardStroke(s, dx, dy) : s));
+          this.persistStrokes();
+        }
+        break;
+      }
+      case 'resize-entry': {
+        this.readerNotes.updateEntry(cmd.entryId, {
+          boardX: cmd.to.x,
+          boardY: cmd.to.y,
+          boardW: cmd.to.width,
+          boardH: cmd.to.height,
+          boardAutoWidth: cmd.to.autoWidth ?? false,
+        });
+        break;
+      }
+      case 'batch-paste': {
+        for (const e of cmd.entries) {
+          this.readerNotes.restoreEntry(e, 0);
+        }
+        if (cmd.strokes.length > 0) {
+          this._strokes = [...this._strokes, ...cmd.strokes.map(cloneStroke)];
           this.persistStrokes();
         }
         break;
