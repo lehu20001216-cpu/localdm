@@ -250,14 +250,16 @@ internal sealed class PcDevWebSocketBridge : IAsyncDisposable
                             revision = RefreshRevision(),
                         }, _wireJson));
                     }
-                    PublishSnapshots(force: true);
                     return messages;
                 });
 
+                // 先发送已执行请求的响应（及代次轮换通知），再推送最新快照，
+                // 避免浏览器先收到 revision+1 的 snapshot 而把在途命令误拒为 context-changed。
                 foreach (var msg in outgoing)
                 {
                     await SendTextAsync(client, msg, ct);
                 }
+                await _dispatcher.InvokeAsync(() => PublishSnapshots(force: true));
             }
         }
         catch (OperationCanceledException)
