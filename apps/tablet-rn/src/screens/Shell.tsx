@@ -432,8 +432,8 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
     return null;
   }, [app.section, app.page, app.openedPages, app.catalog.cards, app.online]);
 
-  // 顶栏/底栏全屏退场动画（motion.html lines 18-19；桌面摊开书本时全数隐去；捏合跟手实时插值）
-  const chromeHidden = app.immersive || app.bookViewOpen || app.cardViewerOpen;
+  // 顶栏/底栏全屏退场动画（全屏看页或看卡时隐去）
+  const chromeHidden = app.immersive || app.cardViewerOpen;
   // 断线切换和设置共用真实顶栏的工具槽，不用旧机位绝对定位压住按钮。
   const offlineTabs = chatFrame && app.myRoleId && !app.online && !chromeHidden ? (
       <SegmentedControl<'talk' | 'whisper'>
@@ -454,37 +454,20 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
   useEffect(() => {
     chromeHiddenSV.value = chromeHidden ? 1 : 0;
   }, [chromeHidden, chromeHiddenSV]);
-  const chromeProgress = useSharedValue(
-    chromeHidden ? 0 : Math.max(0, 1 - (app.bookMorphProgress ?? 0) * 1.8),
-  );
+  const chromeProgress = useSharedValue(chromeHidden ? 0 : 1);
   useEffect(() => {
     if (reducedMotion) {
       chromeProgress.value = chromeHidden ? 0 : 1;
       return;
     }
-    if (chromeHidden) {
-      chromeProgress.value = withTiming(0, APP_MOTION.chromeFade);
-    } else if ((app.bookMorphProgress ?? 0) <= 0.001) {
-      chromeProgress.value = withTiming(1, APP_MOTION.chromeFade);
-    }
-  }, [app.bookMorphProgress, chromeHidden, chromeProgress, reducedMotion]);
-
-  useEffect(() => {
-    return app.subscribeBookMorph?.((p) => {
-      if (chromeHidden) {
-        chromeProgress.value = 0;
-      } else {
-        chromeProgress.value = Math.max(0, 1 - p * 1.8);
-      }
-    });
-  }, [app, chromeHidden, chromeProgress]);
+    chromeProgress.value = withTiming(chromeHidden ? 0 : 1, APP_MOTION.chromeFade);
+  }, [chromeHidden, chromeProgress, reducedMotion]);
 
   const topChromeStyle = useAnimatedStyle(() => ({
     opacity: chromeProgress.value,
     transform: [{ translateY: (1 - chromeProgress.value) * -28 }],
   }));
 
-  const bookViewOpen = app.bookViewOpen;
   const [trWidth, setTrWidth] = useState(46);
 
   const trStyle = useAnimatedStyle(() => ({

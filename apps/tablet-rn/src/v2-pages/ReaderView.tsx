@@ -1097,7 +1097,7 @@ export function ReaderView(p: ReaderViewProps) {
     return true;
   });
 
-  // 舞台手势：单指左右滑翻页 + 双指捏合切双页跨页（仅手写书写关闭时开放滑动）
+  // 舞台手势：单指左右滑翻页（已移除双指捏合切双页跨页手势；仅手写书写关闭时开放滑动）
   const stageGesture = useMemo(() => {
     const captureTouchForInk = p.fingerWriting || (Platform.OS === 'web' && p.penBarOpen);
     const pan = Gesture.Pan()
@@ -1109,17 +1109,8 @@ export function ReaderView(p: ReaderViewProps) {
           runOnJS(stepPage)(e.translationX < 0 ? 1 : -1);
         }
       });
-    const pinch = Gesture.Pinch()
-      .enabled(p.pages.length > 0 && p.layout !== 'fit')
-      .onEnd(e => {
-        if (e.scale < 0.8 && p.layout !== 'two') {
-          runOnJS(p.onChangeLayout)('two');
-        } else if (e.scale > 1.25 && p.layout === 'two') {
-          runOnJS(p.onChangeLayout)('orig');
-        }
-      });
-    return Gesture.Simultaneous(pan, pinch);
-  }, [p.pages.length, p.fingerWriting, p.penBarOpen, p.layout, p.onChangeLayout, stepPage]);
+    return pan;
+  }, [p.pages.length, p.fingerWriting, p.penBarOpen, stepPage]);
 
   const pageKeyFor = useCallback(
     (item: ReaderPageItem) =>
