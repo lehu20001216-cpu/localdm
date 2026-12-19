@@ -43,6 +43,7 @@ const NIGHT = {
   paperNightRead: '#22160c', paperNightReadInk: '#d9c5b2',
   pen: V2_PEN_NIGHT as { readonly ink: string; readonly brass: string; readonly red: string },
   modelClaude: '#d96b5a',
+  toggleOn: '#5f9e6e',
   coverPalettes: V2_COVER_PALETTES,
 };
 export type V2Colors = typeof NIGHT;
@@ -58,6 +59,7 @@ const DAY: V2Colors = {
   paperNightRead: '#22160c', paperNightReadInk: '#d9c5b2',
   pen: V2_PEN,
   modelClaude: '#c25646',
+  toggleOn: '#3f7a4f',
   coverPalettes: V2_COVER_PALETTES,
 };
 

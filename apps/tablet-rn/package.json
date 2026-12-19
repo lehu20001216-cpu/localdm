@@ -5,9 +5,10 @@
   "main": "index.ts",
   "scripts": {
     "start": "expo start",
+    "setup:skia-web": "node scripts/setup-canvaskit.cjs",
     "ios": "expo run:ios",
-    "web": "expo start --web",
-    "build:web": "expo export --platform web --output-dir dist-web",
+    "web": "node scripts/setup-canvaskit.cjs && expo start --web",
+    "build:web": "node scripts/setup-canvaskit.cjs && expo export --platform web --output-dir dist-web",
     "test:e2e:web": "playwright test --config playwright.config.ts",
     "test": "jest",
     "test:ci": "node scripts/run-jest-ci.cjs",

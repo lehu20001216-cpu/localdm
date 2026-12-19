@@ -363,8 +363,8 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
               style={[
                 styles.switchTrack,
                 {
-                  backgroundColor: onlyCurrentPage ? '#5f9e6e' : 'rgba(255,255,255,0.18)',
-                  borderColor: onlyCurrentPage ? '#5f9e6e' : c.hair,
+                  backgroundColor: onlyCurrentPage ? c.toggleOn : 'rgba(255,255,255,0.18)',
+                  borderColor: onlyCurrentPage ? c.toggleOn : c.hair,
                 },
               ]}
             >
