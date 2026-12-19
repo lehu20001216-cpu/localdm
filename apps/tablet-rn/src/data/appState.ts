@@ -4445,6 +4445,8 @@ export class AppState {
     resetClueBookmarkCache();
     this.resetCardViews();
     this.passedSeatKey = null;
+    this.meAvatar = { kind: 'default' };
+    this.hostAvatar = { kind: 'default' };
     this.avatarsLoaded = false;
     this.night = 'dim';
     this.themePref = 'dark';

@@ -698,6 +698,8 @@ describe('Tablet RN 8 Interaction & Functionality Bug Fixes', () => {
     app.cardViews.set('card-1', { seen: true, showBack: true, version: 2 });
     (app as any).lastServerCardViews.set('card-1', { seen: true, showBack: true, version: 2 });
     (app as any).passedSeatKey = 'sess-1:role-1';
+    app.meAvatar = { kind: 'photo', localUri: 'file:///tmp/avatars/me.jpg', sha256: null };
+    app.hostAvatar = { kind: 'codex' };
     await setPref('localdm.custom.testKey', 'hello');
     await setPref('localdm.wallpaper.uri', 'file:///custom.jpg');
 
@@ -759,6 +761,8 @@ describe('Tablet RN 8 Interaction & Functionality Bug Fixes', () => {
       expect((app as any).lastServerCardViews.size).toBe(0);
       expect((app as any).inspections).toBeUndefined();
       expect((app as any).passedSeatKey).toBeNull();
+      expect(app.meAvatar).toEqual({ kind: 'default' });
+      expect(app.hostAvatar).toEqual({ kind: 'default' });
     } finally {
       bmView.unmount();
       clearSessionSpy.mockRestore();
