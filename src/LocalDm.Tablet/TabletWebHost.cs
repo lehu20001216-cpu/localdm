@@ -1490,6 +1490,99 @@ public static partial class TabletWebHost
             return CacheImageWithETag(loaded.Bytes, loaded.ContentType, loaded.ETag, ResolveImageCacheControl(allowPrivateCache: true, immutableAfterLoad), context);
         }
 
+        // 平板公开预取清单（规格「甲」）：只要求已加入本局，不要求已认领角色。
+        // 仅返回封面、手册页与不需要授权的普通线索卡，不包含角色本、真相页或 requiresGrant 专属卡。
+        // 新增独立接口而非复用 /tablet/reader/manifest，是为了保留既有「未认领返回 404」的角色清单契约。
+        app.MapGet("/tablet/reader/public-manifest", async (TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>
+        {
+            var key = TabletSessions.KeyFor(context);
+            if (key is null) return Results.Unauthorized();
+            var staticProbe = source is not IAuthoritativeSessionSource;
+            return await InvokeWithLiveSessionAsync<IResult>(source, (liveId, _) =>
+            {
+                var (identity, activeContent) = state.CaptureJoinedContent(key, liveId, staticProbe);
+                if (activeContent is null)
+                {
+                    return Results.NotFound();
+                }
+
+                var items = new List<object>();
+                string? coverUrl = null;
+                if (state.IsConnectedCoverDevice(key)
+                    && WaitingCoverKey(activeContent, (activeContent as SwitchableTabletContent)?.Snapshot) is { } waitingPackage
+                    && administration?.HasWaitingPublicCover(waitingPackage) == true)
+                {
+                    coverUrl = $"/tablet/public-cover/{identity.Generation}";
+                    var coverHash = waitingPackage.PackageId + ":" + identity.Generation;
+                    var coverItem = new TabletReaderManifestItem
+                    {
+                        Path = coverUrl,
+                        ContentHash = coverHash,
+                    };
+                    items.Add(ReaderManifestItem(activeContent, coverItem, imageScaler));
+                }
+
+                // 仅复用手册页，严禁返回角色本与真相页。
+                foreach (var item in activeContent.GetReaderManifestItems(
+                             roleId: string.Empty,
+                             maxRoleSourcePage: 0,
+                             includeRoleTruthPages: false))
+                {
+                    if (!item.Path.StartsWith("/tablet/handbook/source/", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    items.Add(ReaderManifestItem(activeContent, item, imageScaler));
+                }
+
+                var activePackage = (activeContent is SwitchableTabletContent sc ? sc.Snapshot.Inner : activeContent) as PackageTabletContent;
+
+                // 仅返回不需要授权标记的普通线索卡。
+                foreach (var card in state.CardsForSession(key))
+                {
+                    if (!card.IsAvailable
+                        || activeContent.RequiresCardGrant(card.CardId)
+                        || activePackage?.CardRequiresGrantInManifest(card.CardId) == true)
+                    {
+                        continue;
+                    }
+
+                    var escaped = Uri.EscapeDataString(card.CardId);
+                    if (activeContent.TryGetCardContentHash(card.CardId, TabletCardSide.Front, out var frontHash))
+                    {
+                        items.Add(ReaderManifestItem(activeContent, new TabletReaderManifestItem
+                        {
+                            Path = $"/tablet/cards/{escaped}/front",
+                            ContentHash = frontHash,
+                        }, imageScaler));
+                    }
+
+                    if (card.HasBack
+                        && activeContent.TryGetCardContentHash(card.CardId, TabletCardSide.Back, out var backHash))
+                    {
+                        items.Add(ReaderManifestItem(activeContent, new TabletReaderManifestItem
+                        {
+                            Path = $"/tablet/cards/{escaped}/back",
+                            ContentHash = backHash,
+                        }, imageScaler));
+                    }
+                }
+
+                return Results.Json(new
+                {
+                    sessionId = liveId,
+                    generation = identity.Generation,
+                    storyTitle = activeContent.StoryTitle,
+                    storyId = activeContent.StoryId,
+                    packageId = activePackage?.PackageId,
+                    gameId = activeContent.GameId,
+                    publicCoverUrl = coverUrl,
+                    publicHandbookPageCount = activeContent.PublicHandbookPageCount,
+                    items,
+                });
+            }, context.RequestAborted);
+        });
+
         // 平板离线清单：列出已认领角色可下载的阅读资源与内容版本。
         // 版本只由原件哈希与输出规格决定，电脑重启、换局、换地址都不影响；清单不包别的角色的页。
         app.MapGet("/tablet/reader/manifest", async (TabletSpikeState state, IPublicFeedSource source, HttpContext context) =>

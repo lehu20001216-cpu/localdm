@@ -67,7 +67,12 @@ public sealed class TabletReaderManifestTests
         async Task<string> Read()
         {
             var content = new PackageTabletContent(Package(), root.Path);
-            await using var web = TabletWebHost.Create(content, new EmptyPublicFeedSource(), ["--urls", TabletTestEndpoint.ListenUrl], root.Path);
+            await using var web = TabletWebHost.Create(
+            content,
+            new EmptyPublicFeedSource(),
+            ["--urls", TabletTestEndpoint.ListenUrl],
+            root.Path,
+            administration: new NoopAdministration());
             var port = await TabletTestEndpoint.StartAsync(web, ct);
             try
             {
@@ -93,6 +98,101 @@ public sealed class TabletReaderManifestTests
             }
         }
         Assert.Equal(await Read(), await Read());
+    }
+
+    [Fact]
+    public async Task PublicManifestAllowsUnclaimedAndExcludesRoleTruthAndGrantedCards()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var root = new TempDir();
+        var basePkg = Package();
+        var assets = new Dictionary<string, TabletAsset>(basePkg.Tablet!.Assets)
+        {
+            ["hb1"] = new TabletAsset
+            {
+                AssetId = "hb1", ContentHash = new string('d', 64), RelativePath = "hb1.png",
+                SourceFileId = "hb", SourceContentHash = new string('d', 64), SourcePageNumber = 1,
+                Kind = TabletAssetKind.HandbookPage, PixelHeight = 1, PixelWidth = 1,
+            },
+            ["tr1"] = new TabletAsset
+            {
+                AssetId = "tr1", ContentHash = new string('e', 64), RelativePath = "tr1.png",
+                SourceFileId = "tr", SourceContentHash = new string('e', 64), SourcePageNumber = 1,
+                Kind = TabletAssetKind.TruthPage, PixelHeight = 1, PixelWidth = 1,
+            },
+            ["c1"] = new TabletAsset
+            {
+                AssetId = "c1", ContentHash = new string('1', 64), RelativePath = "c1.png",
+                SourceFileId = "c1", SourceContentHash = new string('1', 64), SourcePageNumber = 1,
+                Kind = TabletAssetKind.CardFront, PixelHeight = 1, PixelWidth = 1,
+            },
+            ["c2"] = new TabletAsset
+            {
+                AssetId = "c2", ContentHash = new string('2', 64), RelativePath = "c2.png",
+                SourceFileId = "c2", SourceContentHash = new string('2', 64), SourcePageNumber = 1,
+                Kind = TabletAssetKind.CardFront, PixelHeight = 1, PixelWidth = 1,
+            },
+        };
+        var pkg = basePkg with
+        {
+            Tablet = basePkg.Tablet with
+            {
+                Assets = assets,
+                PublicHandbookPageAssetIds = ["hb1"],
+                TruthPageAssetIds = ["tr1"],
+                Groups = new Dictionary<string, TabletGroupPreparationState>
+                {
+                    ["g1"] = new() { GroupName = "g1", DisplayName = "公开组", Readiness = TabletGroupReadiness.Ready },
+                },
+                Cards = new Dictionary<string, TabletCard>
+                {
+                    ["normal-card"] = new()
+                    {
+                        CardId = "normal-card", DisplayName = "普通卡", GroupName = "g1",
+                        FrontAssetId = "c1", SourceOrder = 1, PreparationState = TabletCardPreparationState.Ready,
+                    },
+                    ["secret-card"] = new()
+                    {
+                        CardId = "secret-card", DisplayName = "专属卡", GroupName = "g1",
+                        FrontAssetId = "c2", SourceOrder = 2, RequiresGrant = true, PreparationState = TabletCardPreparationState.Ready,
+                    },
+                },
+            },
+        };
+        var content = new PackageTabletContent(pkg, root.Path);
+        await using var web = TabletWebHost.Create(
+            content,
+            new EmptyPublicFeedSource(),
+            ["--urls", TabletTestEndpoint.ListenUrl],
+            root.Path,
+            administration: new NoopAdministration());
+        var port = await TabletTestEndpoint.StartAsync(web, ct);
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            // 加入本局并拉取目录，未认领任何角色
+            await client.GetAsync("/", ct);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/join", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/tablet/catalog", ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/tablet/reader/manifest", ct)).StatusCode);
+
+            var resp = await client.GetAsync("/tablet/reader/public-manifest", ct);
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+            var paths = doc.RootElement.GetProperty("items").EnumerateArray()
+                .Select(i => i.GetProperty("path").GetString()!)
+                .ToList();
+
+            Assert.Contains("/tablet/handbook/source/1", paths);
+            Assert.Contains("/tablet/cards/normal-card/front", paths);
+            Assert.DoesNotContain(paths, p => p.StartsWith("/tablet/role/", StringComparison.Ordinal));
+            Assert.DoesNotContain(paths, p => p.StartsWith("/tablet/truth/", StringComparison.Ordinal));
+            Assert.DoesNotContain(paths, p => p.Contains("secret-card", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await web.StopAsync(ct);
+        }
     }
 
     [Fact]
@@ -176,6 +276,15 @@ public sealed class TabletReaderManifestTests
             CapturedRequests.Add(request);
             return Task.FromResult(reply);
         }
+    }
+
+    private sealed class NoopAdministration : ITabletAdministration
+    {
+        public Task<IReadOnlyList<TabletPackageOption>> PackagesAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<TabletPackageOption>>([]);
+        public Task<TabletFlowActionResult> ExecuteAsync(string action, string? packageId, TabletActionContext context,
+            Func<bool> authorized, CancellationToken cancellationToken) =>
+            Task.FromResult(new TabletFlowActionResult(false, "NOOP", "noop", 409));
     }
 
     private sealed class SilentTts : ITtsService
