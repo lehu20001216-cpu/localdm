@@ -716,6 +716,7 @@ function BoardScreenContent({
               onOpenCard={(cardId) => app.jumpToCard(cardId)}
               onJumpToSource={handleSharedJumpToSource}
               onSelectLasso={(rect: BoardRect) => setLassoSelection(app.sharedBoard.selectInRect(rect))}
+              onSelectLassoExact={setLassoSelection}
               onMoveLasso={(dx, dy) => {
                 if (!lassoSelection) return;
                 app.sharedBoard.moveLassoSelection(lassoSelection, dx, dy);
