@@ -117,7 +117,7 @@
 | #74 | `12-07 10:47` (`antigravity_hanwang:66addb42`) | PC 端聊天字体太大，希望能自己调节字号 | 已实现（代码层） | `apps/pc-ui/src/narration-size.ts`、`apps/pc-ui/src/ProductionShell.tsx`、`apps/pc-ui/src/styles/live-house.css`、`apps/pc-ui/src/P5Settings.tsx`（4 档聊天字号统一覆盖历史消息、玩家气泡、系统事件、最新主持台词、本局记录及非 stage 视图） | PC 桌面实机按 4 档字号核验宽/窄窗与长消息滚动观感 |
 | #75 | `12-07 10:47` (`antigravity_hanwang:66addb42`) | PC 语音框点取消没反应、点文字框无法输入 | 已实现 | `widescreen-invariants.spec.ts` 听写测试覆盖 | 无 |
 | #76 | `12-09 17:18` (`antigravity:40fb1e4b`) | PC 聊天文字无法上滑看历史；朗读时该句消失再重现，应改为颜色逐渐变黄 | 已实现 | PR #106 + `ProductionShell.tsx` | 无 |
-| #77 | `12-09 17:18` (`antigravity:40fb1e4b`) | PC 缺少 BGM 音乐控制台（选歌、音量、播放/暂停、点击弹出式列表） | 已实现 | `apps/pc-ui/src/mock-adapter.ts`、`ProductionShell.tsx`（`BgmState`） | 桌面宿主音效外放复核 |
+| #77 | `12-09 17:18` (`antigravity:40fb1e4b`) | PC 缺少 BGM 音乐控制台（选歌、音量、播放/暂停、点击弹出式列表） | 已实现 | `apps/pc-ui/src/ProductionShell.tsx`（`BgmState`） | 桌面宿主音效外放复核 |
 | #78 | `12-09 17:45` (`antigravity:40fb1e4b`) | PC 停止阅读只在末尾、最新文字缺少重读按钮、恢复进度弹多余系统通知 | 已实现 | `ProductionShell.tsx` | 无 |
 | #79 | `12-09 18:07` (`antigravity:40fb1e4b`) & `12-10 12:04` (`codex:c3f2e965`) | 模型选择放到输入框旁；思考强度无法拖动；主持朗读时平板消息发不出去 | 已实现 | `ProductionShell.tsx`、`TalkView.tsx` | 无 |
 | #80 | `12-10 12:06` (`codex:c3f2e965`) | 平板首次打开未先请求相机权限，点扫码才弹权限窗 | 已实现 | `apps/tablet-rn/src/screens/ConnectScreen.tsx` | 真机卸载重装复核 |
