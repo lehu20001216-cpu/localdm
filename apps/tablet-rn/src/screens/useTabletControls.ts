@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { Alert } from 'react-native';
+import { formatDevicePeers } from '../utils/deviceLabels';
 import { useSeatWallpaper } from '../components/useSeatWallpaper';
 import { useAppState } from '../data/AppStateContext';
 import { shareFriction } from '../data/friction';
@@ -23,7 +24,7 @@ export function useTabletControls() {
     id: d.id, name: d.label, isAdmin: d.isAdmin, isSelf: d.isSelf, online: d.online !== false,
     avatar: { kind: 'initials', name: d.label },
   }));
-  const peers = devices.filter(d => d.online).map(d => ({ id: d.id, isSelf: d.isSelf, label: d.name }));
+  const peers = formatDevicePeers(devices.filter(d => d.online));
   const share = async (format: 'md' | 'json') => {
     if (exporting.current) return;
     exporting.current = true;

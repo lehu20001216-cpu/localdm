@@ -42,6 +42,10 @@ function formatMessageTime(date: Date | undefined): string {
   return `${hh}:${mm}`;
 }
 
+export function getRelatedDrawerWidth(winW: number): number {
+  return Math.round(Math.max(300, Math.min(470, winW / 3)));
+}
+
 /**
  * 右侧抽屉：「相关记录」或「关于 TA 的笔记」。
  * - 抽屉宽约屏宽三分之一，右滑关闭，卡片/时间线留在左侧可见。
@@ -79,7 +83,7 @@ export function CardRelatedRecordsSheet({
     [],
   );
 
-  const drawerWidth = Math.round(Math.max(300, Math.min(470, winW / 3)));
+  const drawerWidth = getRelatedDrawerWidth(winW);
   const accent = v2.acc;
   const sheetBg = mix(v2.pop, 0.97);
   const itemBg = v2.soft;
