@@ -163,10 +163,11 @@ export function ReaderScreen({
     void getMeteorPage(app.pencilSessionKey, app.pencilRoleKey, app.rolePageCount).then(page => { if (active) setMeteorPage(page); });
     return () => { active = false; };
   }, [app.pencilSessionKey, app.pencilRoleKey, app.rolePageCount]);
-  const [bookView, setBookView] = useState(app.bookViewOpen);
+  const restoreSplitOnCloseRef = useRef(false);
+  const bookView = app.readingLayout === 'spread';
   const [bookTransition, setBookTransition] = useState<'enter' | 'exit' | null>(null);
   const [liveMorphMode, setLiveMorphMode] = useState<'enter' | 'exit' | null>(null);
-  const morphProgressSV = useSharedValue(app.bookViewOpen ? 1 : 0);
+  const morphProgressSV = useSharedValue(app.readingLayout === 'spread' ? 1 : 0);
   const morphPinchStarted = useSharedValue(0);
   const morphLastJsP = useSharedValue(-1);
   const syncMorphToApp = useCallback((p: number) => {
@@ -184,26 +185,21 @@ export function ReaderScreen({
     livePinchSessionRef.current = null;
     morphEpochRef.current += 1;
     const nextEntered = entered ?? (bookTransition === 'enter');
-    setBookView(nextEntered);
-    if (useFrame && (app.readingLayout === 'spread') !== nextEntered) {
-      app.setReadingLayout(nextEntered ? 'spread' : 'orig');
+    if (nextEntered) {
+      app.setReadingLayout('spread');
+    } else if (app.readingLayout === 'spread') {
+      app.setReadingLayout('orig');
     }
-    app.setBookViewOpen(nextEntered);
     app.setBookMorphProgress(nextEntered ? 1 : 0);
     morphProgressSV.value = nextEntered ? 1 : 0;
     setBookTransition(null);
     setLiveMorphMode(null);
-  }, [app, bookTransition, morphProgressSV, useFrame]);
+  }, [app, bookTransition, morphProgressSV]);
 
   const finishBookTransitionForEpoch = useCallback((epoch: number, entered: boolean) => {
     if (!viewerMounted.current || epoch !== morphEpochRef.current) return;
     finishBookTransition(entered);
   }, [finishBookTransition]);
-
-  useEffect(() => {
-    if (!useFrame || app.readingLayout !== 'spread' || bookView || bookTransition || liveMorphMode) return;
-    finishBookTransition(true);
-  }, [useFrame, app.readingLayout, bookView, bookTransition, liveMorphMode, finishBookTransition]);
 
   const enterBookView = useCallback(() => {
     livePinchSessionRef.current = null;
@@ -388,7 +384,6 @@ export function ReaderScreen({
         }
         setLiveMorphMode(null);
         setBookTransition(null);
-        setBookView(opened);
         app.setBookViewOpen(opened);
         syncMorphProgress(opened ? 1 : 0);
       },
@@ -488,10 +483,17 @@ export function ReaderScreen({
     setJumpVisible(false);
     return true;
   });
-  useAndroidBack(90, viewerPage !== null, () => {
+  const closeFullscreen = useCallback(() => {
     setViewerPage(null);
     if (viewerCurrent.current?.()) app.toggleImmersive(false);
     viewerCurrent.current = null;
+    if (restoreSplitOnCloseRef.current) {
+      restoreSplitOnCloseRef.current = false;
+      app.setPersonalBoardOpen?.(true);
+    }
+  }, [app]);
+  useAndroidBack(90, viewerPage !== null, () => {
+    closeFullscreen();
     return true;
   });
   useAndroidBack(50, penBarOpen, () => {
@@ -1002,6 +1004,10 @@ export function ReaderScreen({
     // 角色本全部走升级版全屏批注器（不走纯看图的 LocalDmImageViewer），保证 1.0x-4.0x 缩放+手写+笔记/草稿三端互通
     if (isRole || Platform.OS === 'ios') {
       if (!isCurrent()) return;
+      if (isRole && app.personalBoardOpen && !isPortrait) {
+        restoreSplitOnCloseRef.current = true;
+        app.setPersonalBoardOpen?.(false);
+      }
       if (typeof PencilKitBridge?.preloadDrawings === 'function') {
         const drawingKeys = [-2, -1, 0, 1, 2]
           .map((d) => p + d)
@@ -1613,16 +1619,13 @@ export function ReaderScreen({
           maxPage={isRole ? openedPages : pageCount}
           totalPages={pageCount}
           pageKind={pageKind}
+          fromSplit={restoreSplitOnCloseRef.current}
           flashRim={flashRimOn}
           flashRimKey={flashTick}
           onChangePage={(p) => {
             if (viewerCurrent.current?.()) setCurrentPage(p);
           }}
-          onClose={() => {
-            setViewerPage(null);
-            if (viewerCurrent.current?.()) app.toggleImmersive(false);
-            viewerCurrent.current = null;
-          }}
+          onClose={closeFullscreen}
         />
       ) : null}
     </>
@@ -2939,6 +2942,7 @@ function FullscreenReaderOverlay({
   maxPage,
   totalPages,
   pageKind,
+  fromSplit = false,
   flashRim = false,
   flashRimKey = 0,
   onChangePage,
@@ -2950,6 +2954,7 @@ function FullscreenReaderOverlay({
   maxPage: number;
   totalPages: number;
   pageKind: 'role' | 'handbook' | 'truth';
+  fromSplit?: boolean;
   flashRim?: boolean;
   flashRimKey?: number;
   onChangePage: (p: number) => void;
@@ -3048,16 +3053,19 @@ function FullscreenReaderOverlay({
   useEffect(() => {
     setClearedTick(0);
     setUnlockStatus('idle');
-    setIsZoomed(false);
-    scale.value = 1;
-    savedScale.value = 1;
-    tx.value = 0;
-    ty.value = 0;
-    savedTx.value = 0;
-    savedTy.value = 0;
+    // 保持当前缩放倍数，翻页时回到新页左上角（R-03）
+    const curScale = savedScale.value > 1.05 ? savedScale.value : 1;
+    const nextTx = curScale > 1.05 ? Math.max(0, (containedRect.width * curScale - fsAvailW) / 2) : 0;
+    const nextTy = curScale > 1.05 ? Math.max(0, (containedRect.height * curScale - winH) / 2) : 0;
+    scale.value = curScale;
+    savedScale.value = curScale;
+    tx.value = nextTx;
+    ty.value = nextTy;
+    savedTx.value = nextTx;
+    savedTy.value = nextTy;
     dismissY.value = 0;
-    transformRef.current = { scale: 1, tx: 0, ty: 0 };
-  }, [page, scale, savedScale, tx, ty, savedTx, savedTy, dismissY]);
+    transformRef.current = { scale: curScale, tx: nextTx, ty: nextTy };
+  }, [page]);
 
   useEffect(() => {
     if (!isRole || typeof PencilKitBridge?.preloadDrawings !== 'function') return;
@@ -3103,6 +3111,23 @@ function FullscreenReaderOverlay({
     },
     [maxPage, pageLimit, onChangePage, page],
   );
+
+  const controlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearControlsTimer = useCallback(() => {
+    if (controlsTimerRef.current !== null) {
+      clearTimeout(controlsTimerRef.current);
+      controlsTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => {
+    clearControlsTimer();
+    if (!controlsVisible || fsPenOpen || fsCaptureActive || sealed) return;
+    controlsTimerRef.current = setTimeout(() => {
+      controlsTimerRef.current = null;
+      setControlsVisible(false);
+    }, 3000);
+    return clearControlsTimer;
+  }, [controlsVisible, fsPenOpen, fsCaptureActive, sealed, clearControlsTimer]);
 
   const toggleControls = useCallback(() => {
     setControlsVisible((v) => !v);
@@ -3326,8 +3351,14 @@ function FullscreenReaderOverlay({
       'worklet';
       if (ok === false) return;
       if (e.pointerType === STYLUS_POINTER_TYPE) return;
+      // 放大态轻点不复位缩放（R-04）：仅显隐工具栏
       if (scale.value > 1.05) {
-        runOnJS(resetZoomAll)();
+        runOnJS(toggleControls)();
+        return;
+      }
+      // 分屏轻点左书页进入的单页全屏：未放大且非手写时，再轻点一下回到原分屏（R-01）
+      if (fromSplit && !fingerActive) {
+        runOnJS(onClose)();
         return;
       }
       const inPage =
@@ -3753,7 +3784,7 @@ function FullscreenReaderOverlay({
         ) : null}
       </View>
 
-      {/* 顶部悬浮极简液态玻璃工具栏 */}
+      {/* 顶部悬浮不透明深色胶囊工具栏（R-06 / R-07 / R-11） */}
       {controlsVisible || !supportsInk || fsPenOpen ? (
         <View
           style={[
@@ -3766,33 +3797,43 @@ function FullscreenReaderOverlay({
           ]}
           pointerEvents="box-none"
         >
-          <View style={styles.fsTopLeft}>
-            <View style={styles.fsPagePill}>
-              <Text
-                testID="fs-page-indicator"
-                style={[styles.fsPageText, { color: palette.ink }, FONT.tabularNums]}
-              >
-                第 {page} / {sealed ? totalPages : maxPage} 页
-              </Text>
+          <View
+            testID="fs-top-capsule"
+            style={[
+              styles.fsTopCapsule,
+              {
+                backgroundColor: 'rgba(18, 18, 22, 0.90)',
+                borderColor: 'rgba(255, 255, 255, 0.16)',
+              },
+            ]}
+          >
+            <View style={styles.fsTopLeft}>
+              <View style={styles.fsPagePill}>
+                <Text
+                  testID="fs-page-indicator"
+                  style={[styles.fsPageText, { color: '#f5f2eb' }, FONT.tabularNums]}
+                >
+                  第 {page} / {totalPages} 页
+                </Text>
+              </View>
+              {isZoomed ? (
+                <ActionPressable
+                  testID="fs-reset-zoom-btn"
+                  accessibilityRole="button"
+                  accessibilityLabel="复位页面缩放为 1.0 倍"
+                  hitSlop={6}
+                  onPress={resetZoomAll}
+                >
+                  <View style={[styles.fsPagePill, styles.fsDarkSubPill]}>
+                    <Text style={[styles.fsResetZoomText, { color: palette.brass }, FONT.tabularNums]}>
+                      复位 1.0x
+                    </Text>
+                  </View>
+                </ActionPressable>
+              ) : null}
             </View>
-            {isZoomed ? (
-              <ActionPressable
-                testID="fs-reset-zoom-btn"
-                accessibilityRole="button"
-                accessibilityLabel="复位页面缩放为 1.0 倍"
-                hitSlop={6}
-                onPress={resetZoomAll}
-              >
-                <GlassSurface borderRadius={20} style={styles.fsPagePill}>
-                  <Text style={[styles.fsResetZoomText, { color: palette.brass }, FONT.tabularNums]}>
-                    复位 1.0x
-                  </Text>
-                </GlassSurface>
-              </ActionPressable>
-            ) : null}
-          </View>
 
-          <View style={styles.fsTopRight}>
+            <View style={styles.fsTopRight}>
             {isRole && !sealed ? (
               <ActionPressable
                 testID="fs-capture-btn"
@@ -3939,14 +3980,13 @@ function FullscreenReaderOverlay({
                 />
               </>
             ) : null}
-            {fingerActive || sealed || boardOpen ? (
-              <ActionPressable testID="fs-close-btn" accessibilityRole="button" accessibilityLabel="关闭全屏阅读"
-                hitSlop={5} onPress={onClose}>
-                <GlassSurface borderRadius={20} style={styles.fsToolBtn}>
-                  <AppIcon name="x" size={16} color={palette.ink} />
-                </GlassSurface>
-              </ActionPressable>
-            ) : null}
+            <ActionPressable testID="fs-close-btn" accessibilityRole="button" accessibilityLabel="关闭全屏阅读"
+              hitSlop={5} onPress={onClose}>
+              <GlassSurface borderRadius={20} style={styles.fsToolBtn}>
+                <AppIcon name="x" size={16} color="#f5f2eb" />
+              </GlassSurface>
+            </ActionPressable>
+            </View>
           </View>
         </View>
       ) : null}
@@ -4169,8 +4209,22 @@ const styles = StyleSheet.create({
     zIndex: 56,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fsTopCapsule: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
     gap: SPACE[2],
+    paddingHorizontal: SPACE[2],
+    paddingVertical: 4,
+    borderRadius: 26,
+    borderWidth: 1,
+  },
+  fsDarkSubPill: {
+    borderRadius: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
   },
   fsTopLeft: {
     flexDirection: 'row',

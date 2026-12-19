@@ -824,6 +824,7 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     aspectRatio: Double
   ) {
     let identityChanged = sessionKey != self.sessionKey || roleId != self.roleId || pageKey != self.pageKey
+    var preservedZoomScale: CGFloat = 1.0
     if identityChanged {
       finishStroke()
       flushSaveSynchronously()
@@ -833,9 +834,10 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
       self.sessionKey = sessionKey
       self.roleId = roleId
       self.pageKey = pageKey
-      scrollView.zoomScale = 1.0
-      syncCanvasContentScale(forZoomScale: 1.0)
-      lastReportedZoomed = false
+      // 翻页保持用户当前缩放倍数，仅回到新页左上角（R-03）
+      if interactive && zoomEnabled && scrollView.zoomScale > 1.01 {
+        preservedZoomScale = min(max(scrollView.zoomScale, 1.0), 4.0)
+      }
       lastReportedHasStrokes = nil
     }
 
@@ -855,6 +857,15 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
     if !self.zoomEnabled && scrollView.zoomScale != 1.0 {
       scrollView.zoomScale = 1.0
       syncCanvasContentScale(forZoomScale: 1.0)
+    } else if identityChanged && self.zoomEnabled && preservedZoomScale > 1.01 {
+      scrollView.zoomScale = preservedZoomScale
+      scrollView.contentOffset = .zero
+      syncCanvasContentScale(forZoomScale: preservedZoomScale)
+      lastReportedZoomed = true
+    } else if identityChanged {
+      scrollView.zoomScale = 1.0
+      syncCanvasContentScale(forZoomScale: 1.0)
+      lastReportedZoomed = false
     }
 
     let allowFinger = interactive && self.zoomEnabled && nextFingerDrawing
@@ -1312,18 +1323,25 @@ final class LocalDmPencilKitCanvasView: ExpoView, UIScrollViewDelegate, PKCanvas
       (sizeChanged && (scrollView.zoomScale <= 1.01 || contentContainer.bounds.width <= 1))
 
     if containerGeometryChanged {
+      let savedZoom = zoomEnabled && scrollView.zoomScale > 1.01 ? min(max(scrollView.zoomScale, 1.0), 4.0) : 1.0
       lastLayoutBoundsSize = bounds.size
       lastLayoutAspect = aspect
       lastLayoutContentFit = contentFit
 
+      // 布局或纵横比轻微变动时不得重置用户的放大倍数（R-03）
       scrollView.zoomScale = 1.0
-      syncCanvasContentScale(forZoomScale: 1.0)
       contentContainer.frame = CGRect(origin: .zero, size: targetSize)
       imageView.frame = contentContainer.bounds
       draftPaperView.frame = contentContainer.bounds
       previewDrawingView.frame = contentContainer.bounds
       canvasView.frame = contentContainer.bounds
       scrollView.contentSize = (contentFit == "cover" && !zoomEnabled) ? scrollView.bounds.size : targetSize
+      if savedZoom > 1.01 {
+        scrollView.zoomScale = savedZoom
+        syncCanvasContentScale(forZoomScale: savedZoom)
+      } else {
+        syncCanvasContentScale(forZoomScale: 1.0)
+      }
 
       let newScale = PencilGeometry.scale(forCanvasWidth: targetSize.width)
       if abs(newScale - drawingScale) > 0.0001 {
