@@ -222,6 +222,8 @@ export interface V2CodeInputProps {
   value: string;
   onChangeText: (value: string) => void;
   length?: number;
+  /** 可选 TextInput maxLength 覆盖；传 null 时不设 maxLength，便于粘贴带空格/符号的验证码后由上层清洗 */
+  maxLength?: number | null;
   /** 掩码显示（如私密密码输入） */
   secureTextEntry?: boolean;
   /** 在当前待输入位显示闪烁光标 */
@@ -229,6 +231,9 @@ export interface V2CodeInputProps {
   /** 可选光标动画样式 */
   caretStyle?: React.ComponentProps<typeof Animated.View>['style'];
   keyboardType?: TextInputProps['keyboardType'];
+  textContentType?: TextInputProps['textContentType'];
+  returnKeyType?: TextInputProps['returnKeyType'];
+  onSubmitEditing?: TextInputProps['onSubmitEditing'];
   editable?: boolean;
   testID?: string;
   inputTestID?: string;
@@ -256,10 +261,14 @@ export const V2CodeInput = React.forwardRef<React.ComponentRef<typeof TextInput>
       value,
       onChangeText,
       length = 4,
+      maxLength,
       secureTextEntry = false,
       showCaret = false,
       caretStyle,
       keyboardType = 'number-pad',
+      textContentType,
+      returnKeyType,
+      onSubmitEditing,
       editable = true,
       testID,
       inputTestID,
@@ -352,7 +361,10 @@ export const V2CodeInput = React.forwardRef<React.ComponentRef<typeof TextInput>
           value={value}
           onChangeText={onChangeText}
           keyboardType={keyboardType}
-          maxLength={length}
+          textContentType={textContentType}
+          returnKeyType={returnKeyType}
+          onSubmitEditing={onSubmitEditing}
+          maxLength={maxLength === null ? undefined : (maxLength ?? length)}
           secureTextEntry={secureTextEntry}
           editable={editable}
           caretHidden={Platform.OS !== 'web'}
