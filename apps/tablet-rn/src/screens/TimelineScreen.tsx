@@ -43,6 +43,8 @@ import {
   type TimelineTick,
 } from '../data/personalTimelineStore';
 import {
+  canNativeTouchDraw,
+  canPointerDraw,
   TIMELINE_INK_COLORS,
   TimelineActiveCellCanvas,
   TimelineStaticStrokes,
@@ -260,6 +262,21 @@ function TimelineScreenContent({
   const [penColor, setPenColor] = useState<string>(TIMELINE_INK_COLORS.chalk);
   const [resizeColPreview, setResizeColPreview] = useState<{ tickId: string; width: number } | null>(null);
   const [resizeRowPreview, setResizeRowPreview] = useState<{ laneId: string; height: number } | null>(null);
+  const [inactiveDraft, setInactiveDraft] = useState<{ key: string; points: BoardStrokePoint[] } | null>(null);
+  const inactiveDraftRef = useRef<{
+    kind: 'cell' | 'head';
+    laneId?: string;
+    tickId: string;
+    isPlaceholder: boolean;
+    isAppend: boolean;
+    tIdx: number;
+    clampedSpan: number;
+    key: string;
+    points: BoardStrokePoint[];
+    responderStart?: { pageX: number; pageY: number; locX: number; locY: number };
+  } | null>(null);
+  const headerDidDrawRef = useRef(false);
+  const cellDidDrawRef = useRef(false);
 
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -535,9 +552,480 @@ function TimelineScreenContent({
   ]);
 
   const totalRowsH = rows.reduce((sum, r) => sum + r.height, 0);
+  // 无论空态还是已有列，右侧始终保留一个空列并留出可右滑空间
   const contentWidth = Math.max(
-    w - nameColW,
-    totalTicksWidthScaled + (isEmpty ? Math.round(60 * scale) : appendColWidthScaled + Math.round(60 * scale)),
+    w - nameColW + Math.round(appendColWidthScaled * 0.5),
+    totalTicksWidthScaled + appendColWidthScaled + Math.round(60 * scale),
+  );
+
+  // ---- 手写格落笔激活与占位/尾部空列自动建列 ----
+
+  const ensureRealTickForWrite = useCallback(
+    (tickId: string, isPlaceholder: boolean, isAppend: boolean): string => {
+      if (!isPlaceholder && !isAppend) return tickId;
+      const created = timeline.insertTick({ label: '' });
+      return created.id;
+    },
+    [timeline],
+  );
+
+  const eraseCellStrokeAt = useCallback(
+    (laneId: string, tickId: string, tIdx: number, clampedSpan: number, x: number, y: number) => {
+      const lx = x / scale;
+      const ly = y / scale;
+      const r2 = 16 * 16;
+      const cur = timeline.getCellStrokes(laneId, tickId);
+      if (cur.length === 0) return;
+      const geo = computeCellGeometry({
+        ticks,
+        startTickIndex: tIdx,
+        span: clampedSpan,
+        colWidths: resizeColPreview
+          ? { ...allColWidths, [resizeColPreview.tickId]: resizeColPreview.width }
+          : allColWidths,
+        strokes: cur,
+      });
+      const remaining = cur.filter((s) => {
+        const col = geo.cols.find((gc) => gc.tickId === (s.anchorTickId || tickId)) ?? geo.cols[0];
+        const ox = col?.left ?? 0;
+        const cs = col?.scale ?? 1;
+        return !s.points.some((pt) => {
+          const px = ox + pt.x * cs;
+          const py = pt.y * cs;
+          return (px - lx) ** 2 + (py - ly) ** 2 <= r2;
+        });
+      });
+      if (remaining.length !== cur.length) {
+        timeline.setCellStrokes(laneId, tickId, remaining);
+      }
+    },
+    [scale, timeline, ticks, resizeColPreview, allColWidths],
+  );
+
+  const commitCellStrokeAt = useCallback(
+    (params: {
+      laneId: string;
+      tickId: string;
+      tIdx: number;
+      clampedSpan: number;
+      rawPoints: readonly BoardStrokePoint[];
+      isPlaceholder: boolean;
+      isAppend: boolean;
+    }) => {
+      const { laneId, tickId, tIdx, clampedSpan, rawPoints, isPlaceholder, isAppend } = params;
+      if (rawPoints.length === 0) return;
+      const localPts = rawPoints.map((p) => ({
+        x: p.x / scale,
+        y: p.y / scale,
+      }));
+      const realTickId = ensureRealTickForWrite(tickId, isPlaceholder, isAppend);
+      let anchorTickId = realTickId;
+      let anchorOffsetX = 0;
+
+      if (!isPlaceholder && !isAppend) {
+        const firstX = localPts[0]?.x ?? 0;
+        let accW = 0;
+        for (let k = 0; k < clampedSpan; k++) {
+          const t = ticks[tIdx + k];
+          const cw = colWidthsBase[tIdx + k] ?? baseTickW;
+          if (firstX < accW + cw || k === clampedSpan - 1) {
+            if (t) anchorTickId = t.id;
+            anchorOffsetX = accW;
+            break;
+          }
+          accW += cw;
+        }
+      }
+
+      timeline.addCellStroke(laneId, realTickId, {
+        color: penColor,
+        width: penTool === 'marker' ? 13 : 2.6,
+        highlighter: penTool === 'marker',
+        anchorTickId,
+        points: localPts.map((p) => ({
+          x: p.x - anchorOffsetX,
+          y: p.y,
+        })),
+      });
+      setActiveSurface({ kind: 'cell', laneId, tickId: realTickId });
+    },
+    [scale, ensureRealTickForWrite, ticks, colWidthsBase, baseTickW, timeline, penColor, penTool],
+  );
+
+  const commitHeadStrokeAt = useCallback(
+    (params: {
+      tickId: string;
+      rawPoints: readonly BoardStrokePoint[];
+      isPlaceholder: boolean;
+      isAppend: boolean;
+    }) => {
+      const { tickId, rawPoints, isPlaceholder, isAppend } = params;
+      if (rawPoints.length === 0) return;
+      const localPts = rawPoints.map((p) => ({
+        x: p.x / scale,
+        y: p.y / scale,
+      }));
+      const realTickId = ensureRealTickForWrite(tickId, isPlaceholder, isAppend);
+      timeline.addTickStroke(realTickId, {
+        color: penColor,
+        width: penTool === 'marker' ? 13 : 2.6,
+        highlighter: penTool === 'marker',
+        points: localPts,
+      });
+      setActiveSurface({ kind: 'head', tickId: realTickId });
+    },
+    [scale, ensureRealTickForWrite, timeline, penColor, penTool],
+  );
+
+  const buildInactiveCellDrawHandlers = useCallback(
+    (
+      laneId: string,
+      tickId: string,
+      tIdx: number,
+      clampedSpan: number,
+      isPlaceholder: boolean,
+      isAppend: boolean,
+    ): Record<string, unknown> => {
+      if (cropActive || moveEventState || spanEventId || draggingTickId) return {};
+      const draftKey = `cell:${laneId}:${tickId}`;
+
+      if (Platform.OS === 'web') {
+        return {
+          onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
+            if (e.button === 2) return;
+            if (!canPointerDraw(e.pointerType, fingerWriting)) return;
+            e.stopPropagation();
+            e.preventDefault();
+            commitActiveEdits();
+            clearPopovers();
+            const rect = e.currentTarget.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            cellDidDrawRef.current = true;
+            try {
+              e.currentTarget.setPointerCapture?.(e.pointerId);
+            } catch {
+              // ignore
+            }
+            if (!isPlaceholder && !isAppend) {
+              setActiveSurface({ kind: 'cell', laneId, tickId });
+            }
+            if (penTool === 'eraser') {
+              if (!isPlaceholder && !isAppend) {
+                eraseCellStrokeAt(laneId, tickId, tIdx, clampedSpan, x, y);
+              }
+              inactiveDraftRef.current = {
+                kind: 'cell',
+                laneId,
+                tickId,
+                isPlaceholder,
+                isAppend,
+                tIdx,
+                clampedSpan,
+                key: draftKey,
+                points: [],
+              };
+              return;
+            }
+            const pt: BoardStrokePoint = { x, y };
+            inactiveDraftRef.current = {
+              kind: 'cell',
+              laneId,
+              tickId,
+              isPlaceholder,
+              isAppend,
+              tIdx,
+              clampedSpan,
+              key: draftKey,
+              points: [pt],
+            };
+            setInactiveDraft({ key: draftKey, points: [pt] });
+          },
+          onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
+            const cur = inactiveDraftRef.current;
+            if (!cur || cur.key !== draftKey) return;
+            e.stopPropagation();
+            e.preventDefault();
+            const rect = e.currentTarget.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            if (penTool === 'eraser') {
+              if (!isPlaceholder && !isAppend) {
+                eraseCellStrokeAt(laneId, tickId, tIdx, clampedSpan, x, y);
+              }
+              return;
+            }
+            const next = [...cur.points, { x, y }];
+            cur.points = next;
+            setInactiveDraft({ key: draftKey, points: next });
+          },
+          onPointerUp: (e: React.PointerEvent<HTMLDivElement>) => {
+            const cur = inactiveDraftRef.current;
+            if (!cur || cur.key !== draftKey) return;
+            e.stopPropagation();
+            inactiveDraftRef.current = null;
+            setInactiveDraft(null);
+            if (penTool !== 'eraser' && cur.points.length > 0) {
+              commitCellStrokeAt({
+                laneId,
+                tickId,
+                tIdx,
+                clampedSpan,
+                rawPoints: cur.points,
+                isPlaceholder,
+                isAppend,
+              });
+            }
+          },
+          onPointerCancel: () => {
+            if (inactiveDraftRef.current?.key === draftKey) {
+              inactiveDraftRef.current = null;
+              setInactiveDraft(null);
+            }
+          },
+        };
+      }
+
+      return {
+        onStartShouldSetResponder: (e: { nativeEvent?: { touchType?: string; pointerType?: string; touches?: ReadonlyArray<{ touchType?: string; pointerType?: string }> } }) => {
+          if (!canNativeTouchDraw(e?.nativeEvent, fingerWriting)) return false;
+          return true;
+        },
+        onResponderGrant: (e: { nativeEvent: { locationX: number; locationY: number; pageX: number; pageY: number } }) => {
+          commitActiveEdits();
+          clearPopovers();
+          cellDidDrawRef.current = true;
+          const { locationX, locationY, pageX, pageY } = e.nativeEvent;
+          if (!isPlaceholder && !isAppend) {
+            setActiveSurface({ kind: 'cell', laneId, tickId });
+          }
+          if (penTool === 'eraser') {
+            if (!isPlaceholder && !isAppend) {
+              eraseCellStrokeAt(laneId, tickId, tIdx, clampedSpan, locationX, locationY);
+            }
+            inactiveDraftRef.current = {
+              kind: 'cell',
+              laneId,
+              tickId,
+              isPlaceholder,
+              isAppend,
+              tIdx,
+              clampedSpan,
+              key: draftKey,
+              points: [],
+              responderStart: { pageX, pageY, locX: locationX, locY: locationY },
+            };
+            return;
+          }
+          const pt: BoardStrokePoint = { x: locationX, y: locationY };
+          inactiveDraftRef.current = {
+            kind: 'cell',
+            laneId,
+            tickId,
+            isPlaceholder,
+            isAppend,
+            tIdx,
+            clampedSpan,
+            key: draftKey,
+            points: [pt],
+            responderStart: { pageX, pageY, locX: locationX, locY: locationY },
+          };
+          setInactiveDraft({ key: draftKey, points: [pt] });
+        },
+        onResponderMove: (e: { nativeEvent: { locationX: number; locationY: number; pageX: number; pageY: number } }) => {
+          const cur = inactiveDraftRef.current;
+          if (!cur || cur.key !== draftKey) return;
+          const start = cur.responderStart;
+          const x = start ? start.locX + (e.nativeEvent.pageX - start.pageX) : e.nativeEvent.locationX;
+          const y = start ? start.locY + (e.nativeEvent.pageY - start.pageY) : e.nativeEvent.locationY;
+          if (penTool === 'eraser') {
+            if (!isPlaceholder && !isAppend) {
+              eraseCellStrokeAt(laneId, tickId, tIdx, clampedSpan, x, y);
+            }
+            return;
+          }
+          const next = [...cur.points, { x, y }];
+          cur.points = next;
+          setInactiveDraft({ key: draftKey, points: next });
+        },
+        onResponderRelease: () => {
+          const cur = inactiveDraftRef.current;
+          if (!cur || cur.key !== draftKey) return;
+          inactiveDraftRef.current = null;
+          setInactiveDraft(null);
+          if (penTool !== 'eraser' && cur.points.length > 0) {
+            commitCellStrokeAt({
+              laneId,
+              tickId,
+              tIdx,
+              clampedSpan,
+              rawPoints: cur.points,
+              isPlaceholder,
+              isAppend,
+            });
+          }
+        },
+        onResponderTerminate: () => {
+          if (inactiveDraftRef.current?.key === draftKey) {
+            inactiveDraftRef.current = null;
+            setInactiveDraft(null);
+          }
+        },
+      };
+    },
+    [
+      cropActive,
+      moveEventState,
+      spanEventId,
+      draggingTickId,
+      fingerWriting,
+      commitActiveEdits,
+      clearPopovers,
+      penTool,
+      eraseCellStrokeAt,
+      commitCellStrokeAt,
+    ],
+  );
+
+  const buildHeaderDrawHandlers = useCallback(
+    (tickId: string, isPlaceholder: boolean, isAppend: boolean): Record<string, unknown> => {
+      if (cropActive || moveEventState || spanEventId || draggingTickId) return {};
+      const draftKey = `head:${tickId}`;
+
+      if (Platform.OS === 'web') {
+        return {
+          onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
+            if (e.button === 2) return;
+            if (!canPointerDraw(e.pointerType, fingerWriting)) return;
+            e.stopPropagation();
+            e.preventDefault();
+            commitActiveEdits();
+            clearPopovers();
+            const rect = e.currentTarget.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            headerDidDrawRef.current = true;
+            try {
+              e.currentTarget.setPointerCapture?.(e.pointerId);
+            } catch {
+              // ignore
+            }
+            if (!isPlaceholder && !isAppend) {
+              setActiveSurface({ kind: 'head', tickId });
+            }
+            if (penTool === 'eraser') {
+              inactiveDraftRef.current = {
+                kind: 'head',
+                tickId,
+                isPlaceholder,
+                isAppend,
+                tIdx: 0,
+                clampedSpan: 1,
+                key: draftKey,
+                points: [],
+              };
+              return;
+            }
+            const pt: BoardStrokePoint = { x, y };
+            inactiveDraftRef.current = {
+              kind: 'head',
+              tickId,
+              isPlaceholder,
+              isAppend,
+              tIdx: 0,
+              clampedSpan: 1,
+              key: draftKey,
+              points: [pt],
+            };
+            setInactiveDraft({ key: draftKey, points: [pt] });
+          },
+          onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
+            const cur = inactiveDraftRef.current;
+            if (!cur || cur.key !== draftKey) return;
+            e.stopPropagation();
+            e.preventDefault();
+            const rect = e.currentTarget.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            if (penTool === 'eraser') return;
+            const next = [...cur.points, { x, y }];
+            cur.points = next;
+            setInactiveDraft({ key: draftKey, points: next });
+          },
+          onPointerUp: (e: React.PointerEvent<HTMLDivElement>) => {
+            const cur = inactiveDraftRef.current;
+            if (!cur || cur.key !== draftKey) return;
+            e.stopPropagation();
+            inactiveDraftRef.current = null;
+            setInactiveDraft(null);
+            if (penTool !== 'eraser' && cur.points.length > 0) {
+              commitHeadStrokeAt({ tickId, rawPoints: cur.points, isPlaceholder, isAppend });
+            }
+          },
+          onPointerCancel: () => {
+            if (inactiveDraftRef.current?.key === draftKey) {
+              inactiveDraftRef.current = null;
+              setInactiveDraft(null);
+            }
+          },
+        };
+      }
+
+      return {
+        onStartShouldSetResponder: (e: { nativeEvent?: { touchType?: string; pointerType?: string; touches?: ReadonlyArray<{ touchType?: string; pointerType?: string }> } }) =>
+          canNativeTouchDraw(e?.nativeEvent, fingerWriting),
+        onResponderGrant: (e: { nativeEvent: { locationX: number; locationY: number; pageX: number; pageY: number } }) => {
+          commitActiveEdits();
+          clearPopovers();
+          headerDidDrawRef.current = true;
+          const { locationX, locationY, pageX, pageY } = e.nativeEvent;
+          if (!isPlaceholder && !isAppend) {
+            setActiveSurface({ kind: 'head', tickId });
+          }
+          const pt: BoardStrokePoint = { x: locationX, y: locationY };
+          inactiveDraftRef.current = {
+            kind: 'head',
+            tickId,
+            isPlaceholder,
+            isAppend,
+            tIdx: 0,
+            clampedSpan: 1,
+            key: draftKey,
+            points: penTool === 'eraser' ? [] : [pt],
+            responderStart: { pageX, pageY, locX: locationX, locY: locationY },
+          };
+          if (penTool !== 'eraser') {
+            setInactiveDraft({ key: draftKey, points: [pt] });
+          }
+        },
+        onResponderMove: (e: { nativeEvent: { locationX: number; locationY: number; pageX: number; pageY: number } }) => {
+          const cur = inactiveDraftRef.current;
+          if (!cur || cur.key !== draftKey || penTool === 'eraser') return;
+          const start = cur.responderStart;
+          const x = start ? start.locX + (e.nativeEvent.pageX - start.pageX) : e.nativeEvent.locationX;
+          const y = start ? start.locY + (e.nativeEvent.pageY - start.pageY) : e.nativeEvent.locationY;
+          const next = [...cur.points, { x, y }];
+          cur.points = next;
+          setInactiveDraft({ key: draftKey, points: next });
+        },
+        onResponderRelease: () => {
+          const cur = inactiveDraftRef.current;
+          if (!cur || cur.key !== draftKey) return;
+          inactiveDraftRef.current = null;
+          setInactiveDraft(null);
+          if (penTool !== 'eraser' && cur.points.length > 0) {
+            commitHeadStrokeAt({ tickId, rawPoints: cur.points, isPlaceholder, isAppend });
+          }
+        },
+        onResponderTerminate: () => {
+          if (inactiveDraftRef.current?.key === draftKey) {
+            inactiveDraftRef.current = null;
+            setInactiveDraft(null);
+          }
+        },
+      };
+    },
+    [cropActive, moveEventState, spanEventId, draggingTickId, fingerWriting, commitActiveEdits, clearPopovers, penTool, commitHeadStrokeAt],
   );
 
   // Roles available to add in「加一个人」popover
@@ -1597,15 +2085,22 @@ function TimelineScreenContent({
                     const isEditing = editingTickId === tick.id;
                     const isMenuOpen = tickMenuId === tick.id;
                     const isDragging = draggingTickId === tick.id;
-                    const isTickEmpty = isEmpty || !tick.label;
                     const tickStrokesList = tick.id.startsWith('__placeholder_')
                       ? []
                       : timeline.getTickStrokes(tick.id);
+                    const hasTickStrokes = tickStrokesList.length > 0;
+                    const isTickEmpty = isEmpty || (!tick.label && !hasTickStrokes);
+                    const headDraftKey = `head:${tick.id}`;
+                    const headDraft = inactiveDraft?.key === headDraftKey ? inactiveDraft.points : null;
+                    const isPlaceholderTick = tick.id.startsWith('__placeholder_');
+                    const headDrawHandlers = buildHeaderDrawHandlers(tick.id, isPlaceholderTick, false);
+                    const headTouchStyle = Platform.OS === 'web'
+                      ? ({ touchAction: fingerWriting ? 'none' : 'pan-x pan-y' } as object)
+                      : null;
                     return (
                       <React.Fragment key={tick.id}>
-                        {/* 表头格竖线与手写笔迹 */}
+                        {/* 表头格竖线与手写笔迹（落笔即可直接书写） */}
                         <View
-                          pointerEvents="none"
                           testID={`timeline-header-cell-${tick.id}`}
                           style={[
                             styles.headerGridCell,
@@ -1615,7 +2110,9 @@ function TimelineScreenContent({
                               height: axisHeaderH,
                               borderRightColor: mix(c.ink, dark ? 0.12 : 0.1),
                             },
+                            headTouchStyle,
                           ]}
+                          {...headDrawHandlers}
                         >
                           {tickStrokesList.length > 0 && (
                             <TimelineStaticStrokes
@@ -1624,6 +2121,21 @@ function TimelineScreenContent({
                               width={cellW}
                               height={axisHeaderH}
                               scale={scale}
+                            />
+                          )}
+                          {headDraft && headDraft.length > 0 && (
+                            <TimelineStaticStrokes
+                              testID={`timeline-tick-draft-${tick.id}`}
+                              strokes={[{
+                                id: '__head_draft',
+                                color: penColor,
+                                width: penTool === 'marker' ? 13 : 2.6,
+                                highlighter: penTool === 'marker',
+                                points: headDraft,
+                              }]}
+                              width={cellW}
+                              height={axisHeaderH}
+                              scale={1}
                             />
                           )}
                         </View>
@@ -1697,7 +2209,7 @@ function TimelineScreenContent({
                               ]}
                             />
                           </View>
-                        ) : (
+                        ) : (hasTickStrokes && !tick.label) ? null : (
                           <V2Pressable
                             testID={isEmpty ? `timeline-empty-tick-${idx}` : `timeline-tick-${tick.id}`}
                             accessibilityRole="button"
@@ -1843,35 +2355,64 @@ function TimelineScreenContent({
                     );
                   })}
 
-                  {/* 轴末端空列：落笔/点击即可新增时间点（无数量上限） */}
-                  {!isEmpty && (
-                    <Pressable
-                      testID="timeline-tick-append"
-                      accessibilityRole="button"
-                      accessibilityLabel="点击时间轴末尾追加时间点"
-                      onPress={() => {
-                        commitActiveEdits();
-                        clearPopovers();
-                        const created = timeline.insertTick({ label: '' });
-                        setEditingTickId(created.id);
-                        setTickDraft('');
-                      }}
-                      style={[
-                        styles.appendEmptyHeaderCol,
-                        {
-                          left: totalTicksWidthScaled,
-                          top: 0,
-                          width: appendColWidthScaled,
-                          height: axisHeaderH,
-                          borderRightColor: mix(c.ink, dark ? 0.08 : 0.08),
-                        },
-                      ]}
-                    >
-                      <Text style={[styles.appendEmptyColHint, { color: c.ink3, fontSize: Math.max(10, Math.round(14 * scale)) }]}>
-                        + 时间
-                      </Text>
-                    </Pressable>
-                  )}
+                  {/* 轴末端空列：无论空态或非空态永远保留，落笔/点击即可新增时间点（无数量上限） */}
+                  {(() => {
+                    const appendHeadKey = 'head:__append__';
+                    const appendHeadDraft = inactiveDraft?.key === appendHeadKey ? inactiveDraft.points : null;
+                    const appendHeadDrawHandlers = buildHeaderDrawHandlers('__append__', false, true);
+                    const appendTouchStyle = Platform.OS === 'web'
+                      ? ({ touchAction: fingerWriting ? 'none' : 'pan-x pan-y' } as object)
+                      : null;
+                    return (
+                      <Pressable
+                        testID="timeline-tick-append"
+                        accessibilityRole="button"
+                        accessibilityLabel="点击时间轴末尾追加时间点"
+                        onPress={() => {
+                          if (headerDidDrawRef.current) {
+                            headerDidDrawRef.current = false;
+                            return;
+                          }
+                          commitActiveEdits();
+                          clearPopovers();
+                          const created = timeline.insertTick({ label: '' });
+                          setEditingTickId(created.id);
+                          setTickDraft('');
+                        }}
+                        style={[
+                          styles.appendEmptyHeaderCol,
+                          {
+                            left: totalTicksWidthScaled,
+                            top: 0,
+                            width: appendColWidthScaled,
+                            height: axisHeaderH,
+                            borderRightColor: mix(c.ink, dark ? 0.08 : 0.08),
+                          },
+                          appendTouchStyle,
+                        ]}
+                        {...appendHeadDrawHandlers}
+                      >
+                        <Text style={[styles.appendEmptyColHint, { color: c.ink3, fontSize: Math.max(10, Math.round(14 * scale)) }]}>
+                          + 时间
+                        </Text>
+                        {appendHeadDraft && appendHeadDraft.length > 0 && (
+                          <TimelineStaticStrokes
+                            testID="timeline-tick-draft-append"
+                            strokes={[{
+                              id: '__append_head_draft',
+                              color: penColor,
+                              width: penTool === 'marker' ? 13 : 2.6,
+                              highlighter: penTool === 'marker',
+                              points: appendHeadDraft,
+                            }]}
+                            width={appendColWidthScaled}
+                            height={axisHeaderH}
+                            scale={1}
+                          />
+                        )}
+                      </Pressable>
+                    );
+                  })()}
 
                   {/* 空态引导文案 */}
                   {isEmpty && (
@@ -1932,6 +2473,23 @@ function TimelineScreenContent({
                               activeSurface?.kind === 'cell' &&
                               activeSurface.laneId === row.lane.id &&
                               activeSurface.tickId === tick.id;
+                            const cellDraftKey = `cell:${row.lane.id}:${tick.id}`;
+                            const cellDraft = !isActiveCanvasCell && inactiveDraft?.key === cellDraftKey
+                              ? inactiveDraft.points
+                              : null;
+                            const cellDrawHandlers = !isActiveCanvasCell
+                              ? buildInactiveCellDrawHandlers(
+                                  row.lane.id,
+                                  tick.id,
+                                  tIdx,
+                                  clampedSpan,
+                                  isPlaceholder,
+                                  false,
+                                )
+                              : {};
+                            const cellTouchStyle = Platform.OS === 'web'
+                              ? ({ touchAction: fingerWriting ? 'none' : 'pan-x pan-y' } as object)
+                              : null;
 
                             cellNodes.push(
                               <Pressable
@@ -1940,6 +2498,10 @@ function TimelineScreenContent({
                                 accessibilityRole="button"
                                 accessibilityLabel={`${row.lane.name} ${tick.label || '时间格'}`}
                                 onPress={() => {
+                                  if (cellDidDrawRef.current) {
+                                    cellDidDrawRef.current = false;
+                                    return;
+                                  }
                                   if (activeSurface?.kind === 'cell' && activeSurface.laneId === row.lane.id && activeSurface.tickId === tick.id) {
                                     return;
                                   }
@@ -1961,7 +2523,9 @@ function TimelineScreenContent({
                                       ? mix(c.ink, dark ? 0.04 : 0.03)
                                       : 'transparent',
                                   },
+                                  cellTouchStyle,
                                 ]}
+                                {...cellDrawHandlers}
                               >
                                 {!isPlaceholder && strokes.length > 0 && (
                                   <TimelineStaticStrokes
@@ -1971,6 +2535,21 @@ function TimelineScreenContent({
                                     height={row.height}
                                     geo={geo}
                                     scale={scale}
+                                  />
+                                )}
+                                {cellDraft && cellDraft.length > 0 && (
+                                  <TimelineStaticStrokes
+                                    testID={`timeline-cell-draft-${row.lane.id}-${tick.id}`}
+                                    strokes={[{
+                                      id: '__cell_draft',
+                                      color: penColor,
+                                      width: penTool === 'marker' ? 13 : 2.6,
+                                      highlighter: penTool === 'marker',
+                                      points: cellDraft,
+                                    }]}
+                                    width={cellW}
+                                    height={row.height}
+                                    scale={1}
                                   />
                                 )}
                                 {isActiveCanvasCell && (
@@ -1990,54 +2569,18 @@ function TimelineScreenContent({
                                       timeline.setCellStrokes(row.lane.id, tick.id, mapped);
                                     }}
                                     onCommitStroke={(pts: BoardStrokePoint[]) => {
-                                      const localPts = pts.map((p) => ({
-                                        x: p.x / scale,
-                                        y: p.y / scale,
-                                      }));
-                                      // 按落笔 x 判断锚定列（单格锚定）
-                                      const firstX = localPts[0]?.x ?? 0;
-                                      let accW = 0;
-                                      let anchorTickId = tick.id;
-                                      let anchorOffsetX = 0;
-                                      for (let k = 0; k < clampedSpan; k++) {
-                                        const t = ticks[tIdx + k];
-                                        const cw = colWidthsBase[tIdx + k] ?? baseTickW;
-                                        if (firstX < accW + cw || k === clampedSpan - 1) {
-                                          if (t) anchorTickId = t.id;
-                                          anchorOffsetX = accW;
-                                          break;
-                                        }
-                                        accW += cw;
-                                      }
-                                      timeline.addCellStroke(row.lane.id, tick.id, {
-                                        color: penColor,
-                                        width: penTool === 'marker' ? 13 : 2.6,
-                                        highlighter: penTool === 'marker',
-                                        anchorTickId,
-                                        points: localPts.map((p) => ({
-                                          x: p.x - anchorOffsetX,
-                                          y: p.y,
-                                        })),
+                                      commitCellStrokeAt({
+                                        laneId: row.lane.id,
+                                        tickId: tick.id,
+                                        tIdx,
+                                        clampedSpan,
+                                        rawPoints: pts,
+                                        isPlaceholder: false,
+                                        isAppend: false,
                                       });
                                     }}
                                     onEraseAt={(x, y) => {
-                                      const lx = x / scale;
-                                      const ly = y / scale;
-                                      const r2 = 16 * 16;
-                                      const cur = timeline.getCellStrokes(row.lane.id, tick.id);
-                                      const remaining = cur.filter((s) => {
-                                        const col = geo?.cols.find((gc) => gc.tickId === (s.anchorTickId || tick.id)) ?? geo?.cols[0];
-                                        const ox = col?.left ?? 0;
-                                        const cs = col?.scale ?? 1;
-                                        return !s.points.some((pt) => {
-                                          const px = ox + pt.x * cs;
-                                          const py = pt.y * cs;
-                                          return (px - lx) ** 2 + (py - ly) ** 2 <= r2;
-                                        });
-                                      });
-                                      if (remaining.length !== cur.length) {
-                                        timeline.setCellStrokes(row.lane.id, tick.id, remaining);
-                                      }
+                                      eraseCellStrokeAt(row.lane.id, tick.id, tIdx, clampedSpan, x, y);
                                     }}
                                   />
                                 )}
@@ -2049,23 +2592,70 @@ function TimelineScreenContent({
                           return cellNodes;
                         })()}
 
-                        {/* 泳道行尾空白延伸格（与表头空列对齐） */}
-                        {!isEmpty && (
-                          <View
-                            pointerEvents="none"
-                            style={{
-                              position: 'absolute',
-                              left: totalTicksWidthScaled,
-                              top: rowTop,
-                              width: appendColWidthScaled,
-                              height: row.height,
-                              borderRightWidth: StyleSheet.hairlineWidth,
-                              borderRightColor: mix(c.ink, dark ? 0.08 : 0.08),
-                              borderBottomWidth: StyleSheet.hairlineWidth,
-                              borderBottomColor: mix(c.ink, dark ? 0.1 : 0.1),
-                            }}
-                          />
-                        )}
+                        {/* 泳道行尾空白延伸格（无论空态或非空态永远保留，落笔自动建列并存笔迹） */}
+                        {(() => {
+                          const appendCellKey = `cell:${row.lane.id}:__append__`;
+                          const appendCellDraft = inactiveDraft?.key === appendCellKey ? inactiveDraft.points : null;
+                          const appendDrawHandlers = buildInactiveCellDrawHandlers(
+                            row.lane.id,
+                            '__append__',
+                            displayTicks.length,
+                            1,
+                            false,
+                            true,
+                          );
+                          const appendTouchStyle = Platform.OS === 'web'
+                            ? ({ touchAction: fingerWriting ? 'none' : 'pan-x pan-y' } as object)
+                            : null;
+                          return (
+                            <Pressable
+                              testID={`timeline-cell-${row.lane.id}-__append__`}
+                              accessibilityRole="button"
+                              accessibilityLabel={`${row.lane.name} 新增时间格`}
+                              onPress={() => {
+                                if (cellDidDrawRef.current) {
+                                  cellDidDrawRef.current = false;
+                                  return;
+                                }
+                                commitActiveEdits();
+                                clearPopovers();
+                                const created = timeline.insertTick({ label: '' });
+                                handleTapCell(row.lane.id, created.id);
+                              }}
+                              style={[
+                                styles.cellHit,
+                                {
+                                  left: totalTicksWidthScaled,
+                                  top: rowTop,
+                                  width: appendColWidthScaled,
+                                  height: row.height,
+                                  borderRightWidth: StyleSheet.hairlineWidth,
+                                  borderRightColor: mix(c.ink, dark ? 0.08 : 0.08),
+                                  borderBottomWidth: StyleSheet.hairlineWidth,
+                                  borderBottomColor: mix(c.ink, dark ? 0.1 : 0.1),
+                                },
+                                appendTouchStyle,
+                              ]}
+                              {...appendDrawHandlers}
+                            >
+                              {appendCellDraft && appendCellDraft.length > 0 && (
+                                <TimelineStaticStrokes
+                                  testID={`timeline-cell-draft-${row.lane.id}-__append__`}
+                                  strokes={[{
+                                    id: '__append_cell_draft',
+                                    color: penColor,
+                                    width: penTool === 'marker' ? 13 : 2.6,
+                                    highlighter: penTool === 'marker',
+                                    points: appendCellDraft,
+                                  }]}
+                                  width={appendColWidthScaled}
+                                  height={row.height}
+                                  scale={1}
+                                />
+                              )}
+                            </Pressable>
+                          );
+                        })()}
 
                         {/* 长按空格弹出「粘贴」菜单 */}
                         {pasteMenuCell &&

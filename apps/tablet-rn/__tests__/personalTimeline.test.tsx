@@ -1293,4 +1293,143 @@ describe('TimelineScreen 完整 14 状态与交互集成测试', () => {
     expect(app.personalTimeline.getEvents()[1]?.place).toBe('书房');
     expect(byTestId('timeline-inline-editor')).toBeNull();
   });
+
+  function makePointerEvent(
+    pointerType: 'pen' | 'mouse' | 'touch',
+    x: number,
+    y: number,
+  ) {
+    return {
+      button: 0,
+      pointerId: 1,
+      pointerType,
+      clientX: x,
+      clientY: y,
+      stopPropagation: jest.fn(),
+      preventDefault: jest.fn(),
+      currentTarget: {
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 244, height: 140 }),
+        setPointerCapture: jest.fn(),
+      },
+    };
+  }
+
+  it('空态在占位格落笔会新建时间点、激活单格画布并存下笔迹', async () => {
+    const app = createMockApp();
+    await app.personalTimeline.bind('sess-tl-1', 'role-a', 1);
+    await renderScreen(app);
+
+    expect(app.personalTimeline.isEmpty).toBe(true);
+    expect(byTestId('timeline-cell-lane-me-__placeholder_0')).not.toBeNull();
+    expect(byTestId('timeline-cell-lane-me-__placeholder_1')).not.toBeNull();
+    expect(byTestId('timeline-cell-lane-me-__placeholder_2')).not.toBeNull();
+
+    const cellHandlers = mockHandlersByTestId.get('timeline-cell-lane-me-__placeholder_0')!;
+    expect(cellHandlers.onPointerDown).toBeDefined();
+
+    await act(async () => {
+      cellHandlers.onPointerDown(makePointerEvent('pen', 20, 30));
+      cellHandlers.onPointerMove(makePointerEvent('pen', 60, 48));
+      cellHandlers.onPointerUp(makePointerEvent('pen', 60, 48));
+    });
+
+    const ticks = app.personalTimeline.getTicks();
+    expect(ticks).toHaveLength(1);
+    const createdTick = ticks[0]!;
+    const strokes = app.personalTimeline.getCellStrokes('lane-me', createdTick.id);
+    expect(strokes).toHaveLength(1);
+    expect(strokes[0]?.anchorTickId).toBe(createdTick.id);
+    expect(strokes[0]?.points).toHaveLength(2);
+    expect(byTestId('timeline-active-native-canvas')).not.toBeNull();
+    expect(byTestId(`timeline-cell-strokes-lane-me-${createdTick.id}`)).not.toBeNull();
+
+    // 继续在已激活画布上用鼠标再写一笔（非原生回落层）
+    const activeHandlers = mockHandlersByTestId.get('timeline-active-native-canvas')!;
+    expect(activeHandlers.onPointerDown).toBeDefined();
+    await act(async () => {
+      activeHandlers.onPointerDown(makePointerEvent('mouse', 30, 80));
+      activeHandlers.onPointerMove(makePointerEvent('mouse', 90, 95));
+      activeHandlers.onPointerUp(makePointerEvent('mouse', 90, 95));
+    });
+    expect(app.personalTimeline.getCellStrokes('lane-me', createdTick.id)).toHaveLength(2);
+  });
+
+  it('始终保留尾部空列且横向滚动宽度大于视口，尾部空列表头落笔新增时间点并继续保留空列', async () => {
+    const app = createMockApp();
+    await app.personalTimeline.bind('sess-tl-1', 'role-a', 1);
+    await renderScreen(app);
+
+    // 空态下就有尾部空列表头和尾部空列格子，且横向 ScrollView 可右滑
+    expect(byTestId('timeline-tick-append')).not.toBeNull();
+    expect(byTestId('timeline-cell-lane-me-__append__')).not.toBeNull();
+    const scrollPropsEmpty = mockHandlersByTestId.get('timeline-horizontal-scroll');
+    expect(scrollPropsEmpty?.contentContainerStyle?.width).toBeGreaterThan(1366 - 176);
+
+    // 在尾部空列表头用笔写字 -> 新增时间点并保存表头笔迹，同时尾部空列继续保留
+    const appendHead = mockHandlersByTestId.get('timeline-tick-append')!;
+    await act(async () => {
+      appendHead.onPointerDown(makePointerEvent('pen', 16, 28));
+      appendHead.onPointerMove(makePointerEvent('pen', 72, 34));
+      appendHead.onPointerUp(makePointerEvent('pen', 72, 34));
+    });
+
+    const ticksAfter1 = app.personalTimeline.getTicks();
+    expect(ticksAfter1).toHaveLength(1);
+    expect(app.personalTimeline.getTickStrokes(ticksAfter1[0]!.id)).toHaveLength(1);
+    expect(byTestId('timeline-tick-append')).not.toBeNull();
+    expect(byTestId('timeline-cell-lane-me-__append__')).not.toBeNull();
+
+    // 在新的尾部空列格子里落笔 -> 再新增一列并存下笔迹，尾部空列依然存在
+    const appendCell = mockHandlersByTestId.get('timeline-cell-lane-me-__append__')!;
+    await act(async () => {
+      appendCell.onPointerDown(makePointerEvent('pen', 24, 44));
+      appendCell.onPointerMove(makePointerEvent('pen', 88, 60));
+      appendCell.onPointerUp(makePointerEvent('pen', 88, 60));
+    });
+
+    const ticksAfter2 = app.personalTimeline.getTicks();
+    expect(ticksAfter2).toHaveLength(2);
+    expect(app.personalTimeline.getCellStrokes('lane-me', ticksAfter2[1]!.id)).toHaveLength(1);
+    expect(byTestId('timeline-tick-append')).not.toBeNull();
+    expect(byTestId('timeline-cell-lane-me-__append__')).not.toBeNull();
+  });
+
+  it('手指书写关闭时手指不写且不激活画布；开启时手指可直接书写并存下笔迹', async () => {
+    const app = createMockApp({
+      fingerWriting: false,
+      setFingerWriting: jest.fn((next: boolean) => {
+        app.fingerWriting = next;
+      }),
+    });
+    await app.personalTimeline.bind('sess-tl-1', 'role-a', 1);
+    const t1 = app.personalTimeline.insertTick({ label: '19:52' });
+    await renderScreen(app);
+
+    // 关闭时：touch 事件不书写、不激活画布
+    const cellOff = mockHandlersByTestId.get(`timeline-cell-lane-me-${t1.id}`)!;
+    const downOff = makePointerEvent('touch', 24, 36);
+    await act(async () => {
+      cellOff.onPointerDown(downOff);
+      cellOff.onPointerMove(makePointerEvent('touch', 64, 52));
+      cellOff.onPointerUp(makePointerEvent('touch', 64, 52));
+    });
+    expect(downOff.preventDefault).not.toHaveBeenCalled();
+    expect(app.personalTimeline.getCellStrokes('lane-me', t1.id)).toHaveLength(0);
+    expect(byTestId('timeline-active-native-canvas')).toBeNull();
+
+    // 打开「手指书写」开关后重新渲染
+    app.fingerWriting = true;
+    await renderScreen(app);
+
+    const cellOn = mockHandlersByTestId.get(`timeline-cell-lane-me-${t1.id}`)!;
+    const downOn = makePointerEvent('touch', 24, 36);
+    await act(async () => {
+      cellOn.onPointerDown(downOn);
+      cellOn.onPointerMove(makePointerEvent('touch', 64, 52));
+      cellOn.onPointerUp(makePointerEvent('touch', 64, 52));
+    });
+    expect(downOn.preventDefault).toHaveBeenCalled();
+    expect(app.personalTimeline.getCellStrokes('lane-me', t1.id)).toHaveLength(1);
+    expect(byTestId('timeline-active-native-canvas')).not.toBeNull();
+  });
 });
