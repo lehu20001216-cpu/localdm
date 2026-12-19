@@ -846,8 +846,11 @@ export function ReaderScreen({
               ? Math.max(440, carouselMetrics.stepX)
               : carouselMetrics.stepX;
 
-  // 仅挂载当前页及前后各一页（共 3 页），减少翻页时的解码与重渲染开销；横屏打开个人黑板时隐藏前后露边页，保证当前页居中在左半边
-  const pageRangeDelta = splitPersonalBoard ? [0] : [-1, 0, 1];
+  // 仅挂载当前页及前后各一页（共 3 页），减少翻页时的解码与重渲染开销；
+  // 角色本停在最后一张已拆封页时多备一张未拆封页（+2），确保后两张盖着的页模糊图已就绪；
+  // 横屏打开个人黑板时隐藏前后露边页，保证当前页居中在左半边
+  const atLastOpenedRolePage = isRole && openedPages > 0 && displayPage === openedPages;
+  const pageRangeDelta = splitPersonalBoard ? [0] : atLastOpenedRolePage ? [-1, 0, 1, 2] : [-1, 0, 1];
   const pagesToShow = pageRangeDelta
     .map((d) => displayPage + d)
     .filter((p) => p >= minPage && p <= pageCount);
