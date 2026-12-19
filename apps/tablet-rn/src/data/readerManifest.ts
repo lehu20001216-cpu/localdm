@@ -62,6 +62,54 @@ export function parseReaderManifest(raw: unknown): ReaderManifest | null {
   };
 }
 
+export interface PublicReaderManifest {
+  sessionId: string;
+  generation: number;
+  storyTitle: string;
+  storyId?: string;
+  packageId?: string;
+  gameId?: string;
+  publicCoverUrl?: string | null;
+  publicHandbookPageCount: number;
+  items: ReaderManifestItem[];
+}
+
+export function parsePublicReaderManifest(raw: unknown): PublicReaderManifest | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  if (!Array.isArray(record.items)) return null;
+  const items: ReaderManifestItem[] = [];
+  const seen = new Set<string>();
+  for (const entry of record.items) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Record<string, unknown>;
+    const path = typeof item.path === 'string' ? normalizePath(item.path) : null;
+    const version = typeof item.version === 'string' ? item.version.trim() : '';
+    if (!path || !version || seen.has(path)) continue;
+    // 公开清单绝不允许混入角色本或真相页。
+    if (path.startsWith('/tablet/role/') || path.startsWith('/tablet/truth/')) return null;
+    seen.add(path);
+    const size = typeof item.size === 'number' && Number.isFinite(item.size) && item.size > 0
+      ? Math.trunc(item.size)
+      : null;
+    items.push({ path, version, size });
+  }
+  if (items.length !== record.items.length) return null;
+  return {
+    sessionId: typeof record.sessionId === 'string' ? record.sessionId : '',
+    generation: typeof record.generation === 'number' ? Math.trunc(record.generation) : 0,
+    storyTitle: typeof record.storyTitle === 'string' ? record.storyTitle : '',
+    storyId: typeof record.storyId === 'string' ? record.storyId : undefined,
+    packageId: typeof record.packageId === 'string' ? record.packageId : undefined,
+    gameId: typeof record.gameId === 'string' ? record.gameId : undefined,
+    publicCoverUrl: typeof record.publicCoverUrl === 'string' ? record.publicCoverUrl : null,
+    publicHandbookPageCount: typeof record.publicHandbookPageCount === 'number'
+      ? Math.max(0, Math.trunc(record.publicHandbookPageCount))
+      : 0,
+    items,
+  };
+}
+
 export function manifestPaths(manifest: ReaderManifest): Set<string> {
   return new Set(manifest.items.map((item) => item.path));
 }

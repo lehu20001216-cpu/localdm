@@ -164,6 +164,7 @@ describe('P0 平板零误报断线、背压调度、SSE 增量直推与本地优
     state.readerCache = OfflineReaderCache.at(tmpDir);
     state.api = new TabletApi('http://pc:5188/', 'dev-1', handler, 'secret');
     state.stage = 'waitingStory';
+    state.skipDownload();
     await state.poll();
     for (let i = 0; i < 60 && state.readerCacheBusy; i++) await new Promise((r) => setTimeout(r, 10));
 
@@ -521,6 +522,7 @@ describe('P0 平板零误报断线、背压调度、SSE 增量直推与本地优
     const state = new AppState();
     state.setTestTransport({ fetchFn: handler, liveConnector });
     await state.connect('127.0.0.1:5188');
+    state.skipDownload();
     await new Promise((r) => setTimeout(r, 30));
 
     expect(state.stage).toBe('inGame');
@@ -760,6 +762,7 @@ describe('P0 平板零误报断线、背压调度、SSE 增量直推与本地优
     seed.readerCache = OfflineReaderCache.at(tmpDir);
     seed.setTestTransport({ fetchFn: handler, liveConnector: async () => ({ status: 503 }), rng: () => 0.5 });
     await seed.connect('pc:5188');
+    seed.skipDownload();
     expect(seed.stage).toBe('inGame');
     seed.dispose();
 

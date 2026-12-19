@@ -372,19 +372,12 @@ public sealed class AppComposition : IDisposable
             }
         };
 
-        // 导入建好一本：刷新剧本库。平板主控模式下切回书架并广播状态供平板选本，不从 PC 抢占切本；离线模式保持原行为。
+        // 导入建好一本：刷新剧本库，装进主持台，切到主持台。
         shell.ImportCompleted += async (_, package) =>
         {
             try
             {
                 await library.LoadAsync(CancellationToken.None);
-                if (tablet.IsRunning)
-                {
-                    tablet.NotifyTabletEvent("state");
-                    library.SetStatus($"已导入「{package.Title}」，请在平板端选本开局。");
-                    shell.ShowLibraryCommand.Execute(null);
-                    return;
-                }
                 await LoadCurrentPackageAsync(package);
                 shell.ShowHostCommand.Execute(null);
             }
@@ -396,11 +389,6 @@ public sealed class AppComposition : IDisposable
         };
         library.PackageOpened += async (_, package) =>
         {
-            if (tablet.IsRunning)
-            {
-                library.SetStatus("当前处于平板主控模式，请在平板端选本开局。");
-                return;
-            }
             try
             {
                 await LoadCurrentPackageAsync(package);

@@ -116,7 +116,7 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
       setTip('当前离线，请连上电脑后再选定');
       return;
     }
-    if (app.stage !== 'waitingStory') {
+    if (app.stage !== 'lobby' && app.stage !== 'waitingStory') {
       setTip('房间状态已变化，请稍候');
       return;
     }

@@ -25,7 +25,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/primitive
 import bootLogoUrl from './assets/paletale.ico?url'
 import type { PcIntroRoleReview, PcIntroSource, PcLibraryIntroReview, PcLibraryPreview, PcLibraryRow } from './webview2-adapter'
 import type { WebView2Adapter } from './webview2-adapter'
-import type { PcActionRequest, PcSessionState, PcTabletState, PcTabletSyncState } from './pc-shell-contract'
+import type { PcActionRequest } from './pc-shell-contract'
 import { usePendingActions } from './usePendingActions'
 import {
   getCachedSourceThumbnailUrl,
@@ -109,48 +109,14 @@ export function ProductionLibrary({
   run,
   lastSelectedPackageId,
   lightTheme,
-  tablet,
-  session,
   resetDetailNonce,
 }: {
   adapter: WebView2Adapter
   run: Run
   lastSelectedPackageId?: string | null
   lightTheme?: boolean
-  tablet?: PcTabletState | null
-  session?: PcSessionState | null
   resetDetailNonce?: number
 }) {
-  const passiveLocked = Boolean(
-    tablet && (tablet.storyControlMode === 'tablet-primary' || (tablet.storyControlMode !== 'pc-local' && tablet.running)),
-  )
-  const effectiveSyncState: PcTabletSyncState = (() => {
-    if (tablet?.syncState) return tablet.syncState
-    if (session?.hasSession) {
-      return session.state === 'Lobby' || session.state === 'Preparing' ? 'preparing' : 'synced'
-    }
-    const onlineCount = tablet?.devices?.filter(d => d.online).length ?? 0
-    return onlineCount > 0 ? 'waiting-story' : 'waiting-tablet'
-  })()
-  const syncedStoryTitle = (tablet?.syncedStoryTitle ?? session?.title ?? '').trim()
-  const syncedPhaseTitle = (tablet?.syncedPhaseTitle ?? session?.phaseTitle ?? '').trim()
-  const passiveSyncMessage = (() => {
-    if (!passiveLocked) return null
-    switch (effectiveSyncState) {
-      case 'synced':
-        return syncedStoryTitle
-          ? `已同步平板剧本：${syncedStoryTitle}${syncedPhaseTitle ? ` · ${syncedPhaseTitle}` : ''}`
-          : '已同步平板当前剧本'
-      case 'preparing':
-        return syncedStoryTitle
-          ? `平板已选剧本，正在准备中：${syncedStoryTitle}`
-          : '平板已选剧本，正在准备中'
-      case 'waiting-story':
-        return '平板已连接，等待平板端选择并开启剧本'
-      default:
-        return '等待平板连接，由平板端发起选本与开局'
-    }
-  })()
   // null 表示还没收到有效目录；只有宿主成功返回 [] 才是空书架。
   const [catalog, setRows] = useState<readonly PcLibraryRow[] | null>(null)
   const rows = catalog ?? NO_ROWS
@@ -668,9 +634,6 @@ export function ProductionLibrary({
       fireLocked('library.start', () => run({ command: 'library.resume', payload: row.key }))
       return
     }
-    if (passiveLocked) {
-      return
-    }
     fireLocked('library.start', () => {
       setLocalLastPlayed(recordLocalLastPlayed(row.key.packageId))
       return run({ command: 'library.open', payload: row.key })
@@ -822,36 +785,6 @@ export function ProductionLibrary({
       data-testid="production-library"
     >
       <div className="bd" aria-hidden="true" />
-      {passiveSyncMessage && (
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="pc-passive-sync-banner"
-          data-sync-state={effectiveSyncState}
-          style={{
-            position: 'absolute',
-            top: 16,
-            left: '50%',
-            // 深色底：提示永远不直接压在封面图上
-            background: 'color-mix(in srgb, var(--v2-mask-solid) 62%, transparent)',
-            transform: 'translateX(-50%)',
-            zIndex: 12,
-            maxWidth: 'calc(100% - 48px)',
-            padding: '4px 14px',
-            borderRadius: 999,
-            fontSize: 12,
-            lineHeight: 1.4,
-            textAlign: 'center',
-            opacity: 0.9,
-            pointerEvents: 'none',
-            whiteSpace: 'nowrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-          }}
-        >
-          <span>{passiveSyncMessage}</span>
-        </div>
-      )}
       {(error || previewError || (previewFailed && loadingPreview)) && (
         <div role={error || previewError ? 'alert' : 'status'} className="v2-lib-error">
           <span>{error || previewError || '正在重新读取预览…'}</span>
@@ -1012,16 +945,15 @@ export function ProductionLibrary({
                 </button>
                 <button
                   type="button"
-                  className={`cta${selected.canStart && passiveLocked ? ' cta-passive' : ''}`}
+                  className="cta"
                   id="gocta"
                   data-testid="shelf-detail-cta"
-                  aria-label={selected.canStart ? (passiveLocked ? '平板主控，由平板端选本开局' : '开局') : '继续准备'}
-                  title={selected.canStart && passiveLocked ? '由平板端选本开局，PC 端自动跟随同步' : undefined}
-                  disabled={startPending || (passiveLocked && selected.canStart)}
+                  aria-label={selected.canStart ? '开局' : '继续准备'}
+                  disabled={startPending}
                   aria-busy={startPending || undefined}
                   onClick={() => startOrContinue(selected)}
                 >
-                  {selected.canStart ? (passiveLocked ? '平板主控' : '开局') : '继续'}
+                  {selected.canStart ? '开局' : '继续'}
                 </button>
               </div>
             )}
@@ -1463,13 +1395,12 @@ export function ProductionLibrary({
                 {!coverOpen && view !== 'source' && view !== 'flow' && (
                   <button
                     type="button"
-                    className={`cta go1${selected.canStart && passiveLocked ? ' cta-passive' : ''}`}
-                    title={selected.canStart && passiveLocked ? '由平板端选本开局，PC 端自动跟随同步' : undefined}
-                    disabled={startPending || (passiveLocked && selected.canStart)}
+                    className="cta go1"
+                    disabled={startPending}
                     aria-busy={startPending || undefined}
                     onClick={() => startOrContinue(selected)}
                   >
-                    {selected.canStart ? (passiveLocked ? '平板主控' : '开局') : '继续'}
+                    {selected.canStart ? '开局' : '继续'}
                   </button>
                 )}
               </Tabs>

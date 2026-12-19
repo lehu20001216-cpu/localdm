@@ -33,7 +33,7 @@ export function WaitingScreen() {
   const reducedMotion = useAppReducedMotion();
   const [tip, setTip] = useState('');
   const { storyTitle, storyState, generation, sessionId, roles, cards, publicCoverUrl } = app.catalog;
-  const opened = app.online && storyState === 'Ready' && !!storyTitle.trim() && roles.length > 0;
+  const opened = app.online && (app.stage === 'opened' || (storyState === 'Ready' && !!storyTitle.trim() && roles.length > 0));
   // 服务器批量交付目录。未到的分类只能显示待准备，不能按秒表点亮或提前去选角。
   const readiness: WaitingReadiness = {
     role: app.online && roles.length > 0,
@@ -41,7 +41,7 @@ export function WaitingScreen() {
     handbook: app.online && app.handbookPageCount > 0,
     truth: app.online && app.truthPageCount > 0,
   };
-  const preparing = app.stage === 'preparing' && app.online && !opened;
+  const preparing = storyState === 'Preparing' && app.online && !opened;
   const mode: WaitingViewMode = !app.online ? 'reconnecting' : opened ? 'opened'
     : preparing && Object.values(readiness).every(Boolean) ? 'ready' : 'waiting';
 

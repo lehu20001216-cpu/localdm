@@ -316,6 +316,7 @@ export class OfflineReaderCache {
   private allowed = new Set<string>();
   private readonly verifiedSizes = new Map<string, number>();
   private readonly verifiedBytes = new Map<string, Uint8Array>();
+  private readonly publicEntrySizes = new Map<string, number>();
   private readonly resolvedKeys = new Map<string, string>();
   private epoch = 0;
   private clearEpoch = 0;
@@ -538,12 +539,22 @@ export class OfflineReaderCache {
     return this.total > 0 && this.missing === 0;
   }
 
+  private get unverifiedPublicBytes(): number {
+    let sum = 0;
+    for (const [path, size] of this.publicEntrySizes) {
+      if (!this.verifiedSizes.has(path)) {
+        sum += size;
+      }
+    }
+    return sum;
+  }
+
   get usedBytes(): number {
     let sum = 0;
     for (const size of this.verifiedSizes.values()) {
       sum += size;
     }
-    return sum;
+    return sum + this.unverifiedPublicBytes;
   }
 
   get authorizedPaths(): ReadonlySet<string> { return this.allowed; }
@@ -891,11 +902,65 @@ export class OfflineReaderCache {
     }
   }
 
+  /** 查询公开层预取条目是否已按「路径+版本」落盘（无需激活角色范围）。 */
+  async hasStoredEntry(path: string, version: string): Promise<boolean> {
+    try {
+      const hashedKey = await readerEntryKey(path, version);
+      return (await this.store.read(hashedKey)) !== null;
+    } catch {
+      return false;
+    }
+  }
+
+  /** 将公开层预取字节按「路径+版本」写入同一内容寻址仓库，认领角色后 activate 可直接命中不再重下。 */
+  async storePublicEntry(path: string, version: string, data: Uint8Array): Promise<boolean> {
+    if (!data || data.length === 0 || path.startsWith('/tablet/role/')) return false;
+    const clearEpoch = this.clearEpoch;
+    try {
+      await this.ensureFormat();
+      await this.drainWrites();
+      if (clearEpoch !== this.clearEpoch) return false;
+      const currentPathSize = this.verifiedSizes.has(path) ? 0 : (this.publicEntrySizes.get(path) ?? 0);
+      if (this.usedBytes - currentPathSize + data.length > this._maxBytes) {
+        this.lastError = '当前离线缓存配额不足，请清理后重试。';
+        return false;
+      }
+      const digest = await sha256Hex(data);
+      const hashedKey = await readerEntryKey(path, version);
+      await this.trackWrite(this.store.write(hashedKey, data, digest));
+      if (clearEpoch !== this.clearEpoch) return false;
+      this.publicEntrySizes.set(path, data.length);
+      const previous = this.indexed.get(path);
+      if (previous !== version) {
+        this.indexed.set(path, version);
+        const flushOp = this.resourceOperations.then(async () => {
+          await this.saveIndex();
+          if (previous !== undefined) {
+            try {
+              await this.store.remove(await readerEntryKey(path, previous));
+            } catch {
+              // ignore old-version cleanup failure after durable index flush
+            }
+          }
+        });
+        this.resourceOperations = flushOp.then(
+          () => {},
+          () => {},
+        );
+        await flushOp;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async clear(): Promise<void> {
     ++this.clearEpoch;
     this.cancel();
     this.verifiedSizes.clear();
     this.verifiedBytes.clear();
+    this.publicEntrySizes.clear();
     this.resolvedKeys.clear();
     this.versions.clear();
     this.indexed = new Map();

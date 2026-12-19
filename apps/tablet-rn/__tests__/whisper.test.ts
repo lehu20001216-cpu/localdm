@@ -86,6 +86,7 @@ describe('WhisperChannel 平板私聊', () => {
     const state = new AppState();
     state.api = new TabletApi('http://pc:5188/', 'synthetic-device', fetchImpl, 'synthetic-secret');
     state.stage = 'waitingStory';
+    state.skipDownload();
     await state.poll();
     for (let i = 0; i < 100 && state.whisperMessages.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 5));
 

@@ -40,4 +40,20 @@ public sealed class PcSnapshotSyncGuardTests
         Assert.DoesNotContain("MineruPageExtractor.IsMineruExecutableAvailable", snapshotBody, StringComparison.Ordinal);
         Assert.DoesNotContain("ExperiencePack.Presets.Select", snapshotBody, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void PcDevWebSocketBridge_sends_command_reply_before_publishing_snapshots()
+    {
+        var root = FixturePath.RepositoryRoot();
+        var bridgeSource = File.ReadAllText(Path.Combine(root, "src", "LocalDm.App", "PcUi", "PcDevWebSocketBridge.cs"));
+
+        var sendIndex = bridgeSource.IndexOf("await SendTextAsync(client, msg, ct);", StringComparison.Ordinal);
+        var publishAfterReplyIndex = bridgeSource.IndexOf("PublishSnapshots(force: true)", StringComparison.Ordinal);
+
+        Assert.True(sendIndex >= 0, "Could not locate outgoing message send loop in PcDevWebSocketBridge.");
+        Assert.True(publishAfterReplyIndex >= 0, "Could not locate PublishSnapshots(force: true) in PcDevWebSocketBridge.");
+        Assert.True(
+            publishAfterReplyIndex > sendIndex,
+            "PcDevWebSocketBridge must send RPC reply (and context-rotated) before calling PublishSnapshots(force: true), otherwise clients reject the in-flight command with context-changed.");
+    }
 }

@@ -514,7 +514,7 @@ describe('Android tablet compatibility fixes', () => {
       expect(compactContentStyle.paddingVertical).toBe(14);
 
       // Header, PIN slots, and footer are all present
-      expect(container.textContent).toContain('接管管理员');
+      expect(container.textContent).toContain('输入管理员接管码');
       expect(container.querySelector('[data-testid="admin-takeover-pin-boxes"]')).not.toBeNull();
       const cancelBtn = container.querySelector('[data-testid="admin-takeover-cancel-btn"]') as HTMLButtonElement | null;
       const submitBtn = container.querySelector('[data-testid="admin-takeover-submit-btn"]') as HTMLButtonElement | null;

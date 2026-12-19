@@ -667,7 +667,8 @@ for (const n of [3,5,12]) {
   test('A5 平板入座等候页向所有平板展示当前在线管理员名单（支持多位）', withDom(async (container, root) => {
     const roles = [{ roleId: 'r1', displayName: '甲' }, { roleId: 'r2', displayName: '乙' }];
     mockApp = makeBaseApp({
-      stage: 'waitingSeats',
+      stage: 'pickRole',
+      waitingForSeats: true,
       myRoleId: 'r1',
       isAdmin: false,
       ownsOrFree: () => true,
@@ -745,7 +746,7 @@ test('入座按住提前松手不认领，按满只提交一次，确认前不�
     await dispatch('pointerdown');
     await act(async()=>jest.advanceTimersByTime(920));
     expect(claim).toHaveBeenLastCalledWith('乙');
-    await act(async()=>{mockApp.myRoleId='乙'; mockApp.stage='waitingSeats';resolve(null);});
+    await act(async()=>{mockApp.myRoleId='乙'; mockApp.stage='pickRole'; mockApp.waitingForSeats=true; resolve(null);});
     expect(notificationAsync).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain('已入座，等其他人');
     expect(button('seat-skip')).toBeTruthy();
