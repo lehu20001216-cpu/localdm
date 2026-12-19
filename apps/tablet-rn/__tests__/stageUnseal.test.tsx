@@ -330,7 +330,44 @@ describe('AI 停读点与一键批量拆封（AppState + ReaderView）', () => {
     expect(jumpBtn).not.toBeNull();
     expect(jumpBtn?.textContent).toContain('一键拆封本阶段（至第 4 页）');
 
-    // 3. 本阶段已全部拆封：隐藏批量拆封按钮，改为非交互已完成提示，绝不诱导跨入下一阶段
+    // 3. 本阶段已全部拆封：隐藏批量拆封按钮，改为简短「本阶段已拆完」提示，并在 2 秒后淡出隐藏
+    jest.useFakeTimers();
+    try {
+      act(() => {
+        root.render(
+          <V2Provider dark={false} glass="solid" reduced>
+            <ReaderView
+              {...baseReaderProps({
+                openedPages: 4,
+                jumpOpen: false,
+                stageUnseal: {
+                  stageLabel: '第一幕',
+                  displayEndPage: 4,
+                  completed: true,
+                  hasNextStage: true,
+                  onUnsealStage,
+                },
+              })}
+            />
+          </V2Provider>,
+        );
+      });
+
+      expect(container.querySelector('[data-testid="reader-stage-unseal-btn"]')).toBeNull();
+      const badge = container.querySelector('[data-testid="reader-stage-completed-badge"]');
+      expect(badge).not.toBeNull();
+      expect(badge?.textContent).toBe('本阶段已拆完');
+
+      act(() => {
+        jest.advanceTimersByTime(2050);
+      });
+      expect(container.querySelector('[data-testid="reader-stage-completed-badge"]')).toBeNull();
+      expect(container.querySelector('[data-testid="reader-stage-unseal-row"]')).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+
+    // 4. stageUnseal 为 null 时不渲染提示条
     act(() => {
       root.render(
         <V2Provider dark={false} glass="solid" reduced>
@@ -338,23 +375,13 @@ describe('AI 停读点与一键批量拆封（AppState + ReaderView）', () => {
             {...baseReaderProps({
               openedPages: 4,
               jumpOpen: false,
-              stageUnseal: {
-                stageLabel: '第一幕',
-                displayEndPage: 4,
-                completed: true,
-                hasNextStage: true,
-                onUnsealStage,
-              },
+              stageUnseal: null,
             })}
           />
         </V2Provider>,
       );
     });
-
-    expect(container.querySelector('[data-testid="reader-stage-unseal-btn"]')).toBeNull();
-    const badge = container.querySelector('[data-testid="reader-stage-completed-badge"]');
-    expect(badge).not.toBeNull();
-    expect(badge?.textContent).toContain('本阶段已全部拆封（至第 4 页）');
+    expect(container.querySelector('[data-testid="reader-stage-unseal-row"]')).toBeNull();
 
     act(() => {
       root.unmount();
