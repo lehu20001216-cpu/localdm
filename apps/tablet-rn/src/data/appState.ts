@@ -1202,8 +1202,13 @@ export class AppState {
   private liveRefreshPending = false;
   private previewInterrupted = false;
   private sseConnected = false;
+  private static readonly RESYNC_TOAST_THRESHOLD = 4;
+  private static readonly RESYNC_RETRY_MS = 200;
+  private static readonly RESYNC_TOAST_MESSAGE = '对局身份已变化，正在重新同步；若持续出现，请同时升级电脑和平板';
   private poller: ReturnType<typeof setInterval> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private resyncRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private consecutiveResyncCount = 0;
   private pollIntervalMs = AppState.pollEveryMs;
   private connectToken = 0;
   private transportToken = 0;
@@ -1278,6 +1283,38 @@ export class AppState {
       clearTimeout(this.retryTimer);
       this.retryTimer = null;
     }
+    if (this.resyncRetryTimer) {
+      clearTimeout(this.resyncRetryTimer);
+      this.resyncRetryTimer = null;
+    }
+  }
+
+  private scheduleResyncRetry(api: TabletApi): void {
+    if (this.resyncRetryTimer) {
+      clearTimeout(this.resyncRetryTimer);
+      this.resyncRetryTimer = null;
+    }
+    if (this.api !== api || this.stage === 'connect') return;
+    const expectedToken = this.connectToken;
+    const expectedTransport = this.transportToken;
+    this.resyncRetryTimer = setTimeout(() => {
+      this.resyncRetryTimer = null;
+      if (
+        this.api === api &&
+        this.connectToken === expectedToken &&
+        this.transportToken === expectedTransport &&
+        this.stage !== 'connect'
+      ) {
+        void this.poll();
+      }
+    }, AppState.RESYNC_RETRY_MS);
+  }
+
+  private handleTransientResync(api: TabletApi, transitioning: boolean): void {
+    this.consecutiveResyncCount += 1;
+    const shouldAlert = !transitioning && this.consecutiveResyncCount >= AppState.RESYNC_TOAST_THRESHOLD;
+    this.requestTableResync(!shouldAlert);
+    this.scheduleResyncRetry(api);
   }
 
   private scheduleControlRetry(api: TabletApi): void {
@@ -2452,7 +2489,7 @@ export class AppState {
       const catJson = catNotModified ? this.confirmedReaderCatalog : (catRes.status === 'ok' ? catRes.data : null);
       if (!catJson) throw new TabletApiError('notLocalDm', 'catalog');
       if (!catNotModified && catJson.resyncRequired === true) {
-        this.requestTableResync();
+        this.handleTransientResync(api, catJson.transitioning === true);
         return;
       }
       const incoming = catNotModified ? this.catalog : parseCatalog(catJson);
@@ -2574,15 +2611,15 @@ export class AppState {
           data.resyncRequired !== true && data.sessionId === incoming.sessionId &&
           data[generationKey] === incoming.generation;
         if (pubRes.status === 'error') {
-          this.requestTableResync();
+          this.handleTransientResync(api, false);
           return;
         }
         if (pubRes.status === 'ok' && !matches(pubRes.data, 'generation')) {
-          this.requestTableResync();
+          this.handleTransientResync(api, pubRes.data.transitioning === true);
           return;
         }
         if (tableRes.status === 'ok' && !matches(tableRes.data, 'contentGeneration')) {
-          this.requestTableResync();
+          this.handleTransientResync(api, tableRes.data.transitioning === true);
           return;
         }
         pubPayload = pubRes.status === 'notModified' ? 'notModified' : pubRes.data;
@@ -2769,7 +2806,7 @@ export class AppState {
         if (!tableBatch || this.myRoleId !== incomingRole ||
             this._sessionId !== (incoming.sessionId || null) ||
             this._generation !== incoming.generation) {
-          this.requestTableResync();
+          this.handleTransientResync(api, false);
           return;
         }
         // 管理员在局中放行下一阅读阶段后，服务端通过 /tablet/catalog 透出最新 readingStages，
@@ -2821,6 +2858,10 @@ export class AppState {
       this.linkFailure = null;
       this.reconnectAttempt = 0;
       this.consecutiveControlFailures = 0;
+      this.consecutiveResyncCount = 0;
+      if (this.pendingToast === AppState.RESYNC_TOAST_MESSAGE) {
+        this.pendingToast = null;
+      }
       this.debugLastPollError = null;
       this.clearRetryTimer();
       if (this._connectionHealth !== 'online') {
@@ -3012,7 +3053,7 @@ export class AppState {
     this._readerAuthorizationPending = true;
     this.bookReloadPending = true;
     if (!silent) {
-      this.pendingToast = '对局身份已变化，正在重新同步；若持续出现，请同时升级电脑和平板';
+      this.pendingToast = AppState.RESYNC_TOAST_MESSAGE;
     }
     this.notify();
   }
@@ -3351,7 +3392,7 @@ export class AppState {
       if (!isTaskIdentityCurrent(this, identity)) {
         return { ok: false, message: '对局或角色已变化，请重新同步后再发言' };
       }
-      if (j?.code === 'STALE_SESSION') this.requestTableResync();
+      if (j?.code === 'STALE_SESSION') this.requestTableResync(true);
       const httpFailed = typeof response.status === 'number' && response.status >= 400;
       const ok = !httpFailed && j?.ok === true;
       if (ok) {
@@ -3425,7 +3466,7 @@ export class AppState {
       if (!isTaskIdentityCurrent(this, identity)) {
         return { ok: false, message: '对局或角色已变化，请重新同步后再试' };
       }
-      if (j.code === 'STALE_SESSION') this.requestTableResync();
+      if (j.code === 'STALE_SESSION') this.requestTableResync(true);
       const ok = j.ok === true;
       if (ok) {
         if (j?.code !== 'POSTED') {
@@ -3532,7 +3573,7 @@ export class AppState {
         return { ok: true, message: '已发送私聊' };
       }
       const record = isRecord(payload) ? payload : null;
-      if (record?.code === 'STALE_SESSION') this.requestTableResync();
+      if (record?.code === 'STALE_SESSION') this.requestTableResync(true);
       const httpFailed = typeof response.status === 'number' && response.status >= 400;
       if (httpFailed || !record || record.ok !== true) {
         clearPending();
@@ -3646,7 +3687,7 @@ export class AppState {
     const identity = captureTaskIdentity(this);
     const resp = await api.json<Record<string, unknown>>('/tablet/packages');
     if (!identity || !isTaskIdentityCurrent(this, identity)) return unavailable();
-    if (resp?.resyncRequired === true) { this.requestTableResync(); return unavailable(); }
+    if (resp?.resyncRequired === true) { this.handleTransientResync(api, resp.transitioning === true); return unavailable(); }
     if (!Array.isArray(resp?.packages) || resp.ok === false) return unavailable();
     const raw = resp.packages;
     return raw.map((item) => {
@@ -3937,7 +3978,7 @@ export class AppState {
         return { ok: false, message: '请先更新电脑端' };
       }
       if (res.status === 409) {
-        if (data?.code === 'STALE_SESSION') this.requestTableResync();
+        if (data?.code === 'STALE_SESSION') this.requestTableResync(true);
         return {
           ok: false,
           message: typeof data?.message === 'string' && data.message.trim()

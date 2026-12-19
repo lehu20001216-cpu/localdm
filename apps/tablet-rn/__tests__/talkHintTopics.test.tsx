@@ -243,4 +243,46 @@ describe('TalkScreen 议题提示选择', () => {
       mounted.unmount();
     }
   });
+
+  it('confirmAdvance 在 advanceKey 失配（局面刚更新）时提示重新确认而非静默吞掉', async () => {
+    const app = createAppMock([]);
+    app.isAdmin = true;
+    (app.ui as any).controls = [{ kind: 'Advance', label: '推进到下一环', visible: true, enabled: true }];
+    mockApp = app;
+
+    const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
+    (globalThis as any).window = dom.window;
+    (globalThis as any).document = dom.window.document;
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const container = dom.window.document.getElementById('root')!;
+    const root = createRoot(container);
+
+    let capturedOnConfirm: (() => void) | undefined;
+    try {
+      act(() => {
+        root.render(
+          <TalkScreen
+            renderChat={(binding) => {
+              capturedOnConfirm = binding.advance?.onConfirm;
+              return React.createElement('div', { 'data-testid': 'talk-tip' }, binding.tip ?? '');
+            }}
+          />,
+        );
+      });
+
+      expect(typeof capturedOnConfirm).toBe('function');
+      // 模拟渲染后局面 revision 刚发生变化，导致 advanceKey 失配
+      app.ui.revision = 2;
+
+      act(() => {
+        capturedOnConfirm?.();
+      });
+
+      expect(app.executeFlow).not.toHaveBeenCalled();
+      expect(container.querySelector('[data-testid="talk-tip"]')?.textContent).toBe('局面已更新，请重新确认');
+    } finally {
+      act(() => root.unmount());
+      dom.window.close();
+    }
+  });
 });

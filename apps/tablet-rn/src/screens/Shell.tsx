@@ -269,12 +269,20 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
 
   /** 点「导出 PDF」只出面板：写明页数，等用户点「生成」。 */
   const openPdfPanel = useCallback(() => {
-    if (pdfBusy) return;
+    if (pdfBusy) {
+      setPdfError('正在导出或分享 PDF，请稍候');
+      return;
+    }
+    if (app.readerAuthorizationPending) {
+      setPdfPanel('preview');
+      setPdfError('正在同步本局权限，请稍候再导出');
+      return;
+    }
     playSfx('tap');
     setPdfError(null);
     setPdfErrorCode(null);
     setPdfPanel(pdfKey && pdfUri ? 'done' : 'preview');
-  }, [pdfBusy, pdfUri, pdfKey]);
+  }, [app.readerAuthorizationPending, pdfBusy, pdfUri, pdfKey]);
 
   const startPdfGeneration = useCallback(async (includeLocalInk = false) => {
     if (pdfBusy) return;
@@ -359,16 +367,22 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
         return;
       }
       await shareRolePdfFile(pdfUri);
+      if (run === pdfRun.current) setPdfError(null);
     } catch (error) {
       if (run === pdfRun.current && !isShareCancellation(error)) setPdfError('分享失败，文件已保留，请重试');
+      else if (run === pdfRun.current) setPdfError(null);
     } finally {
       if (run === pdfRun.current) setPdfBusy(false);
     }
   }, [app, pdfBusy, pdfUri]);
 
+  const pdfCloseDisabled = pdfPanel !== 'generating' && pdfBusy;
+
   const closePdf = () => {
     if (pdfPanel === 'generating') cancelPdfGeneration();
-    else if (!pdfBusy) {
+    else if (pdfBusy) {
+      setPdfError('正在分享，请稍候…');
+    } else {
       setPdfPanel('closed');
       if (!pdfKey) setPdfUri(null);
     }
@@ -1297,8 +1311,15 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
               </ActionPressable>
             ) : null}
             <View style={styles.transferActions}>
-              <ActionPressable accessibilityRole="button" testID="pdf-close" accessibilityLabel={pdfPanel === 'done' ? '关闭' : '取消'}
-                style={styles.transferAction} onPress={closePdf}>
+              <ActionPressable
+                accessibilityRole="button"
+                testID="pdf-close"
+                disabled={pdfCloseDisabled}
+                accessibilityState={{ disabled: pdfCloseDisabled }}
+                accessibilityLabel={pdfPanel === 'done' ? '关闭' : '取消'}
+                style={[styles.transferAction, pdfCloseDisabled && { opacity: 0.42 }]}
+                onPress={closePdf}
+              >
                 <Text style={{ color: palette.ink2 }}>{pdfPanel === 'done' ? '关闭' : '取消'}</Text>
               </ActionPressable>
               {pdfPanel !== 'generating' ? (

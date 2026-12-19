@@ -613,7 +613,7 @@ export function useHoldGesture({
     }
   }, []);
 
-  const cancelArm = useCallback((announce = true) => {
+  const cancelArm = useCallback((announce = true, notifyCancel = false) => {
     clearArmTimer();
     suppressNextPressRef.current = false;
     if (!armedRef.current) return;
@@ -624,6 +624,9 @@ export function useHoldGesture({
       announceLive(CANCELED_STATUS_TEXT);
     } else {
       setStatusMessage('');
+    }
+    if (notifyCancel) {
+      latest.current.onCancel?.();
     }
   }, [clearArmTimer]);
 
@@ -640,7 +643,9 @@ export function useHoldGesture({
       clearTimeout(timer.current);
       timer.current = null;
       progress.value = withTiming(0, { ...MOTION.holdBack, reduceMotion: ReduceMotion.Never });
-      latest.current.onCancel?.();
+      if (!armedRef.current) {
+        latest.current.onCancel?.();
+      }
       return;
     }
     if (hadHandoff && !latest.current.busy) {
@@ -651,7 +656,7 @@ export function useHoldGesture({
   useEffect(() => {
     if (disabled || busy) {
       stop();
-      cancelArm(false);
+      cancelArm(false, true);
     }
   }, [disabled, busy, stop, cancelArm]);
 
@@ -687,13 +692,17 @@ export function useHoldGesture({
   const arm = useCallback(() => {
     if (latest.current.disabled || latest.current.busy) return;
     clearArmTimer();
+    const wasArmed = armedRef.current;
     armedRef.current = true;
     setArmed(true);
     setStatusMessage(ARMED_STATUS_TEXT);
     announceLive(ARMED_STATUS_TEXT);
+    if (!wasArmed) {
+      latest.current.onStart?.();
+    }
     armTimer.current = setTimeout(() => {
       armTimer.current = null;
-      cancelArm(true);
+      cancelArm(true, true);
     }, armTimeoutMs);
   }, [armTimeoutMs, cancelArm, clearArmTimer]);
 
@@ -731,7 +740,9 @@ export function useHoldGesture({
         }, HOLD_BUSY_HANDOFF_MS);
       }
     }, holdMs);
-    latest.current.onStart?.();
+    if (!armedRef.current) {
+      latest.current.onStart?.();
+    }
   }, [clearArmTimer, clearHandoff, disabled, holdMs, progress]);
 
   const release = useCallback(() => {
@@ -761,7 +772,7 @@ export function useHoldGesture({
 
   const onBlur = useCallback(() => {
     stop();
-    cancelArm(true);
+    cancelArm(true, true);
   }, [cancelArm, stop]);
 
   const onKeyDown = useCallback((e: KeyDownEventLike) => {
@@ -770,7 +781,7 @@ export function useHoldGesture({
       if (armedRef.current) {
         e.preventDefault?.();
         e.stopPropagation?.();
-        cancelArm(true);
+        cancelArm(true, true);
       }
       return;
     }

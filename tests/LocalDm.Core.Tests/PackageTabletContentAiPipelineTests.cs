@@ -195,8 +195,8 @@ public sealed class PackageTabletContentAiPipelineTests : IDisposable
 
         Assert.Equal(1, gateway.ClueGroupCalls);
         Assert.Equal(1, gateway.StopPointCalls);
-        Assert.True(File.Exists(packagePath + ".clue-groups.json"));
-        Assert.True(File.Exists(packagePath + ".stop-points.json"));
+        Assert.True(File.Exists(Path.Combine(assetRoot, "clue-groups.json")));
+        Assert.True(File.Exists(Path.Combine(assetRoot, "stop-points.json")));
 
         // 验证 AI 输出的清洗分组名与排序生效，且同名卡 Label 不泄露原始脏路径
         Assert.Equal(["一轮人物", "二轮人物", "案发现场"], first.ClueGroups.Select(g => g.DisplayName).ToArray());
@@ -399,7 +399,7 @@ public sealed class PackageTabletContentAiPipelineTests : IDisposable
 
         var heuristicPlan = ClueGroupOrganizer.OrganizeFallback(groupInputs);
         Assert.Equal("heuristic", heuristicPlan.Source);
-        var cachePath = packagePath + ".clue-groups.json";
+        var cachePath = Path.Combine(assetRoot, "clue-groups.json");
         ClueGroupOrganizer.SaveToCache(cachePath, heuristicPlan);
 
         var heuristicGroups = new Dictionary<string, TabletGroupPreparationState>(manifest.Groups, StringComparer.Ordinal);

@@ -60,7 +60,10 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
   }), [packages, generation, index, images, selected]);
 
   async function refresh(initial = false) {
-    if (!initial && (loading || busy)) return;
+    if (!initial && (loading || busy)) {
+      setTip('操作进行中，请稍候');
+      return;
+    }
     const token = ++epoch.current;
     const api = app.api;
     const generation = app.catalog.generation;
@@ -85,6 +88,7 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
     }
   }
   useEffect(() => {
+    if (opening.current) return;
     void refresh(true);
     return () => { ++epoch.current; action.current = null; };
     // 不因画面重渲染重复读库；换主机或目录代次后重新确认。
@@ -94,15 +98,35 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
   const open = async (story: LobbyStoryItem) => {
     const held = action.current;
     action.current = null;
-    if (!held || held.id !== story.id || !app.isAdmin || opening.current || selected || controls.settings.visible) return;
+    if (opening.current || selected || controls.settings.visible) return;
+    if (!app.isAdmin) {
+      setTip('仅管理员可选定剧本');
+      return;
+    }
+    if (held && held.id !== story.id) {
+      setTip('当前选中的剧本已切换，请重新确认');
+      return;
+    }
+    if (!packages.some(p => p.id === story.id) && !app.showDemoMode) {
+      setTip('剧本列表已更新，请重新选择');
+      return;
+    }
     if (app.showDemoMode) { setSelected(true); return; }
-    if (!app.online || app.stage !== 'waitingStory' || !app.api) return;
+    if (!app.online || !app.api) {
+      setTip('当前离线，请连上电脑后再选定');
+      return;
+    }
+    if (app.stage !== 'waitingStory') {
+      setTip('房间状态已变化，请稍候');
+      return;
+    }
+    const ctx = app.adminActionContext();
     const token = epoch.current;
     opening.current = true;
     setBusy(true);
     setTip('');
     try {
-      const result = await app.adminAction('open', story.id, held.ctx);
+      const result = await app.adminAction('open', story.id, ctx);
       if (token !== epoch.current) return;
       setSelected(result.ok);
       if (!result.ok) setTip(result.message || '未能选定，请重试');

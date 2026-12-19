@@ -72,7 +72,11 @@ export function ConnectScreen({ forceCameraUnavailable = false }: { forceCameraU
     : denied ? 'no-camera' : 'not-found';
 
   const connect = async (qr?: string) => {
-    if (lock.current || !active.current || settings || app.showDemoMode) return;
+    if (lock.current || !active.current || settings) return;
+    if (app.showDemoMode) {
+      setError('演示模式下无需连接主持电脑');
+      return;
+    }
     lock.current = true;
     setBusy(true);
     setError('');
@@ -86,6 +90,9 @@ export function ConnectScreen({ forceCameraUnavailable = false }: { forceCameraU
         if (!active.current) return;
         target = decodeRoomCode(code, ip) ?? '';
         if (!target) { setError('房间码无效或未连上 Wi-Fi，请改用 IP 地址'); return; }
+      } else if (input === 'code' && code.length > 0) {
+        setError('请输入完整的 4 位房间码');
+        return;
       } else if (input === 'ip' && segments.some(Boolean)) {
         const parts = segments.slice(0, 4);
         const port = Number(segments[4] || '5188');
@@ -120,7 +127,10 @@ export function ConnectScreen({ forceCameraUnavailable = false }: { forceCameraU
     }
   };
   const openSettings = () => {
-    if (web) return;
+    if (web) {
+      setError('网页端请在浏览器地址栏设置相机权限');
+      return;
+    }
     void Linking.openSettings().catch(() => setError('请在系统设置里允许相机访问'));
   };
   const [measuredPanel, setMeasuredPanel] = useState<{ top: number; height: number } | null>(null);
@@ -148,7 +158,7 @@ export function ConnectScreen({ forceCameraUnavailable = false }: { forceCameraU
     <V2Screen>
       <ScrollView testID="connect-scroll" keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
         contentContainerStyle={{ minHeight: Math.max(height, panelBottom + insetBottom + 12), flexGrow: 1 }}>
-        <ConnectView status={status} busy={busy} panelShift={panelShift} onPanelLayout={setMeasuredPanel}
+        <ConnectView status={status} busy={busy} connectDisabled={app.showDemoMode} panelShift={panelShift} onPanelLayout={setMeasuredPanel}
           noCamera={denied} webManual={web}
           cameraPreview={cameraLive
             ? <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }}

@@ -283,7 +283,20 @@ export function PhasePort({ visible, onClose }: { visible: boolean; onClose: () 
     action: PrimarySpec['onExecute'],
     closeOnSuccess = false,
   ) => {
-    if (enabled && valid()) void runAsyncAction(action, { requireAdmin: true, closeOnSuccess });
+    if (submittingRef.current) return;
+    if (!app.online || !app.api) {
+      setFeedback('当前离线，无法执行控场操作');
+      return;
+    }
+    if (!app.isAdmin) {
+      setFeedback('当前已非管理员，无法执行控场操作');
+      return;
+    }
+    if (!enabled || !valid()) {
+      setFeedback('局面已更新，请重新确认');
+      return;
+    }
+    void runAsyncAction(action, { requireAdmin: true, closeOnSuccess });
   };
 
   const locked = !allowed || submitting;
@@ -305,7 +318,10 @@ export function PhasePort({ visible, onClose }: { visible: boolean; onClose: () 
   const handleSelectStory = (id: string) => {
     const pkg = packages?.find((row) => row.id === id);
     const ctx = packageContext;
-    if (!pkg || !ctx || !valid() || ctx.expectedRevision !== app.ui.revision) return;
+    if (!pkg || !ctx || !valid() || ctx.expectedRevision !== app.ui.revision) {
+      setFeedback('局面已更新，请重新确认');
+      return;
+    }
     setPackages(null);
     setPackageContext(null);
     void runAsyncAction(() => app.adminAction('open', pkg.id, ctx), {
@@ -396,7 +412,18 @@ export function PhasePort({ visible, onClose }: { visible: boolean; onClose: () 
           paletteIndex: index,
         }))}
         onRequestStories={async () => {
-          if (!valid()) return false;
+          if (!app.online || !app.api) {
+            setFeedback('没连上电脑，暂时不能换剧本');
+            return false;
+          }
+          if (!app.isAdmin) {
+            setFeedback('当前不是管理员，无法换剧本');
+            return false;
+          }
+          if (!valid()) {
+            setFeedback('局面已更新，请重新确认');
+            return false;
+          }
           let ready = false;
           await runAsyncAction(
             async () => {

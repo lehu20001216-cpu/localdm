@@ -96,12 +96,40 @@ export function RolePickScreen() {
   async function submit(id: string, takeover?: string) {
     const current = () => api === app.api && sessionId === app.catalog.sessionId &&
       generation === app.catalog.generation;
-    const allowed = takeover ? takeover === seatTakeoverToken(app.catalog, id)
-      : held.current === id && app.ownsOrFree(id);
     if (request.current || app.claiming) return;
-    if (!current() || !app.online || app.stage !== 'pickRole' || !allowed ||
-        !selected || id !== selectedId || app.releasedSeatNotice || settings || mySeat) {
+    if (settings || mySeat) {
       stop();
+      return;
+    }
+    if (!app.online) {
+      stop();
+      setError('当前离线，请连上电脑后再认领角色');
+      return;
+    }
+    if (!current() || app.stage !== 'pickRole') {
+      stop();
+      setError('房间状态已变化，请重新确认');
+      return;
+    }
+    if (app.releasedSeatNotice) {
+      stop();
+      setError('请先确认退回提示后再重新认领');
+      return;
+    }
+    if (!selected || id !== selectedId) {
+      stop();
+      setError('当前选中角色已变化，请重新确认');
+      return;
+    }
+    if (takeover !== undefined) {
+      if (takeover !== seatTakeoverToken(app.catalog, id)) {
+        stop();
+        setError('接管请求已失效，请重新查看座位状态');
+        return;
+      }
+    } else if (!app.ownsOrFree(id)) {
+      stop();
+      setError('「' + selected.displayName + '」已被其他平板认领');
       return;
     }
     friction.tap('claim', true);
@@ -191,7 +219,13 @@ export function RolePickScreen() {
         holdMs={holdMs} onHoldStart={begin}
         onHoldCancel={() => { if (held.current) friction.tap('claim', false); stop(); }}
         onClaim={id => void submit(id)}
-        onTakeover={id => { if (offer) void submit(id, offer); }}
+        onTakeover={id => {
+          if (!offer) {
+            setError('接管请求已失效，请重新查看座位状态');
+            return;
+          }
+          void submit(id, offer);
+        }}
         onContinue={() => { playSfx('tap'); void app.continueFromSeats(); }}
         error={error} onDismissError={() => setError('')}
         released={releasedSeatNotice ?? undefined}

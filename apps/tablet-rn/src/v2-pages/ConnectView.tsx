@@ -39,6 +39,7 @@ export interface ConnectViewProps {
   webManual?: boolean;
   noCamera?: boolean;
   busy?: boolean;
+  connectDisabled?: boolean;
   panelShift?: React.ComponentProps<typeof Animated.View>['style'];
   onPanelLayout?: (layout: { top: number; height: number }) => void;
   onConnect?: () => void;
@@ -520,13 +521,13 @@ export function ConnectView(p: ConnectViewProps) {
           </View>
           <V2RoundButton
             testID="connect-submit-btn"
-            text={searchDisabled ? '搜索中' : '连接'}
-            accessibilityLabel={searchDisabled ? '搜索中' : '连接'}
+            text={searchDisabled ? '搜索中' : p.connectDisabled ? '演示中' : '连接'}
+            accessibilityLabel={searchDisabled ? '搜索中' : p.connectDisabled ? '演示模式下不可连接' : '连接'}
             size={Math.max(84, Math.round(112 * s))}
             fontSize={Math.max(18, Math.round(24 * s))}
-            disabled={searchDisabled}
+            disabled={searchDisabled || Boolean(p.connectDisabled)}
             busy={p.busy || searchDisabled}
-            hollow={searchDisabled && !p.busy}
+            hollow={(searchDisabled || Boolean(p.connectDisabled)) && !p.busy}
             hitSlop={{ top: 3, bottom: 3, left: 4, right: 4 }}
             onPress={p.onConnect}
           />

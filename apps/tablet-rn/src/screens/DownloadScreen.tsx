@@ -109,7 +109,15 @@ function DownloadPanel() {
   const sessionIsCurrent = () => app.stage === 'inGame' && app.catalog.generation === generation &&
     app.catalog.sessionId === sessionId && app.catalog.mine === mine;
   const restart = async () => {
-    if (pending.current || controls.settings.visible || !sessionIsCurrent()) return;
+    if (controls.settings.visible) return;
+    if (pending.current) {
+      setTip('正在重新下载，请稍候');
+      return;
+    }
+    if (!sessionIsCurrent()) {
+      setTip('对局状态已变化，请稍候');
+      return;
+    }
     pending.current = true;
     setTip('');
     playSfx('tap');
@@ -134,7 +142,11 @@ function DownloadPanel() {
         interruptedOnline={app.online && failed}
         onRecheck={() => void restart()} onRetry={() => void restart()}
         onEnter={() => {
-          if (!sessionIsCurrent() || controls.settings.visible) return;
+          if (controls.settings.visible) return;
+          if (!sessionIsCurrent()) {
+            setTip('对局状态已变化，请稍候');
+            return;
+          }
           playSfx('tap');
           app.skipDownload();
         }}

@@ -132,7 +132,7 @@ public static partial class TabletWebHost
             var identity = state.CaptureCurrentTaskIdentity(key);
             var packages = await admin.PackagesAsync(context.RequestAborted);
             if (identity != state.CaptureCurrentTaskIdentity(key))
-                return Results.Json(new { resyncRequired = true }, UiJson);
+                return Results.Json(new { resyncRequired = true, transitioning = state.Content is SwitchableTabletContent { IsTransitioning: true } }, UiJson);
             if (state.IsConnectedCoverDevice(key) && IsCoverLobby(state.Content))
                 packages = packages.Select(item => item.PublicCoverBinding is { } binding
                     ? item with

@@ -377,7 +377,7 @@ export function LobbyView(p: LobbyViewProps) {
                 height: Math.round(60 * s),
                 borderRadius: Math.round(30 * s),
                 backgroundColor: c.soft,
-                opacity: p.loading ? 0.5 : 1,
+                opacity: p.loading || p.busy ? 0.5 : 1,
               },
             ]}
           >
@@ -386,7 +386,7 @@ export function LobbyView(p: LobbyViewProps) {
               icon="re"
               size={Math.round(30 * s)}
               label="刷新剧本列表"
-              disabled={Boolean(p.loading)}
+              disabled={Boolean(p.loading || p.busy)}
               onPress={p.onRefresh}
               style={{
                 width: Math.round(60 * s),

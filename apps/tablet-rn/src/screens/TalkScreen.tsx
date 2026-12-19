@@ -403,8 +403,11 @@ export function TalkScreen({
     setDismissedKey(advanceKey);
   };
   const confirmAdvance = () => {
-    if (!app.isAdmin || proposalSubmitting || !app.ui.controls?.some(c=>c.kind === 'Advance' && c.enabled && c.visible) ||
-      advanceKey !== JSON.stringify([app.ui.sessionId,app.ui.contentGeneration,app.ui.phaseId,app.ui.revision,app.myRoleId])) return;
+    if (!app.isAdmin || proposalSubmitting || !app.ui.controls?.some(c=>c.kind === 'Advance' && c.enabled && c.visible)) return;
+    if (advanceKey !== JSON.stringify([app.ui.sessionId, app.ui.contentGeneration, app.ui.phaseId, app.ui.revision, app.myRoleId])) {
+      showTip('局面已更新，请重新确认');
+      return;
+    }
     if (!app.online) {
       showTip('当前离线，无法推进环节');
       return;
@@ -1447,8 +1450,23 @@ const TalkComposer = React.memo(function TalkComposer({
 
   const handleSend = async () => {
     const trimmed = draft.trim();
-    if (!trimmed || !online || locked || voiceActive || voiceBusy) {
+    if (!trimmed) {
       friction.tap('send', false);
+      return;
+    }
+    if (!online) {
+      friction.tap('send', false);
+      onShowTip('离线，草稿已保留，联网后请手动发送');
+      return;
+    }
+    if (voiceActive || voiceBusy) {
+      friction.tap('send', false);
+      onShowTip('语音处理中，请稍候再发');
+      return;
+    }
+    if (locked) {
+      friction.tap('send', false);
+      onShowTip(sending ? '正在发送，请稍候' : requestingHint ? '正在请求提示，请稍候' : '主持人正在回应，请稍候再发');
       return;
     }
     if (hostMentionOnly && hostBusy && mentionsHost(trimmed)) {

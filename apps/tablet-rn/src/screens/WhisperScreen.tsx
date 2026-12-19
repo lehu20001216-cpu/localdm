@@ -958,7 +958,23 @@ const WhisperComposer = React.memo(function WhisperComposer({
 
   const handleSend = async () => {
     const trimmed = draft.trim();
-    if (!trimmed || !online || isPendingReply || voiceMode !== 'idle') return;
+    if (!trimmed) return;
+    if (!online) {
+      setError('离线，草稿已保留，联网后请手动发送');
+      return;
+    }
+    if (app.readerAuthorizationPending) {
+      setError('正在同步本局权限，请稍候再发');
+      return;
+    }
+    if (isPendingReply || app.pendingWhisper) {
+      setError('上一条私聊正在等待回复，请稍候');
+      return;
+    }
+    if (voiceMode !== 'idle' || voiceBusy) {
+      setError('语音处理中，请稍候再发');
+      return;
+    }
     const identity = captureTaskIdentity(app);
     const requestId = makeRequestId();
     const savedDraftState = draftState;
@@ -1017,7 +1033,17 @@ const WhisperComposer = React.memo(function WhisperComposer({
       onAttachCardsChange: handleConfirmCards,
       pendingReply: isPendingReply,
       inputLocked: !myRoleId || voiceMode !== 'idle' || voiceBusy || app.readerAuthorizationPending,
-      onSend: () => { if (!app.pendingWhisper && !app.readerAuthorizationPending) void handleSend(); },
+      onSend: () => {
+        if (app.readerAuthorizationPending) {
+          setError('正在同步本局权限，请稍候再发');
+          return;
+        }
+        if (app.pendingWhisper || isPendingReply) {
+          setError('上一条私聊正在等待回复，请稍候');
+          return;
+        }
+        void handleSend();
+      },
       onOfflineSend: () => setError('离线，草稿已保留，联网后请手动发送'),
       tip: error, onDismissTip: () => { setError(null); clearInterruption(); },
       voiceState: voiceBusy ? 'transcribing' : voiceMode === 'preparing' ? 'recording' : voiceMode, voiceSeconds: secs,

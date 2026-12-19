@@ -913,6 +913,8 @@ export function P5Settings({
     playUiSound('tap')
   }
 
+  const [voicePreviewBusy, setVoicePreviewBusy] = useState(false)
+
   function previewVoiceOnly(voiceId: string) {
     if (voicePreviewingId === voiceId) {
       if (voiceTimerRef.current !== null) { window.clearTimeout(voiceTimerRef.current); voiceTimerRef.current = null }
@@ -921,16 +923,28 @@ export function P5Settings({
       void run({ command: 'voice.stop-reading', payload: {} })
       return
     }
-    if (!voiceId || voiceId === 'none' || voiceId === 'local-captions' || setup.busy || state.host.isBusy) return
-    void run({ command: 'settings.preview-selected-voice', payload: { text: voiceId } }).then(ok => {
-      if (!ok) return
-      voicePreviewSeenSpeakingRef.current = false
-      setVoicePreviewingId(voiceId)
-      if (voiceTimerRef.current !== null) window.clearTimeout(voiceTimerRef.current)
-      voiceTimerRef.current = window.setTimeout(() => {
-        if (!voicePreviewSeenSpeakingRef.current) setVoicePreviewingId(null)
-      }, 6000)
-    })
+    if (!voiceId || voiceId === 'none' || voiceId === 'local-captions' || setup.busy || state.host.isBusy || voicePreviewBusy) return
+    setVoicePreviewBusy(true)
+    setLocalSaveError('')
+    void run({ command: 'settings.preview-selected-voice', payload: { text: voiceId } })
+      .then(ok => {
+        if (!ok) {
+          setLocalSaveError('语音试听失败，请检查语音配置后重试。')
+          return
+        }
+        voicePreviewSeenSpeakingRef.current = false
+        setVoicePreviewingId(voiceId)
+        if (voiceTimerRef.current !== null) window.clearTimeout(voiceTimerRef.current)
+        voiceTimerRef.current = window.setTimeout(() => {
+          if (!voicePreviewSeenSpeakingRef.current) setVoicePreviewingId(null)
+        }, 6000)
+      })
+      .catch(() => {
+        setLocalSaveError('语音试听失败，请检查语音配置后重试。')
+      })
+      .finally(() => {
+        setVoicePreviewBusy(false)
+      })
   }
 
   async function handleDeleteEnrollment() {
@@ -1028,7 +1042,11 @@ export function P5Settings({
   }
 
   async function copyRecoveryText(key: string, text: string) {
-    if (!text || !navigator.clipboard?.writeText) return
+    if (!text) return
+    if (!navigator.clipboard?.writeText) {
+      setLocalSaveError('当前环境不支持自动复制，请手动复制。')
+      return
+    }
     try {
       await navigator.clipboard.writeText(text)
       setCopiedRecovery(key)
@@ -1040,7 +1058,11 @@ export function P5Settings({
   }
 
   async function copyPrompt(id: string, text: string) {
-    if (!text || !navigator.clipboard?.writeText) return
+    if (!text) return
+    if (!navigator.clipboard?.writeText) {
+      setLocalSaveError('当前环境不支持自动复制，请手动复制。')
+      return
+    }
     try {
       await navigator.clipboard.writeText(text)
       setCopiedPrompt(id)
@@ -1232,7 +1254,7 @@ export function P5Settings({
                               <button
                                 type="button"
                                 className="vo-preview tx"
-                                disabled={!isSpeaking && (setup.busy || state.host.isBusy)}
+                                disabled={!isSpeaking && (setup.busy || state.host.isBusy || voicePreviewBusy)}
                                 onClick={() => previewVoiceOnly(voice.id)}
                               >
                                 {isSpeaking ? '停止试听' : '试听'}
