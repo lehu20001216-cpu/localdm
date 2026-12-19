@@ -268,6 +268,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         _session = dispatcher is null ? new SessionViewModel(new CommandDispatcher(new UnwiredSessionStore())) : new SessionViewModel(dispatcher);
         _session.AutonomyModeProvider = () => HostAutonomyMode;
+        _session.InterruptNarrationForResume = InterruptNarrationForResume;
         _session.PropertyChanged += OnSessionPropertyChanged;
         if (_store is ISecretSubmissionStore submissionStore)
         {
@@ -5771,6 +5772,20 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     /// 停止：取消模型请求与播音，晚到的结果一律丢弃。
     /// 不回滚已经提交的游戏状态，也不删已经生成好的文字。
     /// </summary>
+    /// <summary>恢复本局时掐掉还没念完的暂停播报；晚回来的旧回复按 _generation 丢弃。</summary>
+    private void InterruptNarrationForResume()
+    {
+        _generation++;
+        CurrentSpeechSentence = null;
+        _director.Stop();
+        _speakingMessage?.SetSpeech(ChatSpeechState.Stopped, "已恢复本局");
+        SetSpeakingMessage(null);
+        IsGenerating = false;
+        IsSpeaking = false;
+        SpeechState = SpeechState.Cancelled;
+        _session.SetNarrationBusy(false);
+    }
+
     private Task StopAsync()
     {
         _generation++;
