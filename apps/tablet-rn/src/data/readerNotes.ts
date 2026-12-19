@@ -609,6 +609,14 @@ export class ReaderNotes {
     }
   }
 
+  cancelPendingScratchWrites(): void {
+    if (this.scratchWriteTimer !== null) {
+      clearTimeout(this.scratchWriteTimer);
+      this.scratchWriteTimer = null;
+    }
+    this.dirtyScratchPages.clear();
+  }
+
   flush(): Promise<void> {
     this.flushPendingScratchWrites();
     return this.pendingWrites;

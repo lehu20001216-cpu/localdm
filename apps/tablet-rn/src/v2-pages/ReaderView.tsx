@@ -2640,6 +2640,7 @@ export function ReaderView(p: ReaderViewProps) {
           testID="reader-split-left"
           style={[
             StyleSheet.absoluteFill,
+            { overflow: 'hidden' },
             splitLandscape ? { right: undefined, width: readerPaneWidth } : null,
           ]}
         >

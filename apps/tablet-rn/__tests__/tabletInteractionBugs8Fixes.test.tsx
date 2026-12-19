@@ -3,6 +3,8 @@ import path from 'path';
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
 import { AppState } from '../src/data/appState';
+import { AppStateProvider } from '../src/data/AppStateContext';
+import { useClueBookmarks } from '../src/data/clueBookmarks';
 import {
   clearAllPrefs,
   getAllPrefKeys,
@@ -14,8 +16,10 @@ import {
 import { PersonalTimelineStore } from '../src/data/personalTimelineStore';
 import { ReadingSettingsModal } from '../src/v2-pages/ReadingSettingsModal';
 import { ReaderView, type ReaderViewProps } from '../src/v2-pages/ReaderView';
+import { FullscreenReaderOverlay } from '../src/screens/ReaderScreen';
 import { V2Provider } from '../src/v2/theme';
 import { StylusInkOverlay } from '../src/components/StylusInkOverlay';
+import { PencilKitBridge } from '../src/data/nativeBridge';
 
 const { createRoot } = require('react-dom/client');
 
@@ -107,6 +111,14 @@ jest.mock('react-native-gesture-handler', () => {
       'minDistance',
       'minPointers',
       'maxPointers',
+      'averageTouches',
+      'maxDuration',
+      'maxDeltaX',
+      'maxDeltaY',
+      'maxDistance',
+      'shouldCancelWhenOutside',
+      'requireExternalGestureToFail',
+      'withTestId',
       'enabled',
       'numberOfTaps',
       'maxDelay',
@@ -114,6 +126,7 @@ jest.mock('react-native-gesture-handler', () => {
       'failOffsetY',
       'simultaneousWithExternalGesture',
       'onTouchesDown',
+      'onTouchesMove',
       'onTouchesUp',
       'onTouchesCancelled',
       'onBegin',
@@ -170,6 +183,8 @@ jest.mock('react-native-reanimated', () => {
     useSharedValue: (v: any) => ({ value: v }),
     useAnimatedStyle: (fn: () => any) => fn(),
     useAnimatedProps: (fn: () => any) => fn(),
+    useAnimatedReaction: () => {},
+    cancelAnimation: () => {},
     withTiming: (v: any) => v,
     withSpring: (v: any) => v,
     withDelay: (_ms: number, v: any) => v,
@@ -263,6 +278,69 @@ jest.mock('expo-file-system', () => ({
 jest.mock('expo-image-picker', () => ({
   requestMediaLibraryPermissionsAsync: async () => ({ granted: false }),
   launchImageLibraryAsync: async () => ({ canceled: true, assets: [] }),
+}));
+
+jest.mock('../src/components/WebDialogContainer', () => {
+  const ReactLib = require('react');
+  return {
+    WebDialogContainer: ({ children, visible }: any) =>
+      visible ? ReactLib.createElement('div', { 'data-testid': 'web-dialog-container', role: 'dialog', 'aria-modal': 'true' }, children) : null,
+  };
+});
+
+jest.mock('../src/components/AppIcon', () => ({
+  AppIcon: ({ name }: { name: string }) => name,
+}));
+
+jest.mock('../src/components/GlassSurface', () => ({
+  GlassSurface: ({ children }: any) => children ?? null,
+}));
+
+jest.mock('../src/components/NightFilterImage', () => ({
+  NightFilterImage: () => null,
+}));
+
+jest.mock('../src/components/androidSystemUi', () => ({
+  useAndroidBack: () => {},
+}));
+
+jest.mock('../src/components/unseal/sfx', () => ({
+  preloadUnsealSfx: () => {},
+  playOpenSfx: () => {},
+}));
+
+jest.mock('../src/components/unseal/NumeralFill', () => ({
+  NumeralFill: () => null,
+}));
+
+jest.mock('../src/components/unseal/UnsealFx', () => ({
+  UnsealFx: () => null,
+}));
+
+jest.mock('../src/theme/ThemeContext', () => ({
+  useTheme: () => ({
+    bg: '#090C0B',
+    deep: '#120609',
+    panel: '#131816',
+    ink: '#fff',
+    ink2: '#eee',
+    ink3: '#ddd',
+    inkFaint: '#333',
+    brass: '#D9B26F',
+    brassHi: '#E8CC99',
+    line: '#444',
+    on: '#000',
+    warn: '#f66',
+    paper: '#f5efe2',
+    paperInk: '#2c1e16',
+    isDark: true,
+  }),
+}));
+
+jest.mock('../src/data/pageImages', () => ({
+  pageImageSource: (_app: unknown, kind: string, p: number) => ({ kind: 'uri', uri: `http://localhost/${kind}/${p}.png` }),
+  pageImageUri: (_app: unknown, kind: string, p: number) => `http://localhost/${kind}/${p}.png`,
+  prefetchAdjacentPages: () => () => {},
 }));
 
 function readSrc(relPath: string): string {
@@ -379,26 +457,64 @@ describe('Tablet RN 8 Interaction & Functionality Bug Fixes', () => {
     expect(readerSrc).toMatch(/const composed = useMemo\(/);
   });
 
-  test('Fix 3: single-page zoom replaces auto top bar with bottom-right semi-transparent pen FAB + compact popover', () => {
-    const readerSrc = readSrc('src/screens/ReaderScreen.tsx');
-    expect(readerSrc).not.toContain('testID="fs-top-capsule"');
-    expect(readerSrc).toContain('testID="fs-fab-pen-btn"');
-    expect(readerSrc).toContain('testID="fs-tools-popover"');
-    // Tools default collapsed so only the tiny bottom-right FAB is shown on entry
-    expect(readerSrc).toContain('const [toolsExpanded, setToolsExpanded] = useState(false);');
-    // Popover retains all existing tools
-    for (const id of [
-      'fs-page-indicator',
-      'fs-reset-zoom-btn',
-      'fs-capture-btn',
-      'fs-finger-btn',
-      'fs-pen-btn',
-      'fs-undo-btn',
-      'fs-redo-btn',
-      'fs-clear-ink-hold',
-      'fs-close-btn',
-    ]) {
-      expect(readerSrc).toContain(`testID="${id}"`);
+  test('Fix 3: single-page zoom renders fs-tools-popover without flex:1 and stacks PensBar + popover + FAB in one container without overlap', () => {
+    const app = new AppState();
+    app.openedPages = 5;
+    app.rolePageCount = 8;
+    const view = mount(
+      <AppStateProvider state={app}>
+        <FullscreenReaderOverlay
+          isRole
+          initialPage={2}
+          externalPage={2}
+          maxPage={5}
+          totalPages={8}
+          pageKind="role"
+          fromSplit={false}
+          onChangePage={jest.fn()}
+          onClose={jest.fn()}
+        />
+      </AppStateProvider>,
+    );
+    try {
+      // Tools start collapsed: no top bar, only bottom-right FAB
+      expect(view.container.querySelector('[data-testid="fs-top-capsule"]')).toBeNull();
+      expect(view.container.querySelector('[data-testid="fs-tools-popover"]')).toBeNull();
+      const fab = view.container.querySelector<HTMLButtonElement>('[data-testid="fs-fab-pen-btn"]');
+      expect(fab).not.toBeNull();
+
+      // Expand popover
+      act(() => {
+        fab!.click();
+      });
+      const stack = view.container.querySelector<HTMLElement>('[data-testid="fs-fab-stack"]');
+      const popover = view.container.querySelector<HTMLElement>('[data-testid="fs-tools-popover"]');
+      expect(stack).not.toBeNull();
+      expect(popover).not.toBeNull();
+      expect(popover!.parentElement).toBe(stack);
+      expect(fab!.parentElement).toBe(stack);
+      // Must NOT have flex: 1 (which collapses height to 0 in Yoga)
+      expect(popover!.style.flex).toBe('');
+      expect(popover!.style.flexWrap).toBe('wrap');
+      expect(popover!.style.alignSelf).toBe('flex-end');
+      expect(stack!.style.alignItems).toBe('flex-end');
+
+      // Open pen bar inside the same vertical stack (no hardcoded bottom+112 offset)
+      const penBtn = view.container.querySelector<HTMLButtonElement>('[data-testid="fs-pen-btn"]');
+      expect(penBtn).not.toBeNull();
+      act(() => {
+        penBtn!.click();
+      });
+      const pensWrap = view.container.querySelector<HTMLElement>('[data-testid="fs-pens-bar-wrap"]');
+      expect(pensWrap).not.toBeNull();
+      expect(pensWrap!.parentElement).toBe(stack);
+      expect(pensWrap!.style.position).not.toBe('absolute');
+      // PensBar appears above popover, which appears above FAB inside fs-fab-stack
+      const children = Array.from(stack!.children);
+      expect(children.indexOf(pensWrap!)).toBeLessThan(children.indexOf(popover!));
+      expect(children.indexOf(popover!)).toBeLessThan(children.indexOf(fab!));
+    } finally {
+      view.unmount();
     }
   });
 
@@ -465,11 +581,35 @@ describe('Tablet RN 8 Interaction & Functionality Bug Fixes', () => {
       expect(onStrokeMove).toHaveBeenCalledWith(140, 160);
       expect(onStrokeEnd).toHaveBeenCalledWith(false);
 
-      // 2-finger touch MUST fail so pinch/pan gestures take over
+      // 2-finger touch MUST fail and abort pending stroke without committing a stray dot
+      const onStrokeCancel = jest.fn();
+      onStrokeStart.mockClear();
+      onStrokeEnd.mockClear();
+      view.rerender(
+        <StylusInkOverlay
+          testID="test-ink-overlay"
+          allowFingerDrawing
+          onStrokeStart={onStrokeStart}
+          onStrokeMove={onStrokeMove}
+          onStrokeEnd={onStrokeEnd}
+          onStrokeCancel={onStrokeCancel}
+        />,
+      );
+      const panAbort = mockCapturedGestures.get('test-ink-overlay');
+      const mgrSingle = { activate: jest.fn(), fail: jest.fn() };
+      panAbort.onTouchesDown({ numberOfTouches: 1, allTouches: [{ pointerType: 0 }] }, mgrSingle);
+      panAbort.onStart({ x: 50, y: 60, numberOfPointers: 1, pointerType: 0 });
+      expect(onStrokeStart).toHaveBeenCalledTimes(1);
+
+      // Second finger arrives quickly (pinch start)
       const mgr2 = { activate: jest.fn(), fail: jest.fn() };
-      pan.onTouchesDown({ numberOfTouches: 2, allTouches: [{ pointerType: 0 }, { pointerType: 0 }] }, mgr2);
+      panAbort.onTouchesDown({ numberOfTouches: 2, allTouches: [{ pointerType: 0 }, { pointerType: 0 }] }, mgr2);
       expect(mgr2.fail).toHaveBeenCalledTimes(1);
       expect(mgr2.activate).not.toHaveBeenCalled();
+      expect(onStrokeCancel).toHaveBeenCalledTimes(1);
+      // Even if finalize fires with success=true, must NOT commit a stray dot
+      panAbort.onFinalize({}, true);
+      expect(onStrokeEnd).not.toHaveBeenCalled();
 
       // When allowFingerDrawing=false, finger touch (pointerType: 0) must fail
       view.rerender(
@@ -545,7 +685,9 @@ describe('Tablet RN 8 Interaction & Functionality Bug Fixes', () => {
       view.unmount();
     }
 
-    // Verify AppState.factoryResetLocalMemory() wipes storage, hooks, and in-memory state
+    // Verify AppState.factoryResetLocalMemory() wipes storage, hooks, in-memory state,
+    // notifies mounted useClueBookmarks subscribers, clears card view queues & passedSeatKey,
+    // clears PencilKit session, and cancels debounced readerNotes scratch writes.
     const app = new AppState();
     app.setThemePref('light');
     app.setReadingLayout('spread');
@@ -554,18 +696,58 @@ describe('Tablet RN 8 Interaction & Functionality Bug Fixes', () => {
     app.setGlassStyle('solid');
     app.setPersonalBoardOpen(true);
     app.cardViews.set('card-1', { seen: true, showBack: true, version: 2 });
+    (app as any).lastServerCardViews.set('card-1', { seen: true, showBack: true, version: 2 });
+    (app as any).passedSeatKey = 'sess-1:role-1';
     await setPref('localdm.custom.testKey', 'hello');
     await setPref('localdm.wallpaper.uri', 'file:///custom.jpg');
 
+    // Bind readerNotes and schedule a debounced scratch write that must be cancelled on reset
+    await app.readerNotes.bind('sess-1', 'role-1', 'dev-1', 1);
+    app.readerNotes.beginScratchStroke(1, 10, 20, 100, 100, '#111111');
+    app.readerNotes.extendScratchStroke(30, 40, 100, 100);
+    app.readerNotes.endScratchStroke();
+
+    // Mount a live useClueBookmarks subscriber
+    function BookmarkProbe({ scope }: { scope: string }) {
+      const { bookmarkedIds, toggleBookmark } = useClueBookmarks(scope);
+      return (
+        <div>
+          <span data-testid="bm-list">{Array.from(bookmarkedIds).sort().join(',')}</span>
+          <button data-testid="bm-toggle" onClick={() => toggleBookmark('clue-99')}>toggle</button>
+        </div>
+      );
+    }
+    const bmView = mount(<BookmarkProbe scope="sess-1:role-1" />);
+    const bmToggle = bmView.container.querySelector<HTMLButtonElement>('[data-testid="bm-toggle"]')!;
+    act(() => {
+      bmToggle.click();
+    });
+    expect(bmView.container.querySelector('[data-testid="bm-list"]')?.textContent).toBe('clue-99');
+
+    const clearSessionSpy = jest.spyOn(PencilKitBridge, 'clearSession').mockResolvedValue(undefined);
     const hookSpy = jest.fn();
     const unregister = registerFactoryResetHook(hookSpy);
     try {
-      await app.factoryResetLocalMemory();
+      await act(async () => {
+        await app.factoryResetLocalMemory();
+      });
+
+      // Wait past scratch write debounce window (220ms) to prove cancelled debounced writes do not resurrect
+      await new Promise((r) => setTimeout(r, 260));
 
       expect(hookSpy).toHaveBeenCalledTimes(1);
+      expect(clearSessionSpy).toHaveBeenCalledWith(null);
       expect(await getPref('localdm.custom.testKey')).toBeNull();
       expect(await getPref('localdm.wallpaper.uri')).toBeNull();
       expect(await getAllPrefKeys()).toHaveLength(0);
+
+      // Mounted useClueBookmarks subscriber updated immediately to empty
+      expect(bmView.container.querySelector('[data-testid="bm-list"]')?.textContent).toBe('');
+      // And subscription stays alive for subsequent toggles!
+      act(() => {
+        bmToggle.click();
+      });
+      expect(bmView.container.querySelector('[data-testid="bm-list"]')?.textContent).toBe('clue-99');
 
       expect(app.themePref).toBe('dark');
       expect(app.readingLayout).toBe('orig');
@@ -574,13 +756,18 @@ describe('Tablet RN 8 Interaction & Functionality Bug Fixes', () => {
       expect(app.glassStyle).toBe('regular');
       expect(app.personalBoardOpen).toBe(false);
       expect(app.cardViews.size).toBe(0);
+      expect((app as any).lastServerCardViews.size).toBe(0);
+      expect((app as any).inspections).toBeUndefined();
+      expect((app as any).passedSeatKey).toBeNull();
     } finally {
+      bmView.unmount();
+      clearSessionSpy.mockRestore();
       unregister();
       await clearAllPrefs();
     }
   });
 
-  test('Fix 7: split-screen mode keeps right personal board mounted and visible during left-half single-page zoom (hideChrome=true)', () => {
+  test('Fix 7: split-screen mode clips left zoom with overflow:hidden and skips WebDialogContainer so right personal board stays interactive', () => {
     const view = mount(
       <V2Provider dark glass="regular" reduced>
         <ReaderView
@@ -611,16 +798,69 @@ describe('Tablet RN 8 Interaction & Functionality Bug Fixes', () => {
       </V2Provider>,
     );
     try {
+      const splitLeft = view.container.querySelector<HTMLElement>('[data-testid="reader-split-left"]');
       const boardContainer = view.container.querySelector('[data-testid="reader-personal-board-container"]');
+      expect(splitLeft).not.toBeNull();
+      expect(splitLeft!.style.overflow).toBe('hidden');
       expect(boardContainer).not.toBeNull();
     } finally {
       view.unmount();
     }
 
-    // ReaderScreen keeps personalBoardOpen untouched and confines FullscreenReaderOverlay to left half
-    const readerSrc = readSrc('src/screens/ReaderScreen.tsx');
-    expect(readerSrc).toContain('fromSplit={splitPersonalBoard}');
-    expect(readerSrc).not.toContain('restoreSplitOnCloseRef');
+    // In splitBoard (contained) mode: FullscreenReaderOverlay clips with overflow:hidden and does NOT mount WebDialogContainer
+    const app = new AppState();
+    app.openedPages = 5;
+    app.rolePageCount = 8;
+    app.setPersonalBoardOpen(true);
+    const splitFs = mount(
+      <AppStateProvider state={app}>
+        <FullscreenReaderOverlay
+          isRole
+          initialPage={2}
+          externalPage={2}
+          maxPage={5}
+          totalPages={8}
+          pageKind="role"
+          fromSplit
+          onChangePage={jest.fn()}
+          onClose={jest.fn()}
+        />
+      </AppStateProvider>,
+    );
+    try {
+      expect(splitFs.container.querySelector('[data-testid="web-dialog-container"]')).toBeNull();
+      const host = splitFs.container.querySelector<HTMLElement>('[data-testid="fs-split-contained-host"]');
+      const overlay = splitFs.container.querySelector<HTMLElement>('[data-testid="fullscreen-reader-overlay"]');
+      expect(host).not.toBeNull();
+      expect(host!.style.overflow).toBe('hidden');
+      expect(overlay).not.toBeNull();
+      expect(overlay!.style.overflow).toBe('hidden');
+    } finally {
+      splitFs.unmount();
+    }
+
+    // In non-split fullscreen mode: WebDialogContainer IS mounted
+    app.setPersonalBoardOpen(false);
+    const fullFs = mount(
+      <AppStateProvider state={app}>
+        <FullscreenReaderOverlay
+          isRole
+          initialPage={2}
+          externalPage={2}
+          maxPage={5}
+          totalPages={8}
+          pageKind="role"
+          fromSplit={false}
+          onChangePage={jest.fn()}
+          onClose={jest.fn()}
+        />
+      </AppStateProvider>,
+    );
+    try {
+      expect(fullFs.container.querySelector('[data-testid="web-dialog-container"]')).not.toBeNull();
+    } finally {
+      fullFs.unmount();
+    }
   });
 
   test('Fix 8: TimelineScreen removes MaskedView around horizontal scroll, enables nested scrolling, and allows >4 ticks without cap', () => {

@@ -7,6 +7,7 @@ const cache = new Map<string, Set<string>>();
 const revisions = new Map<string, number>();
 const listeners = new Map<string, Set<() => void>>();
 const writeQueues = new Map<string, Promise<void>>();
+let resetEpoch = 0;
 
 export function clueBookmarkPrefKey(scope: string): string {
   return `${KEY_PREFIX}${scope}`;
@@ -29,11 +30,22 @@ function notify(scope: string): void {
   for (const fn of subs) fn();
 }
 
+export async function flushClueBookmarkWrites(): Promise<void> {
+  const pending = Array.from(writeQueues.values());
+  if (pending.length === 0) return;
+  await Promise.allSettled(pending);
+}
+
 export function resetClueBookmarkCache(): void {
+  resetEpoch += 1;
   cache.clear();
   revisions.clear();
-  listeners.clear();
   writeQueues.clear();
+  // Broadcast to all mounted subscribers instead of clearing listeners so UI updates immediately
+  // and subsequent bookmark toggles continue to work.
+  for (const subs of Array.from(listeners.values())) {
+    for (const fn of Array.from(subs)) fn();
+  }
 }
 
 export async function loadClueBookmarks(scope: string): Promise<ReadonlySet<string>> {
@@ -41,10 +53,11 @@ export async function loadClueBookmarks(scope: string): Promise<ReadonlySet<stri
   if (pendingWrite) {
     await pendingWrite.catch(() => {});
   }
+  const startEpoch = resetEpoch;
   const startRev = revisions.get(scope) ?? 0;
   const raw = await getPref(clueBookmarkPrefKey(scope));
-  // Ignore stale async load if a local toggle already updated this scope.
-  if ((revisions.get(scope) ?? 0) !== startRev) {
+  // Ignore stale async load if a reset or local toggle already updated this scope.
+  if (resetEpoch !== startEpoch || (revisions.get(scope) ?? 0) !== startRev) {
     return new Set(cache.get(scope) ?? []);
   }
   const ids = parseIds(raw);

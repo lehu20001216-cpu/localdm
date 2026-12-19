@@ -147,12 +147,37 @@ function TimelineScreenContent({
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pinchStartDistRef = useRef<number | null>(null);
   const hScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+  const pendingHScrollRef = useRef<number | 'end' | null>(null);
+  const pendingHScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const flushPendingHorizontalScroll = useCallback(() => {
+    const target = pendingHScrollRef.current;
+    if (target === null) return;
+    pendingHScrollRef.current = null;
+    if (pendingHScrollTimerRef.current) {
+      clearTimeout(pendingHScrollTimerRef.current);
+      pendingHScrollTimerRef.current = null;
+    }
+    if (target === 'end') {
+      hScrollRef.current?.scrollToEnd?.({ animated: true });
+    } else {
+      hScrollRef.current?.scrollTo?.({ x: Math.max(0, target), animated: true });
+    }
+  }, []);
+
+  const scheduleHorizontalScroll = useCallback((target: number | 'end') => {
+    pendingHScrollRef.current = target;
+    if (pendingHScrollTimerRef.current) {
+      clearTimeout(pendingHScrollTimerRef.current);
+    }
+    pendingHScrollTimerRef.current = setTimeout(() => {
+      flushPendingHorizontalScroll();
+    }, 60);
+  }, [flushPendingHorizontalScroll]);
 
   const scrollToEndHorizontal = useCallback(() => {
-    setTimeout(() => {
-      hScrollRef.current?.scrollToEnd?.({ animated: true });
-    }, 60);
-  }, []);
+    scheduleHorizontalScroll('end');
+  }, [scheduleHorizontalScroll]);
 
   useEffect(() => {
     const notes = app.readerNotes;
@@ -162,6 +187,7 @@ function TimelineScreenContent({
 
   useEffect(() => () => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    if (pendingHScrollTimerRef.current) clearTimeout(pendingHScrollTimerRef.current);
   }, []);
 
   const showToast = useCallback((message: string, undoable = false, ms = 3000) => {
@@ -1210,6 +1236,9 @@ function TimelineScreenContent({
                 directionalLockEnabled
                 keyboardShouldPersistTaps="handled"
                 showsHorizontalScrollIndicator={false}
+                onContentSizeChange={() => {
+                  flushPendingHorizontalScroll();
+                }}
                 contentContainerStyle={{
                   width: contentWidth,
                   minHeight: axisHeaderH + totalRowsH + 60,
@@ -1400,6 +1429,15 @@ function TimelineScreenContent({
                                 setTickMenuId(null);
                                 setEditingTickId(t.id);
                                 setTickDraft('');
+                                if (idx >= ticks.length - 1) {
+                                  scrollToEndHorizontal();
+                                } else {
+                                  const insertedRightEdge = (idx + 2) * tickW + colPad;
+                                  const visibleW = Math.max(240, w - nameColW - 24);
+                                  if (insertedRightEdge > visibleW - 40) {
+                                    scheduleHorizontalScroll(Math.max(0, insertedRightEdge - visibleW + 80));
+                                  }
+                                }
                               }}
                               style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
                             >

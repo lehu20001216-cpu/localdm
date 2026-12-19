@@ -40,6 +40,7 @@ export function StylusInkOverlay(props: StylusInkOverlayProps) {
   const active = useRef<ActiveStroke | null>(null);
   const mounted = useRef(true);
   const webPointers = useRef(new Set<number>());
+  const abortedMultiTouch = useRef(false);
 
   const finish = (cancel = false, second = false) => {
     const stroke = active.current;
@@ -51,11 +52,27 @@ export function StylusInkOverlay(props: StylusInkOverlayProps) {
     else callbacks.current.onStrokeEnd(stroke.straight);
   };
 
+  const abortForMultiTouch = () => {
+    abortedMultiTouch.current = true;
+    finish(true, true);
+  };
+
+  const clearMultiTouchAbort = () => {
+    abortedMultiTouch.current = false;
+  };
+
+  const finalizeStroke = (failed: boolean) => {
+    const cancelled = failed || abortedMultiTouch.current;
+    abortedMultiTouch.current = false;
+    finish(cancelled);
+  };
+
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       webPointers.current.clear();
+      abortedMultiTouch.current = false;
       finish(true);
     };
     // Handlers read current props via refs; cancel only on mode change or unmount.
@@ -63,13 +80,14 @@ export function StylusInkOverlay(props: StylusInkOverlayProps) {
   }, [allowFingerDrawing]);
 
   const start = (x: number, y: number) => {
-    if (!mounted.current) return;
+    if (!mounted.current || abortedMultiTouch.current) return;
     finish(true);
     active.current = { startX: x, startY: y, anchorX: x, anchorY: y, straight: false };
     callbacks.current.onStrokeStart(x, y);
   };
 
   const move = (x: number, y: number) => {
+    if (abortedMultiTouch.current) return;
     const stroke = active.current;
     if (!stroke) return;
     callbacks.current.onStrokeMove(x, y);
@@ -99,13 +117,17 @@ export function StylusInkOverlay(props: StylusInkOverlayProps) {
         'worklet';
         const first = e.allTouches?.[0] as { pointerType?: number } | undefined;
         const type = e.pointerType ?? first?.pointerType;
-        const multiple = (e.numberOfTouches ?? e.allTouches?.length ?? 0) > 1;
+        const touchCount = e.numberOfTouches ?? e.allTouches?.length ?? 0;
+        const multiple = touchCount > 1;
         const isAllowedFinger = allowFingerDrawing && (type === TOUCH_POINTER_TYPE || type == null);
         if (multiple || (type !== STYLUS_POINTER_TYPE && !isAllowedFinger)) {
-          if (multiple) runOnJS(finish)(true, true);
+          if (multiple) {
+            runOnJS(abortForMultiTouch)();
+          }
           manager.fail();
           return;
         }
+        runOnJS(clearMultiTouchAbort)();
         manager.activate();
       })
       .onStart((e) => {
@@ -119,13 +141,24 @@ export function StylusInkOverlay(props: StylusInkOverlayProps) {
       })
       .onUpdate((e) => {
         'worklet';
-        if (e.numberOfPointers > 1) runOnJS(finish)(true, true);
-        else runOnJS(move)(e.x, e.y);
+        if (e.numberOfPointers > 1) {
+          runOnJS(abortForMultiTouch)();
+        } else {
+          runOnJS(move)(e.x, e.y);
+        }
       })
       .onFinalize((_, success) => {
         'worklet';
-        runOnJS(finish)(success === false);
+        runOnJS(finalizeStroke)(success === false);
       });
+    pan.onTouchesMove?.((e, manager) => {
+      'worklet';
+      const touchCount = e.numberOfTouches ?? e.allTouches?.length ?? 0;
+      if (touchCount > 1) {
+        runOnJS(abortForMultiTouch)();
+        manager.fail();
+      }
+    });
     pan.maxPointers?.(1);
     // The parent must still see the initial contact of a pinch, drag or tap.
     if (allowFingerDrawing && simultaneousWith?.toGestureArray) {

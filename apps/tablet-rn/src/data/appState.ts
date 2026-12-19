@@ -38,6 +38,7 @@ import {
   FIXTURE_UI,
 } from './fixtures';
 import {
+  clearLocalAvatarCache,
   deleteLocalPhotoIfUnused,
   loadStoredAvatarChoice,
   pickAndPersistAvatarPhoto,
@@ -103,7 +104,7 @@ import {
 import { readerPaging } from './readerPaging';
 import { TalkReadScope } from './talkReadScope';
 import { getPref, removePref, setPref, clearAllPrefs, runFactoryResetHooks } from './storage';
-import { resetClueBookmarkCache } from './clueBookmarks';
+import { flushClueBookmarkWrites, resetClueBookmarkCache } from './clueBookmarks';
 import { clearErrorLog } from './errorLog';
 import { CardInspectionQueue, inspectionKey } from './cardInspections';
 import { captureTaskIdentity, isTaskIdentityCurrent, type TabletTaskIdentity } from './taskIdentity';
@@ -4411,28 +4412,40 @@ export class AppState {
    * 3. 同步重置全部阅读偏好、翻卡状态、页面位置与临时 UI 状态。
    */
   async factoryResetLocalMemory(): Promise<void> {
-    // 1. Unbind active stores first so no debounced writes fire after storage wipe.
+    // 1. Cancel debounced writes and unbind active stores first so no deferred writes fire after storage wipe.
+    this.readerNotes.cancelPendingScratchWrites();
     await Promise.all([
       this.readerNotes.bind(null, null, null, null),
       this.personalBoard.bind(null, null, null),
       this.personalTimeline.bind(null, null, null),
       this.sharedBoard.bind(null, null, null),
     ]);
+    // Drain any already-in-flight async persistence promises before wiping storage.
+    await Promise.allSettled([
+      this.readerNotes.flush(),
+      this.personalBoard.flush(),
+      flushClueBookmarkWrites(),
+    ]);
     this.appClipboard.clear();
     this.sharedBoardQueue.clear();
     this.resetScratchpad();
 
-    // 2. Wipe all caches, wallpaper, generated PDFs, error logs, then clear all persisted prefs last.
+    // 2. Wipe all caches, wallpaper, avatars, native PencilKit drawings, generated PDFs, error logs, then clear all persisted prefs last.
+    clearLocalAvatarCache();
     await Promise.allSettled([
       this.clearReaderCache(),
       clearGeneratedRolePdf(),
       clearErrorLog(),
+      PencilKitBridge.clearSession(null),
       runFactoryResetHooks(),
     ]);
     await clearAllPrefs();
 
-    // 3. Synchronously reset all in-memory preferences, card views, bookmarks, and UI state.
+    // 3. Synchronously reset all in-memory preferences, card views/queues, bookmarks, seat/avatar state, and UI state.
     resetClueBookmarkCache();
+    this.resetCardViews();
+    this.passedSeatKey = null;
+    this.avatarsLoaded = false;
     this.night = 'dim';
     this.themePref = 'dark';
     this.glassStyle = 'regular';
@@ -4447,7 +4460,6 @@ export class AppState {
     this.fullscreenCardId = null;
     this.cardViewerOpen = false;
     this.handbookPage = 1;
-    this.cardViews.clear();
     this.pendingToast = '已恢复默认并清空所有本地记忆';
 
     // 4. Re-bind clean empty stores if currently in an active session or demo.

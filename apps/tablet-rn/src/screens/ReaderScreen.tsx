@@ -2582,7 +2582,7 @@ function WebFrostedSeal({
   );
 }
 
-function FullscreenReaderOverlay({
+export function FullscreenReaderOverlay({
   isRole,
   initialPage,
   externalPage,
@@ -3327,24 +3327,12 @@ function FullscreenReaderOverlay({
     }
   };
 
-  return (
-    <WebDialogContainer
-      visible
-      accessibilityLabel="全屏阅读"
-      onClose={onClose}
-      style={
-        splitBoard
-          ? [{ position: 'absolute', left: 0, top: 0, bottom: 0, width: fsAvailW, zIndex: 40 }]
-          : Platform.OS === 'web'
-            ? [StyleSheet.absoluteFill, { zIndex: isRole && app.personalBoardOpen ? 40 : 50 }]
-            : undefined
-      }
-    >
+  const overlayContent = (
       <View
         style={[
           styles.fsRoot,
           { backgroundColor: designAlpha(palette.deep, 0.97) },
-          splitBoard ? { width: fsAvailW } : null,
+          splitBoard ? { width: fsAvailW, overflow: 'hidden' } : null,
         ]}
         testID="fullscreen-reader-overlay"
         onAccessibilityEscape={onClose}
@@ -3569,9 +3557,26 @@ function FullscreenReaderOverlay({
           </GestureDetector>
         )}
 
-        {/* 非原生全屏手写笔调色/粗细工具条（在展开右下角悬浮笔工具面板并开启画笔后展示） */}
+      </View>
+
+      {/* 右下角极小半透明悬浮笔按钮 + 紧凑展开工具面板 + 画笔栏（统一纵向排布，绝不塌陷或互相遮挡） */}
+      <View
+        testID="fs-fab-stack"
+        pointerEvents="box-none"
+        style={[
+          styles.fsFabStack,
+          {
+            right: 16,
+            bottom: Math.max(insets.bottom + 14, 18),
+            maxWidth: Math.max(260, fsAvailW - 32),
+          },
+        ]}
+      >
         {isRole && !sealed && !nativeAvailable && toolsExpanded && fsPenOpen ? (
-          <View style={[styles.fsPensWrap, { bottom: Math.max(insets.bottom + 14, 18) + 112, right: 16 }]}>
+          <View
+            testID="fs-pens-bar-wrap"
+            style={styles.fsPensStackItem}
+          >
             <PensBar
               pageNum={page}
               inkPage={inkPage}
@@ -3581,35 +3586,16 @@ function FullscreenReaderOverlay({
             />
           </View>
         ) : null}
-      </View>
 
-      {/* 右下角极小半透明悬浮笔按钮 + 紧凑展开工具面板（默认收起，不自动弹出顶部横条） */}
-      <View
-        pointerEvents="box-none"
-        style={{
-          position: 'absolute',
-          right: 16,
-          bottom: Math.max(insets.bottom + 14, 18),
-          alignItems: 'flex-end',
-          gap: 10,
-          zIndex: 35,
-        }}
-      >
         {toolsExpanded ? (
           <View
             testID="fs-tools-popover"
             style={[
-              styles.fsTopCapsule,
+              styles.fsToolsPopover,
               {
                 backgroundColor: 'rgba(18, 18, 22, 0.88)',
                 borderColor: 'rgba(255, 255, 255, 0.16)',
                 maxWidth: Math.max(260, fsAvailW - 32),
-                flexWrap: 'wrap',
-                justifyContent: 'flex-end',
-                gap: 6,
-                paddingVertical: 8,
-                paddingHorizontal: 10,
-                borderRadius: 18,
               },
             ]}
           >
@@ -3846,6 +3832,40 @@ function FullscreenReaderOverlay({
         />
       ) : null}
       </View>
+  );
+
+  // 分屏局部放大模式下不得使用会给兄弟节点加 inert 的 WebDialogContainer，确保右侧个人黑板始终可交互。
+  if (splitBoard) {
+    return (
+      <View
+        testID="fs-split-contained-host"
+        style={{
+          position: 'absolute',
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: fsAvailW,
+          zIndex: 40,
+          overflow: 'hidden',
+        }}
+      >
+        {overlayContent}
+      </View>
+    );
+  }
+
+  return (
+    <WebDialogContainer
+      visible
+      accessibilityLabel="全屏阅读"
+      onClose={onClose}
+      style={
+        Platform.OS === 'web'
+          ? [StyleSheet.absoluteFill, { zIndex: isRole && app.personalBoardOpen ? 40 : 50 }]
+          : undefined
+      }
+    >
+      {overlayContent}
     </WebDialogContainer>
   );
 }
@@ -4012,6 +4032,7 @@ const styles = StyleSheet.create({
     zIndex: 50,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
   fsStageContainer: {
     position: 'absolute',
@@ -4020,6 +4041,7 @@ const styles = StyleSheet.create({
     left: 0,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
   fsGestureRoot: {
     position: 'absolute',
@@ -4029,6 +4051,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
   fsNativeWrap: {
     alignItems: 'center',
@@ -4042,26 +4065,25 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
-  fsPensWrap: {
+  fsFabStack: {
     position: 'absolute',
+    alignItems: 'flex-end',
+    gap: 8,
     zIndex: 56,
   },
-  fsTopBar: {
-    position: 'absolute',
-    zIndex: 56,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+  fsPensStackItem: {
+    alignSelf: 'flex-end',
   },
-  fsTopCapsule: {
-    flex: 1,
+  fsToolsPopover: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACE[2],
-    paddingHorizontal: SPACE[2],
-    paddingVertical: 4,
-    borderRadius: 26,
+    justifyContent: 'flex-end',
+    alignSelf: 'flex-end',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 18,
     borderWidth: 1,
   },
   fsDarkSubPill: {
