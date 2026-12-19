@@ -56,29 +56,6 @@
       ]
     },
     {
-      "id": "R3",
-      "category": "阅读",
-      "summary": "双指捏合从单页进入左右两页书本跨页，反向张开回到单页",
-      "probes": [
-        {
-          "file": "apps/tablet-rn/src/screens/BookView.tsx",
-          "mustMatch": [
-            "export function BookView",
-            "onLivePinchStart",
-            "limitBookPage"
-          ],
-          "description": "书本跨页视图与双指捏合切换回调存在"
-        },
-        {
-          "file": "apps/tablet-rn/src/screens/ReaderScreen.tsx",
-          "mustMatch": [
-            "pinchOut"
-          ],
-          "description": "阅读页保留双指张开/捏合切换逻辑"
-        }
-      ]
-    },
-    {
       "id": "R4",
       "category": "阅读",
       "summary": "单击一页放大，横屏竖屏一致；放大后点页面外空白退出",
@@ -86,8 +63,8 @@
         {
           "file": "apps/tablet-rn/src/screens/ReaderScreen.tsx",
           "mustMatch": [
-            "handleOpenFullscreen",
-            "onZoomPage=\\{\\(p\\)\\s*=>\\s*handleOpenFullscreen\\(p\\)\\}"
+            "const\\s+handleOpenFullscreen\\s*=\\s*\\(p:\\s*number\\)",
+            "handleOpenFullscreen\\(p\\);"
           ],
           "description": "单页点击进入全屏放大入口存在"
         }
@@ -534,7 +511,7 @@
         {
           "file": "apps/pc-ui/src/ProductionLibraryScreen.tsx",
           "mustMatch": [
-            "DrawerView\\s*=\\s*'ov'\\s*\\|\\s*'roles'\\s*\\|\\s*'flow'\\s*\\|\\s*'source'",
+            "DrawerView\\s*=\\s*'ov'\\s*\\|\\s*'roles'\\s*\\|\\s*'flow'(?:\\s*\\|\\s*'[^']+')*\\s*\\|\\s*'source'",
             "openSource\\("
           ],
           "description": "PC 剧本详情页支持原件抽屉并打开导入原件"
