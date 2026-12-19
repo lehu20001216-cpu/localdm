@@ -222,11 +222,16 @@ public sealed class TabletAdministrationBridge : ITabletAdministration
         Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             new[] { package.PackageId, package.Version, package.Identity, jpegHash })));
 
-    public bool HasWaitingPublicCover(TabletCoverPackageKey waitingPackage)
+    public bool HasWaitingPublicCover(TabletCoverPackageKey waitingPackage) =>
+        WaitingPublicCoverBinding(waitingPackage) is not null;
+
+    public string? WaitingPublicCoverBinding(TabletCoverPackageKey waitingPackage)
     {
         var current = _session.ReadSnapshot();
         return current.Session?.State == SessionState.Prepared && current.Package is { } package &&
-            TabletCoverPackageKey.From(package) == waitingPackage && _library.PublicCoverFor(package) is not null;
+            TabletCoverPackageKey.From(package) == waitingPackage && _library.PublicCoverFor(package) is { } approved
+            ? CoverBinding(package, approved.Hash)
+            : null;
     }
 
     public async Task<TabletApprovedCover?> ReadPublicCoverAsync(TabletCoverPackageKey? waitingPackage,

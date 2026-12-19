@@ -30,6 +30,7 @@ public interface ITabletAdministration
 {
     Task<IReadOnlyList<TabletPackageOption>> PackagesAsync(CancellationToken cancellationToken);
     bool HasWaitingPublicCover(TabletCoverPackageKey waitingPackage) => false;
+    string? WaitingPublicCoverBinding(TabletCoverPackageKey waitingPackage) => null;
     Task<TabletApprovedCover?> ReadPublicCoverAsync(TabletCoverPackageKey? waitingPackage,
         string? lobbyPackageId, string? lobbyBinding, CancellationToken cancellationToken) =>
         Task.FromResult<TabletApprovedCover?>(null);

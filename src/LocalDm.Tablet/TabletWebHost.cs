@@ -509,9 +509,8 @@ public static partial class TabletWebHost
                         var sessionStarted = SessionStarted(currentSession);
                         var phaseId = currentSession?.CurrentPhaseId;
                         var coverUrl = state.IsConnectedCoverDevice(key) &&
-                            WaitingCoverKey(content, (content as SwitchableTabletContent)?.Snapshot) is { } waitingPackage &&
-                            administration?.HasWaitingPublicCover(waitingPackage) == true
-                            ? $"/tablet/public-cover/{identity.Generation}" : null;
+                            WaitingCoverKey(content, (content as SwitchableTabletContent)?.Snapshot) is { } waitingPackage
+                            ? WaitingPublicCoverUrl(identity.Generation, waitingPackage, administration) : null;
                         var (readingStages, allowedStageIndex, allowedMaxPage) = mine.Length > 0 && storyState == TabletStoryState.Ready
                             ? state.GetReadingStageBoundary(mine)
                             : ((IReadOnlyList<RoleReadingStage>)[], 1, 0);
@@ -1510,10 +1509,10 @@ public static partial class TabletWebHost
                 string? coverUrl = null;
                 if (state.IsConnectedCoverDevice(key)
                     && WaitingCoverKey(activeContent, (activeContent as SwitchableTabletContent)?.Snapshot) is { } waitingPackage
-                    && administration?.HasWaitingPublicCover(waitingPackage) == true)
+                    && WaitingPublicCoverUrl(identity.Generation, waitingPackage, administration) is { } waitingCoverUrl)
                 {
-                    coverUrl = $"/tablet/public-cover/{identity.Generation}";
-                    var coverHash = waitingPackage.PackageId + ":" + identity.Generation;
+                    coverUrl = waitingCoverUrl;
+                    var coverHash = WaitingPublicCoverHash(waitingPackage, administration);
                     var coverItem = new TabletReaderManifestItem
                     {
                         Path = coverUrl,

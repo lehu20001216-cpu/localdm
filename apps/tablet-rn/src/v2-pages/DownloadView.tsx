@@ -278,7 +278,8 @@ function StackPreview({
             importantForAccessibility="no"
             contentFit="cover"
             transition={0}
-            cachePolicy="none"
+            cachePolicy="memory-disk"
+            recyclingKey={imageKey ?? undefined}
             onError={handleImageError}
             style={[
               StyleSheet.absoluteFill,
@@ -315,7 +316,8 @@ function StackPreview({
                   importantForAccessibility="no"
                   contentFit="cover"
                   transition={0}
-                  cachePolicy="none"
+                  cachePolicy="memory-disk"
+                  recyclingKey={imageKey ?? undefined}
                   onError={handleImageError}
                   style={[StyleSheet.absoluteFill, { borderRadius: 6 }]}
                 />
