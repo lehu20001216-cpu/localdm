@@ -164,4 +164,4 @@
 | #107 | `12-13 21:22` (`antigravity:6b7af946`) & `22:07` (`antigravity:35d49e8b`) | 语音端到端延迟太长、录音 UI 粗糙（限 15s）、付费百炼 CosyVoice 替换为本机免费 GPT-SoVITS v2（9880） | 部分实现 | 百炼克隆已通；`src/LocalDm.Infrastructure/Voice/` 仍走 `DashScopeCosyVoice` | **建议单独开语音后端分支** |
 | #108 | `12-14 09:39` (`claudeAgent:402625ac`) | 模型图标配大写无横杠（如 `GPT 6.2 Sol`）、圆点换原生图标、按剧本原画动态取色 | 已实现 | `docs/INVARIANTS.md`（T5、V5）；`icons.tsx`、`PageDots` | 无 |
 | #109 | `12-15 12:26` (`antigravity_hanwang:5ff0d2b0`) | 角色本首次拆封再看到一遍已公开封面；换环节时对话页仍发旧读取请求 | 已实现 | R6 封面独立与会话代数隔离 | 无 |
-| #110 | `12-17 19:59` (`antigravity:8a6eae0b`) | 平板角色本双指捏合之后卡死不动了 | 已实现（代码层） | `apps/tablet-rn/__tests__/readerPinchBookStability.test.tsx`（38 用例通过） | 必须 iPad/安卓真机复测捏合进出跨页不卡死 |
+| #110 | `12-17 19:59` (`antigravity:8a6eae0b`) | 平板角色本双指捏合之后卡死不动了 | 已实现（代码层） | 捏合跨页已于 7f5e9069 移除，原测试随之删除 | 必须 iPad/安卓真机复测捏合进出跨页不卡死 |

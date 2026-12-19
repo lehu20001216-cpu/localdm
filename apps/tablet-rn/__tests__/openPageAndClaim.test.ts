@@ -198,7 +198,8 @@ describe('认领角色与长按逐页拆封', () => {
 
     bookFails = false;
     expect(await state.claim('role-1')).toBeNull();
-    expect(state.stage).toBe('inGame');
+    // 选角后先进下载页，读本缓存同步过才进本
+    expect(state.stage).toBe('downloading');
     state.dispose();
   });
 });
