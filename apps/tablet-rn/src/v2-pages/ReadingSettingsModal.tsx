@@ -39,6 +39,7 @@ export interface ReadingSettingsModalProps {
   onClearOffline?: () => void;
   onExportLeaderboard?: () => void;
   onExportData?: () => void;
+  onOpenMinigames?: () => void;
   initialExpanded?: boolean;
   onClose: () => void;
 }
@@ -207,6 +208,21 @@ export function ReadingSettingsModal(p: ReadingSettingsModalProps) {
               </View>
             </>
           )}
+
+          {p.onOpenMinigames ? (
+            <View testID="rset-minigame-row" style={[styles.row, { borderTopColor: c.hair }]}>
+              <Text style={[styles.rowLabel, { color: c.ink }]}>小游戏</Text>
+              <TextButton
+                testID="rset-minigame-open-btn"
+                text="打开"
+                onPress={() => {
+                  p.onClose();
+                  p.onOpenMinigames?.();
+                }}
+                textStyle={styles.optionText}
+              />
+            </View>
+          ) : null}
 
           <View style={[styles.row, { borderTopColor: c.hair }]}>
             <TextButton

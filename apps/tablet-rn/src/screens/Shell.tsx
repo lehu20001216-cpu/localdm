@@ -78,7 +78,6 @@ import { APP_MOTION } from '../theme/appMotion';
 import { APP_COLORS } from '../theme/appColors';
 import { MINIGAMES_INGAME_ENTRY_ENABLED } from '../features/minigames/featureFlags';
 import { useOptionalMiniGames } from '../features/minigames/host/MiniGameContext';
-import { MinigameEntryButton } from '../features/minigames/shared/MinigameEntryButton';
 
 interface NavTab {
   key: Section;
@@ -1216,27 +1215,6 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
         </Animated.View>
       </Animated.View>}
 
-      {MINIGAMES_INGAME_ENTRY_ENABLED && miniGames && !chromeHidden && !backdropDimmed && !app.personalBoardOpen ? (
-        <View
-          pointerEvents="box-none"
-          style={[
-            styles.minigameEntryFloat,
-            {
-              top: topPad + 54,
-              right: Math.max(16, insets.right + 16),
-              zIndex: V2_LAYERS.floatingControl,
-            },
-          ]}
-        >
-          <MinigameEntryButton
-            variant="icon"
-            theme={palette.isDark ? 'dark' : 'light'}
-            testID="shell-minigame-entry-btn"
-            onPress={() => miniGames.openMinigames()}
-          />
-        </View>
-      ) : null}
-
       {/* 底部液态玻璃胶囊导航 */}
       {!chatFrame && !cardsFrame && !readingFrame && !boardFrame && !timelineFrame && <Animated.View
         testID="shell-bottom-capsule"
@@ -1368,6 +1346,11 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
             <ReadingSettingsModal
               {...shellControls.settings}
               visible
+              onOpenMinigames={
+                MINIGAMES_INGAME_ENTRY_ENABLED && miniGames
+                  ? () => miniGames.openMinigames()
+                  : undefined
+              }
               onClose={() => {
                 app.readingSheetOpen = false;
                 app.notify();

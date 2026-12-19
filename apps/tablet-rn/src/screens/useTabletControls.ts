@@ -3,6 +3,8 @@ import { Alert } from 'react-native';
 import { useSeatWallpaper } from '../components/useSeatWallpaper';
 import { useAppState } from '../data/AppStateContext';
 import { shareFriction } from '../data/friction';
+import { MINIGAMES_INGAME_ENTRY_ENABLED } from '../features/minigames/featureFlags';
+import { useOptionalMiniGames } from '../features/minigames/host/MiniGameContext';
 import { playSfx } from '../utils/sfx';
 import type { AdminTakeoverModalProps } from '../v2-pages/AdminTakeoverModal';
 import type { DeviceItem } from '../v2-pages/DevicesModal';
@@ -12,6 +14,7 @@ import type { ReadingSettingsModalProps } from '../v2-pages/ReadingSettingsModal
 export function useTabletControls() {
   const app = useAppState();
   const wall = useSeatWallpaper();
+  const miniGames = useOptionalMiniGames();
   const [visible, setVisible] = useState(false);
   const [takeoverVisible, setTakeoverVisible] = useState(false);
   const exporting = useRef(false);
@@ -58,6 +61,10 @@ export function useTabletControls() {
       ]);
     },
     sharing, onExportLeaderboard: () => void share('md'), onExportData: () => void share('json'),
+    onOpenMinigames:
+      MINIGAMES_INGAME_ENTRY_ENABLED && miniGames
+        ? () => miniGames.openMinigames()
+        : undefined,
   };
   const takeoverModal: AdminTakeoverModalProps = {
     visible: takeoverVisible,
