@@ -11,7 +11,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from './components/primitives/dropdown-menu'
-import type { Theme } from './Wizard'
+type Theme = 'dark' | 'light'
 import { playUiSound } from './ui-sound'
 import type { PcActionRequest, PcShellSnapshot, PcWizardEdit, PcWizardState } from './pc-shell-contract'
 import { usePendingActions } from './usePendingActions'

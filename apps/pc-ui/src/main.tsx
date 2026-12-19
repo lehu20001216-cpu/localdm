@@ -17,5 +17,5 @@ if(useProductionHost){
   root.render(<ProductionBoot/>)
   void import('./ProductionApp').then(({ProductionApp})=>root.render(<ProductionApp/>)).catch(()=>root.render(<ProductionBoot error="生产界面加载失败。"/>))
 }else{
-  void import('./App').then(({App})=>root.render(<App/>))
+  root.render(<ProductionBoot error="请从桌面端打开，或在地址里带上调试桥参数。"/>)
 }
