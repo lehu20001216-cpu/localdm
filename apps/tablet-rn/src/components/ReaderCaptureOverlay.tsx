@@ -9,6 +9,8 @@ export interface ReaderCaptureOverlayProps {
   visible: boolean;
   pageNum: number;
   busy?: boolean;
+  /** Optional active page rectangle inside the host container so the crop box never overflows to neighbor pages. */
+  pageRect?: { left: number; top: number; width: number; height: number } | null;
   onAction: (action: ReaderCaptureAction, cropRect: NotebookCropRect) => void;
   onCancel: () => void;
 }
@@ -34,8 +36,8 @@ function clamp01(v: number): number {
 
 export function ReaderCaptureOverlay({
   visible,
-  pageNum,
   busy = false,
+  pageRect = null,
   onAction,
   onCancel,
 }: ReaderCaptureOverlayProps) {
@@ -107,34 +109,24 @@ export function ReaderCaptureOverlay({
     <View
       testID="reader-capture-overlay"
       onLayout={handleLayout}
-      style={[StyleSheet.absoluteFill, styles.root]}
+      style={[
+        pageRect
+          ? {
+              position: 'absolute',
+              left: pageRect.left,
+              top: pageRect.top,
+              width: pageRect.width,
+              height: pageRect.height,
+            }
+          : StyleSheet.absoluteFill,
+        styles.root,
+      ]}
     >
       <View
         testID="reader-capture-drag-surface"
         style={[StyleSheet.absoluteFill, styles.veil]}
         {...panResponder.panHandlers}
       />
-
-      <View
-        testID="reader-capture-banner"
-        style={[
-          styles.banner,
-          { backgroundColor: mix(c.pop, 0.9), borderColor: c.hair },
-        ]}
-      >
-        <Text style={{ fontFamily: SONG, fontSize: 14, color: c.ink }}>
-          {`拖动框选角色本第 ${pageNum} 页内容`}
-        </Text>
-        <Pressable
-          testID="reader-capture-cancel-btn"
-          accessibilityRole="button"
-          accessibilityLabel="退出截取"
-          onPress={onCancel}
-          style={[styles.cancelChip, { borderColor: c.hair, backgroundColor: mix(c.bg, 0.72) }]}
-        >
-          <Text style={{ fontFamily: SONG, fontSize: 13, color: c.ink2 }}>取消</Text>
-        </Pressable>
-      </View>
 
       {hasSelection && (
         <>
@@ -165,7 +157,7 @@ export function ReaderCaptureOverlay({
             style={[
               styles.menu,
               {
-                top: Math.max(54, menuTop),
+                top: Math.max(8, menuTop),
                 backgroundColor: mix(c.pop, 0.95),
                 borderColor: c.hair,
               },
@@ -191,7 +183,7 @@ export function ReaderCaptureOverlay({
                 <Text
                   style={{
                     fontFamily: SONG,
-                    fontSize: 15,
+                    fontSize: 13,
                     fontWeight: action.accent ? '700' : '500',
                     color: action.accent ? c.acc : c.ink,
                   }}
@@ -200,6 +192,18 @@ export function ReaderCaptureOverlay({
                 </Text>
               </Pressable>
             ))}
+            <Pressable
+              testID="reader-capture-cancel-btn"
+              accessibilityRole="button"
+              accessibilityLabel="退出截取"
+              onPress={onCancel}
+              style={[
+                styles.menuItem,
+                { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: c.hair },
+              ]}
+            >
+              <Text style={{ fontFamily: SONG, fontSize: 13, color: c.ink3 }}>取消</Text>
+            </Pressable>
           </View>
         </>
       )}
@@ -210,7 +214,6 @@ export function ReaderCaptureOverlay({
 const styles = StyleSheet.create({
   root: {
     zIndex: 45,
-    overflow: 'hidden',
   },
   veil: {
     backgroundColor: 'rgba(8, 12, 10, 0.32)',
@@ -258,7 +261,7 @@ const styles = StyleSheet.create({
     elevation: 8,
   },
   menuItem: {
-    paddingHorizontal: 13,
-    paddingVertical: 10,
+    paddingHorizontal: 9,
+    paddingVertical: 9,
   },
 });

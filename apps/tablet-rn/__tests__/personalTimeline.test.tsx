@@ -691,6 +691,9 @@ describe('TimelineScreen 完整 14 状态与交互集成测试', () => {
       mockHandlersByTestId.get(`timeline-event-lane-me-${ev1.id}`)?.onLongPress?.();
     });
     await act(async () => {
+      mockHandlersByTestId.get('timeline-ev-more')?.onPress?.();
+    });
+    await act(async () => {
       mockHandlersByTestId.get('timeline-ev-span')?.onPress?.();
     });
     expect(byTestId('timeline-span-handle')).not.toBeNull();
@@ -835,14 +838,18 @@ describe('TimelineScreen 完整 14 状态与交互集成测试', () => {
     expect(sharedTimelineTexts.length).toBeGreaterThanOrEqual(2);
     expect(app.sharedBoard.elements.some((el: any) => String(el.imageDataUri ?? '').includes('svg'))).toBe(false);
 
-    // 缩小看全局
+    // 缩小看全局（设计稿无底部提示胶囊，从「更多」切回原大）
     await act(async () => {
       mockHandlersByTestId.get('timeline-more-btn')?.onPress?.();
     });
     await act(async () => {
       mockHandlersByTestId.get('timeline-zoom-toggle-btn')?.onPress?.();
     });
-    expect(byTestId('timeline-zoom-reset')).not.toBeNull();
+    expect(byTestId('timeline-zoom-reset')).toBeNull();
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-more-btn')?.onPress?.();
+    });
+    expect(byTestId('timeline-zoom-toggle-btn')?.textContent).toContain('恢复原大');
   });
 
   it('粘贴线索卡：单面未翻防剧透、翻面实时显示、收回显示「已收回」、出处跳回校验权限与未拆页', async () => {
@@ -1118,6 +1125,9 @@ describe('TimelineScreen 完整 14 状态与交互集成测试', () => {
     // P1-3a：移动模式下点击已有事件 evB 卡片，可将 evA 移至 evB 所在泳道与时间格
     await act(async () => {
       mockHandlersByTestId.get(`timeline-event-lane-me-${evA.id}`)?.onPress?.();
+    });
+    await act(async () => {
+      mockHandlersByTestId.get('timeline-ev-more')?.onPress?.();
     });
     await act(async () => {
       mockHandlersByTestId.get('timeline-ev-move')?.onPress?.();

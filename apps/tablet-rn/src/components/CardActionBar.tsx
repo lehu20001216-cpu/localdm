@@ -365,7 +365,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
     minWidth: 220,
-    maxWidth: 420,
+    maxWidth: 640,
     gap: SPACE[2],
     alignItems: 'center',
   },

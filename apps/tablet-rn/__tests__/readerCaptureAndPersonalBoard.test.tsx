@@ -164,6 +164,7 @@ jest.mock('react-native-svg', () => {
     Polyline: shape,
     Rect: shape,
     Defs: box,
+    LinearGradient: box,
     RadialGradient: box,
     Stop: shape,
   };
@@ -747,7 +748,9 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
     const portraitBoardStyle = JSON.parse(container.querySelector('[data-testid="reader-personal-board-container"]')!.getAttribute('data-style')!);
     expect(portraitBoardStyle.width).toBeGreaterThanOrEqual(320);
     expect(portraitBoardStyle.width).toBeLessThan(768);
-    expect(portraitBoardStyle.zIndex).toBeGreaterThan(50);
+    // Strictly below Frame chrome (zIndex: 20) so bottom nav & top-right capsule stay visible and clickable
+    expect(portraitBoardStyle.zIndex).toBeGreaterThanOrEqual(10);
+    expect(portraitBoardStyle.zIndex).toBeLessThan(20);
   }));
 
   test('ReaderPort + ReaderScreen 真实入口：横屏个人黑板打开时读本收缩左半边无侧页露出，全屏放大锁在左半边且禁用点空白关闭', withDom(async (container, root) => {
