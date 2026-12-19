@@ -31,6 +31,7 @@ let mockCapturedGlassProps: Array<{
 const mockScrollToCalls: Array<{ y?: number; x?: number; animated?: boolean }> = [];
 const mockGestureHandlers: Array<{
   kind: string;
+  taps?: number;
   onStart?: (e?: any) => void;
   onTouchesDown?: (e:any) => void;
   onUpdate?: (e: any) => void;
