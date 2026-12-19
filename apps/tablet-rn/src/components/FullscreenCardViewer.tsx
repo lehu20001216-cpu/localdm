@@ -280,23 +280,19 @@ export function FullscreenCardViewer({
   const triggerFlip = () => {
     if (!activeCard || isRecalled) return;
     playSfx('tap');
-    const faceVisible = isCardFaceVisible(activeCard, showBack);
-    if (!activeCard.hasBack && faceVisible) {
-      if (peekSingleBack) return;
-      setPeekSingleBack(true);
-      if (peekTimerRef.current) clearTimeout(peekTimerRef.current);
-      peekTimerRef.current = setTimeout(() => {
-        peekTimerRef.current = null;
-        setPeekSingleBack(false);
-      }, 1500);
-      return;
+    setPeekSingleBack(false);
+    if (peekTimerRef.current) {
+      clearTimeout(peekTimerRef.current);
+      peekTimerRef.current = null;
+    }
+    if (sideOverrides?.has(activeCard.cardId)) {
+      const nextOverrides = new Map(sideOverrides);
+      nextOverrides.delete(activeCard.cardId);
+      setSideOverrides(nextOverrides);
     }
     if (onFlip) {
       onFlip(activeCard);
       return;
-    }
-    if (sideOverrides) {
-      setSideOverrides(new Map(sideOverrides).set(activeCard.cardId, showBack ? 'front' : 'back'));
     }
     void app.recordCardView(activeCard.cardId, { showBack: !showBack });
   };

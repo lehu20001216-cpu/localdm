@@ -472,7 +472,7 @@ export function VerticalText({ columns, size, pitch, columnWidth, style, animate
             const mark = '，。、'.includes(char);
             const text = (
               <Text allowFontScaling={false} style={[{ width: columnWidth, height: pitch, lineHeight: pitch, fontSize: size,
-                textAlign: 'center' }, style, mark && { transform: [{ translateX: size * 0.6 }, { translateY: -size * 0.55 }] }]}>
+                textAlign: 'center', transform: [{ translateX: mark ? size * 0.6 : 0 }, { translateY: mark ? -size * 0.55 : 0 }] }, style]}>
                 {char}
               </Text>
             );
@@ -852,7 +852,8 @@ export function RoundButton({ text, label, size = 104, fontSize = 20, onPress, d
       onBlur={() => { if (Platform.OS === 'web') setFocused(false); }}
       style={state => [
         disabled && { opacity: 0.45 },
-        !disabled && state.pressed && (reduced ? { opacity: 0.78 } : { transform: [{ scale: 0.94 }] }),
+        { transform: [{ scale: !disabled && state.pressed && !reduced ? 0.94 : 1 }] },
+        !disabled && state.pressed && reduced ? { opacity: 0.78 } : null,
         Platform.OS === 'web' && !disabled && (focused || Boolean((state as { focused?: boolean }).focused))
           ? ({ borderRadius: size / 2, outlineStyle: 'solid', outlineWidth: 2, outlineColor: c.acc, outlineOffset: 2 } as unknown as ViewStyle)
           : false,

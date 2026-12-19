@@ -13,6 +13,7 @@ import {
   type TextInput,
 } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { PageErrorBoundary } from '../components/PageErrorBoundary';
 import { v2ChatInputBottom, v2ChatListBottom } from '../components/androidLayout';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { WebDialogContainer } from '../components/WebDialogContainer';
@@ -1322,8 +1323,8 @@ export function ChatCore(p: ChatCoreProps) {
                         <View
                           key={card.id}
                           style={[
+                            { transform: [{ translateY: picked ? -20 : 0 }] },
                             picked && {
-                              transform: [{ translateY: -20 }],
                               borderRadius: 10,
                               boxShadow: `0 0 0 4px ${c.acc}`,
                             },
@@ -1352,40 +1353,44 @@ export function ChatCore(p: ChatCoreProps) {
 
       {/* 多张公开线索扇形画廊 .ga */}
       {gallery && galleryCards.length > 0 && galleryCards.length === gallery.clues.length && (
-        <ClueFanGallery
-          visible
-          clues={galleryCards}
-          image={p.clueImage}
-          groupName={p.groupName}
-          side={gallery.side}
-          onChangeSide={side => setGallery(prev => (prev ? { ...prev, side } : null))}
-          onOpenCard={(clue, node) => {
-            const idx = Math.max(0, gallery.clues.findIndex(c => c.id === clue.id));
-            openClueZoom(galleryCards, idx, node);
-          }}
-          onClose={() => setGallery(null)}
-        />
+        <PageErrorBoundary scope="clue-fan-gallery">
+          <ClueFanGallery
+            visible
+            clues={galleryCards}
+            image={p.clueImage}
+            groupName={p.groupName}
+            side={gallery.side}
+            onChangeSide={side => setGallery(prev => (prev ? { ...prev, side } : null))}
+            onOpenCard={(clue, node) => {
+              const idx = Math.max(0, gallery.clues.findIndex(c => c.id === clue.id));
+              openClueZoom(galleryCards, idx, node);
+            }}
+            onClose={() => setGallery(null)}
+          />
+        </PageErrorBoundary>
       )}
 
       {/* 线索放大看大图 */}
       {zoom && album[zoom.index] && (p.cardActions || album.length === zoom.album.length) && (
-        <ClueZoom
-          album={album}
-          index={zoom.index}
-          from={zoom.from}
-          total={album.length}
-          positionOf={cl => album.indexOf(cl) + 1}
-          image={p.clueImage}
-          groupName={p.groupName}
-          cardActions={p.cardActions}
-          onFlip={p.onFlipClue}
-          onToggleSeen={p.onToggleClueSeen}
-          onToggleBookmark={p.onToggleClueBookmark}
-          onShown={p.onClueShown}
-          onStep={index => setZoom(prev => (prev ? { ...prev, index, from: null } : null))}
-          onToGroup={p.onJumpToClues ? () => { setZoom(null); setGallery(null); p.onJumpToClues?.(album[zoom.index]?.id); } : undefined}
-          onClose={() => setZoom(null)}
-        />
+        <PageErrorBoundary scope="clue-zoom" resetKey={album[zoom.index]?.id}>
+          <ClueZoom
+            album={album}
+            index={zoom.index}
+            from={zoom.from}
+            total={album.length}
+            positionOf={cl => album.indexOf(cl) + 1}
+            image={p.clueImage}
+            groupName={p.groupName}
+            cardActions={p.cardActions}
+            onFlip={p.onFlipClue}
+            onToggleSeen={p.onToggleClueSeen}
+            onToggleBookmark={p.onToggleClueBookmark}
+            onShown={p.onClueShown}
+            onStep={index => setZoom(prev => (prev ? { ...prev, index, from: null } : null))}
+            onToGroup={p.onJumpToClues ? () => { setZoom(null); setGallery(null); p.onJumpToClues?.(album[zoom.index]?.id); } : undefined}
+            onClose={() => setZoom(null)}
+          />
+        </PageErrorBoundary>
       )}
 
       {p.extraOverlay}

@@ -240,7 +240,7 @@ export function PensBar({
                             borderColor: palette.brass,
                             transform: [{ scale: 1.12 }],
                           }
-                      : { width: 24, height: 24, borderRadius: 12 },
+                      : { width: 24, height: 24, borderRadius: 12, transform: [{ scale: 1 }] },
                     dotMotion ?? null,
                   ]}
                 >

@@ -39,9 +39,9 @@ export const faceSide = (clue: V2Clue, turned: boolean): 'front' | 'back' | 'cov
 export const faceRatio = (clue: V2Clue) => clue.hasBack && clue.showBack ? clue.backRatio : clue.ratio;
 
 /** 卡的一面：真图，或者展示唯一序号与清洗后分组名的兜底卡背（严禁输出原始路径或正文剧透）。 */
-export function ClueFace({ clue, side, image, size, height, radius, groupName, grid, allowRetry, onRetryInteract }: {
+export function ClueFace({ clue, side, image, size, height, radius, groupName, grid, autoGrow, allowRetry, onRetryInteract }: {
   clue: V2Clue; side: 'front' | 'back' | 'cover'; image: ClueImage; size: 'thumb' | 'full';
-  height: number; radius: number; groupName: string; grid?: boolean; allowRetry?: boolean; onRetryInteract?: () => void;
+  height: number; radius: number; groupName: string; grid?: boolean; autoGrow?: boolean; allowRetry?: boolean; onRetryInteract?: () => void;
 }) {
   const { s } = useV2();
   const source = side === 'cover' ? null : image(clue.id, side, size);
@@ -86,8 +86,9 @@ export function ClueFace({ clue, side, image, size, height, radius, groupName, g
   const coverGap = size === 'full' ? Math.round(14 * s) : grid ? 4 : Math.max(4, Math.round(minDim * 0.04));
   const ink = COVER.ink;
   const canRetry = !cover && Boolean(source) && (allowRetry ?? size === 'full');
+  const growCover = Boolean(autoGrow && cover);
   return (
-    <View style={[StyleSheet.absoluteFill, styles.center, { borderRadius: radius, overflow: 'hidden', backgroundColor: COVER.lo }]}>
+    <View style={[growCover ? { width: '100%', minHeight: height } : StyleSheet.absoluteFill, styles.center, { borderRadius: radius, overflow: 'hidden', backgroundColor: COVER.lo }]}>
       <Svg width="100%" height="100%" style={StyleSheet.absoluteFill}>
         <Defs><RadialGradient id="v2cover">
           <Stop offset="0" stopColor={COVER.hi} /><Stop offset="0.62" stopColor={COVER.mid} /><Stop offset="1" stopColor={COVER.lo} />
@@ -118,9 +119,7 @@ export function ClueFace({ clue, side, image, size, height, radius, groupName, g
             {showCoverLabel && (
               <Text
                 testID={`clue-cover-group-${clue.id}`}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.65}
+                numberOfLines={2}
                 ellipsizeMode="tail"
                 style={[
                   styles.coverGroup,
@@ -179,11 +178,17 @@ export const ClueThumb = React.memo(function ClueThumb({ clue, height, radius, i
     <Pressable testID={`grid-card-${clue.id}`} accessibilityRole="button"
       accessibilityLabel={`${safeGroupName} 编号 ${clue.order}${clue.fresh || !clue.seen ? '，未读' : '，已看过'}${clue.hasBack && clue.showBack ? '，背面' : ''}${clue.bookmarked ? '，已收藏' : ''}`}
       onPress={() => onOpen(clue, node.current)}
-      style={({ pressed }) => [styles.thumbWrap, { width },
-        pressed && (reduced ? { opacity: 0.78 } : { transform: [{ scale: 0.97 }] })]}>
-      <View ref={node} style={[{ height, width, borderRadius: radius },
+      style={({ pressed }) => [
+        styles.thumbWrap,
+        { width },
+        // 始终给数组：iOS 新架构下 transform 从数组变 undefined 可能触发崩溃
+        { transform: [{ scale: pressed && !reduced ? 0.97 : 1 }] },
+        pressed && reduced ? { opacity: 0.78 } : null,
+      ]}>
+      <View ref={node} style={[{ minHeight: height, width, borderRadius: radius },
+        side !== 'cover' && { height },
         ring ? { boxShadow: `0 0 0 3px ${c.acc}` } : shadow && { boxShadow: SHADOW.card }]}>
-        <ClueFace clue={clue} side={side} image={image} size="thumb" height={height} radius={radius} groupName={safeGroupName} grid={grid} />
+        <ClueFace clue={clue} side={side} image={image} size="thumb" height={height} radius={radius} groupName={safeGroupName} grid={grid} autoGrow={side === 'cover'} />
         {clue.bookmarked && <View pointerEvents="none" testID={`bookmark-mark-${clue.id}`} style={styles.starBadge}><Icon name="starFill" size={12} color={c.acc} /></View>}
         {dot && <View testID={`fresh-${clue.id}`} style={[styles.dot, { backgroundColor: c.acc }]} />}
       </View>

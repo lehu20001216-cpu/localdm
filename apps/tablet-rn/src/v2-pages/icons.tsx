@@ -228,7 +228,8 @@ export function ExtraIconButton({
         { width: size, height: size, borderRadius: size / 2 },
         accent && !outlineDisabled && { backgroundColor: c.acc },
         outlineDisabled && { backgroundColor: 'transparent', borderWidth: 1, borderColor: c.ink3 },
-        pressed && !rest.disabled && (reduced ? { opacity: 0.72, backgroundColor: accent ? c.acc : c.soft } : { transform: [{ scale: 0.9 }], backgroundColor: accent ? c.acc : c.soft }),
+        { transform: [{ scale: pressed && !rest.disabled && !reduced ? 0.9 : 1 }] },
+        pressed && !rest.disabled && (reduced ? { opacity: 0.72, backgroundColor: accent ? c.acc : c.soft } : { backgroundColor: accent ? c.acc : c.soft }),
         rest.disabled === true && !outlineDisabled && { opacity: 0.3 },
         style,
       ]}
