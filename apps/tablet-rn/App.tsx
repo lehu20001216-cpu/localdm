@@ -284,7 +284,9 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
             </View>
           )}
         </MainAppContentContainer>
-        <MiniGameHost />
+        <V2Screen>
+          <MiniGameHost />
+        </V2Screen>
         {disconnectConfirmOpen && isSetupStage && (
           <View style={[StyleSheet.absoluteFill, { zIndex: 64 }]} pointerEvents="box-none">
             <V2Screen>

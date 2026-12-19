@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Icon, IconButton, V2Pressable } from '../../../v2/kit';
+import { SONG, mix, useV2 } from '../../../v2/theme';
 import { formatElapsedTime } from '../host/timer';
-import { getMinigamePalette } from './palette';
 import type { MinigameThemeMode } from '../types';
 
 export interface GameShellHeaderProps {
@@ -19,9 +20,14 @@ export interface GameShellHeaderProps {
   onReturnToMain: () => void;
 }
 
+/**
+ * 小游戏页顶栏（补稿第 6 节）：
+ * 左侧游戏名，右侧关闭图标；不加说明文字；配色使用主题变量（底色、金色强调、细线）。
+ * 暂停/继续、重开、返回大厅、玩法说明收进「更多」菜单，保证现有功能不丢失。
+ */
 export function GameShellHeader({
   title,
-  theme,
+  theme: _theme,
   elapsedMs,
   paused,
   requireResetConfirm = true,
@@ -32,119 +38,164 @@ export function GameShellHeader({
   onResetGame,
   onReturnToMain,
 }: GameShellHeaderProps) {
-  const p = getMinigamePalette(theme);
+  const { c, dark, dt } = useV2();
+  const [menuOpen, setMenuOpen] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const dangerInk = dark ? '#f0a08c' : '#a63621';
 
   return (
-    <View style={[styles.header, { backgroundColor: p.surface, borderBottomColor: p.cardBorder }]}>
-      <View style={styles.left}>
-        <Pressable
-          testID="minigame-header-lobby-btn"
-          accessibilityRole="button"
-          accessibilityLabel="返回小游戏大厅"
-          onPress={onExitToLobby}
-          style={[styles.btn, { backgroundColor: p.surfaceElevated, borderColor: p.cardBorder }]}
-        >
-          <Text style={[styles.btnText, { color: p.ink }]}>返回大厅</Text>
-        </Pressable>
-        <Text style={[styles.title, { color: p.ink }]} numberOfLines={1}>
-          {title}
-        </Text>
-      </View>
+    <View
+      style={[
+        styles.header,
+        {
+          paddingTop: Math.max(12, dt + 6),
+          backgroundColor: c.bg,
+          borderBottomColor: c.hair,
+        },
+      ]}
+    >
+      <Text
+        accessibilityRole="header"
+        style={[styles.title, { color: c.ink }]}
+        numberOfLines={1}
+      >
+        {title}
+      </Text>
 
       <View style={styles.right}>
-        <View style={[styles.timerPill, { backgroundColor: p.badgeBg }]}>
-          <Text testID="minigame-header-timer" style={[styles.timerText, { color: p.badgeInk }]}>
-            {paused ? `已暂停 · ${formatElapsedTime(elapsedMs)}` : formatElapsedTime(elapsedMs)}
-          </Text>
-        </View>
+        <Text testID="minigame-header-timer" style={[styles.timerText, { color: paused ? c.acc : c.ink3 }]}>
+          {formatElapsedTime(elapsedMs)}
+        </Text>
 
-        {onTogglePause ? (
-          <Pressable
-            testID="minigame-header-pause-btn"
-            accessibilityRole="button"
-            accessibilityLabel={paused ? '继续游戏' : '暂停游戏'}
-            accessibilityState={{ disabled: !canPause }}
-            disabled={!canPause}
-            onPress={onTogglePause}
-            style={[
-              styles.btn,
-              {
-                backgroundColor: paused ? p.accentSoft : p.surfaceElevated,
-                borderColor: paused ? p.accent : p.cardBorder,
-                opacity: canPause ? 1 : 0.5,
-              },
-            ]}
-          >
-            <Text style={[styles.btnText, { color: paused ? p.accent : p.ink }]}>
-              {paused ? '继续' : '暂停'}
-            </Text>
-          </Pressable>
-        ) : null}
+        <IconButton
+          testID="minigame-header-more-btn"
+          icon="more"
+          label="更多"
+          size={20}
+          on={menuOpen}
+          onPress={() => {
+            setConfirmReset(false);
+            setMenuOpen((prev) => !prev);
+          }}
+        />
 
-        {onOpenHelp ? (
-          <Pressable
-            testID="minigame-header-help-btn"
-            accessibilityRole="button"
-            accessibilityLabel="玩法说明"
-            onPress={onOpenHelp}
-            style={[styles.btn, { backgroundColor: p.surfaceElevated, borderColor: p.cardBorder }]}
-          >
-            <Text style={[styles.btnText, { color: p.ink }]}>玩法说明</Text>
-          </Pressable>
-        ) : null}
-
-        {confirmReset ? (
-          <View style={styles.confirmRow}>
-            <Pressable
-              testID="minigame-header-reset-confirm-btn"
-              accessibilityRole="button"
-              accessibilityLabel="确认重置本局"
-              onPress={() => {
-                setConfirmReset(false);
-                onResetGame();
-              }}
-              style={[styles.btn, { backgroundColor: p.danger, borderColor: p.danger }]}
-            >
-              <Text style={[styles.btnText, { color: '#FFFFFF' }]}>确认重开</Text>
-            </Pressable>
-            <Pressable
-              testID="minigame-header-reset-cancel-btn"
-              accessibilityRole="button"
-              accessibilityLabel="取消重置"
-              onPress={() => setConfirmReset(false)}
-              style={[styles.btn, { backgroundColor: p.surfaceElevated, borderColor: p.cardBorder }]}
-            >
-              <Text style={[styles.btnText, { color: p.inkMuted }]}>取消</Text>
-            </Pressable>
-          </View>
-        ) : (
-          <Pressable
-            testID="minigame-header-reset-btn"
-            accessibilityRole="button"
-            accessibilityLabel="重置本局"
-            onPress={() => {
-              if (requireResetConfirm) {
-                setConfirmReset(true);
-              } else {
-                onResetGame();
-              }
-            }}
-            style={[styles.btn, { backgroundColor: p.surfaceElevated, borderColor: p.cardBorder }]}
-          >
-            <Text style={[styles.btnText, { color: p.ink }]}>重开</Text>
-          </Pressable>
-        )}
-
-        <Pressable
+        <IconButton
           testID="minigame-header-main-btn"
-          accessibilityRole="button"
-          accessibilityLabel="返回主游戏"
+          icon="x"
+          label="关闭"
+          size={20}
           onPress={onReturnToMain}
-          style={[styles.btn, { backgroundColor: p.accent, borderColor: p.accent }]}
+        />
+      </View>
+
+      {menuOpen ? (
+        <View
+          testID="minigame-header-menu"
+          style={[
+            styles.menu,
+            {
+              top: Math.max(58, dt + 52),
+              backgroundColor: mix(c.pop, 0.96),
+              borderColor: c.hair,
+            },
+          ]}
         >
-          <Text style={[styles.btnText, { color: p.onAccent }]}>返回主局</Text>
-        </Pressable>
+          <V2Pressable
+            testID="minigame-header-lobby-btn"
+            accessibilityRole="button"
+            accessibilityLabel="返回小游戏列表"
+            onPress={() => {
+              setMenuOpen(false);
+              onExitToLobby();
+            }}
+            style={styles.menuItem}
+          >
+            <Text style={[styles.menuText, { color: c.ink }]}>换个游戏</Text>
+          </V2Pressable>
+
+          {onTogglePause ? (
+            <V2Pressable
+              testID="minigame-header-pause-btn"
+              accessibilityRole="button"
+              accessibilityLabel={paused ? '继续游戏' : '暂停游戏'}
+              accessibilityState={{ disabled: !canPause }}
+              disabled={!canPause}
+              onPress={() => {
+                setMenuOpen(false);
+                onTogglePause();
+              }}
+              style={styles.menuItem}
+            >
+              <Text style={[styles.menuText, { color: paused ? c.acc : c.ink }]}>
+                {paused ? '继续' : '暂停'}
+              </Text>
+            </V2Pressable>
+          ) : null}
+
+          {onOpenHelp ? (
+            <V2Pressable
+              testID="minigame-header-help-btn"
+              accessibilityRole="button"
+              accessibilityLabel="玩法说明"
+              onPress={() => {
+                setMenuOpen(false);
+                onOpenHelp();
+              }}
+              style={styles.menuItem}
+            >
+              <Text style={[styles.menuText, { color: c.ink }]}>玩法说明</Text>
+            </V2Pressable>
+          ) : null}
+
+          {confirmReset ? (
+            <View style={[styles.confirmRow, { borderTopColor: c.hair }]}>
+              <Pressable
+                testID="minigame-header-reset-confirm-btn"
+                accessibilityRole="button"
+                accessibilityLabel="确认重开"
+                onPress={() => {
+                  setConfirmReset(false);
+                  setMenuOpen(false);
+                  onResetGame();
+                }}
+                style={styles.menuItem}
+              >
+                <Text style={[styles.menuText, { color: dangerInk }]}>确认重开</Text>
+              </Pressable>
+              <Pressable
+                testID="minigame-header-reset-cancel-btn"
+                accessibilityRole="button"
+                accessibilityLabel="取消重开"
+                onPress={() => setConfirmReset(false)}
+                style={styles.menuItem}
+              >
+                <Text style={[styles.menuText, { color: c.ink3 }]}>取消</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <V2Pressable
+              testID="minigame-header-reset-btn"
+              accessibilityRole="button"
+              accessibilityLabel="重开"
+              onPress={() => {
+                if (requireResetConfirm) {
+                  setConfirmReset(true);
+                } else {
+                  setMenuOpen(false);
+                  onResetGame();
+                }
+              }}
+              style={styles.menuItem}
+            >
+              <Text style={[styles.menuText, { color: c.ink }]}>重开</Text>
+            </V2Pressable>
+          )}
+        </View>
+      ) : null}
+
+      {/* 无障碍保留关闭图标标识 */}
+      <View pointerEvents="none" style={styles.hiddenIconRef}>
+        <Icon name="x" size={1} color="transparent" />
       </View>
     </View>
   );
@@ -152,57 +203,66 @@ export function GameShellHeader({
 
 const styles = StyleSheet.create({
   header: {
+    position: 'relative',
+    zIndex: 20,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
+    paddingHorizontal: 24,
+    paddingBottom: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 12,
-    flexWrap: 'wrap',
   },
-  left: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
+  title: {
+    fontFamily: SONG,
+    fontSize: 22,
+    fontWeight: '600',
+    letterSpacing: 0.4,
     flexShrink: 1,
   },
   right: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    flexWrap: 'wrap',
-  },
-  title: {
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  timerPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
+    gap: 6,
   },
   timerText: {
-    fontSize: 13,
-    fontWeight: '600',
+    fontFamily: SONG,
+    fontSize: 15,
+    fontWeight: '500',
     fontVariant: ['tabular-nums'],
+    paddingRight: 4,
+  },
+  menu: {
+    position: 'absolute',
+    right: 24,
+    minWidth: 148,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 6,
+    paddingHorizontal: 6,
+    zIndex: 30,
+  },
+  menuItem: {
+    height: 40,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    justifyContent: 'center',
+  },
+  menuText: {
+    fontFamily: SONG,
+    fontSize: 15,
+    fontWeight: '500',
   },
   confirmRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    marginTop: 4,
+    paddingTop: 4,
   },
-  btn: {
-    minHeight: 36,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  btnText: {
-    fontSize: 13,
-    fontWeight: '600',
+  hiddenIconRef: {
+    position: 'absolute',
+    width: 0,
+    height: 0,
+    overflow: 'hidden',
   },
 });

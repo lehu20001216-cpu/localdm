@@ -10,7 +10,9 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAndroidBack } from '../../../components/androidSystemUi';
 import { WebDialogContainer } from '../../../components/WebDialogContainer';
+import { IconButton } from '../../../v2/kit';
 import { V2_LAYERS } from '../../../v2/layers';
+import { SONG, useV2 } from '../../../v2/theme';
 import { MiniGameLobby } from '../lobby/MiniGameLobby';
 import { getGameById } from '../registry';
 import { getMinigamePalette } from '../shared/palette';
@@ -46,6 +48,7 @@ export function MiniGameHost() {
   } = useMiniGames();
 
   const insets = useSafeAreaInsets();
+  const { c: v2c } = useV2();
   const [alertState, setAlertState] = useState<AlertQueueState>(() => createAlertQueueState());
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [loadedSave, setLoadedSave] = useState<{
@@ -303,49 +306,48 @@ export function MiniGameHost() {
         { backgroundColor: p.bg, zIndex: V2_LAYERS.minigameHost },
       ]}
     >
-      {/* 顶部常驻返回主游戏条 */}
-      <View
-        testID="minigame-return-bar"
-        style={[
-          styles.returnBar,
-          {
-            paddingTop: topPad,
-            backgroundColor: p.surface,
-            borderBottomColor: p.cardBorder,
-          },
-        ]}
-      >
-        <View style={styles.returnLeft}>
-          <Text style={[styles.brandText, { color: p.ink }]}>小游戏角</Text>
-          <Text style={[styles.brandMeta, { color: p.inkSubtle }]}>
-            {bridge.online ? '主局在线保活中' : '主局重连中 · 可继续离线玩'}
-          </Text>
-        </View>
-
-        <Pressable
-          testID="minigame-return-main-btn"
-          accessibilityRole="button"
-          accessibilityLabel={
-            bridge.unreadTalk > 0
-              ? `返回主游戏，有 ${bridge.unreadTalk} 条未读公聊`
-              : '返回主游戏'
-          }
-          onPress={handleClose}
-          style={[styles.returnBtn, { backgroundColor: p.accent }]}
+      {/* 顶部栏（仅列表页显示，进入游戏后由 GameShellHeader 承担顶栏，避免双顶栏） */}
+      {!activeReg ? (
+        <View
+          testID="minigame-return-bar"
+          style={[
+            styles.returnBar,
+            {
+              paddingTop: topPad,
+              backgroundColor: v2c.bg,
+              borderBottomColor: v2c.hair,
+            },
+          ]}
         >
-          <Text style={[styles.returnBtnText, { color: p.onAccent }]}>返回主游戏</Text>
-          {bridge.unreadTalk > 0 ? (
-            <View
-              testID="minigame-unread-talk-badge"
-              style={[styles.unreadBadge, { backgroundColor: p.danger }]}
-            >
-              <Text style={styles.unreadBadgeText}>
-                {bridge.unreadTalk > 99 ? '99+' : String(bridge.unreadTalk)}
-              </Text>
-            </View>
-          ) : null}
-        </Pressable>
-      </View>
+          <View style={styles.returnLeft}>
+            <Text style={[styles.brandText, { color: v2c.ink, fontFamily: SONG }]}>小游戏</Text>
+          </View>
+
+          <View style={styles.returnRight}>
+            {bridge.unreadTalk > 0 ? (
+              <View
+                testID="minigame-unread-talk-badge"
+                style={[styles.unreadBadge, { backgroundColor: v2c.acc }]}
+              >
+                <Text style={[styles.unreadBadgeText, { color: v2c.on }]}>
+                  {bridge.unreadTalk > 99 ? '99+' : String(bridge.unreadTalk)}
+                </Text>
+              </View>
+            ) : null}
+            <IconButton
+              testID="minigame-return-main-btn"
+              icon="x"
+              label={
+                bridge.unreadTalk > 0
+                  ? `关闭，有 ${bridge.unreadTalk} 条未读公聊`
+                  : '关闭'
+              }
+              size={22}
+              onPress={handleClose}
+            />
+          </View>
+        </View>
+      ) : null}
 
       {/* 顶部提醒横幅层（zIndex = 59，高于宿主内容，低于主局弹窗 62/64） */}
       {persistentAlert || banner ? (
@@ -558,13 +560,18 @@ const styles = StyleSheet.create({
   },
   returnLeft: {
     flexDirection: 'row',
-    alignItems: 'baseline',
+    alignItems: 'center',
     gap: 10,
     flexShrink: 1,
   },
+  returnRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   brandText: {
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: 22,
+    fontWeight: '600',
   },
   brandMeta: {
     fontSize: 12,
