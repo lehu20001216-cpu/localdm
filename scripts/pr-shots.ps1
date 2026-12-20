@@ -197,7 +197,7 @@ function Invoke-CaptureForCommit([string]$Sha, [string]$Label) {
                 for ($i = 0; $i -lt 80; $i++) {
                     if ($tabletProc.HasExited) { throw "[$Label $short] 实本平板服务提前退出" }
                     try {
-                        $cat = Invoke-RestMethod "$tUrl/api/catalog" -NoProxy -TimeoutSec 2
+                        $cat = Invoke-RestMethod "$tUrl/tablet/catalog" -Headers @{ 'X-LocalDm-Device' = 'prshots0000000001' } -NoProxy -TimeoutSec 2
                         if ($cat.storyTitle) { $ready = $true; break }
                     } catch { }
                     Start-Sleep -Milliseconds 250

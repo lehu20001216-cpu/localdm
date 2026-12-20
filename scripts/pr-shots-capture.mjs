@@ -280,9 +280,13 @@ async function cmdCaptureRn() {
     const realBook = validateRealBookPackage(booksRoot, preferredBook)
     bookSource = { title: realBook.bookTitle, packageHash: realBook.packageHash, sourceType: 'real-book' }
     tabletOrigin = new URL(tabletHostRaw).origin
-    const catalogRes = await fetch(`${tabletOrigin}/api/catalog`, { redirect: 'error', signal: AbortSignal.timeout(5000) })
+    const catalogRes = await fetch(`${tabletOrigin}/tablet/catalog`, {
+      headers: { 'X-LocalDm-Device': 'prshots0000000001' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(5000),
+    })
     if (!catalogRes.ok) {
-      throw Error(`平板实本宿主 /api/catalog 返回 HTTP ${catalogRes.status}`)
+      throw Error(`平板实本宿主 /tablet/catalog 返回 HTTP ${catalogRes.status}`)
     }
     const catalogJson = await catalogRes.json()
     validateTabletRealBookCatalog(catalogJson, realBook)

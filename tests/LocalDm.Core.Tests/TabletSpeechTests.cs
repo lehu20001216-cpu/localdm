@@ -270,11 +270,11 @@ public sealed class TabletSpeechTests
         var time = new ManualTime(DateTimeOffset.UtcNow);
         var service = new TabletSpeechService(state, speech, time);
 
+        // REQ-0305：主持忙碌时排队受理，不再直接 409 BUSY 拒收
         var result = await service.SayAsync("session-1", "你好");
-        Assert.Equal(TabletSayCode.Busy, result.Code);
-        Assert.Equal(409, result.HttpStatus);
-        Assert.Equal("BUSY", result.CodeText);
-        Assert.Equal("主持正在回应", result.Message);
+        Assert.Equal(TabletSayCode.Accepted, result.Code);
+        Assert.Equal(202, result.HttpStatus);
+        Assert.Equal("ACCEPTED", result.CodeText);
         Assert.Empty(speech.Calls);
     }
 
