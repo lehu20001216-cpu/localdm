@@ -42,7 +42,11 @@ function defaultSpawnRunner(runner, target, cwd) {
     }
   }
   if (runner === 'dotnet') {
-    const b = spawnSync('dotnet', ['build', 'tests/acceptance/dotnet', '-v', 'q'], { cwd, encoding: 'utf8', shell: false })
+    const b = spawnSync(
+      'dotnet',
+      ['build', 'tests/acceptance/dotnet', '-v', 'q', '-p:SkipPcUiBuild=true', '-p:SkipPcUiCopy=true', '-m:1'],
+      { cwd, encoding: 'utf8', shell: false },
+    )
     if ((b.status ?? 1) !== 0) {
       return {
         status: b.status ?? 1,
