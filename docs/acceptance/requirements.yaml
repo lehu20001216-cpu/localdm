@@ -1,8 +1,27 @@
 # 需求追溯表。格式见 docs/acceptance/design.md 第 1 节。
-# 只由需求作者（Claude）改；用户签 quote 和 given/when/then（signed: true）。
-# 执行者（executors）的提交改动本文件会被 scripts/acceptance/guard.mjs 拦下。
+# 本分支是验收机制的演示样例，不进 main。
 version: 1
 executors:
   - "google-labs-stitch[bot]"
-# 第一批条目等 12-19 试玩问题的「修复方案.md」定稿后录入。
-requirements: []
+requirements:
+  - id: REQ-9001
+    quote: "（演示）音量拉到最大以后还能继续往上加"
+    signed: false
+    given: "音量换算函数收到任意数字"
+    when: "数字超过 100 或低于 0，或带小数"
+    then: "结果四舍五入成整数，并落在 0 到 100 之间"
+    allowed_paths: ["samples/acceptance-demo/src/**"]
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-9001.test.mjs
+    status: 未完成
+  - id: REQ-9002
+    quote: "（演示）平板上音量条拖到头会出界"
+    signed: false
+    given: "iPad 上打开音量条"
+    when: "手指拖到最右"
+    then: "滑块停在轨道内"
+    allowed_paths: ["samples/acceptance-demo/src/**"]
+    verify: device
+    status: 待真机
