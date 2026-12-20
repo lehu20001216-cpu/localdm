@@ -1,0 +1,28 @@
+TAP version 13
+# Subtest: REQ-0306 appState.askHostWithCard 支持可选 target 参数并可预填 whisper
+ok 1 - REQ-0306 appState.askHostWithCard 支持可选 target 参数并可预填 whisper
+  ---
+  duration_ms: 6.036219
+  type: 'test'
+  ...
+# Subtest: REQ-0306 CardActionBar 提供私聊问主持人入口
+ok 2 - REQ-0306 CardActionBar 提供私聊问主持人入口
+  ---
+  duration_ms: 0.421028
+  type: 'test'
+  ...
+# Subtest: REQ-0306 readerCapture 支持把截取片段私聊问主持人
+ok 3 - REQ-0306 readerCapture 支持把截取片段私聊问主持人
+  ---
+  duration_ms: 0.520288
+  type: 'test'
+  ...
+1..3
+# tests 3
+# suites 0
+# pass 3
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 118.34406

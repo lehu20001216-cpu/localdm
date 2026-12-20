@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0310",
+  "claims": [
+    {
+      "statement": "SecretSubmissionCard 将固定 2 秒 setInterval 轮询改为动态 setTimeout 指数退避，appState.refreshWhispers 遇 409/404/失败按退避间隔递增并在成功后复位；验收测试通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0310/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0310.test.mjs",
+      "expect_exit": 0,
+      "commit": "a6f5891e6660d276d4b385b56bde06d9bab8a7d6",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}
