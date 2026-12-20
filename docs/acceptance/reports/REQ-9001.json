@@ -1,0 +1,13 @@
+{
+  "requirement": "REQ-9001",
+  "claims": [{
+    "statement": "演示样例",
+    "status": "已证实修复",
+    "evidence": [],
+    "command": "node --test tests/acceptance/node/req-9001.test.mjs",
+    "expect_exit": 0,
+    "commit": "136accf411514c397954a440d3dfb0a87144d00d",
+    "environment": "自动测试",
+    "book_source": "无"
+  }]
+}
