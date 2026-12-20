@@ -83,6 +83,9 @@ jobs:
             pods-${{ runner.os }}-
       - working-directory: .
         run: pnpm install --frozen-lockfile
+      - name: 真机验收清单严格门禁（release）
+        working-directory: .
+        run: node scripts/validate-device-acceptance.mjs --release
       - name: 生成 iOS 原生工程
         run: npx expo prebuild --platform ios --clean
       - name: 探测并择优选择 Xcode（优先 Xcode 26 解锁 iOS 26 SpeechAnalyzer）

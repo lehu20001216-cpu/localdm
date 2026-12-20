@@ -106,12 +106,50 @@ function getPropertyName(node) {
   return null
 }
 
-function isForceTrueOption(arg) {
-  if (!arg || !ts.isObjectLiteralExpression(arg)) return false
-  return arg.properties.some(prop => {
-    if (!ts.isPropertyAssignment(prop)) return false
-    const key = getPropertyName(prop.name)
-    return key === 'force' && prop.initializer.kind === ts.SyntaxKind.TrueKeyword
+function unwrapExpr(node) {
+  let cur = node
+  while (ts.isParenthesizedExpression(cur) || ts.isAsExpression(cur)) {
+    cur = cur.expression
+  }
+  return cur
+}
+
+function isTruthyExpr(node, constMap, seen = new Set()) {
+  const cur = unwrapExpr(node)
+  if (cur.kind === ts.SyntaxKind.TrueKeyword) return true
+  if (
+    ts.isPrefixUnaryExpression(cur) &&
+    cur.operator === ts.SyntaxKind.ExclamationToken &&
+    ts.isNumericLiteral(cur.operand) &&
+    cur.operand.text === '0'
+  ) {
+    return true
+  }
+  if (ts.isIdentifier(cur) && constMap.has(cur.text) && !seen.has(cur.text)) {
+    seen.add(cur.text)
+    return isTruthyExpr(constMap.get(cur.text), constMap, seen)
+  }
+  return false
+}
+
+function isForceTrueOption(arg, constMap, seen = new Set()) {
+  const cur = unwrapExpr(arg)
+  if (ts.isIdentifier(cur) && constMap.has(cur.text) && !seen.has(cur.text)) {
+    seen.add(cur.text)
+    return isForceTrueOption(constMap.get(cur.text), constMap, seen)
+  }
+  if (!ts.isObjectLiteralExpression(cur)) return false
+  return cur.properties.some(prop => {
+    if (ts.isSpreadAssignment(prop)) {
+      return isForceTrueOption(prop.expression, constMap, seen)
+    }
+    if (ts.isShorthandPropertyAssignment(prop)) {
+      return prop.name.text === 'force' && isTruthyExpr(prop.name, constMap, seen)
+    }
+    if (ts.isPropertyAssignment(prop)) {
+      return getPropertyName(prop.name) === 'force' && isTruthyExpr(prop.initializer, constMap, seen)
+    }
+    return false
   })
 }
 
@@ -334,9 +372,20 @@ export function checkSource(code, filePath = 'input.ts') {
   }
 
   const ancestors = []
+  const constMap = new Map()
 
   function visit(node) {
     ancestors.push(node)
+
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      ts.isVariableDeclarationList(node.parent) &&
+      (node.parent.flags & ts.NodeFlags.Const) !== 0
+    ) {
+      constMap.set(node.name.text, node.initializer)
+    }
 
     if (ts.isCallExpression(node)) {
       if (ts.isPropertyAccessExpression(node.expression)) {
@@ -388,7 +437,7 @@ export function checkSource(code, filePath = 'input.ts') {
         // 4. Playwright { force: true }
         if (PLAYWRIGHT_ACTION_METHODS.has(method)) {
           for (const arg of node.arguments) {
-            if (isForceTrueOption(arg)) {
+            if (isForceTrueOption(arg, constMap)) {
               report(
                 arg,
                 'no-force-true',
