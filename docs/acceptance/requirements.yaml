@@ -8,7 +8,7 @@ executors:
 requirements:
   - id: REQ-0001
     quote: "（Stitch S2-02）导入向导 4 项编辑被 PC 通信守卫丢弃并超时"
-    signed: false
+    signed: true
     given: "PC 导入向导的流程核对页，前端按契约发出海报指派、两份 BGM 识别文本或 BGM 音轨绑定的编辑"
     when: "宿主通信守卫收到这 4 种编辑，识别文本最长 16384 字"
     then: "守卫放行并交给宿主路由处理；识别文本超过 16384 字仍拒绝；其他编辑项的 8192 字上限不变"
@@ -20,7 +20,7 @@ requirements:
     status: 未完成
   - id: REQ-0002
     quote: "（Stitch S2-06）手动触发的 iOS 编译任务忽略传入的 ref"
-    signed: false
+    signed: true
     given: "手动触发 full-check 并传入要验的分支"
     when: "各执行任务检出代码"
     then: "除 scope 外，每个任务都检出传入的分支，包括 ios-native-build"
@@ -32,7 +32,7 @@ requirements:
     status: 未完成
   - id: REQ-0003
     quote: "（Stitch S2-08）E2E 反作弊脚本可被绕过"
-    signed: false
+    signed: true
     given: "E2E 测试源码里给 Playwright 操作传了强制点击参数"
     when: "参数写成取反、括号、类型断言、展开对象、先存常量再传或属性简写"
     then: "反作弊检查每种写法都拦下；force: false 和非 Playwright 调用不误伤；原有字面量写法照样拦"
@@ -44,7 +44,7 @@ requirements:
     status: 未完成
   - id: REQ-0004
     quote: "（Stitch S2-10）盲审豁免可被越权绕过"
-    signed: false
+    signed: true
     given: "PR 上被加了 hotfix 或 emergency-override 标签"
     when: "盲审打包和豁免审计两个工作流判断是否放行"
     then: "只有触发者是仓库所有者时才放行，否则按没有标签处理"
@@ -56,7 +56,7 @@ requirements:
     status: 未完成
   - id: REQ-0005
     quote: "（Stitch S2-22 附带发现）行为不变量一对一校验在 main 上报红"
-    signed: false
+    signed: true
     given: "docs/INVARIANTS.md 里有 A6、P4 两条底线"
     when: "运行 python scripts/invariants/mutate.py --check"
     then: "manifest.json 里每条底线都有探针，检查退出码 0"
