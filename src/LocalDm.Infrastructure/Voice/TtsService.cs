@@ -23,8 +23,8 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
     private readonly Func<string, string?, CancellationToken, Action?, Task>? _localSpeechPlayer;
     private readonly object _cueGate = new();
     private readonly HashSet<CueAudioPlayback> _cuePlaybacks = [];
-    private IDisposable? _bgmLease;
-    private IDisposable? _bgmSource;
+    private readonly HashSet<BgmPlayback> _fadingBgms = [];
+    private BgmPlayback? _activeBgm;
     private string? _currentBgmPath;
     private volatile bool _localFailure;
     private float _speed = 1f;
@@ -340,15 +340,15 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
 
     void IBackgroundMusicControl.Stop()
     {
+        BgmPlayback? fading;
         lock (_cueGate)
         {
-            _bgmLease?.Dispose();
-            _bgmLease = null;
-            _bgmSource?.Dispose();
-            _bgmSource = null;
+            fading = DetachActiveBgmForFadeOutLocked();
             _currentBgmPath = null;
             _mixer.IsBgmPaused = false;
         }
+
+        StartBgmFadeOut(fading);
     }
 
     public async Task SpeakAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken)
@@ -859,29 +859,46 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
             }
 
             provider = new PlaylistLoopingSampleProvider(resolvedPaths);
-            if (!_mixer.TryAddBgm(provider, out var lease))
+            BgmPlayback? pendingPlayback = null;
+            var fadeProvider = new LinearFadeSampleProvider(
+                provider,
+                fadeOutMilliseconds: LinearFadeSampleProvider.DefaultFadeOutMilliseconds,
+                onFadeOutCompleted: () =>
+                {
+                    if (pendingPlayback is { } finished)
+                    {
+                        ThreadPool.QueueUserWorkItem(static state =>
+                        {
+                            var (owner, playback) = ((TtsService, BgmPlayback))state!;
+                            owner.CompleteFadingBgm(playback);
+                        }, (this, finished));
+                    }
+                });
+            if (!_mixer.TryAddBgm(fadeProvider, out var lease))
             {
                 provider.Dispose();
                 return;
             }
 
+            var nextPlayback = new BgmPlayback(fadeProvider, lease, provider);
+            pendingPlayback = nextPlayback;
+            provider = null;
+
+            BgmPlayback? previousPlayback = null;
             lock (_cueGate)
             {
                 if (_disposed || string.Equals(_currentBgmPath, playlistKey, StringComparison.OrdinalIgnoreCase))
                 {
-                    lease.Dispose();
-                    provider.Dispose();
-                    provider = null;
+                    nextPlayback.Dispose();
                     return;
                 }
 
-                _bgmLease?.Dispose();
-                _bgmSource?.Dispose();
-                _bgmLease = lease;
-                _bgmSource = provider;
+                previousPlayback = DetachActiveBgmForFadeOutLocked();
+                _activeBgm = nextPlayback;
                 _currentBgmPath = playlistKey;
-                provider = null;
             }
+
+            StartBgmFadeOut(previousPlayback);
         }
         catch (Exception ex)
         {
@@ -1029,21 +1046,95 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
         }
     }
 
-    private void DisposeCueAudio()
+    private BgmPlayback? DetachActiveBgmForFadeOutLocked()
+    {
+        var previous = _activeBgm;
+        _activeBgm = null;
+        if (previous is not null)
+        {
+            _fadingBgms.Add(previous);
+        }
+
+        return previous;
+    }
+
+    private void StartBgmFadeOut(BgmPlayback? playback)
+    {
+        if (playback is null)
+        {
+            return;
+        }
+
+        if (_disposed)
+        {
+            CompleteFadingBgm(playback);
+            return;
+        }
+
+        playback.FadeProvider.BeginFadeOut();
+        // 兜底释放：若混音器暂停、静音或无硬件输出拉取采样，确保淡出窗口后仍能回收旧句柄。
+        _ = Task.Delay(LinearFadeSampleProvider.DefaultFadeOutMilliseconds + 200)
+            .ContinueWith(
+                static (_, state) =>
+                {
+                    var (owner, target) = ((TtsService, BgmPlayback))state!;
+                    owner.CompleteFadingBgm(target);
+                },
+                (this, playback),
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+    }
+
+    private void CompleteFadingBgm(BgmPlayback playback)
     {
         lock (_cueGate)
         {
-            _bgmLease?.Dispose();
-            _bgmLease = null;
-            _bgmSource?.Dispose();
-            _bgmSource = null;
-            _currentBgmPath = null;
-            foreach (var playback in _cuePlaybacks)
-            {
-                playback.Dispose();
-            }
+            _fadingBgms.Remove(playback);
+        }
 
+        playback.Dispose();
+    }
+
+    private void DisposeCueAudio()
+    {
+        BgmPlayback? active;
+        BgmPlayback[] fading;
+        CueAudioPlayback[] cuePlaybacks;
+        lock (_cueGate)
+        {
+            active = _activeBgm;
+            _activeBgm = null;
+            fading = [.. _fadingBgms];
+            _fadingBgms.Clear();
+            _currentBgmPath = null;
+            cuePlaybacks = [.. _cuePlaybacks];
             _cuePlaybacks.Clear();
+        }
+
+        active?.Dispose();
+        foreach (var item in fading)
+        {
+            item.Dispose();
+        }
+
+        foreach (var playback in cuePlaybacks)
+        {
+            playback.Dispose();
+        }
+    }
+
+    private sealed class BgmPlayback(LinearFadeSampleProvider fadeProvider, IDisposable lease, IDisposable source) : IDisposable
+    {
+        private IDisposable? _lease = lease;
+        private IDisposable? _source = source;
+
+        public LinearFadeSampleProvider FadeProvider { get; } = fadeProvider;
+
+        public void Dispose()
+        {
+            Interlocked.Exchange(ref _lease, null)?.Dispose();
+            Interlocked.Exchange(ref _source, null)?.Dispose();
         }
     }
 

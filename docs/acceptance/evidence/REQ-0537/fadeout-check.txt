@@ -1,0 +1,17 @@
+REQ-0537 沙盒编译与线性淡出包络核对记录
+Commit: 583e47218cdc5568c97031a413a4eb680bc54155
+目标文件:
+  - src/LocalDm.Infrastructure/Voice/AudioMixerHost.cs
+  - src/LocalDm.Infrastructure/Voice/TtsService.cs
+
+1. 改动核对:
+   - 在 AudioMixerHost.cs 新增内部 LinearFadeSampleProvider（ISampleProvider），起播时透传原始采样（保证首帧电平不衰减），并在 BeginFadeOut 后执行 100ms 线性淡出（按帧线性将增益降至 0.0f，归零后返回 0 采样并触发一次性完成回调）。
+   - 在 TtsService.cs 中将活动 BGM 封装为 BgmPlayback，停歌（IBackgroundMusicControl.Stop）与切歌（HandleBgmCue）时将旧 BGM 移入 _fadingBgms 并触发 BeginFadeOut，淡出完成后在线程池释放旧 lease/source；同时加兜底延迟回收，防止混音器暂停或无硬件输出时泄漏句柄。
+   - 服务退出路径（DisposeCueAudio）立即释放活动与淡出中的 BGM 句柄，不阻塞退出。
+   - 未改动前端 UI（不新增音效面板）。
+
+2. 编译验证:
+   - dotnet build LocalDm.slnx -p:EnableWindowsTargeting=true -p:SkipPcUiBuild=true -p:SkipPcUiCopy=true -m:1 -> 0 Warning(s), 0 Error(s)
+
+3. 尚未测到的项（待真机）:
+   - 云端沙盒无 Windows 音频输出设备与真机监听环境，尚未在真实 PC 桌面端听感实测切歌/停歌是否完全消除咔哒硬切声，状态标为「待真机」。

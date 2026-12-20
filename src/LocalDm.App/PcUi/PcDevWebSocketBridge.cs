@@ -233,28 +233,32 @@ internal sealed class PcDevWebSocketBridge : IAsyncDisposable
                 Interlocked.Increment(ref _commandsInFlight);
                 try
                 {
-                var outgoing = await _dispatcher.InvokeAsync(() =>
+                var (replyTask, rotatedMessage) = await _dispatcher.InvokeAsync(() =>
                 {
-                    if (_disposed) return new List<string>();
-                    var messages = new List<string>(2);
-                    var reply = client.Endpoint.Handle(_bridgeOrigin, _bridgeOrigin, RefreshRevision(), json);
-                    if (reply is not null) messages.Add(reply);
+                    if (_disposed) return (Task.FromResult<string?>(null), (string?)null);
+                    var task = client.Endpoint.HandleAsync(_bridgeOrigin, _bridgeOrigin, RefreshRevision(), json, ct);
+                    string? rotated = null;
                     if (client.Endpoint.NeedsEpochRotation)
                     {
                         var previousEpoch = client.Epoch;
                         client.Epoch = Guid.NewGuid();
                         client.Endpoint = new PcLibraryEndpoint(client.Epoch, _catalog, _router.Dispatch, _lastPlayedLookup, _bridgeOrigin);
-                        messages.Add(JsonSerializer.Serialize(new
+                        rotated = JsonSerializer.Serialize(new
                         {
                             kind = "context-rotated",
                             version = 1,
                             previousEpoch,
                             epoch = client.Epoch,
                             revision = RefreshRevision(),
-                        }, _wireJson));
+                        }, _wireJson);
                     }
-                    return messages;
+                    return (task, rotated);
                 });
+
+                var reply = await replyTask;
+                var outgoing = new List<string>(2);
+                if (reply is not null) outgoing.Add(reply);
+                if (rotatedMessage is not null) outgoing.Add(rotatedMessage);
 
                 // 先发送已执行请求的响应（及代次轮换通知），再推送最新快照，
                 // 避免浏览器先收到 revision+1 的 snapshot 而把在途命令误拒为 context-changed。

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -17,6 +18,10 @@ public static class PublicIntroService
 {
     private static readonly JsonSerializerOptions PackageJsonOptions = new() { WriteIndented = true };
     private static readonly RolePortraitCache PortraitCache = new();
+    private const int MaxVerifiedSourceHashEntries = 512;
+    private static readonly ConcurrentDictionary<SourceFileHashCacheKey, string> VerifiedSourceHashCache = new();
+
+    private readonly record struct SourceFileHashCacheKey(string FullPath, long Length, long LastWriteTimeUtcTicks);
 
     public static ScriptPackage ApplyExtraction(
         ScriptPackage package,
@@ -129,7 +134,7 @@ public static class PublicIntroService
             BackupPackageFiles(fullPackagePath, package.PackageId, assetsDir, backupDir);
         }
 
-        File.WriteAllText(fullPackagePath, JsonSerializer.Serialize(package, PackageJsonOptions));
+        AtomicFile.WriteAllText(fullPackagePath, JsonSerializer.Serialize(package, PackageJsonOptions));
         if (package.Tablet is not null)
         {
             TabletMaterials.SyncSidecarIfPresent(package.PackageId, assetsDir, package.Tablet);
@@ -401,9 +406,7 @@ public static class PublicIntroService
 
         try
         {
-            var rawBytes = File.ReadAllBytes(file.PrivatePath);
-            var actualHash = Convert.ToHexStringLower(SHA256.HashData(rawBytes));
-            if (!string.Equals(actualHash, file.ContentHash, StringComparison.OrdinalIgnoreCase))
+            if (!VerifySourceFileHash(file.PrivatePath, file.ContentHash))
             {
                 return null;
             }
@@ -419,7 +422,7 @@ public static class PublicIntroService
                 {
                     return null;
                 }
-                pageBytes = rawBytes;
+                pageBytes = File.ReadAllBytes(file.PrivatePath);
             }
             else
             {
@@ -432,6 +435,34 @@ public static class PublicIntroService
         {
             return null;
         }
+    }
+
+    private static bool VerifySourceFileHash(string path, string? expectedHash)
+    {
+        if (string.IsNullOrWhiteSpace(expectedHash))
+        {
+            return false;
+        }
+
+        var info = new FileInfo(path);
+        if (!info.Exists)
+        {
+            return false;
+        }
+
+        var key = new SourceFileHashCacheKey(info.FullName, info.Length, info.LastWriteTimeUtc.Ticks);
+        if (!VerifiedSourceHashCache.TryGetValue(key, out var actualHash))
+        {
+            using var stream = File.OpenRead(info.FullName);
+            actualHash = Convert.ToHexStringLower(SHA256.HashData(stream));
+            if (VerifiedSourceHashCache.Count >= MaxVerifiedSourceHashEntries)
+            {
+                VerifiedSourceHashCache.Clear();
+            }
+            VerifiedSourceHashCache[key] = actualHash;
+        }
+
+        return string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>为 PC 详情页渲染角色已绑定的立绘/人物页缩略图（仅限白名单资产）。</summary>

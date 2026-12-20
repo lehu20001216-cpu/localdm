@@ -1,0 +1,17 @@
+REQ-0208 验收核对与运行验证记录
+Commit: 583e47218cdc5568c97031a413a4eb680bc54155
+目标文件:
+  - src/LocalDm.Infrastructure/Import/ScriptImportService.Extract.cs
+  - src/LocalDm.Infrastructure/Import/ImportInventoryBuilder.cs
+
+1. 改动核对:
+   - ScriptImportService.ExtractAsync 在单次导入内创建 ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase) 文件哈希缓存，作用域限于单次导入。
+   - ManifestHashFor 与 ExtractOneAsync 接入可选 hashCache 参数，通过 Path.GetFullPath 归一化路径后使用 GetOrAdd 复用 SourceIndex.ComputeFileHash 结果。
+   - ImportInventoryBuilder.Build、BuildAsync、BuildSyncCore 新增向后兼容的可选参数 ConcurrentDictionary<string, string>? fileHashCache = null，在 BuildSyncCore 中优先命中缓存，并由 ScriptImportService.ExtractAsync 传入同一缓存实例。
+
+2. 编译与运行验证:
+   - dotnet build LocalDm.slnx -p:EnableWindowsTargeting=true -p:SkipPcUiBuild=true -p:SkipPcUiCopy=true -m:1 -> 0 Warning(s), 0 Error(s)
+   - dotnet build tests/acceptance/dotnet -p:EnableWindowsTargeting=true -p:SkipPcUiBuild=true -p:SkipPcUiCopy=true -m:1 -> 0 Warning(s), 0 Error(s)
+   - 运行时验证 ImportInventoryBuilder.Build / BuildAsync（net10.0 LocalDm.Infrastructure.dll）：预置缓存条目直接命中复用，新文件哈希自动回填缓存 -> PASS
+   - 静态断言镜像校验（对齐 Req0208ImportHashCacheTests.cs）: PASS
+   - LocalDm.Core.Tests 全量核心单测（823 项）通过。
