@@ -156,6 +156,13 @@ function defaultRunStryker({ kind, entries, testCmd, dotnetFilter, root, timeout
         encoding: 'utf8',
         timeout: remainingMs,
         shell: false,
+        env: {
+          ...process.env,
+          UseSharedCompilation: 'false',
+          MSBUILDDISABLENODEREUSE: '1',
+          SkipPcUiBuild: 'true',
+          SkipPcUiCopy: 'true',
+        },
       })
     } finally {
       try {
