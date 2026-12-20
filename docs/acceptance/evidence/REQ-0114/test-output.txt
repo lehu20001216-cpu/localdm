@@ -1,0 +1,31 @@
+$ dotnet build tests/LocalDm.Core.Tests/LocalDm.Core.Tests.csproj -p:EnableWindowsTargeting=true -p:SkipPcUiBuild=true -p:SkipPcUiCopy=true -m:1 --no-restore
+  LocalDm.Core -> /app/localdm/artifacts/bin/LocalDm.Core/debug/LocalDm.Core.dll
+  LocalDm.Tablet -> /app/localdm/artifacts/bin/LocalDm.Tablet/debug/LocalDm.Tablet.dll
+  LocalDm.Infrastructure -> /app/localdm/artifacts/bin/LocalDm.Infrastructure/debug_net10.0/LocalDm.Infrastructure.dll
+  LocalDm.Core.Tests -> /app/localdm/artifacts/bin/LocalDm.Core.Tests/debug/LocalDm.Core.Tests.dll
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:19.89
+
+$ dotnet build tests/acceptance/dotnet/LocalDm.Acceptance.Tests.csproj -p:EnableWindowsTargeting=true -p:SkipPcUiBuild=true -p:SkipPcUiCopy=true -m:1
+  Determining projects to restore...
+  Restored /app/localdm/tests/acceptance/dotnet/LocalDm.Acceptance.Tests.csproj (in 2.54 sec).
+  Restored /app/localdm/src/LocalDm.App/LocalDm.App.csproj (in 2.4 sec).
+  3 of 5 projects are up-to-date for restore.
+  LocalDm.Core -> /app/localdm/artifacts/bin/LocalDm.Core/debug/LocalDm.Core.dll
+  LocalDm.Tablet -> /app/localdm/artifacts/bin/LocalDm.Tablet/debug/LocalDm.Tablet.dll
+  LocalDm.Infrastructure -> /app/localdm/artifacts/bin/LocalDm.Infrastructure/debug_net10.0-windows10.0.26100.0/LocalDm.Infrastructure.dll
+  LocalDm.App -> /app/localdm/artifacts/bin/LocalDm.App/debug/LocalDm.dll
+  LocalDm.Acceptance.Tests -> /app/localdm/artifacts/bin/LocalDm.Acceptance.Tests/debug/LocalDm.Acceptance.Tests.dll
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:28.23
+
+Static guard parity check (Req0114StressTestLatencyGuardTests):
+OK: Assert.Empty(failures), bulkhead limit retained; 0 unconditional 100ms pingP99/uiP99 asserts.

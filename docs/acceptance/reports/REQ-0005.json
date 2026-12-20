@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0005",
+  "claims": [
+    {
+      "statement": "在 scripts/invariants/manifest.json 中补齐 A6（mustNotMatch reconcileActiveStory）与 P4（mustMatch ImportInventoryBuilder.BuildAsync/PreserveEntries）探针，并同步修正已过期的 R3/R4/P1 探针指向现行源码；mutate.py --check 与 --self-test 全部通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0005/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0005.test.mjs",
+      "expect_exit": 0,
+      "commit": "88d977f3a68649594d9434a98782d9d42989f254",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

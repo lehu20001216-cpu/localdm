@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0109",
+  "claims": [
+    {
+      "statement": "将 global.json 的 sdk.rollForward 从 latestPatch 调整为 latestFeature，保持 version 为 10.0.402 且 allowPrerelease 为 false；验收测试通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0109/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0109.test.mjs",
+      "expect_exit": 0,
+      "commit": "88d977f3a68649594d9434a98782d9d42989f254",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+TAP version 13
+# Subtest: REQ-0002 full-check 每个 checkout 步骤都检出 inputs.ref
+ok 1 - REQ-0002 full-check 每个 checkout 步骤都检出 inputs.ref
+  ---
+  duration_ms: 2.340246
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 243.409195

@@ -1,0 +1,22 @@
+TAP version 13
+# Subtest: REQ-0201 tablet-ipa.yml 存在且校验脚本存在
+ok 1 - REQ-0201 tablet-ipa.yml 存在且校验脚本存在
+  ---
+  duration_ms: 1.294586
+  type: 'test'
+  ...
+# Subtest: REQ-0201 tablet-ipa.yml 接入 validate-device-acceptance.mjs --release 严格门
+ok 2 - REQ-0201 tablet-ipa.yml 接入 validate-device-acceptance.mjs --release 严格门
+  ---
+  duration_ms: 26.292489
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 184.179622
