@@ -103,7 +103,7 @@ enum LocalDmBoardStrokeCodec {
     case "marker": return .marker
     default:
       if #available(iOS 17.0, *) {
-        return PKInk.InkType(rawValue: raw)
+        return PKInk.InkType(rawValue: raw) ?? .pen
       }
       return .pen
     }

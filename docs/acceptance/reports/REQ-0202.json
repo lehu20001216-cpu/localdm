@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0202",
+  "claims": [
+    {
+      "statement": "在 .github/workflows/full-check.yml 的 provenance-gate 任务中新增非注释且不设置 continue-on-error 的步骤运行 node --test scripts/check-doc-links.test.mjs 与 node scripts/check-doc-links.mjs；验收测试通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0202/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0202.test.mjs",
+      "expect_exit": 0,
+      "commit": "88d977f3a68649594d9434a98782d9d42989f254",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

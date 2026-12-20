@@ -253,5 +253,25 @@ for (const f of walk(path.join(root, 'scripts'))) {
   }
 }
 
+// 9. 拦截活跃文档中残留的过期 npm --prefix apps/ 命令（前端单仓已统一为 pnpm）
+const docTargets = [path.join(root, 'CLAUDE.md')]
+const docsDir = path.join(root, 'docs')
+if (fs.existsSync(docsDir)) {
+  for (const e of fs.readdirSync(docsDir, { withFileTypes: true })) {
+    if (e.isFile() && e.name.endsWith('.md')) docTargets.push(path.join(docsDir, e.name))
+  }
+}
+for (const f of docTargets) {
+  if (!fs.existsSync(f)) continue
+  const text = fs.readFileSync(f, 'utf8')
+  if (/^>\s*历史快照/m.test(text.slice(0, 400))) continue
+  const rel = path.relative(root, f).split(path.sep).join('/')
+  text.split('\n').forEach((line, i) => {
+    if (/\bnpm\s+--prefix\s+apps[/\\]/i.test(line)) {
+      failures.push(`${rel}:${i + 1} 仍残留过期 npm --prefix apps/ 命令：仓库已迁移 pnpm 单仓，请改用 pnpm --filter <pkg> run ...。`)
+    }
+  })
+}
+
 for (const f of failures) console.log(f)
 process.exit(failures.length ? 1 : 0)

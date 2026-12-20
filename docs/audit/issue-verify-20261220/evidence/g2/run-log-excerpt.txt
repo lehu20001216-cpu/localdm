@@ -1,0 +1,17 @@
+# 运行日志关键摘录（来源：C:\Users\ASUS\AppData\Local\LocalDm\logs\）
+
+## 一、对局期间 2 次 TurnLatency status=error（非语音/音频故障，实为 Codex 订阅额度耗尽）
+run-20261219.log:358: [21:20:23] TurnLatency: status=error autoRead=True proc=982ms firstEvent=3224ms(thread.started) firstDelta=na firstSent=na firstPlay=na genDone=na total=4000ms deltas=0 ttsChunks=0 fallback=False origin=request t_asr_end=na t_llm_first_token=na t_tts_ws_ready=531.50 t_tts_first_sentence_sent=na t_pcm_first_frame=na
+run-20261219.log:359: [21:20:23] Host: 模型没有给出可用内容：Codex 原生订阅额度已用完，请切换模型或等待额度恢复。
+run-20261219.log:361: [21:21:10] TurnLatency: status=error autoRead=True proc=42ms firstEvent=1365ms(thread.started) firstDelta=na firstSent=na firstPlay=na genDone=na total=2253ms deltas=0 ttsChunks=0 fallback=False origin=request t_asr_end=na t_llm_first_token=na t_tts_ws_ready=660.92 t_tts_first_sentence_sent=na t_pcm_first_frame=na
+run-20261219.log:362: [21:21:10] Host: 模型没有给出可用内容：Codex 原生订阅额度已用完，请切换模型或等待额度恢复。
+
+## 二、对局期间全部 4 次语音识别触发（origin=asr）
+run-20261219.log:371: [21:33:42] TurnLatency: status=tts_cancelled autoRead=True proc=806ms firstEvent=1205ms(system) firstDelta=3410ms(stream_event.text_delta) firstSent=3562ms(stream,9ch) firstPlay=4320ms genDone=5436ms total=32003ms deltas=27 ttsChunks=8 fallback=False origin=asr t_asr_end=0.00 t_llm_first_token=8411.05 t_tts_ws_ready=5594.92 t_tts_first_sentence_sent=8747.85 t_pcm_first_frame=9320.63
+run-20261220.log:20: [00:31:06] TurnLatency: status=tts_cancelled autoRead=True proc=801ms firstEvent=1263ms(system) firstDelta=2497ms(stream_event.text_delta) firstSent=2597ms(stream,18ch) firstPlay=3297ms genDone=4314ms total=35769ms deltas=22 ttsChunks=10 fallback=False origin=asr t_asr_end=0.00 t_llm_first_token=63527.05 t_tts_ws_ready=61724.52 t_tts_first_sentence_sent=63824.46 t_pcm_first_frame=64327.00
+run-20261220.log:24: [00:33:29] TurnLatency: status=tts_cancelled autoRead=True proc=798ms firstEvent=1213ms(system) firstDelta=2081ms(stream_event.text_delta) firstSent=2338ms(stream,29ch) firstPlay=3018ms genDone=3739ms total=16426ms deltas=19 ttsChunks=8 fallback=False origin=asr t_asr_end=0.00 t_llm_first_token=5042.47 t_tts_ws_ready=3578.47 t_tts_first_sentence_sent=5484.45 t_pcm_first_frame=5979.17
+run-20261220.log:25: [00:35:07] TtsTiming: firstEnqueue=2933ms firstPlay=3624ms total=51406ms chunks=15 origin=asr t_asr_end=0.00 t_llm_first_token=7143.54 t_tts_ws_ready=5151.65 t_tts_first_sentence_sent=7641.17 t_pcm_first_frame=8140.60
+run-20261220.log:26: [00:35:07] TurnLatency: status=ok autoRead=True proc=825ms firstEvent=1267ms(system) firstDelta=2627ms(stream_event.text_delta) firstSent=2933ms(stream,32ch) firstPlay=3624ms genDone=5776ms total=51407ms deltas=49 ttsChunks=15 fallback=False origin=asr t_asr_end=0.00 t_llm_first_token=7143.54 t_tts_ws_ready=5151.65 t_tts_first_sentence_sent=7641.17 t_pcm_first_frame=8140.60
+
+## 三、BGM / ShowControl / Cue / 推荐音频检索结果
+在 run-20261219.log（380 行）与 run-20261220.log（91 行）中搜索 `ShowControl|BGM|bgm|Cue|cue|音频`：0 条命中。

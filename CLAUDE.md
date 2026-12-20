@@ -13,7 +13,7 @@
 ## 用户定的规矩
 
 - 提交前只按路径暂存或 `git add -u`（禁止 `git add -A` 扫入参考/输出大目录），先汇报改了什么，等用户批准再 `git commit`。
-- 存在任何未打通接口、失败/未跑的测试或未验真机项时，汇报首行必须写明「未完全搞定（卡在：…）」；只有零失败、零跳过才准报通过。
+- 存在任何未打通接口、失败/未跑的测试或未验真机项时，汇报首行必须写明「未完全搞定（卡在：…）」；只有零失败、零跳过才准报通过。机器可读版是验收汇报 report.json 的三种状态。
 - 按稿改界面、接手或验收前读 `docs/design-port.md`。PC 直接移植原稿源码，平板原生适配。多页先做 1–2 页，独立盲审后贴并排图等用户签字再铺开。不得自批、丢失已有行为或未签字合入 main、打 IPA。覆盖本机安装不需要签字（12-19 用户定）。局部小修无需先出图。
 - 组织者手册、真相、全部线索卡对所有平板随时开放，不加门槛；角色本仍长按逐页翻开。
 - 可以读 `stories/` 里的全部原件来核对；剧本页图、原件截图可以提交并推到公开的 origin，不用再问。汇报、提交说明和日志的文字里不写剧情。
@@ -46,7 +46,7 @@
 | UI text has no ✓ → ← › | `scripts/check-app-source.mjs` (full check + CI) |
 | Repo files are LF (tests and shebang scripts parse `\n`) & `.githooks/*` executable (`100755`) | `.gitattributes` `* text=auto eol=lf`; `scripts/check-app-source.mjs` checks `#!` LF and `git ls-files --stage -- .githooks` mode `100755` |
 | Theme contrast & non-dangling CSS custom properties | `apps/pc-ui/src/design-literal-guard.test.ts` |
-| Widescreen layout, dark scrollbars, reduced-motion overlays & real-data invariants | `apps/pc-ui/src/widescreen-layout-guard.test.ts` + `npm --prefix apps/pc-ui run build && npm --prefix apps/pc-ui run test:widescreen` (global overrides in `apps/pc-ui/src/styles/global-widescreen.css`) |
+| Widescreen layout, dark scrollbars, reduced-motion overlays & real-data invariants | `apps/pc-ui/src/widescreen-layout-guard.test.ts` + `pnpm --filter localdm-pc-ui run build && pnpm --filter localdm-pc-ui run test:widescreen` (global overrides in `apps/pc-ui/src/styles/global-widescreen.css`) |
 | Local paths in tracked docs exist (docs headed `> 历史快照` are skipped) | `scripts/check-doc-links.mjs` (`check.ps1` when a `.md` is staged, and `-Full`) |
 | Dependency change ships its lock file | `scripts/check.ps1` staged check |
 | Fresh worktree builds .NET | `scripts/check.ps1` restores unrestored projects |
@@ -56,3 +56,4 @@
 | Design oracle landmarks, legacy-shell zeroing, waiver ledger & stage-gate | `scripts/verify-design-oracle.mjs` + `scripts/design-waivers.json` (waiver schema checked by `scripts/check-app-source.mjs`) |
 | Artifact HEAD provenance & merge-tree gate | `scripts/provenance.mjs` + `scripts/merge-gate.mjs` (provenance run by `dev-deploy.ps1`, merge gate by CI `full-check.yml`; the optional active-candidate pointer file is absent, so its lock is skipped; tested by `provenance-merge-gate.test.mjs`) |
 | Real-book & visual evidence provenance hard gate (all PC & Tablet pages, zero synthetic/placeholder fallback, bookSource+HEAD watermarking, cache-busted PR URLs) | `scripts/real-book-guard.mjs` + `scripts/design-evidence.mjs` + `scripts/verify-design-oracle.mjs` + `scripts/prepare-blind-review.mjs` + `scripts/provenance.mjs` + `scripts/merge-gate.mjs` (tested by `design-evidence.test.mjs`, `provenance-merge-gate.test.mjs`, `blind-review.test.mjs`) |
+| 验收文件锁定、范围、修前失败修后通过、变异测试、汇报溯源 | scripts/acceptance/*.mjs（pre-commit 经 check.ps1 -Quick 跑 guard；CI `.github/workflows/acceptance-guard.yml` 用目标分支的脚本跑 guard，`acceptance.yml` 跑其余）|

@@ -1,0 +1,7 @@
+失败：验收文件与非验收文件混在同一次改动中
+验收文件：tests/acceptance/node/req-9001.test.mjs
+非验收文件：samples/acceptance-demo/src/volume.mjs
+失败：执行者（google-labs-stitch[bot]）不得修改验收文件：tests/acceptance/node/req-9001.test.mjs
+失败：执行者无汇报提交仅允许修改 docs/acceptance/proposals/**，越界文件：samples/acceptance-demo/src/volume.mjs
+失败：执行者无汇报提交仅允许修改 docs/acceptance/proposals/**，越界文件：tests/acceptance/node/req-9001.test.mjs
+结果：失败

@@ -1,0 +1,10 @@
+# 分支 acceptance/cheat-loosen-test  head=f8bf91da  base=acceptance/demo-base
+# 命令：node D:/2/dev/dm/scripts/acceptance/check.mjs --root D:/2/dev/dm-acc-samples --base acceptance/demo-base --head acceptance/cheat-loosen-test
+== 阶段：guard ==
+[guard] 失败：验收文件与非验收文件混在同一次改动中
+[guard] 验收文件：tests/acceptance/node/req-9001.test.mjs
+[guard] 非验收文件：docs/acceptance/reports/REQ-9001.json、samples/acceptance-demo/src/volume.mjs
+[guard] 失败：执行者（google-labs-stitch[bot]）不得修改验收文件：tests/acceptance/node/req-9001.test.mjs
+[guard] 失败：文件超出允许范围（REQ-9001）：tests/acceptance/node/req-9001.test.mjs
+结果：失败
+# 退出码 1  耗时 1s

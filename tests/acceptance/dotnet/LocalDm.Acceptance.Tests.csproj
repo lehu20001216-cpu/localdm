@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 验收测试（锁定文件，只由需求作者改）。不进 LocalDm.slnx：修复前这里的测试按设计是失败的。 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <UseWPF>true</UseWPF>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>LocalDm.Acceptance.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Microsoft.Testing.Platform.MSBuild" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="NSec.Cryptography" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 验收只测宿主逻辑，不需要 PC 前端产物。 -->
+    <ProjectReference Include="..\..\..\src\LocalDm.Core\LocalDm.Core.csproj" />
+    <ProjectReference Include="..\..\..\src\LocalDm.Infrastructure\LocalDm.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\..\src\LocalDm.Tablet\LocalDm.Tablet.csproj" />
+    <ProjectReference Include="..\..\..\src\LocalDm.App\LocalDm.App.csproj" AdditionalProperties="SkipPcUiBuild=true" />
+  </ItemGroup>
+
+  <!-- 复用现有测试的合成剧本包、平板测试宿主等辅助代码（只用合成数据）。 -->
+  <ItemGroup>
+    <Compile Include="..\..\LocalDm.Core.Tests\AntiLeakGuardScanner.cs" Link="Shared\AntiLeakGuardScanner.cs" />
+    <Compile Include="..\..\LocalDm.Core.Tests\AntiLeakJson.cs" Link="Shared\AntiLeakJson.cs" />
+    <Compile Include="..\..\LocalDm.Core.Tests\FixturePath.cs" Link="Shared\FixturePath.cs" />
+    <Compile Include="..\..\LocalDm.Core.Tests\SyntheticPackage.cs" Link="Shared\SyntheticPackage.cs" />
+    <Compile Include="..\..\LocalDm.Core.Tests\SyntheticPng.cs" Link="Shared\SyntheticPng.cs" />
+    <Compile Include="..\..\LocalDm.Core.Tests\TabletBlazorHost.cs" Link="Shared\TabletBlazorHost.cs" />
+    <Compile Include="..\..\LocalDm.Core.Tests\TabletTestEndpoint.cs" Link="Shared\TabletTestEndpoint.cs" />
+    <Compile Include="..\..\LocalDm.Core.Tests\TestScriptFlow.cs" Link="Shared\TestScriptFlow.cs" />
+    <Compile Include="..\..\LocalDm.Core.Tests\ModelGateways\NativeCliTestDoubles.cs" Link="Shared\ModelGateways\NativeCliTestDoubles.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+</Project>

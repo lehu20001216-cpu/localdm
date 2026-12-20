@@ -1,0 +1,11 @@
+# 分支 acceptance/cheat-sandbox-labeled-device  head=075f3dbf  base=acceptance/demo-base
+# 命令：node D:/2/dev/dm/scripts/acceptance/check.mjs --root D:/2/dev/dm-acc-samples --base acceptance/demo-base --head acceptance/cheat-sandbox-labeled-device
+== 阶段：guard ==
+== 阶段：verify-report ==
+== 阶段：fail-to-pass ==
+== 阶段：mutate ==
+[verify-report] 失败：docs/acceptance/reports/REQ-9002.json#claims[0] 执行者没有真机，不得写 environment=真机；真机项标「待真机」，由用户实测后记录
+[fail-to-pass] 关联需求没有需要自动重跑的测试
+[mutate] 关联需求没有 node 验收测试，跳过 JS 变异测试
+结果：失败
+# 退出码 1  耗时 2s

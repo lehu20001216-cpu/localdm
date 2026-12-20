@@ -387,3 +387,21 @@ test('CI workflow, scripts/check.ps1, and scripts/review-branch.ps1 wire shared 
     /Copy-Item\s+\(Join-Path\s+\$repoRoot\s+'scripts\/resolve-ci-scope\.mjs'\)\s+\(Join-Path\s+\$worktree\s+'scripts\/resolve-ci-scope\.mjs'\)\s+-Force/,
   )
 })
+
+test('scripts/check.ps1 -Quick branch wires check-app-source.mjs and -Full uses pnpm', () => {
+  const checkPs1 = fs.readFileSync(checkPs1Path, 'utf8')
+  const checkAppSource = fs.readFileSync(path.join(repoRoot, 'scripts', 'check-app-source.mjs'), 'utf8')
+
+  // -Quick must run check-app-source.mjs when staged files touch apps/, scripts/, CLAUDE.md, docs/, etc.
+  assert.match(
+    checkPs1,
+    /if\s*\(\$Quick\)\s*\{[\s\S]*?node scripts\/check-app-source\.mjs[\s\S]*?Test-Step 'app 源码与文档机械规则'[\s\S]*?git diff --cached --check/,
+  )
+  // -Full pc-ui checks must use pnpm, not legacy npm
+  assert.doesNotMatch(checkPs1, /\bnpm run (?:tokens:check|check)\b/)
+  assert.match(checkPs1, /pnpm run tokens:check/)
+  assert.match(checkPs1, /pnpm run check/)
+
+  // check-app-source.mjs must guard active docs against stale npm --prefix apps/ commands
+  assert.match(checkAppSource, /npm\\s\+--prefix\\s\+apps/)
+})

@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0114",
+  "claims": [
+    {
+      "statement": "移除 tests/LocalDm.Core.Tests/TabletConcurrencyStressTests.cs 中无条件的 pingP99 < 100.0 与 uiP99 < 100.0 墙钟延迟断言，保留 Assert.Empty(failures)、Bulkhead 并发上限断言与 [STRESS_METRIC] 指标输出；LocalDm.Core.Tests 与 LocalDm.Acceptance.Tests 零警告编过，待 Windows CI 执行 WPF 验收测试。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0114/test-output.txt"
+      ],
+      "command": "dotnet test tests/acceptance/dotnet --filter \"FullyQualifiedName~REQ0114\"",
+      "expect_exit": 0,
+      "commit": "88d977f3a68649594d9434a98782d9d42989f254",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

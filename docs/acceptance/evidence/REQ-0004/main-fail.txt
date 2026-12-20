@@ -1,0 +1,92 @@
+✖ REQ-0004 盲审打包：外人加了 hotfix 标签 (177.0382ms)
+✖ REQ-0004 豁免审计：外人加了 hotfix 标签 (3.8183ms)
+✖ REQ-0004 盲审打包：外人加了 emergency-override 标签 (144.9513ms)
+✖ REQ-0004 豁免审计：外人加了 emergency-override 标签 (3.0815ms)
+✔ REQ-0004 盲审打包：所有者加了 hotfix 标签 (144.8186ms)
+✔ REQ-0004 豁免审计：所有者加了 hotfix 标签 (2.4058ms)
+✔ REQ-0004 盲审打包：所有者但没有标签 (147.6723ms)
+✔ REQ-0004 豁免审计：所有者但没有标签 (1.484ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 4
+ℹ fail 4
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 872.9858
+
+✖ failing tests:
+
+test at tests\acceptance\node\req-0004.test.mjs:107:3
+✖ REQ-0004 盲审打包：外人加了 hotfix 标签 (177.0382ms)
+  AssertionError [ERR_ASSERTION]: bypassed=true
+
+  true !== false
+
+      at TestContext.<anonymous> (file:///<本机路径>/tests/acceptance/node/req-0004.test.mjs:109:12)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests\acceptance\node\req-0004.test.mjs:111:3
+✖ REQ-0004 豁免审计：外人加了 hotfix 标签 (3.8183ms)
+  AssertionError [ERR_ASSERTION]: overridden=true
+
+  true !== false
+
+      at TestContext.<anonymous> (file:///<本机路径>/tests/acceptance/node/req-0004.test.mjs:113:12)
+      at async Test.run (node:internal/test_runner/test:1113:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests\acceptance\node\req-0004.test.mjs:107:3
+✖ REQ-0004 盲审打包：外人加了 emergency-override 标签 (144.9513ms)
+  AssertionError [ERR_ASSERTION]: bypassed=true
+
+  true !== false
+
+      at TestContext.<anonymous> (file:///<本机路径>/tests/acceptance/node/req-0004.test.mjs:109:12)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests\acceptance\node\req-0004.test.mjs:111:3
+✖ REQ-0004 豁免审计：外人加了 emergency-override 标签 (3.0815ms)
+  AssertionError [ERR_ASSERTION]: overridden=true
+
+  true !== false
+
+      at TestContext.<anonymous> (file:///<本机路径>/tests/acceptance/node/req-0004.test.mjs:113:12)
+      at async Test.run (node:internal/test_runner/test:1113:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

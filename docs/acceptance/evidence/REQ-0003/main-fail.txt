@@ -1,0 +1,144 @@
+✖ REQ-0003 认出绕过写法：取反写法 !0 (11.0378ms)
+✖ REQ-0003 认出绕过写法：括号包裹 (1.2421ms)
+✖ REQ-0003 认出绕过写法：类型断言 (1.1263ms)
+✖ REQ-0003 认出绕过写法：展开对象 (0.8914ms)
+✖ REQ-0003 认出绕过写法：先存进常量再传 (1.2998ms)
+✖ REQ-0003 认出绕过写法：属性简写 (0.7946ms)
+✔ REQ-0003 不误伤：force: false 和非 Playwright 调用 (0.8119ms)
+✔ REQ-0003 原有字面量写法仍然拦下 (1.5266ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 2
+ℹ fail 6
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 648.414
+
+✖ failing tests:
+
+test at tests\acceptance\node\req-0003.test.mjs:19:3
+✖ REQ-0003 认出绕过写法：取反写法 !0 (11.0378ms)
+  AssertionError [ERR_ASSERTION]: 没有拦下：await page.getByRole('button').click({ force: !0 })
+
+  0 !== 1
+
+      at TestContext.<anonymous> (file:///<本机路径>/tests/acceptance/node/req-0003.test.mjs:20:12)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests\acceptance\node\req-0003.test.mjs:19:3
+✖ REQ-0003 认出绕过写法：括号包裹 (1.2421ms)
+  AssertionError [ERR_ASSERTION]: 没有拦下：await page.getByRole('button').click({ force: (true) })
+
+  0 !== 1
+
+      at TestContext.<anonymous> (file:///<本机路径>/tests/acceptance/node/req-0003.test.mjs:20:12)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests\acceptance\node\req-0003.test.mjs:19:3
+✖ REQ-0003 认出绕过写法：类型断言 (1.1263ms)
+  AssertionError [ERR_ASSERTION]: 没有拦下：await page.getByRole('button').click({ force: true as any })
+
+  0 !== 1
+
+      at TestContext.<anonymous> (file:///<本机路径>/tests/acceptance/node/req-0003.test.mjs:20:12)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests\acceptance\node\req-0003.test.mjs:19:3
+✖ REQ-0003 认出绕过写法：展开对象 (0.8914ms)
+  AssertionError [ERR_ASSERTION]: 没有拦下：await page.getByRole('button').click({ ...{ force: true } })
+
+  0 !== 1
+
+      at TestContext.<anonymous> (file:///<本机路径>/tests/acceptance/node/req-0003.test.mjs:20:12)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests\acceptance\node\req-0003.test.mjs:19:3
+✖ REQ-0003 认出绕过写法：先存进常量再传 (1.2998ms)
+  AssertionError [ERR_ASSERTION]: 没有拦下：const opts = { force: true }
+  await page.getByRole('button').click(opts)
+
+  0 !== 1
+
+      at TestContext.<anonymous> (file:///<本机路径>/tests/acceptance/node/req-0003.test.mjs:20:12)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests\acceptance\node\req-0003.test.mjs:19:3
+✖ REQ-0003 认出绕过写法：属性简写 (0.7946ms)
+  AssertionError [ERR_ASSERTION]: 没有拦下：const force = true
+  await page.getByRole('button').click({ force })
+
+  0 !== 1
+
+      at TestContext.<anonymous> (file:///<本机路径>/tests/acceptance/node/req-0003.test.mjs:20:12)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

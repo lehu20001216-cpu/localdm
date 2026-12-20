@@ -1,0 +1,91 @@
+=== B7 ===
+src/LocalDm.App/PcUi/PcIpcGuard.cs:154
+  if (json is null || json.Length > 65536 || revision < 0) return false;
+apps/pc-ui/src/ProductionLibraryScreen.tsx:460-467
+  reader.readAsDataURL(file) -> adapter.replaceRoleAvatar({ package: selected.key, roleId: targetRoleId, dataUrl })
+apps/pc-ui/src/ProductionLibraryScreen.tsx:1250
+  if (file) void replaceRoleAvatar(activeRole.id, file).catch(() => {})
+
+=== C7 ===
+src/LocalDm.Tablet/TabletSharedBoardService.cs:227-228
+  var existingEvents = await store.ReadSharedBoardEventsAsync(identity.SessionId, identity.Generation, 0, cancellationToken);
+  var index = BuildIndex(existingEvents);
+
+=== C8 ===
+src/LocalDm.Tablet/TabletSharedBoardService.cs:155-180 (ReadEventsAsync)
+  表面只调用 IsTaskIdentityCurrent，未显式判断 RoleId；但实际进入
+  src/LocalDm.Tablet/TabletSpikeState.cs:278 (IsTaskIdentityCurrentLocked)：
+    if (identity.RoleId is null || identity != CaptureCurrentTaskIdentityLocked(sessionKey)) return false;
+  因此未认领角色的设备会被拦截并返回 409 STALE_SESSION（并非放行读取）。
+src/LocalDm.Tablet/TabletSharedBoardService.cs:483-517 (MoveElement / UpdateElement)
+  只校验 elementId 存在且未删除，确实不校验 meta.AuthorRoleId == authorRoleId。
+  注：tests/LocalDm.Core.Tests/TabletSharedBoardTests.cs:81 已有注释：
+  "// Role B adds a stroke (point-array JSON) and moves Role A's element (anyone can move)."
+
+=== C10 ===
+客户端轮询无退避：
+- apps/tablet-rn/src/data/appState.ts:2867 -> void this.refreshWhispers(api);
+- apps/tablet-rn/src/data/appState.ts:2966-2998 (refreshWhispers) -> 非 ok 静默 return，catch {}，无退避/降频；
+  外层 pollEveryMs = 2000ms (appState.ts:587)，SSE 健康时 10000ms (appState.ts:588)。
+- apps/tablet-rn/src/components/SecretSubmissionCard.tsx:109-149 -> setInterval(() => void refresh(), 2000)；
+  result.status !== 200 时直接 return，无退避；仅在 200 且 items.length === 0 时 clearInterval。
+服务端 409/404 来源：
+- TabletSubmissionService.cs:68 -> 404 SUBMISSION_NOT_FOUND
+- TabletSubmissionService.cs:76,130 -> 409 ALREADY_REVEALED
+- TabletSubmissionService.cs:161,176 -> 409 NOT_READY
+- TabletSubmissionService.cs:357 -> 409 INVALID_CONFIGURATION
+- TabletSubmissionService.cs:360 -> 409 STALE_SESSION
+- TabletWhisperService.cs:291,298,303,305 -> 409 STALE_SESSION 或域异常
+（注：未在本次复核中跑平板真机 30 秒抓包复现“30 次 409、2 次 404”的具体次数。）
+
+=== C11 ===
+见同目录 c11-eslint.txt（pnpm --filter localdm-pc-ui exec eslint src/ProductionShell.tsx e2e/detail-signed-drafts.spec.ts，退出码 1，共 4 error）。
+
+=== D11 ===
+apps/pc-ui/src/P5Settings.tsx:2142-2152:
+  <div className="p5-diag-cta-row"><button type="button" className="cta" data-testid="diagnostics-rerun">全部检查</button></div>
+apps/pc-ui/src/generated/v2-pc.css:40:
+  #dm-v2 .cta{position:relative;width:104px;height:104px;border-radius:50%;color:var(--on);font:700 25px/1 var(--song);letter-spacing:.06em;text-indent:.06em;display:grid;place-items:center;flex:none;...}
+apps/pc-ui/src/styles/v2-settings.css:177:
+  #dm-v2 .settings-screen .p5-diag-cta-row{display:flex;justify-content:flex-end;margin:34px 16px}
+  （无对 .p5-diag-cta-row .cta 的尺寸/字号覆盖；104px 圆形内排 4 个 25px 字必定折行，但未在本机起浏览器截图实测是否底边被裁。）
+
+=== D12 ===
+apps/pc-ui/src/ProductionShell.tsx:5078: function ProductionHost(...)
+apps/pc-ui/src/ProductionShell.tsx:5167-5173:
+  const [countdownNowMs, setCountdownNowMs] = useState(() => Date.now())
+  useEffect(() => {
+    if (!countdownIsRunningWithTarget || !countdownTransitionKey) return
+    setCountdownNowMs(Date.now())
+    const id = window.setInterval(() => setCountdownNowMs(Date.now()), 500)
+    return () => window.clearInterval(id)
+  }, [countdownTransitionKey, countdownIsRunningWithTarget])
+倒计时运行且有 targetUtc 时，顶层组件 ProductionHost 每 500ms 调用 setCountdownNowMs 触发自身重绘。
+
+=== D13 ===
+- src/LocalDm.Infrastructure/Import/PublicIntroService.cs:126 -> File.WriteAllText(fullPackagePath, ...)
+- src/LocalDm.Infrastructure/Import/CardSheet.cs:96 -> File.WriteAllText(path, ...)
+- src/LocalDm.Infrastructure/Import/ScriptImportService.Extract.cs:266,270 -> await File.WriteAllTextAsync(...)
+- src/LocalDm.Infrastructure/Import/ScriptImportService.Extract.cs:384 -> File.WriteAllText(CachePath(hash), ...)
+以上三处均未采用临时文件 + File.Replace/File.Move 原子写入。
+
+=== E1 ===
+apps/pc-ui/src/ProductionLibraryScreen.tsx:684:
+  <b style={{ fontSize: `${Math.min(30, 112 / chars)}cqw` }}>{row.title}</b>
+apps/pc-ui/src/generated/v2-pc.css:71:
+  #dm-v2 .nc b{position:absolute;right:13cqw;top:13cqw;writing-mode:vertical-rl;text-orientation:upright;...;white-space:nowrap}
+仅限制最大字号 30cqw，无最小字号下限（如 Math.max）。30 字时 112/30 ≈ 3.73cqw，字数越多越小。
+
+=== E2 ===
+apps/pc-ui/src/ProductionShell.tsx:3341, 3781, 3906 (「读取更早记录」按钮)
+apps/pc-ui/src/generated/v2-pc.css:29: #dm-v2 .top{position:absolute;left:0;right:0;top:0;height:72px;...;z-index:20}
+apps/pc-ui/src/generated/v2-pc.css:130: #dm-v2 .hist{position:absolute;left:96px;width:830px;top:84px;height:180px;...}
+apps/pc-ui/src/styles/live-house.css:775: #dm-v2 .sc[data-live-scene="host"] > .hist{display:flex;flex-direction:column;justify-content:flex-start;height:auto;min-height:0;max-height:none;overflow-y:auto;padding:var(--v2-space-2) var(--v2-space-2) var(--v2-space-3) 0;...}
+（本机未装 Playwright / 未起 PC 前端实机渲染，无法直接截图确认顶栏是否裁掉按钮一半。）
+
+=== E4 ===
+global.json:1-10:
+  "sdk": { "version": "10.0.402", "rollForward": "latestPatch", "allowPrerelease": false }
+本机 dotnet --info:
+  .NET SDK: 10.0.405 [C:\Program Files\dotnet\sdk]
+因配置为 latestPatch，patch 小版本（402 -> 405）可自动向前滚动，并非完全锁死 10.0.402；但 feature band（10.0.4xx）仍被锁定。

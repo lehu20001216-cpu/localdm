@@ -999,6 +999,70 @@ public sealed class ImportInventoryTests : IDisposable
         File.WriteAllBytes(full, bytes);
     }
 
+    [Fact]
+    public async Task Invariant_P4_full_import_preserves_every_usable_file_including_unclassified_assets()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var story = Directory.CreateDirectory(Path.Combine(_root, "p4-story")).FullName;
+        Directory.CreateDirectory(Path.Combine(story, "组织者手册"));
+        Directory.CreateDirectory(Path.Combine(story, "角色本"));
+        Directory.CreateDirectory(Path.Combine(story, "9.未分类补充"));
+
+        await File.WriteAllBytesAsync(Path.Combine(story, "组织者手册", "手册.pdf"), MinimalPdfBytes(), ct);
+        await File.WriteAllBytesAsync(Path.Combine(story, "角色本", "甲.pdf"), MinimalPdfBytes(), ct);
+        await File.WriteAllTextAsync(Path.Combine(story, "9.未分类补充", "场外说明.txt"), "开场前宣读注意事项", Encoding.UTF8, ct);
+        await File.WriteAllBytesAsync(Path.Combine(story, "9.未分类补充", "平面图.png"), CreateMinimalPng(7, 320, 240), ct);
+
+        var dataRoot = Directory.CreateDirectory(Path.Combine(_root, "p4-data")).FullName;
+        var service = new ScriptImportService(new ScriptImportOptions
+        {
+            DataRoot = dataRoot,
+            Extractor = new StubExtractor(),
+        });
+
+        var scan = service.Scan(story);
+        var extraction = await service.ExtractAsync(story, scan.Groups, progress: null, ct);
+        var flow = new ScriptFlow
+        {
+            Steps =
+            [
+                new ScriptFlowStep
+                {
+                    StepId = "s1",
+                    Title = "开场",
+                    Kind = ScriptStepKind.Intro,
+                    Hint = "开场提示",
+                    SourceRef = "组织者手册 p1",
+                },
+            ],
+            Layering = new ScriptLayering
+            {
+                OrganizerGroup = "组织者手册",
+                GroupKinds = scan.Groups.ToDictionary(g => g.Name, g => g.Kind.ToString(), StringComparer.Ordinal),
+                PublicPages = [1],
+                PublicLayerReviewConfirmed = true,
+            },
+        };
+        flow = flow with
+        {
+            Layering = flow.Layering! with
+            {
+                PublicLayerReviewFingerprint = ScriptLayering.ComputeReviewFingerprint(extraction.Sources, flow.Layering!),
+            },
+        };
+
+        var built = await service.BuildAsync(extraction, "P4全量导入契约剧本", 4, flow, ct);
+        var inventory = built.Build.Package.ImportInventory;
+        Assert.NotNull(inventory);
+
+        // P4 不变量：目录内全部 4 个可用原件均须入库登记，不得在导入阶段擅自丢弃未分类文件
+        Assert.Equal(4, inventory!.FolderFileCount);
+        Assert.Equal(4, inventory.Entries.Count);
+        Assert.DoesNotContain(inventory.Entries, e => e.Disposition == ImportFileDisposition.Excluded);
+        Assert.Contains(inventory.Entries, e => e.RelativePath == "9.未分类补充/场外说明.txt");
+        Assert.Contains(inventory.Entries, e => e.RelativePath == "9.未分类补充/平面图.png");
+    }
+
     private static byte[] CreateMinimalJpeg(byte tag) =>
         [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, tag, 0xFF, 0xD9];
 

@@ -1,0 +1,58 @@
+TAP version 13
+# Subtest: REQ-0004 盲审打包：外人加了 hotfix 标签
+ok 1 - REQ-0004 盲审打包：外人加了 hotfix 标签
+  ---
+  duration_ms: 86.494962
+  type: 'test'
+  ...
+# Subtest: REQ-0004 豁免审计：外人加了 hotfix 标签
+ok 2 - REQ-0004 豁免审计：外人加了 hotfix 标签
+  ---
+  duration_ms: 7.006233
+  type: 'test'
+  ...
+# Subtest: REQ-0004 盲审打包：外人加了 emergency-override 标签
+ok 3 - REQ-0004 盲审打包：外人加了 emergency-override 标签
+  ---
+  duration_ms: 73.585891
+  type: 'test'
+  ...
+# Subtest: REQ-0004 豁免审计：外人加了 emergency-override 标签
+ok 4 - REQ-0004 豁免审计：外人加了 emergency-override 标签
+  ---
+  duration_ms: 6.735869
+  type: 'test'
+  ...
+# Subtest: REQ-0004 盲审打包：所有者加了 hotfix 标签
+ok 5 - REQ-0004 盲审打包：所有者加了 hotfix 标签
+  ---
+  duration_ms: 77.483104
+  type: 'test'
+  ...
+# Subtest: REQ-0004 豁免审计：所有者加了 hotfix 标签
+ok 6 - REQ-0004 豁免审计：所有者加了 hotfix 标签
+  ---
+  duration_ms: 7.043526
+  type: 'test'
+  ...
+# Subtest: REQ-0004 盲审打包：所有者但没有标签
+ok 7 - REQ-0004 盲审打包：所有者但没有标签
+  ---
+  duration_ms: 70.050907
+  type: 'test'
+  ...
+# Subtest: REQ-0004 豁免审计：所有者但没有标签
+ok 8 - REQ-0004 豁免审计：所有者但没有标签
+  ---
+  duration_ms: 3.287488
+  type: 'test'
+  ...
+1..8
+# tests 8
+# suites 0
+# pass 8
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 512.14603

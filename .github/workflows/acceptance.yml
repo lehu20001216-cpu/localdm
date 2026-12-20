@@ -1,0 +1,83 @@
+name: 外部验收（汇报核查与测试）
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: acceptance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      has_reports: ${{ steps.guard.outputs.has_reports }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - name: 是否附了汇报
+        id: guard
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # 锁定与范围检查在 acceptance-guard.yml 里用目标分支的脚本跑；这里只判断要不要跑测试
+          if git diff --name-only "$BASE" "$HEAD" | grep -q '^docs/acceptance/reports/.*[.]json$'; then
+            echo "has_reports=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_reports=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: 汇报溯源与抽样重跑
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: node scripts/acceptance/verify-report.mjs --base "$BASE" --head "$HEAD" --pr-author "$PR_AUTHOR"
+
+  windows-acceptance:
+    needs: report
+    if: needs.report.outputs.has_reports == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: pnpm install --frozen-lockfile
+      - run: dotnet tool restore
+      - name: 修前失败、修后通过检查
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: 'utf-8'
+        run: node scripts/acceptance/fail-to-pass.mjs --base "$BASE" --head "$HEAD"
+      - name: 变异测试（只测改动行）
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: 'utf-8'
+        run: node scripts/acceptance/mutate.mjs --base "$BASE" --head "$HEAD"

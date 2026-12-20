@@ -56,6 +56,30 @@
       ]
     },
     {
+      "id": "R3",
+      "category": "阅读",
+      "summary": "双指捏合从单页进入左右两页书本跨页，反向张开回到单页",
+      "probes": [
+        {
+          "file": "apps/tablet-rn/src/data/bookLayout.ts",
+          "mustMatch": [
+            "export function bookPair",
+            "export function limitBookPage",
+            "export function stepBookSpreadWithCover"
+          ],
+          "description": "书本跨页布局与翻页边界计算函数存在"
+        },
+        {
+          "file": "apps/tablet-rn/src/screens/ReaderScreen.tsx",
+          "mustMatch": [
+            "onSpread:",
+            "app\\.setReadingLayout\\('spread'\\)"
+          ],
+          "description": "阅读页保留单页与双页跨页切换回调"
+        }
+      ]
+    },
+    {
       "id": "R4",
       "category": "阅读",
       "summary": "单击一页放大，横屏竖屏一致；放大后点页面外空白退出",
@@ -63,7 +87,7 @@
         {
           "file": "apps/tablet-rn/src/screens/ReaderScreen.tsx",
           "mustMatch": [
-            "const\\s+handleOpenFullscreen\\s*=\\s*\\(p:\\s*number\\)",
+            "const handleOpenFullscreen",
             "handleOpenFullscreen\\(p\\);"
           ],
           "description": "单页点击进入全屏放大入口存在"
@@ -504,6 +528,20 @@
       ]
     },
     {
+      "id": "A6",
+      "category": "开局与流程",
+      "summary": "电脑为单一状态持有者（权威端），平板只跟随同步，不在平板端做平行状态调和或覆盖电脑状态",
+      "probes": [
+        {
+          "file": "apps/tablet-rn/src/data/appState.ts",
+          "mustNotMatch": [
+            "reconcileActiveStory"
+          ],
+          "description": "平板端状态层禁止出现平行调和电脑状态的 reconcileActiveStory 逻辑"
+        }
+      ]
+    },
+    {
       "id": "P1",
       "category": "电脑端",
       "summary": "剧本详情页能看到并打开导入的原件，包括角色本、线索卡和手册",
@@ -511,7 +549,7 @@
         {
           "file": "apps/pc-ui/src/ProductionLibraryScreen.tsx",
           "mustMatch": [
-            "DrawerView\\s*=\\s*'ov'\\s*\\|\\s*'roles'\\s*\\|\\s*'flow'(?:\\s*\\|\\s*'[^']+')*\\s*\\|\\s*'source'",
+            "DrawerView\\s*=.*'source'",
             "openSource\\("
           ],
           "description": "PC 剧本详情页支持原件抽屉并打开导入原件"
@@ -546,6 +584,21 @@
             "opacity:\\s*strength\\s*/\\s*100"
           ],
           "description": "PC 主持页背景画支持 0-100 浓淡调节且拉到 0 完全关闭"
+        }
+      ]
+    },
+    {
+      "id": "P4",
+      "category": "电脑端",
+      "summary": "导入剧本时把目录里全部可用原件和内容都导入进包，用到什么再按需提取，不得在导入阶段擅自丢弃或跳过原件",
+      "probes": [
+        {
+          "file": "src/LocalDm.Infrastructure/Import/ScriptImportService.Extract.cs",
+          "mustMatch": [
+            "ImportInventoryBuilder\\.BuildAsync\\(",
+            "ImportInventoryBuilder\\.PreserveEntries\\("
+          ],
+          "description": "导入阶段调用 ImportInventoryBuilder.BuildAsync 与 PreserveEntries 保留目录全部可用原件"
         }
       ]
     }

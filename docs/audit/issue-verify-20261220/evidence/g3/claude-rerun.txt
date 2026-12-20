@@ -1,0 +1,1 @@
+Claude 独立重跑 2026-12-20 13:40:48，HEAD 11652572：dotnet test --filter IssueVerify1220 → 总计 4 / 成功 4 / 失败 0（B7、C7、C8、D13）

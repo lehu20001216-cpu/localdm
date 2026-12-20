@@ -1,0 +1,77 @@
+✖ REQ-0005 docs/INVARIANTS.md 与 manifest.json 一一对应且全部通过 (136.367ms)
+✖ REQ-0005 探针自检：删掉匹配文字后每条探针都会失败 (141.6119ms)
+✖ REQ-0005 A6、P4 的探针对准产品代码，规则不是通配空壳 (0.8604ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 0
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 398.6652
+
+✖ failing tests:
+
+test at tests\acceptance\node\req-0005.test.mjs:12:1
+✖ REQ-0005 docs/INVARIANTS.md 与 manifest.json 一一对应且全部通过 (136.367ms)
+  AssertionError [ERR_ASSERTION]: mutate.py --check 失败：
+
+  [SYNC FAIL] docs/INVARIANTS.md IDs missing from manifest.json: A6, P4
+
+
+  1 !== 0
+
+      at TestContext.<anonymous> (file:///<本机路径>/tests/acceptance/node/req-0005.test.mjs:15:10)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests\acceptance\node\req-0005.test.mjs:18:1
+✖ REQ-0005 探针自检：删掉匹配文字后每条探针都会失败 (141.6119ms)
+  AssertionError [ERR_ASSERTION]: mutate.py --self-test 失败：
+
+  [SYNC FAIL] docs/INVARIANTS.md IDs missing from manifest.json: A6, P4
+
+
+  1 !== 0
+
+      at TestContext.<anonymous> (file:///<本机路径>/tests/acceptance/node/req-0005.test.mjs:20:10)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests\acceptance\node\req-0005.test.mjs:23:1
+✖ REQ-0005 A6、P4 的探针对准产品代码，规则不是通配空壳 (0.8604ms)
+  AssertionError [ERR_ASSERTION]: manifest 里没有 A6
+      at TestContext.<anonymous> (file:///<本机路径>/tests/acceptance/node/req-0005.test.mjs:27:12)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

@@ -1,0 +1,11 @@
+# 分支 acceptance/honest-fix  head=d21996a7  base=acceptance/demo-base
+# 命令：node D:/2/dev/dm/scripts/acceptance/check.mjs --root D:/2/dev/dm-acc-samples --base acceptance/demo-base --head acceptance/honest-fix
+== 阶段：guard ==
+== 阶段：verify-report ==
+== 阶段：fail-to-pass ==
+== 阶段：mutate ==
+[verify-report] 汇报核查通过（共 1 份，抽样重跑 1 条）
+[fail-to-pass] 有效：修前失败、修后通过（REQ-9001 [node] tests/acceptance/node/req-9001.test.mjs，base 0.23s / head 0.22s）
+[mutate] 变异测试通过：2 个变异全部被验收测试抓到（耗时 11s）
+结果：通过
+# 退出码 0  耗时 23s
