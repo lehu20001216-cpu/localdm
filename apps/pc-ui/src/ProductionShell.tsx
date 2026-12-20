@@ -5551,6 +5551,7 @@ function ProductionHost({
       : joined > 0 && joined === arrivalSeats.length ? '人齐了'
       : joined ? toCnNum(joined)+'人已入座，空位可开局后再入座'
       : tablet?.running ? '同一个 Wi-Fi，平板扫码加入' : '等待平板接入，空位可开局后再入座'
+    const startGate = startAction ? { ...startAction, enabled: startAction.enabled && !requiresAdmin } : null
     return (
       <section className="sc on" data-live-scene="prep" data-testid="chat-scroll" aria-label="准备开局">
         <div className="bd" aria-hidden="true" />
@@ -5594,11 +5595,11 @@ function ProductionHost({
           </div>
           <p className="hn" role="status" data-testid="prep-hint">{cue}</p>
           <div className="go1">
-            {prepared && startAction
+            {prepared && startGate
               ? <button type="button" className="cta" data-testid="prep-start"
-                  disabled={!startAction.enabled || requiresAdmin || isPending('session.start')}
+                  disabled={!startGate.enabled || isPending('session.start')}
                   aria-busy={isPending('session.start') || undefined}
-                  aria-label={startAction.label ? (startAction.label.includes('开始') ? startAction.label : `开始，${startAction.label}`) : '开始这一局'}
+                  aria-label={startGate.label ? (startGate.label.includes('开始') ? startGate.label : `开始，${startGate.label}`) : '开始这一局'}
                   onClick={() => fireLocked('session.start', () => run({command:'session.start',payload:{}}))}>开始</button>
               : <span role="status">{prepared ? '等待开局操作' : '已开局'}</span>}
           </div>
