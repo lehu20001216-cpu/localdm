@@ -57,7 +57,7 @@ function extractMentionedFiles(reports, candidateFiles) {
   })
 }
 
-function defaultRunStryker({ kind, entries, testCmd, root, timeoutMs }) {
+function defaultRunStryker({ kind, entries, testCmd, dotnetFilter, root, timeoutMs }) {
   const started = Date.now()
   if (kind === 'js') {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'localdm-stryker-'))
@@ -128,23 +128,42 @@ function defaultRunStryker({ kind, entries, testCmd, root, timeoutMs }) {
   }
   const survived = []
   let totalElapsed = 0
+  const testProjDir = path.join(root, 'tests', 'acceptance', 'dotnet')
   for (const [csproj, projEntries] of byProj.entries()) {
+    const projDir = path.posix.dirname(csproj)
     const mutateExpr = projEntries
-      .flatMap(e => e.ranges.map(r => `${e.file}{${r.start}..${r.end}}`))
+      .flatMap(e => {
+        const relToProj = path.posix.relative(projDir, e.file)
+        return e.ranges.map(r => `${relToProj}{${r.start}..${r.end}}`)
+      })
       .join(',')
     const remainingMs = Math.max(1000, timeoutMs - totalElapsed * 1000)
-    const r = spawnSync('dotnet', [
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'localdm-stryker-cs-'))
+    const args = [
       'dotnet-stryker',
-      '--project', csproj,
-      '--test-project', 'tests/acceptance/dotnet/LocalDm.Acceptance.Tests.csproj',
+      '--project', path.posix.basename(csproj),
       '--mutate', mutateExpr,
       '--reporter', 'json',
-    ], {
-      cwd: root,
-      encoding: 'utf8',
-      timeout: remainingMs,
-      shell: false,
-    })
+      '--output', outDir,
+    ]
+    if (dotnetFilter) {
+      args.push('--test-case-filter', dotnetFilter)
+    }
+    let r
+    try {
+      r = spawnSync('dotnet', args, {
+        cwd: testProjDir,
+        encoding: 'utf8',
+        timeout: remainingMs,
+        shell: false,
+      })
+    } finally {
+      try {
+        fs.rmSync(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 })
+      } catch {
+        // Windows 临时目录句柄释放延迟不应覆盖真实变异测试结论
+      }
+    }
     totalElapsed = (Date.now() - started) / 1000
     if (r.error && r.error.code === 'ETIMEDOUT') {
       return { timedOut: true, survived: [], elapsedSec: totalElapsed, output: r.stderr || '' }
@@ -191,6 +210,7 @@ export async function runMutate({
   const parsedReports = []
   const allowedGlobs = []
   const nodeTestTargets = []
+  const dotnetTestFilters = []
   for (const rp of reportPaths) {
     const raw = readReport(head, rp, root)
     if (!raw) continue
@@ -201,6 +221,7 @@ export async function runMutate({
     for (const g of req.allowed_paths || []) allowedGlobs.push(g)
     for (const t of req.tests || []) {
       if (t.runner === 'node') nodeTestTargets.push(`node --test ${t.target}`)
+      if (t.runner === 'dotnet' && t.target) dotnetTestFilters.push(t.target)
     }
   }
 
@@ -223,12 +244,13 @@ export async function runMutate({
     return { ok: true, lines: ['关联需求没有 node 验收测试，跳过 JS 变异测试'], warnings: [], data: { entries: [] } }
   }
   const testCmd = nodeTestTargets.join(' && ')
+  const dotnetFilter = dotnetTestFilters.join('|')
   const runBatch = (batchEntries, timeoutSec) => {
     const results = []
     for (const kind of ['js', 'cs']) {
       const sub = batchEntries.filter(e => e.kind === kind)
       if (sub.length === 0) continue
-      results.push(runStryker({ kind, entries: sub, testCmd, root, timeoutMs: timeoutSec * 1000 }))
+      results.push(runStryker({ kind, entries: sub, testCmd, dotnetFilter, root, timeoutMs: timeoutSec * 1000 }))
     }
     return results
   }
