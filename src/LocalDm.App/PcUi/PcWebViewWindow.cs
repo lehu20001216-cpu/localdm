@@ -717,26 +717,34 @@ public sealed class PcWebViewWindow : Window
             if (needWireCore)
             {
                 core.ContentLoading += (_, _) => { if (!_closed) _documentLoaded = true; };
-                core.WebMessageReceived += (_, e) =>
+                core.WebMessageReceived += async (_, e) =>
                 {
-                    if (_closed || !_documentLoaded || _endpoint is null) return;
-                    var response = _endpoint.Handle(e.Source, core.Source, RefreshRevision(), e.WebMessageAsJson);
-                    if (response is not null && !_closed && IsAllowedDocumentSource(core.Source))
-                        core.PostWebMessageAsJson(response);
-                    // 先发送已执行请求的响应，再切换代次。旧信封永远不能在新 guard 中重放。
-                    if (!_closed && IsAllowedDocumentSource(core.Source) && _endpoint.NeedsEpochRotation)
+                    if (_closed || !_documentLoaded || _endpoint is not { } endpoint) return;
+                    try
                     {
-                        var previousEpoch = _epoch;
-                        _epoch = Guid.NewGuid();
+                        var response = await endpoint.HandleAsync(e.Source, core.Source, RefreshRevision(), e.WebMessageAsJson);
+                        if (_closed || !_documentLoaded) return;
+                        if (response is not null && IsAllowedDocumentSource(core.Source))
+                            core.PostWebMessageAsJson(response);
+                        // 先发送已执行请求的响应，再切换代次。旧信封永远不能在新 guard 中重放。
+                        if (!_closed && IsAllowedDocumentSource(core.Source) && endpoint.NeedsEpochRotation && ReferenceEquals(_endpoint, endpoint))
+                        {
+                            var previousEpoch = _epoch;
+                            _epoch = Guid.NewGuid();
 #if DEBUG
-                        _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup, _devOrigin);
+                            _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup, _devOrigin);
 #else
-                        _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup);
+                            _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup);
 #endif
-                        core.PostWebMessageAsJson(JsonSerializer.Serialize(new { kind = "context-rotated", version = 1,
-                            previousEpoch, epoch = _epoch, revision = RefreshRevision() }, _wireJson));
+                            core.PostWebMessageAsJson(JsonSerializer.Serialize(new { kind = "context-rotated", version = 1,
+                                previousEpoch, epoch = _epoch, revision = RefreshRevision() }, _wireJson));
+                        }
+                        PublishSnapshot(force: true);
                     }
-                    PublishSnapshot(force: true);
+                    catch (Exception)
+                    {
+                        // 窗口关闭或内核释放期间忽略异步消息异常，防止未捕获异常逃出事件回调。
+                    }
                 };
                 core.NavigationCompleted += (_, e) =>
                 {

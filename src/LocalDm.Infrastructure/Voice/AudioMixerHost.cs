@@ -379,3 +379,137 @@ public sealed class AudioMixerHost : IDisposable
         public void Dispose() { }
     }
 }
+
+/// <summary>
+/// 轻量级线性淡入/淡出包络包装器：避免 BGM 停歌或切歌直接硬切波形产生咔哒声。
+/// 触发 <see cref="BeginFadeOut"/> 后按帧线性将增益降至 0，归零后返回 0 采样并触发一次性完成回调。
+/// </summary>
+internal sealed class LinearFadeSampleProvider : ISampleProvider
+{
+    public const int DefaultFadeInMilliseconds = 50;
+    public const int DefaultFadeOutMilliseconds = 100;
+
+    private readonly ISampleProvider _source;
+    private readonly int _channels;
+    private readonly int _fadeInFrames;
+    private readonly int _fadeOutFrames;
+    private Action? _onFadeOutCompleted;
+    private int _fadeInFramesElapsed;
+    private int _fadeOutRequested;
+    private int _fadeOutFramesElapsed;
+    private float _currentGain;
+    private float _fadeOutStartGain = 1f;
+    private bool _fadeOutInitialized;
+    private bool _completed;
+
+    public LinearFadeSampleProvider(
+        ISampleProvider source,
+        int fadeOutMilliseconds = DefaultFadeOutMilliseconds,
+        int fadeInMilliseconds = DefaultFadeInMilliseconds,
+        Action? onFadeOutCompleted = null)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        _source = source;
+        _channels = Math.Max(1, source.WaveFormat.Channels);
+        _fadeInFrames = Math.Max(0, (int)((long)source.WaveFormat.SampleRate * Math.Max(0, fadeInMilliseconds) / 1000));
+        _fadeOutFrames = Math.Max(1, (int)((long)source.WaveFormat.SampleRate * Math.Max(1, fadeOutMilliseconds) / 1000));
+        _currentGain = _fadeInFrames > 0 ? 0f : 1f;
+        _onFadeOutCompleted = onFadeOutCompleted;
+    }
+
+    public WaveFormat WaveFormat => _source.WaveFormat;
+
+    public bool IsFadingOut => Volatile.Read(ref _fadeOutRequested) != 0;
+
+    public void BeginFadeOut()
+    {
+        Volatile.Write(ref _fadeOutRequested, 1);
+    }
+
+    public int Read(Span<float> buffer)
+    {
+        if (_completed)
+        {
+            return 0;
+        }
+
+        var read = _source.Read(buffer);
+        if (read <= 0)
+        {
+            if (IsFadingOut)
+            {
+                MarkCompleted();
+            }
+            return 0;
+        }
+
+        var fadingOut = IsFadingOut;
+        if (!fadingOut && _fadeInFramesElapsed >= _fadeInFrames)
+        {
+            _currentGain = 1f;
+            return read;
+        }
+
+        var written = 0;
+        var index = 0;
+        while (index < read)
+        {
+            var frameSamples = Math.Min(_channels, read - index);
+            float gain;
+            if (fadingOut)
+            {
+                if (!_fadeOutInitialized)
+                {
+                    _fadeOutInitialized = true;
+                    _fadeOutStartGain = _currentGain;
+                    _fadeOutFramesElapsed = 0;
+                }
+
+                var remaining = _fadeOutFrames - _fadeOutFramesElapsed;
+                if (remaining <= 0)
+                {
+                    MarkCompleted();
+                    break;
+                }
+
+                _fadeOutFramesElapsed++;
+                gain = _fadeOutStartGain * Math.Max(0f, (_fadeOutFrames - _fadeOutFramesElapsed) / (float)_fadeOutFrames);
+                _currentGain = gain;
+            }
+            else if (_fadeInFramesElapsed < _fadeInFrames)
+            {
+                _fadeInFramesElapsed++;
+                gain = Math.Min(1f, _fadeInFramesElapsed / (float)_fadeInFrames);
+                _currentGain = gain;
+            }
+            else
+            {
+                gain = 1f;
+                _currentGain = 1f;
+            }
+
+            for (var ch = 0; ch < frameSamples; ch++)
+            {
+                buffer[index + ch] *= gain;
+            }
+
+            index += frameSamples;
+            written = index;
+
+            if (fadingOut && _fadeOutFramesElapsed >= _fadeOutFrames)
+            {
+                MarkCompleted();
+                break;
+            }
+        }
+
+        return written;
+    }
+
+    private void MarkCompleted()
+    {
+        _completed = true;
+        _currentGain = 0f;
+        Interlocked.Exchange(ref _onFadeOutCompleted, null)?.Invoke();
+    }
+}

@@ -57,18 +57,105 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
             return null;
         }
         var request = parsed!;
-        if (request.Command is not (PcCommand.LibraryList or PcCommand.LibraryPreview or PcCommand.LibraryIntroReview or PcCommand.LibraryPreviewSource) && dispatch is null) return null;
+        if (!IsLibraryReadCommand(request.Command))
+        {
+            if (dispatch is null) return null;
+            return ExecuteDispatch(request);
+        }
+
+        IReadOnlyList<LibraryPackageRow> rows;
+        IReadOnlyDictionary<string, long>? lastPlayed;
+        try
+        {
+            rows = catalog();
+            lastPlayed = request.Command == PcCommand.LibraryList ? lastPlayedLookup?.Invoke() : null;
+        }
+        catch (Exception)
+        {
+            return Error(request, "operation-failed");
+        }
+
+        return ExecuteLibraryRead(request, rows, lastPlayed);
+    }
+
+    public Task<string?> HandleAsync(
+        string? sender,
+        string? topDocument,
+        long revision,
+        string? json,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_guard.TryAccept(sender, topDocument, revision, json, out var parsed, out var rejection))
+        {
+            // 被拒的命令不回复，前端只能显示兜底提示；留下原因才能查"点了没反应"
+            RunLog.Write("PcIpc", $"拒绝 {rejection} {Describe(json)} 宿主版本={revision}");
+            return Task.FromResult<string?>(null);
+        }
+
+        var request = parsed!;
+        if (!IsLibraryReadCommand(request.Command))
+        {
+            if (dispatch is null) return Task.FromResult<string?>(null);
+            return Task.FromResult<string?>(ExecuteDispatch(request));
+        }
+
+        // 在调用线程（WPF UI 线程）完成轻量目录快照捕获，再把投影与缩略图渲染卸载到后台线程池。
+        IReadOnlyList<LibraryPackageRow> rows;
+        IReadOnlyDictionary<string, long>? lastPlayed;
+        try
+        {
+            rows = catalog().ToArray();
+            lastPlayed = request.Command == PcCommand.LibraryList ? lastPlayedLookup?.Invoke() : null;
+        }
+        catch (Exception)
+        {
+            return Task.FromResult<string?>(Error(request, "operation-failed"));
+        }
+
+        return Task.Run<string?>(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ExecuteLibraryRead(request, rows, lastPlayed);
+        }, cancellationToken);
+    }
+
+    private static bool IsLibraryReadCommand(PcCommand command) =>
+        command is PcCommand.LibraryList
+            or PcCommand.LibraryPreview
+            or PcCommand.LibraryIntroReview
+            or PcCommand.LibraryPreviewSource;
+
+    private string ExecuteDispatch(PcRequest request)
+    {
         object? data;
         try
         {
-            IReadOnlyList<LibraryPackageRow> rows = request.Command is PcCommand.LibraryList or PcCommand.LibraryPreview or PcCommand.LibraryIntroReview or PcCommand.LibraryPreviewSource ? catalog() : [];
+            data = dispatch?.Invoke(request);
+        }
+        catch (Exception)
+        {
+            // Do not serialize exceptions, local paths, or raw package data.
+            return Error(request, "operation-failed");
+        }
+
+        return SerializeOutcome(request, data);
+    }
+
+    private string ExecuteLibraryRead(
+        PcRequest request,
+        IReadOnlyList<LibraryPackageRow> rows,
+        IReadOnlyDictionary<string, long>? lastPlayed)
+    {
+        object? data;
+        try
+        {
             data = request.Command switch
             {
-                PcCommand.LibraryList => BuildLibraryRows(rows),
+                PcCommand.LibraryList => BuildLibraryRows(rows, lastPlayed),
                 PcCommand.LibraryPreview when request.Package is { } key => LibraryPreviewProjection.Find(rows, key),
                 PcCommand.LibraryIntroReview when request.Package is { } key => LibraryPreviewProjection.FindIntroReview(rows, key),
                 PcCommand.LibraryPreviewSource when request.SourcePreview is { } src => LibraryPreviewProjection.RenderSourceThumbnail(rows, src.Package, src.FileId, src.PageNumber),
-                _ => dispatch?.Invoke(request),
+                _ => null,
             };
         }
         catch (Exception)
@@ -76,14 +163,21 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
             // Do not serialize exceptions, local paths, or raw package data.
             return Error(request, "operation-failed");
         }
+
+        return SerializeOutcome(request, data);
+    }
+
+    private static string SerializeOutcome(PcRequest request, object? data)
+    {
         if (data is null) return Error(request, "not-found-or-rejected");
         return JsonSerializer.Serialize(new { version = 1, requestId = request.RequestId,
             epoch = request.Epoch, revision = request.Revision, ok = true, data }, Json);
     }
 
-    private PcLibraryRow[] BuildLibraryRows(IReadOnlyList<LibraryPackageRow> rows)
+    private static PcLibraryRow[] BuildLibraryRows(
+        IReadOnlyList<LibraryPackageRow> rows,
+        IReadOnlyDictionary<string, long>? lastPlayed)
     {
-        var lastPlayed = lastPlayedLookup?.Invoke();
         return rows.Select(row =>
         {
             long? playedAt = lastPlayed is not null && lastPlayed.TryGetValue(row.Package.PackageId, out var ts) ? ts : null;

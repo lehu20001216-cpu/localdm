@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 using LocalDm.Core.Domain;
@@ -36,7 +37,8 @@ public sealed partial class ScriptImportService
         var files = usable
             .SelectMany(group => group.Files.Select(path => (Group: group, Path: path)))
             .ToArray();
-        var manifestHash = ManifestHashFor(files.Select(f => f.Path));
+        var fileHashCache = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var manifestHash = ManifestHashFor(files.Select(f => f.Path), fileHashCache);
         var identity = await _extractor.GetIdentityAsync(cancellationToken);
         var consent = new DataConsent
         {
@@ -93,7 +95,7 @@ public sealed partial class ScriptImportService
             nextPageByGroup[groupSequence] = lastPageSequence;
             var location = new ImportIssueLocation(groupSequence + 1, firstPageSequence, lastPageSequence);
 
-            var extracted = await ExtractOneAsync(fileId, job.Path, job.Kind, job.PageCount, identity, consent, cancellationToken);
+            var extracted = await ExtractOneAsync(fileId, job.Path, job.Kind, job.PageCount, identity, consent, fileHashCache, cancellationToken);
             if (extracted.Blocked is { } blocked)
             {
                 // 预检或授权没过：整批停下，界面显示脱敏原因，不再继续上送别的页。
@@ -133,7 +135,8 @@ public sealed partial class ScriptImportService
                 storyRoot,
                 confirmedGroups,
                 fallbackOcr: BgmOcrService.CreateDefaultLocalOcr(),
-                cancellationToken: cancellationToken).ConfigureAwait(false)
+                cancellationToken: cancellationToken,
+                fileHashCache: fileHashCache).ConfigureAwait(false)
             : null;
 
         return new ScriptExtraction
@@ -263,11 +266,11 @@ public sealed partial class ScriptImportService
         var flowPath = Path.Combine(packagesDir, stem + ".flow.json");
 
         var options = new JsonSerializerOptions { WriteIndented = true };
-        await File.WriteAllTextAsync(
+        await AtomicFile.WriteAllTextAsync(
             packagePath,
             JsonSerializer.Serialize(built.Package, options),
             cancellationToken);
-        await File.WriteAllTextAsync(
+        await AtomicFile.WriteAllTextAsync(
             flowPath,
             JsonSerializer.Serialize(flow, options),
             cancellationToken);
@@ -301,9 +304,10 @@ public sealed partial class ScriptImportService
         int pageCount,
         ToolIdentity identity,
         DataConsent consent,
+        ConcurrentDictionary<string, string>? fileHashCache,
         CancellationToken cancellationToken)
     {
-        var hash = SourceIndex.ComputeFileHash(path);
+        var hash = GetOrComputeFileHash(path, fileHashCache);
         var source = SourceIndex.BuildSourceFile(
             fileId,
             path,
@@ -381,7 +385,7 @@ public sealed partial class ScriptImportService
             var payload = new CachedPage(
                 CacheVersion,
                 spans.Select(span => new CachedBatch(span.PageNumber, span.BlockNumber, span.ToolLocator, span.OriginalText)).ToArray());
-            File.WriteAllText(CachePath(hash), JsonSerializer.Serialize(payload));
+            AtomicFile.WriteAllText(CachePath(hash), JsonSerializer.Serialize(payload));
         }
         catch (IOException)
         {
@@ -414,17 +418,33 @@ public sealed partial class ScriptImportService
     /// 材料清单 hash：文件名 + 内容 hash，与命令行原有算法一致。
     /// 授权绑定的是这一批材料，而不是单个文件。
     /// </summary>
-    private static string ManifestHashFor(IEnumerable<string> files)
+    private static string ManifestHashFor(
+        IEnumerable<string> files,
+        ConcurrentDictionary<string, string>? hashCache = null)
     {
         var builder = new System.Text.StringBuilder();
         foreach (var file in files)
         {
+            var fullPath = Path.GetFullPath(file);
+            var hash = hashCache is not null
+                ? hashCache.GetOrAdd(fullPath, SourceIndex.ComputeFileHash)
+                : SourceIndex.ComputeFileHash(fullPath);
             builder.Append(Path.GetFileName(file)).Append('|')
-                .Append(SourceIndex.ComputeFileHash(file))
+                .Append(hash)
                 .Append('\n');
         }
 
         return ManifestFingerprint.ComputeSha256Text(builder.ToString());
+    }
+
+    private static string GetOrComputeFileHash(
+        string path,
+        ConcurrentDictionary<string, string>? hashCache)
+    {
+        var fullPath = Path.GetFullPath(path);
+        return hashCache is not null
+            ? hashCache.GetOrAdd(fullPath, SourceIndex.ComputeFileHash)
+            : SourceIndex.ComputeFileHash(fullPath);
     }
 
     /// <summary>
