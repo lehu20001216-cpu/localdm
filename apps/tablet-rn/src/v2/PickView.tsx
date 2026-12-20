@@ -108,9 +108,9 @@ export function PickView(p: PickViewProps) {
   const showTakenOwner = role?.state === 'taken' && p.phase === 'pick' && !p.released;
   const ownerText = role?.owner || '已有人选';
   const faceSize = (tall ? 70 : 76) * Math.max(s, 0.8);
-  const claimRight = tall ? 32 : 44;
+  const claimRight = tall ? 40 : 44;
   const ownerReserve = showTakenOwner && !tall ? Math.min(300, Math.max(180, Math.round(w * 0.28))) : 0;
-  const rightReserve = seated && !tall ? 430 : (tall ? 132 : 150) + ownerReserve;
+  const rightReserve = seated && !tall ? 430 : 150 + ownerReserve;
   const rowWidth = Math.max(120, w - claimRight - rightReserve);
   const fadeStop = Math.max(0, Math.min(1, 1 - (tall ? 44 : 60) / rowWidth));
   const ownerMaxW = tall ? Math.min(340, Math.max(180, w - 94)) : Math.max(160, ownerReserve - 20);
