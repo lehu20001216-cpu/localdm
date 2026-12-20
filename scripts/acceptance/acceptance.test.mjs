@@ -8,7 +8,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { describe, it } from 'node:test'
 
-import { addedLines, parseAddedLinesFromDiff } from './lib.mjs'
+import { addedLines, parseAddedLinesFromDiff, withWorktree } from './lib.mjs'
 import { runGuard } from './guard.mjs'
 import { runVerifyReport } from './verify-report.mjs'
 import { runFailToPass } from './fail-to-pass.mjs'
@@ -179,7 +179,7 @@ describe('guard.mjs', () => {
 })
 
 describe('verify-report.mjs', () => {
-  async function runWithReport(claimOverrides, execStatus = 0, author = 'NormalAuthor', prAuthor = null) {
+  async function runWithReport(claimOverrides, execStatus = 0, author = 'NormalAuthor', prAuthor = null, platform = process.platform) {
     return makeTempRepo(async (dir, baseSha) => {
       writeRel(dir, 'docs/acceptance/evidence/REQ-0001/out.txt', 'ok\n')
       const claim = {
@@ -203,12 +203,22 @@ describe('verify-report.mjs', () => {
         head: headSha,
         root: dir,
         prAuthor,
+        platform,
         sample: 2,
         execCommand: async () => ({ status: execStatus, output: '' }),
         useWorktree: async (_ref, fn) => fn(dir),
       })
     })
   }
+
+  it('非 Windows 上不抽样重跑 dotnet 命令（WPF 测试工程只能在 Windows 跑）', async () => {
+    const claim = { status: '未完成', command: 'dotnet test tests/acceptance/dotnet --filter X' }
+    const linux = await runWithReport(claim, 1, 'NormalAuthor', null, 'linux')
+    assert.equal(linux.ok, true)
+    assert.equal(linux.data.sampled, 0)
+    const win = await runWithReport(claim, 0, 'NormalAuthor', null, 'win32')
+    assert.equal(win.data.sampled, 1)
+  })
 
   it('environment=沙盒 且 status=已证实修复 → 失败', async () => {
     const res = await runWithReport({ environment: '沙盒', status: '已证实修复' })
@@ -360,5 +370,26 @@ describe('mutate.mjs', () => {
     assert.equal(calls.length, 2)
     assert.deepEqual(calls[1], ['src/storage/read.js'])
     assert.match(res.warnings.join('\n'), /警告：变异测试超时/)
+  })
+})
+
+describe('平台与依赖', () => {
+  it('临时 worktree 能用主仓依赖，清理后主仓依赖还在', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'localdm-acc-test-'))
+    try {
+      gitIn(dir, ['init', '-b', 'main'])
+      writeRel(dir, 'a.txt', 'a\n')
+      gitIn(dir, ['add', '.'])
+      gitIn(dir, ['commit', '-m', 'base'])
+      writeRel(dir, 'node_modules/marker/index.js', 'export default 1\n')
+      let seen = false
+      await withWorktree('HEAD', async (wt) => {
+        seen = fs.existsSync(path.join(wt, 'node_modules', 'marker', 'index.js'))
+      }, dir)
+      assert.equal(seen, true)
+      assert.ok(fs.existsSync(path.join(dir, 'node_modules', 'marker', 'index.js')), '清理 worktree 时删掉了主仓依赖')
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

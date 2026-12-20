@@ -265,10 +265,20 @@ export function addedLines(base, head, file, root = defaultRoot()) {
 
 export async function withWorktree(ref, fn, root = defaultRoot()) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'localdm-acc-'))
+  // 临时 worktree 没有依赖：链到主仓的 node_modules，验收测试才能 import yaml 等包。
+  const depsLink = path.join(tmp, 'node_modules')
+  let linked = false
   try {
     git(['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--detach', tmp, ref], root)
+    const deps = path.join(root, 'node_modules')
+    if (fs.existsSync(deps) && !fs.existsSync(depsLink)) {
+      fs.symlinkSync(deps, depsLink, process.platform === 'win32' ? 'junction' : 'dir')
+      linked = true
+    }
     return await fn(tmp)
   } finally {
+    // 先拆链接再删目录，删除不会顺着链接进到主仓的 node_modules。
+    if (linked) fs.unlinkSync(depsLink)
     tryGit(['worktree', 'remove', '--force', tmp], root)
     try {
       fs.rmSync(tmp, { recursive: true, force: true })

@@ -89,6 +89,7 @@ export async function runVerifyReport({
   execCommand = defaultExecCommand,
   useWorktree = withWorktree,
   prAuthor = null,
+  platform = process.platform,
 }) {
   if (!base || !head) {
     throw new Error('verify-report.mjs 需要 --base <ref> 与 --head <ref>')
@@ -234,6 +235,8 @@ export async function runVerifyReport({
           failures.push(`失败：${label} ${safety.reason}`)
         } else if (!Number.isInteger(claim.expect_exit)) {
           failures.push(`失败：${label}.expect_exit 必须是整数`)
+        } else if (claim.command.trim().startsWith('dotnet test ') && platform !== 'win32') {
+          // 验收测试工程是 WPF（Windows 专用）；dotnet 命令由 Windows 任务的 fail-to-pass 在修前修后各跑一遍。
         } else {
           samplePool.push({ label, command: claim.command.trim(), expectExit: claim.expect_exit })
         }
