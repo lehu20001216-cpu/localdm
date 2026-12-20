@@ -129,7 +129,8 @@ export function runGuard({ base, head, staged = false, root }) {
         }
       }
     }
-  } else if (execAuthors.length > 0) {
+  } else if (execAuthors.length > 0 && !staged) {
+    // 只按整个 PR 判：执行者常先提交修复、下一个提交才补汇报
     // 4. 建议：没有汇报文件且有执行者提交 → 只允许 docs/acceptance/proposals/**
     const disallowed = files.filter(f => !matches(f, [PROPOSALS_DIR_GLOB]))
     if (disallowed.length > 0) {
