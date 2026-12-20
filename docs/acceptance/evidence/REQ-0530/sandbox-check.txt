@@ -1,0 +1,5 @@
+REQ-0530 Sandbox Verification (待真机)
+Commit: 4493c0d1af7292d6cac8136d166d3aedb529dfed
+- apps/pc-ui/src/styles/live-house.css: Added top padding and scroll-padding-top calc(var(--v2-top-h, 72px) + var(--v2-space-2)) on #dm-v2 .sc[data-live-scene="host"] > .hist so scrolled messages never tuck under the top bar.
+- Verified via pnpm pc:build (succeeded).
+- Real-device check needed: Scroll host history to top during live session and capture screenshot showing clearance below top bar.

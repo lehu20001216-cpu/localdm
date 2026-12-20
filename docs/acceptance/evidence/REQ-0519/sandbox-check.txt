@@ -1,0 +1,5 @@
+REQ-0519 Sandbox Verification (待真机)
+Commit: 4493c0d1af7292d6cac8136d166d3aedb529dfed
+- apps/pc-ui/src/styles/live-house.css: Raised .vc-rate and .vc-retry hit target min-height to 24px with horizontal padding, explicit foreground color var(--ink), and opacity: 1 for clear contrast.
+- Verified via pnpm pc:build (succeeded).
+- Real-device check needed: Inspect voice rate and retry controls in live host stage and capture screenshot.

@@ -1,0 +1,5 @@
+REQ-0507 Sandbox Verification (待真机)
+Commit: 4493c0d1af7292d6cac8136d166d3aedb529dfed
+- ProductionShell.tsx: Added click and Enter/Space keyboard seeking on inline narration sentences (.sentence-seg), updating sentence focus and dispatching host.seek-sentence.
+- Verified via pnpm pc:typecheck (0 errors), pnpm pc:lint (0 errors, 0 warnings), pnpm pc:build (succeeded).
+- Real-device check needed: Click/keyboard-activate a narration sentence during live TTS reading and capture screenshot.

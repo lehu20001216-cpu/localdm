@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0503",
+  "claims": [
+    {
+      "statement": "未对麦克风/听写链路做盲改，已整理真机核查清单待真实 Windows 主机与物理麦克风实测确认。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0503/device-checklist.md"
+      ],
+      "commit": "4493c0d1af7292d6cac8136d166d3aedb529dfed",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

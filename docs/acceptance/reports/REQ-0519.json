@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0519",
+  "claims": [
+    {
+      "statement": "在 live-house.css 提升 .vc-rate 与 .vc-retry 控件最小点击高度至 24px 并强化文字对比度与不透明度；沙盒构建通过，待真机截图验收。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0519/sandbox-check.txt"
+      ],
+      "commit": "4493c0d1af7292d6cac8136d166d3aedb529dfed",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

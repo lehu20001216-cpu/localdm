@@ -1,0 +1,6 @@
+REQ-0505 Sandbox Verification (待真机)
+Commit: 4493c0d1af7292d6cac8136d166d3aedb529dfed
+- src/LocalDm.Infrastructure/NativeCli/CompositeModelGateway.cs: Enriched host system prompt with tablet-materials boundary and private-audio confirmation guidance (EnrichHostGuidance).
+- apps/pc-ui/src/ProductionShell.tsx: Added inline private-audio confirmation proposal bar in ProductionHost so the host explicitly confirms before dispatching preset private audio.
+- Verified via pnpm pc:typecheck, pnpm pc:lint, pnpm pc:build (all passed).
+- Real-device check needed: Run a live session with real LLM + tablet devices to confirm host dialogue never tells players to read paper materials on the table and requests confirmation before dispatching private audio.

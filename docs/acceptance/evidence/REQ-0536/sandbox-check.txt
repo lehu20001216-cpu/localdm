@@ -1,0 +1,7 @@
+REQ-0536 Sandbox Verification (待真机)
+Commit: 4493c0d1af7292d6cac8136d166d3aedb529dfed
+- PcShellCommandRouter.cs: Extended PcSeat with optional ReadPage, TotalPages, StopPointReady projected via TabletSpikeState.GetReadingStageBoundary.
+- pc-shell-contract.ts: Added optional readPage, totalPages, stopPointReady fields to PcSeat type and strictObject validator.
+- ProductionShell.tsx: Rendered per-seat reading progress badge (e.g. N/M页 · 就绪) on online host seats.
+- Verified via pnpm pc:typecheck, pnpm pc:lint, pnpm pc:build (all passed).
+- Real-device check needed: Connect tablet seat, advance reading pages, and capture PC host seat panel screenshot.

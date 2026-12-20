@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0303",
+  "claims": [
+    {
+      "statement": "在 WebView2Adapter.applyShellState 中按顶层切片做结构共享，未变化的顶层切片保持原有对象引用 ===；已通过 REQ-0303 自动验收测试。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0303/node-test.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0303.test.mjs",
+      "expect_exit": 0,
+      "commit": "4493c0d1af7292d6cac8136d166d3aedb529dfed",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

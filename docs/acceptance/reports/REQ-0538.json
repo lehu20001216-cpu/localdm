@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0538",
+  "claims": [
+    {
+      "statement": "在 PC 端 HostChatLogPane 与平板端 ChatCore.tsx 均新增内存关键词搜索与发言人筛选芯片；沙盒两端类型检查与 Lint 均通过，待真机截图验收。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0538/sandbox-check.txt"
+      ],
+      "commit": "4493c0d1af7292d6cac8136d166d3aedb529dfed",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}
