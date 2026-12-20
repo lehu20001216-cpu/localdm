@@ -1,0 +1,1 @@
+已修改 apps/tablet-rn/src/v2/ClueCard.tsx 与 apps/tablet-rn/src/v2/kit.tsx：装饰性封面与头像节点已从无障碍树隐藏。已附 Expo Web 线索页截图。待真机 VoiceOver/TalkBack 验证。

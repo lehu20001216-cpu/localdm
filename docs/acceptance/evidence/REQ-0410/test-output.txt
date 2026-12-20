@@ -1,0 +1,17 @@
+$ node --test tests/acceptance/node/req-0410.test.mjs
+TAP version 13
+# Subtest: REQ-0410 exportRolePdf(includeLocalInk: true) 导出载荷包含文字笔记内容
+ok 1 - REQ-0410 exportRolePdf(includeLocalInk: true) 导出载荷包含文字笔记内容
+  ---
+  duration_ms: 126.249952
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 813.059963

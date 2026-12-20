@@ -33,6 +33,8 @@ export interface RouteLocalInput {
   myRoleId: string | null;
   /** 已认领且本局尚未开始，停在选角页「等人」状态。 */
   waitingForSeats: boolean;
+  /** 本角色已就绪进入阅读态，短暂重连或缓存标记抖动时不再踢回下载页。 */
+  inGameLatched?: boolean;
 }
 
 /** 当前开本的唯一标识（用于区分「打开了」是否看过及换本）。 */
@@ -83,6 +85,7 @@ export function routeFor(
     return 'pickRole';
   }
   if (
+    !local.inGameLatched &&
     (local.readerCacheAvailable || local.readerCachePending) &&
     !local.cacheComplete &&
     !local.downloadSkipped &&

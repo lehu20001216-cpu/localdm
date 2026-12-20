@@ -1,0 +1,1 @@
+已修改 apps/tablet-rn/src/data/readerCapture.ts：Android 路径启用 Skia.Surface.MakeOffscreen 离屏裁切输出 JPEG Data URI，保留 SVG 回退。TypeScript src/ 零错误，ESLint 零错误。待 Android 真机验证。

@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0502",
+  "claims": [
+    {
+      "statement": "在 ReaderScreen.tsx 中将全屏放大层（fsRoot 与 fsStageContainer）设为不透明底色并开启 overflow: hidden，防止放大查看时背景画面透出。云端沙盒仅完成静态编译与 Expo Web 回归，真机手势缩放透底表现待实测。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0502/check-summary.txt"
+      ],
+      "commit": "9ade4e737f9246dcd5e9450d75d24e9ab469060c",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

@@ -19,8 +19,6 @@ import { clueBookmarkScope, comparisonScope, orderCards } from './utils/clueBind
 import { useClueZoomCardActions } from './utils/useClueZoomCardActions';
 import { V2Screen } from './V2Screen';
 
-export { RollingCount } from './CardStage';
-
 type Options = { justReconnected?: boolean; onDevices?: () => void; status?: React.ReactNode };
 type Layout = CluesViewProps['layout'];
 let cachedLayout: Layout = 'fan';
@@ -136,6 +134,7 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
       hasBack: card.hasBack, showBack: (bits & 1) !== 0,
       opened: app.hasInspectedCard(id), seen, fresh: !seen && fresh.has(id),
       bookmarked: bookmarkedIds.has(id),
+      recipientRoleId: card.recipientRoleId ?? null,
     };
   }), [available, faces, app, app.cardInspectionRevision, fresh, bookmarkedIds]);
 

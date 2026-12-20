@@ -1,0 +1,1 @@
+已修改 apps/tablet-rn/src/data/route.ts 与 apps/tablet-rn/src/data/appState.ts：增加 inGameLatched 锁存逻辑，防止局内闪回 downloading 页。TypeScript src/ 零错误，ESLint 零错误。待真机验证。

@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0506",
+  "claims": [
+    {
+      "statement": "在 ReaderScreen.tsx 全屏未拆封页（fs-sealed-stage）补充背景点按关闭层（fs-sealed-backdrop-close）与常显右上角关闭按钮（fs-sealed-close-btn），确保不依赖长按或返回手势也能可靠退出。云端沙盒仅完成静态编译与代码核对，真机触控交互待实测。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0506/check-summary.txt"
+      ],
+      "commit": "9ade4e737f9246dcd5e9450d75d24e9ab469060c",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

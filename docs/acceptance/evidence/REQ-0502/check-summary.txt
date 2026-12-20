@@ -1,0 +1,1 @@
+已修改 apps/tablet-rn/src/screens/ReaderScreen.tsx：fsRoot 与 fsStageContainer 设为不透明 palette.deep 底色与 overflow: hidden。TypeScript src/ 零错误，ESLint 零错误，Expo Web 8/8 通过。待真机验证。

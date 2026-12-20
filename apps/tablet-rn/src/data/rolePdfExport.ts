@@ -51,10 +51,15 @@ export async function exportRolePdf(
   return runRolePdfExport(app, {
     encode: arrayBufferToBase64,
     annotate: options?.includeLocalInk ? async (n, source) => {
-      if (!pencil) return { ...source, strokes: app.readerNotes.committedStrokesFor(n) };
+      const pageNotes = (app.readerNotes.notesFor?.(n) ?? app.readerNotes.entriesForPage?.(n) ?? [])
+        .map((entry) => entry.text)
+        .filter((text) => text.length > 0);
+      if (!pencil) {
+        return { ...source, strokes: app.readerNotes.committedStrokesFor(n), notes: pageNotes };
+      }
       const base64 = await pencil.renderRolePdfPage!(sessionKey, roleKey, n, source.base64);
       if (!base64) throw new Error('批注合成失败');
-      return base64 === source.base64 ? source : { base64, contentType: 'image/jpeg' };
+      return { base64, contentType: 'image/jpeg', notes: pageNotes };
     } : undefined,
     onProgress: options?.onProgress,
     isCancelled: options?.isCancelled,

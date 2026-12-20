@@ -1,0 +1,1 @@
+已修改 apps/tablet-rn/src/screens/ReaderPort.tsx 与 apps/tablet-rn/src/v2-pages/ReaderView.tsx：跳页浮层新增「目录」筛选与 reader-jump-search-input 搜索框。已附 Expo Web 跳页浮层截图（jumpSearchVisible=true，零溢出）。待真机验证。

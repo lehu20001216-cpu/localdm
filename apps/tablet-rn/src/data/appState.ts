@@ -1098,6 +1098,7 @@ export class AppState {
   private publicPrefetchTotal = 0;
   private publicPrefetchReadyPaths = new Set<string>();
   private roleLayerKey: string | null = null;
+  private inGameLatchedRoleKey: string | null = null;
 
   private invalidateBothCacheLayers(): void {
     ++this.publicPrefetchEpoch;
@@ -1165,6 +1166,20 @@ export class AppState {
    * 唯一写入 stage 的入口：所有开局阶段转换都由 routeFor 从快照与本机事实推导。
    */
   private recomputeStage(): void {
+    const activeRoleKey = this.catalog.mine
+      ? roleCacheKey(
+          {
+            packageId: this.catalog.packageId,
+            storyId: this.catalog.storyId,
+            storyTitle: this.catalog.storyTitle,
+            generation: this.catalog.generation,
+          },
+          this.catalog.mine,
+        )
+      : null;
+    if (!activeRoleKey || (this.inGameLatchedRoleKey && this.inGameLatchedRoleKey !== activeRoleKey)) {
+      this.inGameLatchedRoleKey = null;
+    }
     this.stage = routeFor(
       {
         storyState: this.catalog.storyState,
@@ -1188,8 +1203,12 @@ export class AppState {
         cacheComplete: this.readerCache.complete,
         myRoleId: this.myRoleId,
         waitingForSeats: this.waitingSeatKey !== null,
+        inGameLatched: activeRoleKey !== null && this.inGameLatchedRoleKey === activeRoleKey,
       },
     );
+    if (this.stage === 'inGame' && activeRoleKey !== null) {
+      this.inGameLatchedRoleKey = activeRoleKey;
+    }
   }
 
   skipDownload(): void {
@@ -1199,6 +1218,7 @@ export class AppState {
   }
 
   async restartReaderDownload(): Promise<void> {
+    this.inGameLatchedRoleKey = null;
     this.downloadDisabled = false;
     this.downloadSkipped = false;
     this.downloadSpaceShortage = null;

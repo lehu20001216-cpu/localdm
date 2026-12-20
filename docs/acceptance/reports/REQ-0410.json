@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0410",
+  "claims": [
+    {
+      "statement": "在 readerNotes.ts 补充 notesFor 别名，在 rolePdfTask.ts 的 PdfPage 增加 notes 字段，并在 rolePdfExport.ts 的批注导出路径将各页文字笔记（entriesForPage/notesFor）写入导出载荷；验收测试通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0410/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0410.test.mjs",
+      "expect_exit": 0,
+      "commit": "9ade4e737f9246dcd5e9450d75d24e9ab469060c",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

@@ -39,6 +39,7 @@ export interface ClueCard {
   inspectedText?: string | null;
   frontHash?: string | null;
   backHash?: string | null;
+  recipientRoleId?: string | null;
 }
 
 export function cardFrontAspectRatio(card: ClueCard): number | null {
@@ -582,6 +583,9 @@ export function parseClueCard(j: Record<string, unknown>): ClueCard {
     frontHeight: typeof j.frontHeight === 'number' ? Math.trunc(j.frontHeight) : null,
     frontHash: typeof j.frontHash === 'string' ? j.frontHash : null,
     backHash: typeof j.backHash === 'string' ? j.backHash : null,
+    recipientRoleId: typeof j.recipientRoleId === 'string' && j.recipientRoleId.trim().length > 0
+      ? j.recipientRoleId.trim()
+      : null,
   };
 }
 

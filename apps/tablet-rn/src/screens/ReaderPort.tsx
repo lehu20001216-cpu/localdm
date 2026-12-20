@@ -16,7 +16,7 @@ import { dur } from '../theme/design';
 import { playSfx } from '../utils/sfx';
 import { useV2 } from '../v2/theme';
 import type { FrameProps, V2Section } from '../v2/Frame';
-import { ReaderView, type ReaderNoteEntry, type ReaderPageItem } from '../v2-pages/ReaderView';
+import { ReaderView, type ReaderChapterItem, type ReaderNoteEntry, type ReaderPageItem } from '../v2-pages/ReaderView';
 import type { PdfExportModalProps } from '../v2-pages/PdfExportModal';
 import { PEN_COLORS, type InkStroke } from '../v2-pages/PenToolbar';
 import { useTabletControls } from './useTabletControls';
@@ -270,6 +270,14 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
     notes.removeEntry?.(id);
   }, [notes]);
   const handleJumpToSource = useCallback((entry: NotebookEntry) => {
+    if (entry.cardId) {
+      app.jumpToCard(entry.cardId);
+      return;
+    }
+    if (entry.sourceChannel === 'talk' || entry.sourceChannel === 'whisper') {
+      app.jumpToMessage(entry.sourceChannel);
+      return;
+    }
     const validation = validateSourceJumpBack({
       entry,
       currentRoleId: app.myRoleId ?? app.catalog.mine ?? null,
@@ -281,7 +289,7 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
       return;
     }
     b.onNavigate(entry.page);
-  }, [app.myRoleId, app.catalog.mine, opened, b]);
+  }, [app, opened, b]);
 
   const handleCaptureAction = useCallback(async (
     action: ReaderCaptureAction,
@@ -402,9 +410,39 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
         onUnsealStage: () => { void handleUnsealStage(); },
       }
     : null;
+  const chapters: ReaderChapterItem[] = [];
+  if (isRole) {
+    const bookChapters = app.book?.chapters ?? [];
+    for (let i = 0; i < bookChapters.length; i++) {
+      const ch = bookChapters[i]!;
+      const pageNums = ch.blocks
+        .map((blk) => blk.sourcePageNumber)
+        .filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 1);
+      const startPage = pageNums.length > 0 ? Math.min(...pageNums) : Math.min(b.pageCount, i + 1);
+      const endPage = pageNums.length > 0 ? Math.max(...pageNums) : undefined;
+      const snippet = ch.blocks.map((blk) => blk.text).filter(Boolean).join(' ').slice(0, 120);
+      chapters.push({
+        id: `chapter-${i}`,
+        title: ch.title.trim() || `第 ${i + 1} 章`,
+        startPage: Math.min(b.pageCount, Math.max(1, startPage)),
+        endPage: endPage ? Math.min(b.pageCount, Math.max(startPage, endPage)) : undefined,
+        snippet,
+      });
+    }
+    if (chapters.length === 0 && app.readingStages?.stages?.length) {
+      for (const st of app.readingStages.stages) {
+        chapters.push({
+          id: `stage-${st.stageId}`,
+          title: st.label.trim() || `阶段 ${st.stageIndex + 1}`,
+          startPage: Math.min(b.pageCount, Math.max(1, st.startPage)),
+          endPage: Math.min(b.pageCount, Math.max(st.startPage, st.endPage)),
+        });
+      }
+    }
+  }
   return (
     <ReaderView section={isRole ? 'book' : 'manual'} frame={frame} stageSlot={stage} statusSlot={status} hideChrome={hideChrome}
-      pages={pages} displayTotalPages={b.pageCount} currentIndex={Math.max(0, page - (b.hasCover ? 0 : 1))}
+      pages={pages} chapters={chapters} displayTotalPages={b.pageCount} currentIndex={Math.max(0, page - (b.hasCover ? 0 : 1))}
       onChangeIndex={i => { if (pages[i]) b.onNavigate(pages[i].pageNum); }}
       openedPages={opened} unsealHoldMs={dur('sK.holdUnseal')} onUnsealPage={b.onUnseal}
       stageUnseal={stageUnseal}
