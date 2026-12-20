@@ -5,7 +5,7 @@
 任务原文见 `brief.md`，规则改动见 `rule-changes.md`。本页是实现规格。
 
 ## 0. 名词
-- **验收文件**（锁定）：`tests/acceptance/**`、`docs/acceptance/requirements.yaml`、`scripts/acceptance/**`、`.github/workflows/acceptance.yml`。
+- **验收文件**（锁定）：`tests/acceptance/**`、`docs/acceptance/requirements.yaml`、`scripts/acceptance/**`、`.github/workflows/acceptance.yml`、`.github/workflows/acceptance-guard.yml`。
 - **执行者**：`requirements.yaml` 顶层 `executors` 列出的提交作者名（初始 `google-labs-stitch[bot]`）。按提交作者认，不按分支名。
 - **汇报**：`docs/acceptance/reports/*.json`，一次 PR 一份或多份。
 - **建议**：`docs/acceptance/proposals/*.md`。
@@ -94,7 +94,8 @@ requirements:
 
 ## 4. 接线
 - `scripts/check.ps1` 的 `-Quick` 段：`scripts/acceptance/guard.mjs` 存在时跑 `node scripts/acceptance/guard.mjs --staged`，`Test-Step '验收文件锁定与范围'`。pre-commit 已调 `-Quick`，不新增钩子。
-- `.github/workflows/acceptance.yml`：`pull_request` 触发，`fetch-depth: 0`。job1 ubuntu：guard + verify-report；有汇报时 job2 windows-latest（dotnet 验收测试是 Windows TFM）：fail-to-pass + mutate。
+- `.github/workflows/acceptance-guard.yml`：`pull_request_target` 触发，工作流和 guard 都取目标分支上的版本，PR 只作 git 数据读入、不执行。这样执行者改了门禁也只会被旧门禁拦下。
+- `.github/workflows/acceptance.yml`：`pull_request` 触发，`fetch-depth: 0`。job1 ubuntu：verify-report；有汇报时 job2 windows-latest（dotnet 验收测试是 Windows TFM）：fail-to-pass + mutate。这两项跑的是 PR 里的脚本，但 PR 一旦改了它们，上面的 guard 就会失败。
 - `CLAUDE.md` 表格加一行；「未完全搞定」规矩后加半句指向 `report.json`。
 
 ## 5. 每道检查的来由
