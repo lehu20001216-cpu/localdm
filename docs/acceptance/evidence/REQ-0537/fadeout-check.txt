@@ -5,7 +5,7 @@ Commit: 583e47218cdc5568c97031a413a4eb680bc54155
   - src/LocalDm.Infrastructure/Voice/TtsService.cs
 
 1. 改动核对:
-   - 在 AudioMixerHost.cs 新增内部 LinearFadeSampleProvider（ISampleProvider），提供 50ms 线性淡入与 100ms 线性淡出（BeginFadeOut 后按帧线性将增益从当前值降至 0.0f，归零后返回 0 采样并触发一次性完成回调）。
+   - 在 AudioMixerHost.cs 新增内部 LinearFadeSampleProvider（ISampleProvider），起播时透传原始采样（保证首帧电平不衰减），并在 BeginFadeOut 后执行 100ms 线性淡出（按帧线性将增益降至 0.0f，归零后返回 0 采样并触发一次性完成回调）。
    - 在 TtsService.cs 中将活动 BGM 封装为 BgmPlayback，停歌（IBackgroundMusicControl.Stop）与切歌（HandleBgmCue）时将旧 BGM 移入 _fadingBgms 并触发 BeginFadeOut，淡出完成后在线程池释放旧 lease/source；同时加兜底延迟回收，防止混音器暂停或无硬件输出时泄漏句柄。
    - 服务退出路径（DisposeCueAudio）立即释放活动与淡出中的 BGM 句柄，不阻塞退出。
    - 未改动前端 UI（不新增音效面板）。

@@ -863,7 +863,6 @@ public sealed class TtsService : ITtsService, IShowControlCueConsumer, IShowCont
             var fadeProvider = new LinearFadeSampleProvider(
                 provider,
                 fadeOutMilliseconds: LinearFadeSampleProvider.DefaultFadeOutMilliseconds,
-                fadeInMilliseconds: LinearFadeSampleProvider.DefaultFadeInMilliseconds,
                 onFadeOutCompleted: () =>
                 {
                     if (pendingPlayback is { } finished)
