@@ -21,7 +21,8 @@ function Get-FreeLoopbackPort {
     try { $tcp.Start(); return $tcp.LocalEndpoint.Port } finally { $tcp.Stop() }
 }
 
-# 1) 强校验真实剧本包目录（零静默回退）
+# 1) 解析默认实本目录；若显式传入 -RealBooks 则立即强校验（保持空实本硬阻断）
+$explicitRealBooks = [bool]$RealBooks
 if (-not $RealBooks) {
     $previewBooks = Join-Path $env:LOCALDM_STATE_ROOT 'pr-preview\real-books'
     if (Test-Path -LiteralPath $previewBooks -PathType Container) {
@@ -30,12 +31,17 @@ if (-not $RealBooks) {
         $RealBooks = Join-Path $env:LOCALAPPDATA 'LocalDm'
     }
 }
-$bookInfoJson = node "$PSScriptRoot\pr-shots-capture.mjs" validate-books --books-root $RealBooks --book $Book
-if ($LASTEXITCODE -ne 0) {
-    throw "实本硬门禁阻断：真实剧本校验失败 ($RealBooks)"
+$realBookPkgPath = ''
+function Ensure-RealBooksValidated {
+    if ($script:realBookPkgPath) { return }
+    $bookInfoJson = node "$PSScriptRoot\pr-shots-capture.mjs" validate-books --books-root $RealBooks --book $Book
+    if ($LASTEXITCODE -ne 0) {
+        throw "实本硬门禁阻断：真实剧本校验失败 ($RealBooks)"
+    }
+    $bookInfo = $bookInfoJson | ConvertFrom-Json
+    $script:realBookPkgPath = Join-Path $RealBooks "packages\$($bookInfo.packageFile)"
 }
-$bookInfo = $bookInfoJson | ConvertFrom-Json
-$realBookPkgPath = Join-Path $RealBooks "packages\$($bookInfo.packageFile)"
+if ($explicitRealBooks) { Ensure-RealBooksValidated }
 
 # 2) 解析 base / head 提交号
 if ($Pr -gt 0) {
@@ -86,9 +92,14 @@ try {
 $targetPages = @($resolved.pages)
 $pcPages = @($resolved.pcPages)
 $rnPages = @($resolved.rnPages)
+$rnDemoSet = @('rn/book', 'rn/manual', 'rn/cards', 'rn/talk', 'rn/whisper', 'rn/board', 'rn/timeline')
+$rnDemoPages = @($rnPages | Where-Object { $rnDemoSet -contains $_ })
+$rnRealPages = @($rnPages | Where-Object { $rnDemoSet -notcontains $_ })
+$hasRealBookPages = ($pcPages.Count -gt 0) -or ($rnRealPages.Count -gt 0)
+if ($hasRealBookPages) { Ensure-RealBooksValidated }
 $pagesCsv = ($targetPages -join ',')
 Write-Host "目标提交：base=$baseShort head=$headShort"
-Write-Host "目标页面：$pagesCsv（fallback=$($resolved.fallbackUsed)）"
+Write-Host "目标页面：$pagesCsv（fallback=$($resolved.fallbackUsed) | demoRn=$($rnDemoPages.Count)）"
 
 $shotsRoot = Join-Path $env:LOCALDM_STATE_ROOT 'pr-shots'
 New-Item -ItemType Directory -Path $shotsRoot -Force | Out-Null
@@ -119,7 +130,7 @@ function Invoke-CaptureForCommit([string]$Sha, [string]$Label) {
         }
     }
 
-    # 平板端：独立分离工作树导出 web 包 + 启动实本 LocalDm.Tablet + Playwright 采集
+    # 平板端：局内页直接用 ?demo=1&stage=inGame 演示模式拍（不搭宿主）；非局内页才启实本 LocalDm.Tablet
     if ($rnPages.Count -gt 0) {
         $wtBase = Join-Path $shotsRoot '_worktrees'
         New-Item -ItemType Directory -Path $wtBase -Force | Out-Null
@@ -152,43 +163,56 @@ function Invoke-CaptureForCommit([string]$Sha, [string]$Label) {
                 throw "[$Label $short] 导出后缺少 dist-web/index.html"
             }
 
-            $tabletBuild = Join-Path $wtDir '.dev-data\tablet-host-build'
-            dotnet build (Join-Path $wtDir 'src\LocalDm.Tablet') "-p:ArtifactsPath=$tabletBuild" -v:q
-            if ($LASTEXITCODE -ne 0) { throw "[$Label $short] 实本平板服务构建失败" }
-            $tabletExe = Join-Path $tabletBuild 'bin\LocalDm.Tablet\debug\LocalDm.Tablet.exe'
-            if (-not (Test-Path -LiteralPath $tabletExe -PathType Leaf)) {
-                throw "[$Label $short] 找不到 LocalDm.Tablet.exe：$tabletExe"
+            if ($rnDemoPages.Count -gt 0) {
+                $demoCsv = ($rnDemoPages -join ',')
+                node "$PSScriptRoot\pr-shots-capture.mjs" capture-rn --demo `
+                    --rn-web-dir $distWeb --pages $demoCsv `
+                    --viewport $TabletViewport --out $cacheDir `
+                    --commit $Sha --branch $Label
+                if ($LASTEXITCODE -ne 0) {
+                    throw "[$Label $short] 平板演示模式截图采集失败"
+                }
             }
 
-            $tPort = Get-FreeLoopbackPort
-            $tUrl = "http://127.0.0.1:$tPort"
-            $pInfo = [Diagnostics.ProcessStartInfo]::new($tabletExe)
-            $pInfo.WorkingDirectory = Split-Path -Parent $tabletExe
-            $pInfo.UseShellExecute = $false
-            $pInfo.WindowStyle = 'Hidden'
-            $pInfo.Arguments = "--urls $tUrl"
-            $pInfo.Environment['LOCALDM_TABLET_PACKAGE'] = $realBookPkgPath
-            $tabletProc = [Diagnostics.Process]::Start($pInfo)
+            if ($rnRealPages.Count -gt 0) {
+                $tabletBuild = Join-Path $wtDir '.dev-data\tablet-host-build'
+                dotnet build (Join-Path $wtDir 'src\LocalDm.Tablet') "-p:ArtifactsPath=$tabletBuild" -v:q
+                if ($LASTEXITCODE -ne 0) { throw "[$Label $short] 实本平板服务构建失败" }
+                $tabletExe = Join-Path $tabletBuild 'bin\LocalDm.Tablet\debug\LocalDm.Tablet.exe'
+                if (-not (Test-Path -LiteralPath $tabletExe -PathType Leaf)) {
+                    throw "[$Label $short] 找不到 LocalDm.Tablet.exe：$tabletExe"
+                }
 
-            $ready = $false
-            for ($i = 0; $i -lt 80; $i++) {
-                if ($tabletProc.HasExited) { throw "[$Label $short] 实本平板服务提前退出" }
-                try {
-                    $cat = Invoke-RestMethod "$tUrl/api/catalog" -NoProxy -TimeoutSec 2
-                    if ($cat.storyTitle) { $ready = $true; break }
-                } catch { }
-                Start-Sleep -Milliseconds 250
-            }
-            if (-not $ready) { throw "[$Label $short] 实本平板服务未就绪" }
+                $tPort = Get-FreeLoopbackPort
+                $tUrl = "http://127.0.0.1:$tPort"
+                $pInfo = [Diagnostics.ProcessStartInfo]::new($tabletExe)
+                $pInfo.WorkingDirectory = Split-Path -Parent $tabletExe
+                $pInfo.UseShellExecute = $false
+                $pInfo.WindowStyle = 'Hidden'
+                $pInfo.Arguments = "--urls $tUrl"
+                $pInfo.Environment['LOCALDM_TABLET_PACKAGE'] = $realBookPkgPath
+                $tabletProc = [Diagnostics.Process]::Start($pInfo)
 
-            $rnCsv = ($rnPages -join ',')
-            node "$PSScriptRoot\pr-shots-capture.mjs" capture-rn `
-                --rn-web-dir $distWeb --tablet-host $tUrl `
-                --books-root $RealBooks --book $Book --pages $rnCsv `
-                --viewport $TabletViewport --out $cacheDir `
-                --commit $Sha --branch $Label
-            if ($LASTEXITCODE -ne 0) {
-                throw "[$Label $short] 平板截图采集失败"
+                $ready = $false
+                for ($i = 0; $i -lt 80; $i++) {
+                    if ($tabletProc.HasExited) { throw "[$Label $short] 实本平板服务提前退出" }
+                    try {
+                        $cat = Invoke-RestMethod "$tUrl/api/catalog" -NoProxy -TimeoutSec 2
+                        if ($cat.storyTitle) { $ready = $true; break }
+                    } catch { }
+                    Start-Sleep -Milliseconds 250
+                }
+                if (-not $ready) { throw "[$Label $short] 实本平板服务未就绪" }
+
+                $realRnCsv = ($rnRealPages -join ',')
+                node "$PSScriptRoot\pr-shots-capture.mjs" capture-rn `
+                    --rn-web-dir $distWeb --tablet-host $tUrl `
+                    --books-root $RealBooks --book $Book --pages $realRnCsv `
+                    --viewport $TabletViewport --out $cacheDir `
+                    --commit $Sha --branch $Label
+                if ($LASTEXITCODE -ne 0) {
+                    throw "[$Label $short] 平板截图采集失败"
+                }
             }
         } finally {
             if ($tabletProc -and -not $tabletProc.HasExited) {
@@ -225,9 +249,9 @@ $composeArgs = @(
     '--base-dir', $baseRes.Dir, '--head-dir', $headRes.Dir,
     '--base-sha', $baseSha, '--head-sha', $headSha,
     '--pages', $pagesCsv, '--pc-viewports', $PcViewports,
-    '--tablet-viewport', $TabletViewport, '--out', $Out,
-    '--books-root', $RealBooks, '--book', $Book
+    '--tablet-viewport', $TabletViewport, '--out', $Out
 )
+if ($hasRealBookPages) { $composeArgs += @('--books-root', $RealBooks, '--book', $Book) }
 if ($Pr -gt 0) { $composeArgs += @('--pr', "$Pr") }
 $composeOut = node @composeArgs
 if ($LASTEXITCODE -ne 0) { throw '并排拼图生成失败' }
