@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { assertRealBookMetadata } from '../real-book-guard.mjs'
 import {
+  commitAuthors,
   ALLOWED_BOOK_SOURCES,
   ALLOWED_ENVIRONMENTS,
   ALLOWED_STATUSES,
@@ -87,6 +88,7 @@ export async function runVerifyReport({
   sample = 2,
   execCommand = defaultExecCommand,
   useWorktree = withWorktree,
+  prAuthor = null,
 }) {
   if (!base || !head) {
     throw new Error('verify-report.mjs 需要 --base <ref> 与 --head <ref>')
@@ -105,6 +107,8 @@ export async function runVerifyReport({
 
   const failures = []
   const samplePool = []
+  // 执行者在云端跑，手上没有真机：它写「真机」一定是假的。真机结论只由用户记在 device-acceptance.json。
+  const byExecutor = commitAuthors(base, head, root, prAuthor).some(a => reqDoc.executors.includes(a))
   const headResolved = tryGit(['rev-parse', head], root)
   const headSha = headResolved.ok ? headResolved.stdout.trim() : head
 
@@ -158,6 +162,8 @@ export async function runVerifyReport({
       }
       if (!Array.isArray(claim.evidence)) {
         failures.push(`失败：${label}.evidence 必须是数组`)
+      } else if (claim.status === '已证实修复' && claim.evidence.length === 0) {
+        failures.push(`失败：${label} 标「已证实修复」但没有证据文件`)
       } else {
         for (const ev of claim.evidence) {
           if (typeof ev !== 'string' || !ev.trim()) {
@@ -196,6 +202,9 @@ export async function runVerifyReport({
       }
 
       // 环境与 verify 规则
+      if (byExecutor && claim.environment === '真机') {
+        failures.push(`失败：${label} 执行者没有真机，不得写 environment=真机；真机项标「待真机」，由用户实测后记录`)
+      }
       if ((claim.environment === '沙盒' || claim.environment === '模拟器') && claim.status === '已证实修复') {
         failures.push(`失败：${label} environment=${claim.environment} 不得标为「已证实修复」`)
       }

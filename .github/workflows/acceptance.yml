@@ -43,7 +43,8 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-        run: node scripts/acceptance/verify-report.mjs --base "$BASE" --head "$HEAD"
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: node scripts/acceptance/verify-report.mjs --base "$BASE" --head "$HEAD" --pr-author "$PR_AUTHOR"
 
   windows-acceptance:
     needs: report

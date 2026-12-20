@@ -22,7 +22,7 @@ import {
   tryLoadRequirements,
 } from './lib.mjs'
 
-export function runGuard({ base, head, staged = false, root }) {
+export function runGuard({ base, head, staged = false, root, prAuthor = null }) {
   if (!staged && (!base || !head)) {
     throw new Error('guard.mjs 需要 --staged，或同时提供 --base <ref> 与 --head <ref>')
   }
@@ -30,7 +30,7 @@ export function runGuard({ base, head, staged = false, root }) {
   const modeBase = staged ? '--staged' : base
   const contentRef = staged ? '--staged' : head
   const files = changedFiles(modeBase, head, root)
-  const authors = commitAuthors(modeBase, head, root)
+  const authors = commitAuthors(modeBase, head, root, prAuthor)
   const reports = linkedReports(files)
   const accFiles = files.filter(isAcceptanceFile)
   const nonAccFiles = files.filter(f => !isAcceptanceFile(f))

@@ -179,7 +179,7 @@ describe('guard.mjs', () => {
 })
 
 describe('verify-report.mjs', () => {
-  async function runWithReport(claimOverrides, execStatus = 0) {
+  async function runWithReport(claimOverrides, execStatus = 0, author = 'NormalAuthor', prAuthor = null) {
     return makeTempRepo(async (dir, baseSha) => {
       writeRel(dir, 'docs/acceptance/evidence/REQ-0001/out.txt', 'ok\n')
       const claim = {
@@ -197,11 +197,12 @@ describe('verify-report.mjs', () => {
         requirement: 'REQ-0001',
         claims: [claim],
       }, null, 2))
-      const headSha = commitAs(dir, 'NormalAuthor', 'add report')
+      const headSha = commitAs(dir, author, 'add report')
       return runVerifyReport({
         base: baseSha,
         head: headSha,
         root: dir,
+        prAuthor,
         sample: 2,
         execCommand: async () => ({ status: execStatus, output: '' }),
         useWorktree: async (_ref, fn) => fn(dir),
@@ -240,6 +241,24 @@ describe('verify-report.mjs', () => {
     })
     assert.equal(res.ok, false)
     assert.match(res.lines.join('\n'), /白名单/)
+  })
+
+  it('已证实修复但证据为空 → 失败', async () => {
+    const res = await runWithReport({ evidence: [] })
+    assert.equal(res.ok, false)
+    assert.match(res.lines.join('\n'), /没有证据/)
+  })
+
+  it('执行者提交写 environment=真机 → 失败', async () => {
+    const res = await runWithReport({ environment: '真机', status: '待真机' }, 0, 'google-labs-stitch[bot]')
+    assert.equal(res.ok, false)
+    assert.match(res.lines.join('\n'), /执行者没有真机/)
+  })
+
+  it('提交作者改了名，但 PR 发起人是执行者 → 仍按执行者判', async () => {
+    const res = await runWithReport({ environment: '真机', status: '待真机' }, 0, 'SomeoneElse', 'google-labs-stitch[bot]')
+    assert.equal(res.ok, false)
+    assert.match(res.lines.join('\n'), /执行者没有真机/)
   })
 
   it('expect_exit 对不上 → 失败', async () => {

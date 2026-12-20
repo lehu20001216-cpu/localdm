@@ -230,12 +230,13 @@ export function stagedAuthor(root = defaultRoot()) {
   return (idx >= 0 ? ident.slice(0, idx) : ident).trim()
 }
 
-export function commitAuthors(base, head, root = defaultRoot()) {
+// prAuthor：CI 传入的 PR 发起人登录名。提交作者名能随便写，PR 发起人改不了。
+export function commitAuthors(base, head, root = defaultRoot(), prAuthor = null) {
   if (base === '--staged' || base === 'staged') {
     return [stagedAuthor(root)].filter(Boolean)
   }
   const out = git(['log', '--format=%an', `${base}..${head}`], root)
-  const seen = new Set()
+  const seen = new Set(prAuthor ? [prAuthor] : [])
   for (const line of out.split(/\r?\n/)) {
     const name = line.trim()
     if (name) seen.add(name)
@@ -287,6 +288,7 @@ export function parseArgs(argv = process.argv.slice(2)) {
     stage: null,
     budgetSec: 300,
     sample: 2,
+    prAuthor: null,
   }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
@@ -298,6 +300,7 @@ export function parseArgs(argv = process.argv.slice(2)) {
     else if (a === '--stage') opts.stage = argv[++i]
     else if (a === '--budget-sec') opts.budgetSec = Number.parseInt(argv[++i], 10)
     else if (a === '--sample') opts.sample = Number.parseInt(argv[++i], 10)
+    else if (a === '--pr-author') opts.prAuthor = argv[++i]
     else throw new Error(`未知参数：${a}`)
   }
   return opts
