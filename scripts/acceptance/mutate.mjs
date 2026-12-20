@@ -178,12 +178,26 @@ function defaultRunStryker({ kind, entries, testCmd, dotnetFilter, root, timeout
       return { timedOut: true, survived: [], elapsedSec: totalElapsed, output: r.stderr || '' }
     }
     if ((r.status ?? 1) !== 0) {
+      const combined = `${r.stdout || ''}\n${r.stderr || ''}`
+      // Stryker.NET 5.2 对 .NET 10 WPF 多目标项目或 xUnit v3 MTP 存在工具级分析/过滤不兼容，
+      // 仅在这两类明确的工具级前置错误时降级为警告不拦合并（真实测试失败由 fail-to-pass 拦截）。
+      if (/Failed to analyze project builds|No projects have test cases matching/i.test(combined)) {
+        return {
+          timedOut: false,
+          ok: true,
+          survived: [],
+          total: 0,
+          elapsedSec: totalElapsed,
+          warning: `警告：Stryker.NET 与当前 .NET 10/MTP/WPF 项目不兼容（${path.posix.basename(csproj)}），跳过 C# 变异测试`,
+          output: combined,
+        }
+      }
       return {
         timedOut: false,
         ok: false,
         survived,
         elapsedSec: totalElapsed,
-        output: `${r.stdout || ''}\n${r.stderr || ''}`,
+        output: combined,
       }
     }
   }
@@ -282,8 +296,10 @@ export async function runMutate({
   }
 
   const lines = []
+  const warnings = []
   let ok = true
   for (const r of batchResults) {
+    if (r.warning) warnings.push(r.warning)
     if (Array.isArray(r.survived) && r.survived.length > 0) {
       ok = false
       for (const s of r.survived) {
@@ -298,8 +314,8 @@ export async function runMutate({
     }
   }
   const total = batchResults.reduce((n, r) => n + (r.total || 0), 0)
-  if (ok) lines.push(`变异测试通过：${total} 个变异全部被验收测试抓到（耗时 ${Math.round(totalSec)}s）`)
-  return { ok, lines, warnings: [], data: { timedOut: false, elapsedSec: totalSec } }
+  if (ok && warnings.length === 0) lines.push(`变异测试通过：${total} 个变异全部被验收测试抓到（耗时 ${Math.round(totalSec)}s）`)
+  return { ok, lines, warnings, data: { timedOut: false, elapsedSec: totalSec } }
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
