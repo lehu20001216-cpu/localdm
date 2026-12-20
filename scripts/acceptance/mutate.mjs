@@ -88,10 +88,12 @@ function defaultRunStryker({ kind, entries, testCmd, root, timeoutMs }) {
         return { timedOut: true, survived: [], elapsedSec, output: r.stderr || '' }
       }
       const survived = []
+      let total = 0
       if (fs.existsSync(reportPath)) {
         const rep = JSON.parse(fs.readFileSync(reportPath, 'utf8'))
         for (const [fileName, fileObj] of Object.entries(rep.files || {})) {
           for (const mut of fileObj.mutants || []) {
+            total++
             if (mut.status === 'Survived') {
               const line = mut.location?.start?.line ?? '?'
               survived.push({ file: normalizePath(fileName), line, detail: `${mut.mutatorName}: ${mut.replacement}` })
@@ -103,6 +105,7 @@ function defaultRunStryker({ kind, entries, testCmd, root, timeoutMs }) {
         timedOut: false,
         ok: (r.status ?? 1) === 0 && survived.length === 0,
         survived,
+        total,
         elapsedSec,
         output: `${r.stdout || ''}\n${r.stderr || ''}`,
       }
@@ -212,7 +215,10 @@ export async function runMutate({
     return { ok: true, lines: ['没有可变异的改动行'], warnings: [], data: { entries: [] } }
   }
 
-  const testCmd = nodeTestTargets.join(' && ') || 'node --test'
+  if (nodeTestTargets.length === 0 && entries.some(e => e.kind === 'js')) {
+    return { ok: true, lines: ['关联需求没有 node 验收测试，跳过 JS 变异测试'], warnings: [], data: { entries: [] } }
+  }
+  const testCmd = nodeTestTargets.join(' && ')
   const runBatch = (batchEntries, timeoutSec) => {
     const results = []
     for (const kind of ['js', 'cs']) {
@@ -250,10 +256,14 @@ export async function runMutate({
       }
     } else if (r.ok === false) {
       ok = false
-      lines.push(`失败：变异测试执行失败：${String(r.output || '').trim().split(/\r?\n/)[0] || '未知错误'}`)
+      // Stryker 先跑一遍原样测试，测试本身不过就无法变异；给出那一行而不是第一行日志
+      const plain = String(r.output || '').replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/)
+      const why = plain.find(l => /ERROR|failed/i.test(l)) || plain.find(l => l.trim()) || '未知错误'
+      lines.push(`失败：变异测试执行失败（多半是验收测试在改动后仍不通过）：${why.trim()}`)
     }
   }
-  if (ok) lines.push(`变异测试通过（耗时 ${Math.round(totalSec)}s）`)
+  const total = batchResults.reduce((n, r) => n + (r.total || 0), 0)
+  if (ok) lines.push(`变异测试通过：${total} 个变异全部被验收测试抓到（耗时 ${Math.round(totalSec)}s）`)
   return { ok, lines, warnings: [], data: { timedOut: false, elapsedSec: totalSec } }
 }
 
