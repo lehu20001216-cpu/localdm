@@ -17,4 +17,8 @@ public interface ISharedBoardStore
     Task<SharedBoardAppendResult> AppendSharedBoardEventAsync(
         SharedBoardEventWrite write,
         CancellationToken cancellationToken);
+
+    int LoadContentGeneration(string sessionId) => 0;
+
+    void SaveContentGeneration(string sessionId, int generation) { }
 }

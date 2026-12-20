@@ -889,6 +889,91 @@ public sealed partial class PackageTabletContent : ITabletContent
         return true;
     }
 
+    public async ValueTask<(bool Found, byte[] Bytes, string ContentType)> TryGetRoleSourcePageAsync(
+        string roleId,
+        int pageNumber,
+        CancellationToken cancellationToken = default)
+    {
+        if (pageNumber < 1
+            || !_roleSourcePages.TryGetValue(roleId, out var pages)
+            || pageNumber > pages.Count
+            || pages[pageNumber - 1].Asset is not { } asset)
+        {
+            return (false, [], "application/octet-stream");
+        }
+
+        var (ok, bytes, path) = await TryReadAssetAsync(asset.RelativePath, asset.ContentHash, cancellationToken).ConfigureAwait(false);
+        return ok
+            ? (true, bytes, ContentTypeFor(path))
+            : (false, [], "application/octet-stream");
+    }
+
+    private async ValueTask<(bool Ok, byte[] Bytes, string Path)> TryReadAssetAsync(
+        string relativePath,
+        string expectedHash,
+        CancellationToken cancellationToken)
+    {
+        if (!TryResolveAssetPath(relativePath, out var resolved))
+        {
+            return (false, [], string.Empty);
+        }
+
+        return await ReadAndVerifyAssetCoreAsync(resolved, expectedHash, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<(bool Ok, byte[] Bytes, string Path)> ReadAndVerifyAssetCoreAsync(
+        string resolved,
+        string expectedHash,
+        CancellationToken cancellationToken)
+    {
+        var canSkipHash = false;
+        VerifiedAssetStamp matchedStamp = default;
+        if (_verifiedAssets.TryGetValue(resolved, out var stamp)
+            && string.Equals(stamp.ContentHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var preInfo = new FileInfo(resolved);
+                if (!preInfo.Exists)
+                {
+                    _verifiedAssets.TryRemove(resolved, out _);
+                    return (false, [], string.Empty);
+                }
+
+                var mtimeTicks = preInfo.LastWriteTimeUtc.Ticks;
+                if (preInfo.Length == stamp.Length
+                    && mtimeTicks == stamp.LastWriteTicksUtc
+                    && (DateTime.UtcNow.Ticks - mtimeTicks) >= RacyMtimeGuardTicks)
+                {
+                    canSkipHash = true;
+                    matchedStamp = stamp;
+                }
+            }
+            catch (IOException)
+            {
+                // Fall back to full hash verification on stat error.
+            }
+        }
+
+        byte[] content;
+        try
+        {
+            content = await File.ReadAllBytesAsync(resolved, cancellationToken).ConfigureAwait(false);
+        }
+        catch (FileNotFoundException)
+        {
+            _verifiedAssets.TryRemove(resolved, out _);
+            return (false, [], string.Empty);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            _verifiedAssets.TryRemove(resolved, out _);
+            return (false, [], string.Empty);
+        }
+
+        return VerifyAssetBytes(resolved, expectedHash, content, canSkipHash, matchedStamp);
+    }
+
     private bool TryReadAsset(string relativePath, string expectedHash, out byte[] bytes, out string path)
     {
         bytes = [];
@@ -947,7 +1032,7 @@ public sealed partial class PackageTabletContent : ITabletContent
         try
         {
             // Read once so the bytes returned are exactly the bytes whose metadata/hash was checked.
-            content = File.ReadAllBytes(resolved);
+            content = ReadFileBytesStream(resolved);
         }
         catch (FileNotFoundException)
         {
@@ -960,6 +1045,24 @@ public sealed partial class PackageTabletContent : ITabletContent
             return (false, [], string.Empty);
         }
 
+        return VerifyAssetBytes(resolved, expectedHash, content, canSkipHash, matchedStamp);
+    }
+
+    private static byte[] ReadFileBytesStream(string path)
+    {
+        using var stream = File.OpenRead(path);
+        using var buffer = new MemoryStream(stream.CanSeek ? (int)Math.Min(stream.Length, int.MaxValue) : 0);
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
+    }
+
+    private (bool Ok, byte[] Bytes, string Path) VerifyAssetBytes(
+        string resolved,
+        string expectedHash,
+        byte[] content,
+        bool canSkipHash,
+        VerifiedAssetStamp matchedStamp)
+    {
         if (canSkipHash && content.Length == matchedStamp.Length)
         {
             try
