@@ -1,8 +1,9 @@
 import { type ImageSource } from 'expo-image';
-import React, { useId } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { WebDialogContainer } from '../components/WebDialogContainer';
+import { toggleButtonA11y } from '../components/webAria';
 import { APP_MOTION } from '../theme/appMotion';
 import { chineseNumber } from '../v2/fanLayout';
 import { IconButton, Rise, V2Pressable } from '../v2/kit';
@@ -25,15 +26,51 @@ export interface StoryPickerModalProps {
   onClose: () => void;
 }
 
+type StorySortMode = 'default' | 'title' | 'players';
+
+const SORT_LABELS: Record<StorySortMode, string> = {
+  default: '默认排序',
+  title: '按标题',
+  players: '按人数',
+};
+
+const NEXT_SORT: Record<StorySortMode, StorySortMode> = {
+  default: 'title',
+  title: 'players',
+  players: 'default',
+};
+
 /** 选剧本横向海报弹窗（对应设计稿 .dg + .pks）。 */
 export function StoryPickerModal({ visible, stories, onSelectStory, onClose }: StoryPickerModalProps) {
   const { c, w, tall } = useV2();
   const titleId = useId();
+  const [playerFilter, setPlayerFilter] = useState<number | null>(null);
+  const [sortMode, setSortMode] = useState<StorySortMode>('default');
 
   useAndroidBack(65, visible, () => {
     onClose();
     return true;
   });
+
+  const playerCounts = useMemo(() => {
+    const counts = new Set<number>();
+    for (const story of stories) {
+      if (story.playerCount > 0) counts.add(story.playerCount);
+    }
+    return [...counts].sort((a, b) => a - b);
+  }, [stories]);
+
+  const filteredStories = useMemo(() => {
+    const base = playerFilter === null
+      ? [...stories]
+      : stories.filter(story => story.playerCount === playerFilter);
+    if (sortMode === 'title') {
+      base.sort((a, b) => a.title.localeCompare(b.title, 'zh-Hans-CN'));
+    } else if (sortMode === 'players') {
+      base.sort((a, b) => a.playerCount - b.playerCount || a.title.localeCompare(b.title, 'zh-Hans-CN'));
+    }
+    return base;
+  }, [stories, playerFilter, sortMode]);
 
   if (!visible) return null;
 
@@ -69,9 +106,73 @@ export function StoryPickerModal({ visible, stories, onSelectStory, onClose }: S
           <IconButton testID="story-picker-close-btn" icon="x" label="关闭剧本列表" onPress={onClose} />
         </View>
 
+        {stories.length > 0 && (
+          <View testID="story-picker-filter-bar" style={styles.filterBar}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.filterChips}
+            >
+              <V2Pressable
+                testID="story-picker-filter-all"
+                {...toggleButtonA11y(playerFilter === null)}
+                accessibilityLabel="全部人数"
+                onPress={() => setPlayerFilter(null)}
+                style={[
+                  styles.filterChip,
+                  {
+                    backgroundColor: playerFilter === null ? c.acc : c.soft,
+                    borderColor: playerFilter === null ? c.acc : c.hair,
+                  },
+                ]}
+              >
+                <Text style={[styles.filterChipText, { color: playerFilter === null ? c.on : c.ink2 }]}>
+                  全部
+                </Text>
+              </V2Pressable>
+              {playerCounts.map(count => {
+                const active = playerFilter === count;
+                return (
+                  <V2Pressable
+                    key={count}
+                    testID={`story-picker-filter-${count}`}
+                    {...toggleButtonA11y(active)}
+                    accessibilityLabel={`仅看 ${count} 人剧本`}
+                    onPress={() => setPlayerFilter(prev => (prev === count ? null : count))}
+                    style={[
+                      styles.filterChip,
+                      {
+                        backgroundColor: active ? c.acc : c.soft,
+                        borderColor: active ? c.acc : c.hair,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.filterChipText, { color: active ? c.on : c.ink2 }]}>
+                      {chineseNumber(count)}人
+                    </Text>
+                  </V2Pressable>
+                );
+              })}
+            </ScrollView>
+            <V2Pressable
+              testID="story-picker-sort-btn"
+              accessibilityRole="button"
+              accessibilityLabel={`切换排序方式，当前为${SORT_LABELS[sortMode]}`}
+              onPress={() => setSortMode(prev => NEXT_SORT[prev])}
+              style={[styles.sortBtn, { backgroundColor: c.soft, borderColor: c.hair }]}
+            >
+              <Text style={[styles.filterChipText, { color: c.ink }]}>{SORT_LABELS[sortMode]}</Text>
+            </V2Pressable>
+          </View>
+        )}
+
         {stories.length === 0 ? (
           <View style={styles.emptyBox}>
             <Text style={{ fontFamily: SONG, fontSize: 18, color: c.ink3 }}>没有可开局的剧本</Text>
+          </View>
+        ) : filteredStories.length === 0 ? (
+          <View style={styles.emptyBox}>
+            <Text style={{ fontFamily: SONG, fontSize: 18, color: c.ink3 }}>没有符合筛选条件的剧本</Text>
           </View>
         ) : (
           <ScrollView
@@ -79,7 +180,7 @@ export function StoryPickerModal({ visible, stories, onSelectStory, onClose }: S
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.listContent}
           >
-            {stories.map((story, idx) => (
+            {filteredStories.map((story, idx) => (
               <V2Pressable
                 key={story.id}
                 testID={`story-pick-${story.id}`}
@@ -135,6 +236,40 @@ const styles = StyleSheet.create({
     fontFamily: SONG,
     fontWeight: '600',
     fontSize: 27,
+  },
+  filterBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 14,
+  },
+  filterChips: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  filterChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    minHeight: 32,
+    justifyContent: 'center',
+  },
+  sortBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    minHeight: 32,
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  filterChipText: {
+    fontFamily: SONG,
+    fontSize: 14,
+    fontWeight: '500',
   },
   emptyBox: {
     paddingVertical: 40,

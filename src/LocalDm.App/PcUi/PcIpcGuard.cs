@@ -144,6 +144,9 @@ public sealed class PcIpcGuard
         return string.Equals(value, DocumentUri, StringComparison.Ordinal);
     }
 
+    private const int MaxEnvelopeLength = 65536;
+    private const int MaxAvatarEnvelopeLength = 10_200_000;
+
     public bool TryAccept(string? sender, string? topDocument, long revision, string? json,
         out PcRequest? request, out string error)
     {
@@ -151,7 +154,7 @@ public sealed class PcIpcGuard
         error = "origin-denied";
         if (!IsAllowedDocumentOrigin(sender) || !IsAllowedDocumentOrigin(topDocument)) return false;
         error = "invalid-envelope";
-        if (json is null || json.Length > 65536 || revision < 0) return false;
+        if (json is null || json.Length > MaxAvatarEnvelopeLength || revision < 0) return false;
         try
         {
             using var parsed = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 8 });
@@ -162,6 +165,9 @@ public sealed class PcIpcGuard
                 !ReadGuid(root.GetProperty("epoch"), out var epoch) ||
                 !root.GetProperty("revision").TryGetInt64(out var requestRevision) ||
                 root.GetProperty("command").ValueKind != JsonValueKind.String) return false;
+            var commandName = root.GetProperty("command").GetString();
+            if (json.Length > MaxEnvelopeLength && !string.Equals(commandName, "library.replace-role-avatar", StringComparison.Ordinal))
+                return false;
             error = "stale-context";
             if (epoch != _epoch || requestRevision != revision) return false;
             var payload = root.GetProperty("payload");
@@ -403,14 +409,16 @@ public sealed class PcIpcGuard
                         !ReadText(payload.GetProperty("operation"), 32, out var op) ||
                         op is not ("title" or "players" or "group-kind" or "flow-title" or "flow-kind" or "flow-hint" or
                             "flow-conditions" or "flow-material" or "flow-delete" or "flow-move" or "layer" or "draft-page" or
-                            "blank-confirm" or "card-grant" or "card-flip" or "card-rows" or "card-columns" or "card-mirror" or
+                            "blank-confirm" or "role-poster" or "bgm-tracklist-ocr" or "bgm-usage-ocr" or "bgm-track-audio" or
+                            "card-grant" or "card-flip" or "card-rows" or "card-columns" or "card-mirror" or
                             "card-present" or "card-recipient") ||
                         !payload.GetProperty("row").TryGetInt32(out var row) || row is < 0 or > 100000 ||
                         !payload.GetProperty("column").TryGetInt32(out var column) || column is < 0 or > 100000 ||
                         !payload.GetProperty("cell").TryGetInt32(out var cell) || cell is < 0 or > 100000 ||
                         payload.GetProperty("value").ValueKind != JsonValueKind.String) return false;
                     var editValue = payload.GetProperty("value").GetString() ?? "";
-                    if (editValue.Length > 8192 || editValue.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t'))) return false;
+                    var maxEditLength = op is "bgm-tracklist-ocr" or "bgm-usage-ocr" ? 16384 : 8192;
+                    if (editValue.Length > maxEditLength || editValue.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t'))) return false;
                     edit = new(op, row, column, cell, editValue);
                     break;
                 case "settings.export-experience":

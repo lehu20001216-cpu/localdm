@@ -1535,10 +1535,26 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 wizard.AssignRolePoster(entry.RelativePath, roleId);
                 return true;
             }
-            if (op == "bgm-tracklist-ocr" && value.Length <= 16384)
-            { wizard.UpdateBgmOcrText(isTracklist: true, value); return true; }
-            if (op == "bgm-usage-ocr" && value.Length <= 16384)
-            { wizard.UpdateBgmOcrText(isTracklist: false, value); return true; }
+            if (op == "bgm-tracklist-ocr")
+            {
+                if (value.Length > 16384)
+                {
+                    LocalDm.Core.Diagnostics.RunLog.Write("PcIpc", $"拒绝 bgm-tracklist-ocr：文本长度 {value.Length} 超过 16384 字符上限");
+                    throw new InvalidOperationException("bgm-ocr-text-too-long");
+                }
+                wizard.UpdateBgmOcrText(isTracklist: true, value);
+                return true;
+            }
+            if (op == "bgm-usage-ocr")
+            {
+                if (value.Length > 16384)
+                {
+                    LocalDm.Core.Diagnostics.RunLog.Write("PcIpc", $"拒绝 bgm-usage-ocr：文本长度 {value.Length} 超过 16384 字符上限");
+                    throw new InvalidOperationException("bgm-ocr-text-too-long");
+                }
+                wizard.UpdateBgmOcrText(isTracklist: false, value);
+                return true;
+            }
             if (op == "bgm-track-audio")
             {
                 var audioPath = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
