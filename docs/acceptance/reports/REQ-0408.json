@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0408",
+  "claims": [
+    {
+      "statement": "BoardScreen、TimelineScreen 与 MiniGameHost 的状态提示横幅均已接入 LiveStatusRegion 提供屏幕阅读器实时播报区；已通过自动验收测试，未覆盖 VoiceOver/TalkBack 真机朗读实测。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0408/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0408.test.mjs",
+      "expect_exit": 0,
+      "commit": "65abffa2983f67ca40f0f7746739d4031cecc2cf",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

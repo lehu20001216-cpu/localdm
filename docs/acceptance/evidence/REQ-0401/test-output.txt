@@ -1,0 +1,28 @@
+TAP version 13
+# Subtest: REQ-0401 flush 进行中切 scope 并入队新操作，旧 flush 结束后新操作被发出
+ok 1 - REQ-0401 flush 进行中切 scope 并入队新操作，旧 flush 结束后新操作被发出
+  ---
+  duration_ms: 684.589746
+  type: 'test'
+  ...
+# Subtest: REQ-0401 restoreSnapshot 异步读取期间到达的实时事件不被覆盖
+ok 2 - REQ-0401 restoreSnapshot 异步读取期间到达的实时事件不被覆盖
+  ---
+  duration_ms: 333.570898
+  type: 'test'
+  ...
+# Subtest: REQ-0401 persistSnapshot 连续写入必须串行化，避免并发乱序覆盖
+ok 3 - REQ-0401 persistSnapshot 连续写入必须串行化，避免并发乱序覆盖
+  ---
+  duration_ms: 291.158845
+  type: 'test'
+  ...
+1..3
+# tests 3
+# suites 0
+# pass 3
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 2045.012776

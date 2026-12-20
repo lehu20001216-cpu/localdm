@@ -1,0 +1,22 @@
+TAP version 13
+# Subtest: REQ-0413 降级画布不再将 draft 合并进 fallbackStrokes 数组统一重绘
+ok 1 - REQ-0413 降级画布不再将 draft 合并进 fallbackStrokes 数组统一重绘
+  ---
+  duration_ms: 2.636238
+  type: 'test'
+  ...
+# Subtest: REQ-0413 已提交笔迹的 SVG 路径拼接具备缓存/记忆化（React.memo / useMemo / Map 缓存）
+ok 2 - REQ-0413 已提交笔迹的 SVG 路径拼接具备缓存/记忆化（React.memo / useMemo / Map 缓存）
+  ---
+  duration_ms: 0.318132
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 695.289691

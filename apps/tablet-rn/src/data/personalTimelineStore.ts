@@ -472,7 +472,10 @@ export function buildTimelineRangeExport(
  */
 export class PersonalTimelineStore {
   private scopeKey: string | null = null;
+  private bindEpoch = 0;
   private currentRoleId: string | null = null;
+  private _persisting = false;
+  private _persistQueued: { storageKey: string; serialized: string } | null = null;
   private ticks: TimelineTick[] = [];
   private lanes: TimelineLane[] = [];
   private events: TimelineEvent[] = [];
@@ -637,22 +640,23 @@ export class PersonalTimelineStore {
       return;
     }
 
+    const myEpoch = ++this.bindEpoch;
     this.scopeKey = nextKey;
     this.currentRoleId = roleId?.trim() || null;
     this.undoStack = [];
     this.redoStack = [];
+    this.ticks = [];
+    this.lanes = [];
+    this.events = [];
+    this.cellStrokes = {};
+    this.tickStrokes = {};
+    this.laneNameStrokes = {};
+    this.cellSpans = {};
+    this.colWidths = {};
+    this.rowHeights = {};
+    this.notify();
 
     if (!nextKey) {
-      this.ticks = [];
-      this.lanes = [];
-      this.events = [];
-      this.cellStrokes = {};
-      this.tickStrokes = {};
-      this.laneNameStrokes = {};
-      this.cellSpans = {};
-      this.colWidths = {};
-      this.rowHeights = {};
-      this.notify();
       return;
     }
 
@@ -680,8 +684,8 @@ export class PersonalTimelineStore {
       loaded = null;
     }
 
-    // Prevent stale async bind race if scope changed while awaiting getPref
-    if (this.scopeKey !== nextKey) return;
+    // Prevent stale async bind race if scope or bindEpoch changed while awaiting getPref
+    if (myEpoch !== this.bindEpoch || this.scopeKey !== nextKey) return;
 
     if (loaded) {
       this.ticks = loaded.ticks;
@@ -722,7 +726,29 @@ export class PersonalTimelineStore {
       colWidths: this.colWidths,
       rowHeights: this.rowHeights,
     };
-    void setPref(this.storageKeyFor(this.scopeKey), JSON.stringify(payload));
+    this._persistQueued = {
+      storageKey: this.storageKeyFor(this.scopeKey),
+      serialized: JSON.stringify(payload),
+    };
+    if (this._persisting) return;
+    void this.drainPersistQueue();
+  }
+
+  private async drainPersistQueue(): Promise<void> {
+    this._persisting = true;
+    try {
+      while (this._persistQueued) {
+        const next = this._persistQueued;
+        this._persistQueued = null;
+        try {
+          await setPref(next.storageKey, next.serialized);
+        } catch {
+          // Ignore storage quota issues.
+        }
+      }
+    } finally {
+      this._persisting = false;
+    }
   }
 
   private commitCommand(label: string, mutator: () => void): void {

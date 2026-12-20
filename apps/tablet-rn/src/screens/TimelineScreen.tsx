@@ -52,7 +52,7 @@ import {
 import { CardRelatedRecordsSheet } from '../components/CardRelatedRecordsSheet';
 import { Frame } from '../v2/Frame';
 import { FadeMask } from '../v2/FadeMask';
-import { Avatar, Icon, IconButton, V2Pressable } from '../v2/kit';
+import { Avatar, Icon, IconButton, LiveStatusRegion, V2Pressable } from '../v2/kit';
 import { V2_LAYERS } from '../v2/layers';
 import { SONG, mix, useV2 } from '../v2/theme';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
@@ -1596,7 +1596,8 @@ function TimelineScreenContent({
 
       {/* 底部 3 秒「撤销」Toast（删列 / 移出泳道 / 清空）或提示 Toast */}
       {toast && (
-        <View
+        <LiveStatusRegion
+          mode="status"
           testID="timeline-undo-toast"
           style={[
             styles.undoToast,
@@ -1621,7 +1622,7 @@ function TimelineScreenContent({
               <Text style={[styles.undoToastAction, { color: c.acc }]}>撤销</Text>
             </V2Pressable>
           )}
-        </View>
+        </LiveStatusRegion>
       )}
     </>
   );
@@ -2857,6 +2858,7 @@ function TimelineScreenContent({
                                                   uri: cardThumbSource.uri,
                                                   headers: cardThumbSource.headers,
                                                 }}
+                                                alt="线索卡图片"
                                                 style={styles.clueCardThumb}
                                                 contentFit="cover"
                                               />

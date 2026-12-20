@@ -1,0 +1,22 @@
+TAP version 13
+# Subtest: REQ-0312 BoardScreen 必须读取并展示 sharedBoard.lastError 并提供重试按钮
+ok 1 - REQ-0312 BoardScreen 必须读取并展示 sharedBoard.lastError 并提供重试按钮
+  ---
+  duration_ms: 1.715214
+  type: 'test'
+  ...
+# Subtest: REQ-0312 BoardScreen 调用 deleteElement 时必须检查返回错误而不是静默丢弃
+ok 2 - REQ-0312 BoardScreen 调用 deleteElement 时必须检查返回错误而不是静默丢弃
+  ---
+  duration_ms: 2.284742
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 112.175484
