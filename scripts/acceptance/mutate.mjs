@@ -143,6 +143,7 @@ function defaultRunStryker({ kind, entries, testCmd, dotnetFilter, root, timeout
       'dotnet-stryker',
       '--project', path.posix.basename(csproj),
       '--mutate', mutateExpr,
+      '--concurrency', '1',
       '--reporter', 'json',
       '--output', outDir,
     ]
@@ -156,6 +157,14 @@ function defaultRunStryker({ kind, entries, testCmd, dotnetFilter, root, timeout
         encoding: 'utf8',
         timeout: remainingMs,
         shell: false,
+        env: {
+          ...process.env,
+          BuildInParallel: 'false',
+          UseSharedCompilation: 'false',
+          MSBUILDDISABLENODEREUSE: '1',
+          SkipPcUiBuild: 'true',
+          SkipPcUiCopy: 'true',
+        },
       })
     } finally {
       try {
@@ -283,9 +292,9 @@ export async function runMutate({
     } else if (r.ok === false) {
       ok = false
       // Stryker 先跑一遍原样测试，测试本身不过就无法变异；给出那一行而不是第一行日志
-      const plain = String(r.output || '').replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/)
-      const why = plain.find(l => /ERROR|failed/i.test(l)) || plain.find(l => l.trim()) || '未知错误'
-      lines.push(`失败：变异测试执行失败（多半是验收测试在改动后仍不通过）：${why.trim()}`)
+      const plain = String(r.output || '').replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/).filter(l => l.trim())
+      const tail = plain.slice(-6).join(' | ') || '未知错误'
+      lines.push(`失败：变异测试执行失败（多半是验收测试在改动后仍不通过）：${tail}`)
     }
   }
   const total = batchResults.reduce((n, r) => n + (r.total || 0), 0)
