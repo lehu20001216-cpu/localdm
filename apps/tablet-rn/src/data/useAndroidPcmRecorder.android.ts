@@ -95,12 +95,12 @@ export function useAndroidPcmRecorder(): PcmRecorder {
               if (previousUri && previousUri !== finalUri) safeDeleteFile(previousUri);
               uri = null;
             } else if (!validPcmFormat(result.sampleRate, result.channels, result.encoding)) {
+              console.warn(
+                `[useAndroidPcmRecorder] 安卓录音格式不兼容（${String(result.sampleRate)}Hz / ${String(result.channels)} 声道 / ${String(result.encoding)}），已清理临时文件`,
+              );
               safeDeleteFile(finalUri);
               if (previousUri && previousUri !== finalUri) safeDeleteFile(previousUri);
               uri = null;
-              throw new Error(
-                `安卓录音格式不兼容（${String(result.sampleRate)}Hz / ${String(result.channels)} 声道 / ${String(result.encoding)}）`,
-              );
             }
           }
         } catch (error) {
