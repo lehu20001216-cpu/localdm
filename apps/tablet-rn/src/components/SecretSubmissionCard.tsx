@@ -57,7 +57,7 @@ function ScopedQuestions({
   const [showLastFor, setShowLastFor] = useState<string | null>(null);
   const maskTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const batch = useRef<object | null>(null);
-  const readEpoch = useRef(0);
+  const readEpoch = useRef({ value: 0 });
   const mountedRead = useRef<AbortSignal | null>(null);
 
   const snapshotMatches =
@@ -78,12 +78,13 @@ function ScopedQuestions({
   }, [hasVisibleItems, onAvailabilityChange]);
 
   React.useLayoutEffect(() => {
+    const epochState = readEpoch.current;
     setSendingId(null);
     hideCode();
     return () => {
       if (maskTimer.current !== null) clearTimeout(maskTimer.current);
       batch.current = null;
-      readEpoch.current++;
+      epochState.value++;
     };
   }, [api, online, revision]);
 
@@ -109,12 +110,12 @@ function ScopedQuestions({
     let reading = false;
     const refresh = async () => {
       if (poll.signal.aborted || reading || batch.current) return;
-      const epoch = readEpoch.current;
+      const epoch = readEpoch.current.value;
       reading = true;
       let shouldContinue = !demoMode;
       try {
         const result = await api.readSubmissions(poll.signal);
-        if (poll.signal.aborted || epoch !== readEpoch.current) return;
+        if (poll.signal.aborted || epoch !== readEpoch.current.value) return;
         const next = result.body;
         if (result.status !== 200 || !next) {
           delayMs = Math.min(MAX_POLL_MS, delayMs * 2);
@@ -156,7 +157,7 @@ function ScopedQuestions({
         delayMs = Math.min(MAX_POLL_MS, delayMs * 2);
       } finally {
         reading = false;
-        if (shouldContinue && !poll.signal.aborted && epoch === readEpoch.current) {
+        if (shouldContinue && !poll.signal.aborted && epoch === readEpoch.current.value) {
           if (timer !== null) clearTimeout(timer);
           timer = setTimeout(() => {
             timer = null;
@@ -246,7 +247,7 @@ function ScopedQuestions({
     if (!signal || signal.aborted) return;
     const token = {};
     batch.current = token;
-    readEpoch.current++;
+    readEpoch.current.value++;
     hideCode();
     setSubmitError(null);
     const context: TabletSubmissionContext = { sessionId, generation, phaseId, revision, roleId };

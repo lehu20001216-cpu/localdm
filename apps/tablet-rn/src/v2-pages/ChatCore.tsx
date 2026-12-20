@@ -1,4 +1,3 @@
-import { type ImageSource } from 'expo-image';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard,
@@ -288,10 +287,11 @@ export function ChatCore(p: ChatCoreProps) {
   }, [controlledSel]);
 
   const viewing = Boolean(zoom || gallery);
+  const { onViewerChange } = p;
   useEffect(() => {
-    p.onViewerChange?.(viewing);
-    if (viewing) return () => p.onViewerChange?.(false);
-  }, [viewing, p.onViewerChange]);
+    onViewerChange?.(viewing);
+    if (viewing) return () => onViewerChange?.(false);
+  }, [viewing, onViewerChange]);
 
   useAndroidBack(60, sheetOpen, () => {
     setSheetOpen(false);
@@ -316,18 +316,18 @@ export function ChatCore(p: ChatCoreProps) {
 
   // 放大和扇形仅保留操作顺序，不保留已过期的背面、已看或权限快照；
   // 接入 cardActions 后允许已收回卡停留在放大视图中展示「已收回」态与相关记录。
-  const refresh = (items: readonly V2Clue[]) => items.flatMap(c => {
+  const refresh = useCallback((items: readonly V2Clue[]) => items.flatMap(c => {
     const current = allCardsById.get(c.id);
     return current ? [current] : [];
-  });
+  }), [allCardsById]);
   const album = useMemo(() => {
     if (!zoom) return [];
     if (p.cardActions) {
       return zoom.album.map(c => allCardsById.get(c.id) ?? c);
     }
     return refresh(zoom.album);
-  }, [zoom, allCardsById, p.cardActions]);
-  const galleryCards = useMemo(() => gallery ? refresh(gallery.clues) : [], [gallery, allCardsById]);
+  }, [zoom, allCardsById, p.cardActions, refresh]);
+  const galleryCards = useMemo(() => gallery ? refresh(gallery.clues) : [], [gallery, refresh]);
   useEffect(() => {
     if (!p.cardActions && zoom && album.length !== zoom.album.length) setZoom(null);
     if (gallery && galleryCards.length !== gallery.clues.length) setGallery(null);
@@ -1493,7 +1493,7 @@ const MessageItem = React.memo(function MessageItem({
   hostModelLabel,
   mentionNames,
   clueIndexCards,
-  allCardsById,
+  allCardsById: _allCardsById,
   clueImage,
   groupName,
   onPressHostAvatar,

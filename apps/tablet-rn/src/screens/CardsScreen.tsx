@@ -124,19 +124,23 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
     const view = app.cardView(card.cardId);
     return Number(view.showBack) + 2 * Number(view.seen);
   }).join('');
-  const clues = useMemo<V2Clue[]>(() => available.map((card, i) => {
-    const id = card.cardId;
-    const bits = Number(faces[i]);
-    const seen = (bits & 2) !== 0;
-    return {
-      id, group: card.groupName, order: card.sourceOrder,
-      ratio: cardFaceAspectRatio(card, false), backRatio: cardFaceAspectRatio(card, true),
-      hasBack: card.hasBack, showBack: (bits & 1) !== 0,
-      opened: app.hasInspectedCard(id), seen, fresh: !seen && fresh.has(id),
-      bookmarked: bookmarkedIds.has(id),
-      recipientRoleId: card.recipientRoleId ?? null,
-    };
-  }), [available, faces, app, app.cardInspectionRevision, fresh, bookmarkedIds]);
+  const cardInspectionRevision = app.cardInspectionRevision;
+  const clues = useMemo<V2Clue[]>(() => {
+    void cardInspectionRevision;
+    return available.map((card, i) => {
+      const id = card.cardId;
+      const bits = Number(faces[i]);
+      const seen = (bits & 2) !== 0;
+      return {
+        id, group: card.groupName, order: card.sourceOrder,
+        ratio: cardFaceAspectRatio(card, false), backRatio: cardFaceAspectRatio(card, true),
+        hasBack: card.hasBack, showBack: (bits & 1) !== 0,
+        opened: app.hasInspectedCard(id), seen, fresh: !seen && fresh.has(id),
+        bookmarked: bookmarkedIds.has(id),
+        recipientRoleId: card.recipientRoleId ?? null,
+      };
+    });
+  }, [available, faces, app, cardInspectionRevision, fresh, bookmarkedIds]);
 
   const currentCard = useCallback((id: string) => {
     if (app.readerAuthorizationPending || scope !== comparisonScope(app)) return undefined;

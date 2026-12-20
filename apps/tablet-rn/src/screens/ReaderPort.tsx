@@ -63,9 +63,12 @@ export function useSessionFrame(justReconnected: boolean, onDevices: () => void)
   // 头像按内容命名。仅复用本局本座同一凭据的请求描述，避免每次轮询/退场又请求旧座图片。
   const { api, readerAuthorizationPending, networkImageVersion, taskIdentityEpoch, online } = app;
   const face = role?.seatImage && app.catalog.roles.every(r => !!r.seatImage) ? role.seatImage : null;
-  const avatar = React.useMemo(() => face && !readerAuthorizationPending
-    ? seatImageSource(api, face) ?? null : null,
-    [api, face, readerAuthorizationPending, networkImageVersion, taskIdentityEpoch, online]);
+  const avatar = React.useMemo(() => {
+    void networkImageVersion;
+    void taskIdentityEpoch;
+    void online;
+    return face && !readerAuthorizationPending ? seatImageSource(api, face) ?? null : null;
+  }, [api, face, readerAuthorizationPending, networkImageVersion, taskIdentityEpoch, online]);
   const hasManual = app.handbookPageCount > 0 || (app.truthUnlocked && app.truthPageCount > 0);
   const availableSections: V2Section[] = hasManual
     ? ['book', 'cards', 'manual', 'talk', 'whisper', 'board', 'timeline']

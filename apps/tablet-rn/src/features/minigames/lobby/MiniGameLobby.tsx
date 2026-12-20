@@ -17,7 +17,7 @@ export function MiniGameLobby({
   theme,
   isGameTripped,
   onSelectGame,
-  onClose,
+  onClose: _onClose,
 }: MiniGameLobbyProps) {
   const p = getMinigamePalette(theme);
   const { c } = useV2();

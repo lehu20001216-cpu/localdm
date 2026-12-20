@@ -7,7 +7,7 @@ import { APP_MOTION } from '../theme/appMotion';
 import type { RolePdfExportErrorCode } from '../data/rolePdfExport';
 import { Rise, TextButton } from '../v2/kit';
 import { V2_LAYERS } from '../v2/layers';
-import { COVER, SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
+import { COVER, SHADOW, SONG, fade, useV2 } from '../v2/theme';
 import { BackdropBlur, V2RoundButton } from './kitExtra';
 
 export type PdfExportStage = 'pick' | 'generating' | 'done' | 'failed';

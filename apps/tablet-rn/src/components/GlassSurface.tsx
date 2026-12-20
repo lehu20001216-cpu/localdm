@@ -142,10 +142,6 @@ export function GlassSurface({
     ...shadowStyle,
   };
 
-  // Blur and tint may both be unavailable. Never let a page show through text.
-  const floorColor = surfaceRole === 'modal' ? { backgroundColor: palette.panel } : null;
-  const modalFloor = floorColor ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, floorColor]} /> : null;
-
   if (supportsNativeGlass && NativeGlassView) {
     const GlassComp = NativeGlassView;
     const effectStyle = glassPref === 'clear' ? 'clear' : 'regular';

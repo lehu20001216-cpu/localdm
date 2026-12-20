@@ -173,4 +173,86 @@ test.describe('Tablet Expo Web Layout & Interaction Gate', () => {
     await assertNoHorizontalOverflow(page);
     expect(errors).toEqual([]);
   });
+
+  test('renders board route and switches between personal and shared subtabs cleanly', async ({ page }, testInfo) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await page.goto('/?demo=1&stage=inGame&section=board', { waitUntil: 'domcontentloaded' });
+    const subtabBar = page.getByTestId('board-subtab-bar');
+    await expect(subtabBar).toBeVisible({ timeout: 20_000 });
+    await assertWithinViewport(page, subtabBar);
+
+    const mineContainer = page.getByTestId('board-mine-container');
+    await expect(mineContainer).toBeVisible({ timeout: 15_000 });
+    await assertWithinViewport(page, mineContainer);
+    await assertNoHorizontalOverflow(page);
+
+    const sharedTab = page.getByTestId('board-subtab-shared');
+    await assertWithinViewport(page, sharedTab);
+    await sharedTab.click();
+
+    const sharedContainer = page.getByTestId('board-shared-container');
+    await expect(sharedContainer).toBeVisible({ timeout: 15_000 });
+    await assertWithinViewport(page, sharedContainer);
+    await assertNoHorizontalOverflow(page);
+
+    await page.screenshot({
+      path: `/tmp/tablet-board-${testInfo.project.name}.png`,
+      fullPage: false,
+    });
+    expect(errors).toEqual([]);
+  });
+
+  test('renders timeline route cleanly within viewport bounds', async ({ page }, testInfo) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await page.goto('/?demo=1&stage=inGame&section=timeline', { waitUntil: 'domcontentloaded' });
+    const stage = page.getByTestId('timeline-stage');
+    await expect(stage).toBeVisible({ timeout: 20_000 });
+    await assertWithinViewport(page, stage);
+
+    const namesColumn = page.getByTestId('timeline-names-column');
+    await expect(namesColumn).toBeVisible({ timeout: 15_000 });
+    await assertWithinViewport(page, namesColumn);
+    await assertNoHorizontalOverflow(page);
+
+    await page.screenshot({
+      path: `/tmp/tablet-timeline-${testInfo.project.name}.png`,
+      fullPage: false,
+    });
+    expect(errors).toEqual([]);
+  });
+
+  test('opens minigame lobby from lobby screen and returns cleanly', async ({ page }, testInfo) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await page.goto('/?demo=1&lobby=1', { waitUntil: 'domcontentloaded' });
+    const entryBtn = page.getByTestId('lobby-minigame-entry-btn');
+    await expect(entryBtn).toBeVisible({ timeout: 20_000 });
+    await assertWithinViewport(page, entryBtn);
+
+    await entryBtn.click();
+    const hostOverlay = page.getByTestId('minigame-host-overlay');
+    const lobby = page.getByTestId('minigame-lobby');
+    await expect(hostOverlay).toBeVisible({ timeout: 15_000 });
+    await expect(lobby).toBeVisible({ timeout: 15_000 });
+    await assertWithinViewport(page, lobby);
+    await assertNoHorizontalOverflow(page);
+
+    await page.screenshot({
+      path: `/tmp/tablet-minigame-${testInfo.project.name}.png`,
+      fullPage: false,
+    });
+
+    const returnBtn = page.getByTestId('minigame-return-main-btn');
+    await assertWithinViewport(page, returnBtn);
+    await returnBtn.click();
+    await expect(hostOverlay).toBeHidden({ timeout: 10_000 });
+    await expect(page.getByTestId('lobby-view')).toBeVisible({ timeout: 10_000 });
+    await assertNoHorizontalOverflow(page);
+    expect(errors).toEqual([]);
+  });
 });

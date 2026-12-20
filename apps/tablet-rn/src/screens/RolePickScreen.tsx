@@ -207,10 +207,12 @@ export function RolePickScreen() {
   const myRole = roles.find(r => r.roleId === app.myRoleId);
   const myRoleName = myRole?.displayName ?? '未选角色';
   const myFace = allFaces && myRole?.seatImage ? myRole.seatImage : null;
-  const myAvatar = useMemo(
-    () => (myFace ? images.seatImageSource(api, myFace) ?? null : null),
-    [api, myFace, app.networkImageVersion, app.taskIdentityEpoch, online],
-  );
+  const myAvatar = useMemo(() => {
+    void app.networkImageVersion;
+    void app.taskIdentityEpoch;
+    void online;
+    return myFace ? images.seatImageSource(api, myFace) ?? null : null;
+  }, [api, myFace, app.networkImageVersion, app.taskIdentityEpoch, online]);
 
   return (
     <V2Screen>

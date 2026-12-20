@@ -2,7 +2,6 @@ import { ActionPressable } from '../components/ActionPressable';
 import { toggleButtonA11y } from '../components/webAria';
 import * as Haptics from 'expo-haptics';
 import { useKeepAwake } from 'expo-keep-awake';
-import { Image } from 'expo-image';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
@@ -14,7 +13,6 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
-  Easing,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
@@ -65,13 +63,13 @@ import { PrivateChatPort, PublicChatPort } from './ChatPort';
 import { TalkScreen, type TalkDraftState } from '../screens/TalkScreen';
 import { WhisperScreen, type WhisperDraftState } from '../screens/WhisperScreen';
 import { useTheme } from '../theme/ThemeContext';
-import { safeWithSequence, useAppReducedMotion } from '../theme/motion';
+import { useAppReducedMotion } from '../theme/motion';
 import { swipeSpring } from '../utils/pagedPosition';
-import { FONT, MOTION } from '../theme/tokens';
+import { FONT } from '../theme/tokens';
 import { getPhaseProgress } from '../utils/phaseGroups';
 import { playSfx } from '../utils/sfx';
 import { SPACE, COLORS, TYPE_SCALE, LEADING, alpha as designAlpha, dur } from '../theme/design';
-import { easingSpec, timing } from '../theme/designEasing';
+import { easingSpec } from '../theme/designEasing';
 import { designAnimation, designTransition } from '../theme/designAnimation';
 import { designGlowFromRule } from '../theme/designEquivalents';
 import { DesignGlowLayer } from '../components/DesignOverlayLayers';
@@ -86,8 +84,6 @@ interface NavTab {
   icon: IconName;
   label: string;
 }
-
-const PDF_RING_CIRC = 2 * Math.PI * 16;
 
 function formatCountdownClock(seconds: number): string {
   const safe = Math.max(0, Math.floor(seconds));
@@ -225,7 +221,7 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
   const [pdfPage, setPdfPage] = useState(0);
   const [pdfWithInk, setPdfWithInk] = useState(false);
   const [pdfUri, setPdfUri] = useState<string | null>(null);
-  const pdfRun = useRef(0);
+  const pdfRun = useRef({ value: 0 });
   const [downloadDetailOpen, setDownloadDetailOpen] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [pdfErrorCode, setPdfErrorCode] = useState<RolePdfExportErrorCode | null>(null);
@@ -256,17 +252,18 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
     setPdfBusy(false);
     setPdfError(null);
     setPdfErrorCode(null);
-    const run = pdfRun.current;
+    const runState = pdfRun.current;
+    const run = runState.value;
     // 冷启动也可直接显示已生成状态。这里只查本地文件，真正分享必须再向电脑核验。
     if (pdfKey) {
       void rolePdfStore().find(pdfKey).then(uri => {
-        if (uri && run === pdfRun.current) {
+        if (uri && run === runState.value) {
           setPdfUri(uri);
           setPdfPanel(panel => panel === 'preview' ? 'done' : panel);
         }
       }).catch(() => { /* 文件不可读时允许重新生成。 */ });
     }
-    return () => { ++pdfRun.current; };
+    return () => { ++runState.value; };
   }, [app.sessionId, app.generation, app.myRoleId, app.taskIdentityEpoch, pdfKey, pdfTotal]);
 
   /** 点「导出 PDF」只出面板：写明页数，等用户点「生成」。 */
@@ -289,7 +286,7 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
   const startPdfGeneration = useCallback(async (includeLocalInk = false) => {
     if (pdfBusy) return;
     playSfx('tap');
-    const run = ++pdfRun.current;
+    const run = ++pdfRun.current.value;
     setPdfWithInk(includeLocalInk);
     setPdfError(null);
     setPdfErrorCode(null);
@@ -300,10 +297,10 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
       const res = await exportRolePdf(app, {
         share: includeLocalInk,
         includeLocalInk,
-        onProgress: ({ page }) => { if (pdfRun.current === run) setPdfPage(page); },
-        isCancelled: () => pdfRun.current !== run,
+        onProgress: ({ page }) => { if (pdfRun.current.value === run) setPdfPage(page); },
+        isCancelled: () => pdfRun.current.value !== run,
       });
-      if (pdfRun.current !== run) return;
+      if (pdfRun.current.value !== run) return;
       if (includeLocalInk) {
         setPdfPanel(res.ok ? 'closed' : 'preview');
         if (!res.ok && !res.cancelled) {
@@ -326,12 +323,12 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
       setPdfError(res.message || '导出角色本 PDF 失败');
       setPdfErrorCode(res.code ?? null);
     } catch {
-      if (pdfRun.current !== run) return;
+      if (pdfRun.current.value !== run) return;
       setPdfPanel('preview');
       setPdfError('生成失败，请重试');
       setPdfErrorCode(null);
     } finally {
-      if (pdfRun.current === run) {
+      if (pdfRun.current.value === run) {
         setPdfBusy(false);
         setPdfWithInk(false);
       }
@@ -340,7 +337,7 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
 
   const cancelPdfGeneration = useCallback(() => {
     playSfx('tap');
-    ++pdfRun.current;
+    ++pdfRun.current.value;
     setPdfWithInk(false);
     setPdfBusy(false);
     setPdfPage(0);
@@ -350,13 +347,13 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
   /** 「保存或分享」：只打开已经生成好的同一份，不再重新生成；打开前仍向电脑复核身份。 */
   const sharePdf = useCallback(async () => {
     if (pdfBusy) return;
-    const run = ++pdfRun.current;
+    const run = ++pdfRun.current.value;
     setPdfError(null);
     setPdfErrorCode(null);
     setPdfBusy(true);
     try {
       const verified = await verifyRolePdfAccess(app);
-      if (run !== pdfRun.current) return;
+      if (run !== pdfRun.current.value) return;
       if (!verified.ok) {
         setPdfUri(null);
         setPdfPanel('preview');
@@ -369,12 +366,12 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
         return;
       }
       await shareRolePdfFile(pdfUri);
-      if (run === pdfRun.current) setPdfError(null);
+      if (run === pdfRun.current.value) setPdfError(null);
     } catch (error) {
-      if (run === pdfRun.current && !isShareCancellation(error)) setPdfError('分享失败，文件已保留，请重试');
-      else if (run === pdfRun.current) setPdfError(null);
+      if (run === pdfRun.current.value && !isShareCancellation(error)) setPdfError('分享失败，文件已保留，请重试');
+      else if (run === pdfRun.current.value) setPdfError(null);
     } finally {
-      if (run === pdfRun.current) setPdfBusy(false);
+      if (run === pdfRun.current.value) setPdfBusy(false);
     }
   }, [app, pdfBusy, pdfUri]);
 
@@ -424,15 +421,19 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
   const boardFrame = activeSection === 'board' && !app.readerAuthorizationPending;
   const timelineFrame = activeSection === 'timeline' && !app.readerAuthorizationPending;
   const readingFrame = (activeSection === 'book' || activeSection === 'manual') && !app.readerAuthorizationPending;
+  const { section: appSection, page: appPage, openedPages: appOpenedPages, online: appOnline } = app;
+  const catalogCards = app.catalog.cards;
   const ambientSrc = useMemo(() => {
-    if (app.section === 'book') {
-      if (app.page > app.openedPages) return null;
+    void catalogCards;
+    void appOnline;
+    if (appSection === 'book') {
+      if (appPage > appOpenedPages) return null;
       return resolveImageSource(
-        pageImageSource(app, 'role', app.page),
+        pageImageSource(app, 'role', appPage),
       );
     }
     return null;
-  }, [app.section, app.page, app.openedPages, app.catalog.cards, app.online]);
+  }, [app, appSection, appPage, appOpenedPages, catalogCards, appOnline]);
 
   // 顶栏/底栏全屏退场动画（全屏看页或看卡时隐去）
   const chromeHidden = app.immersive || app.cardViewerOpen;
