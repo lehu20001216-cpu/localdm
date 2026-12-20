@@ -577,7 +577,7 @@ describe('Tablet RN 8 Interaction & Functionality Bug Fixes', () => {
       expect(btn!.style.boxShadow).toBe('');
       const labelSpan = btn!.querySelector('span');
       expect(labelSpan?.style.fontSize).toBe('12px');
-      expect(labelSpan?.textContent).toBe('一键拆封本阶段（至第 4 页）');
+      expect(labelSpan?.textContent).toBe('长按拆封本阶段（至第 4 页）');
     } finally {
       view.unmount();
     }

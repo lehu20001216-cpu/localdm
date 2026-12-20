@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0509",
+  "claims": [
+    {
+      "statement": "已在 LocalDmBoardCanvasModule 新增 fixedLocalCanvas 属性并在 TimelineStrokeSurface 透传 fixedLocalCanvas={true}，使时间线单格原生 PencilKit 画布固定采用 (0,0) 局部坐标系、禁用 12000×12000 居中滚动与点阵背景并保持透明底色，修复落笔坐标偏移与保存后笔迹消失问题。真机 iPad Apple Pencil 落笔与静态 SVG 回显待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0509/sandbox-verify.log"
+      ],
+      "commit": "325ba4ea91e8ac9617b88bc03095283e900c37bc",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

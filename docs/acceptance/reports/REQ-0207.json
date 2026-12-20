@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0207",
+  "claims": [
+    {
+      "statement": "服务端私聊接口 /tablet/whisper 新增 afterSeq 增量游标查询与尾标快速 304 校验（ITabletWhisper、SessionStore、TabletWhisperService、TabletWebHost.WhisperEndpoints），平板端 appState.refreshWhispers 携带 afterSeq 游标拉取增量消息；Node 验收测试与 Req0207WhisperCursorTests 均通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0207/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0207.test.mjs",
+      "expect_exit": 0,
+      "commit": "a6f5891e6660d276d4b385b56bde06d9bab8a7d6",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

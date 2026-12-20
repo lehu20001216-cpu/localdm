@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -16,6 +17,7 @@ import type { NotebookEntry } from '../data/readerNotes';
 import type { SharedBoardElement, SharedBoardLassoSelection } from '../data/sharedBoardStore';
 import { clampBoardZoom } from '../components/boardConstants';
 import { PersonalBoardPanel } from '../components/PersonalBoardPanel';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import type { PersonalBoardLassoSelection } from '../components/PersonalBoardCanvas';
 import {
   isSharedBoardNativeActive,
@@ -25,7 +27,7 @@ import {
 } from '../components/SharedBoardCanvas';
 import { Frame } from '../v2/Frame';
 import { ExtraIconButton } from '../v2-pages/icons';
-import { Avatar, IconButton, V2Pressable } from '../v2/kit';
+import { Avatar, IconButton, LiveStatusRegion, V2Pressable } from '../v2/kit';
 import { V2_LAYERS } from '../v2/layers';
 import { SONG, fade, mix, useV2 } from '../v2/theme';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
@@ -49,11 +51,11 @@ function BoardScreenContent({
 }: BoardScreenProps) {
   const app = useAppState();
   const { frame, seatModal, controls } = useSessionFrame(justReconnected, onDevices);
-  const { c, dt, db } = useV2();
+  const { c, dark, dt, db } = useV2();
 
   const penColors = useMemo(
-    () => [c.ink, c.acc, c.modelClaude, c.glow] as const,
-    [c.ink, c.acc, c.modelClaude, c.glow],
+    () => [c.ink, c.acc, c.modelClaude, dark ? c.glow : '#2c6b4f'] as const,
+    [c.ink, c.acc, c.modelClaude, c.glow, dark],
   );
   const themed = useMemo(
     () => ({
@@ -62,12 +64,16 @@ function BoardScreenContent({
       viewersLabel: { color: c.ink2 },
       syncBadge: { backgroundColor: mix(c.acc, 0.16), borderColor: mix(c.acc, 0.35) },
       syncBadgeText: { color: c.acc },
+      syncErrorBanner: { backgroundColor: mix(c.modelClaude, 0.14), borderColor: mix(c.modelClaude, 0.4) },
+      syncErrorText: { color: c.modelClaude },
+      syncRetryBtn: { backgroundColor: mix(c.modelClaude, 0.18) },
+      syncRetryText: { color: c.modelClaude },
       toolbar: { backgroundColor: mix(c.pop, 0.9), borderColor: c.hair },
       toolBtnActive: { backgroundColor: mix(c.acc, 0.22) },
       toolText: { color: mix(c.ink, 0.86) },
       toolTextActive: { color: c.acc },
       colorStrip: { backgroundColor: mix(c.pop, 0.92), borderColor: c.hair },
-      colorDotActive: { borderColor: c.bg },
+      colorDotActive: { borderColor: c.ink },
       moreMenu: { backgroundColor: mix(c.pop, 0.96), borderColor: c.hair },
       moreDangerText: { color: c.modelClaude },
       toast: { backgroundColor: mix(c.pop, 0.95), borderColor: mix(c.acc, 0.34) },
@@ -220,14 +226,15 @@ function BoardScreenContent({
     [roleMap],
   );
 
-  const cardsById = useMemo(() => {
-    const m = new Map(
-      app.catalog.cards
-        .filter((card) => card.isAvailable !== false)
-        .map((card) => [card.cardId, card]),
-    );
-    return m;
-  }, [app.catalog.cards]);
+  const availableCards = useMemo(
+    () => app.catalog.cards.filter((card) => card.isAvailable !== false),
+    [app.catalog.cards],
+  );
+
+  const cardsById = useMemo(
+    () => new Map(availableCards.map((card) => [card.cardId, card])),
+    [availableCards],
+  );
 
   // app.cardViews is mutated in place; build a reactive signature so flipping any card
   // invalidates resolveCardDisplay and refreshes native iOS elementsJson immediately.
@@ -465,8 +472,23 @@ function BoardScreenContent({
     [app, currentRoleId, showToast],
   );
 
+  const handleRetrySync = useCallback(() => {
+    void app.sharedBoard.syncFromServer().then(() => app.sharedBoard.flushPendingOps());
+  }, [app.sharedBoard]);
+
+  const handleDeleteElement = useCallback(
+    (id: string) => {
+      const res = app.sharedBoard.deleteElement(id);
+      if (!res.ok) {
+        showToast(res.error ?? '删除失败', 2600);
+      }
+    },
+    [app.sharedBoard, showToast],
+  );
+
   const viewers = app.sharedBoard.viewers;
   const pendingCount = app.sharedBoard.pendingCount;
+  const syncError = app.sharedBoard.lastError;
   const hasClipItem = app.appClipboard.hasItem(app.boardIsolationScope);
 
   const sharedTools =
@@ -576,7 +598,10 @@ function BoardScreenContent({
 
       {/* Shared board more menu dropdown (houses secondary & fallback controls) */}
       {subTab === 'shared' && moreOpen ? (
-        <View
+        <WebDialogContainer
+          visible
+          accessibilityLabel="共享黑板更多工具"
+          onClose={() => setMoreOpen(false)}
           testID="shared-more-menu"
           style={[
             styles.moreMenu,
@@ -586,6 +611,8 @@ function BoardScreenContent({
         >
           <V2Pressable
             testID="shared-tool-scroll"
+            accessibilityRole="button"
+            accessibilityLabel="移动画布"
             onPress={() => {
               changeToolMode('scroll');
               setMoreOpen(false);
@@ -598,6 +625,8 @@ function BoardScreenContent({
           </V2Pressable>
           <V2Pressable
             testID="shared-tool-eraser"
+            accessibilityRole="button"
+            accessibilityLabel="橡皮"
             onPress={() => {
               changeToolMode(toolMode === 'eraser' ? 'scroll' : 'eraser');
               setMoreOpen(false);
@@ -610,6 +639,8 @@ function BoardScreenContent({
           </V2Pressable>
           <V2Pressable
             testID="shared-tool-card"
+            accessibilityRole="button"
+            accessibilityLabel="贴线索卡"
             onPress={() => {
               setMoreOpen(false);
               setCardPickerOpen(true);
@@ -621,6 +652,8 @@ function BoardScreenContent({
           {hasClipItem ? (
             <V2Pressable
               testID="shared-tool-paste"
+              accessibilityRole="button"
+              accessibilityLabel="粘贴到共享黑板"
               onPress={() => {
                 setMoreOpen(false);
                 handlePasteAt();
@@ -632,6 +665,9 @@ function BoardScreenContent({
           ) : null}
           <V2Pressable
             testID="shared-tool-undo"
+            accessibilityRole="button"
+            accessibilityLabel="撤销"
+            accessibilityState={{ disabled: !app.sharedBoard.canUndo }}
             disabled={!app.sharedBoard.canUndo}
             onPress={() => {
               app.sharedBoard.undo();
@@ -643,6 +679,9 @@ function BoardScreenContent({
           </V2Pressable>
           <V2Pressable
             testID="shared-tool-redo"
+            accessibilityRole="button"
+            accessibilityLabel="重做"
+            accessibilityState={{ disabled: !app.sharedBoard.canRedo }}
             disabled={!app.sharedBoard.canRedo}
             onPress={() => {
               app.sharedBoard.redo();
@@ -656,6 +695,8 @@ function BoardScreenContent({
             <>
               <V2Pressable
                 testID="shared-tool-zoom-out"
+                accessibilityRole="button"
+                accessibilityLabel="缩小画布"
                 onPress={() => setZoomScale((z) => clampBoardZoom(z - 0.15))}
                 style={styles.moreItem}
               >
@@ -663,6 +704,8 @@ function BoardScreenContent({
               </V2Pressable>
               <V2Pressable
                 testID="shared-tool-zoom-in"
+                accessibilityRole="button"
+                accessibilityLabel="放大画布"
                 onPress={() => setZoomScale((z) => clampBoardZoom(z + 0.15))}
                 style={styles.moreItem}
               >
@@ -673,12 +716,14 @@ function BoardScreenContent({
           <View style={[styles.moreDivider, { backgroundColor: c.hair }]} />
           <V2Pressable
             testID="shared-clear-mine-btn"
+            accessibilityRole="button"
+            accessibilityLabel="清空我的内容"
             onPress={handleClearMine}
             style={styles.moreItem}
           >
             <Text style={[styles.moreDangerText, themed.moreDangerText]}>清空我的内容</Text>
           </V2Pressable>
-        </View>
+        </WebDialogContainer>
       ) : null}
     </>
   );
@@ -695,6 +740,8 @@ function BoardScreenContent({
               canUndo={app.personalBoard.canUndo}
               canRedo={app.personalBoard.canRedo}
               hasClipboardItem={app.appClipboard.hasItem(app.boardIsolationScope)}
+              allowFingerDrawing={false}
+              showToolPicker={subTab === 'mine'}
               onAddTextBox={(text, pageNum) =>
                 app.personalBoard.addTextBox({ text, page: pageNum, phaseTitle: app.ui?.phaseTitle ?? null })
               }
@@ -776,7 +823,7 @@ function BoardScreenContent({
                 return el?.id ?? null;
               }}
               onUpdateElementText={(id, text) => app.sharedBoard.updateElementText(id, text)}
-              onDeleteElement={(id) => app.sharedBoard.deleteElement(id)}
+              onDeleteElement={handleDeleteElement}
               onDeleteStroke={(id) => app.sharedBoard.deleteOwnStroke(id)}
               onCopyElement={handleCopyElement}
               onOpenCard={(cardId) => app.jumpToCard(cardId)}
@@ -850,32 +897,70 @@ function BoardScreenContent({
                   </Text>
                 </View>
               ) : null}
+
+              {syncError ? (
+                <LiveStatusRegion
+                  mode="alert"
+                  testID="shared-board-error-banner"
+                  style={[styles.syncErrorBanner, themed.syncErrorBanner]}
+                >
+                  <Text style={[styles.syncErrorText, themed.syncErrorText]}>{syncError}</Text>
+                  <V2Pressable
+                    testID="shared-board-retry-btn"
+                    accessibilityRole="button"
+                    accessibilityLabel="重试同步"
+                    onPress={handleRetrySync}
+                    style={[styles.syncRetryBtn, themed.syncRetryBtn]}
+                  >
+                    <Text style={[styles.syncRetryText, themed.syncRetryText]}>重试</Text>
+                  </V2Pressable>
+                </LiveStatusRegion>
+              ) : null}
             </View>
 
             {/* Pen color strip when pen active */}
             {toolMode === 'pen' ? (
-              <View testID="shared-pen-colors" style={[styles.colorStrip, themed.colorStrip, { top: 74 + dt, right: 26 }]}>
+              <View
+                testID="shared-pen-colors"
+                accessibilityRole="radiogroup"
+                accessibilityLabel="共享黑板笔色"
+                style={[styles.colorStrip, themed.colorStrip, { top: 74 + dt, right: 26 }]}
+              >
                 {penColors.map((hex, index) => (
                   <Pressable
                     key={`${index}-${hex}`}
+                    accessibilityRole="radio"
+                    accessibilityLabel={`选择笔色 ${index + 1}`}
+                    accessibilityState={{ checked: penColorIndex === index }}
+                    hitSlop={{ top: 5, bottom: 5, left: 4, right: 4 }}
                     onPress={() => setPenColorIndex(index)}
-                    style={[
-                      styles.colorDot,
-                      { backgroundColor: hex },
-                      penColorIndex === index ? [styles.colorDotActive, themed.colorDotActive] : null,
-                    ]}
-                  />
+                    style={styles.colorDotHit}
+                  >
+                    <View
+                      style={[
+                        styles.colorDot,
+                        { backgroundColor: hex },
+                        penColorIndex === index ? [styles.colorDotActive, themed.colorDotActive] : null,
+                      ]}
+                    />
+                  </Pressable>
                 ))}
               </View>
             ) : null}
 
             {/* 3-second bottom undo toast */}
             {undoToast ? (
-              <View testID="shared-board-toast" style={[styles.toast, themed.toast, { bottom: 82 + db }]}>
+              <LiveStatusRegion
+                mode="status"
+                testID="shared-board-toast"
+                style={[styles.toast, themed.toast, { bottom: 82 + db }]}
+              >
                 <Text style={[styles.toastText, themed.toastText]}>{undoToast}</Text>
                 {undoToast === '已清空我的内容' && app.sharedBoard.canUndo ? (
                   <V2Pressable
                     testID="shared-board-toast-undo"
+                    accessibilityRole="button"
+                    accessibilityLabel="撤销清空"
                     onPress={() => {
                       app.sharedBoard.undo();
                       setUndoToast(null);
@@ -885,7 +970,7 @@ function BoardScreenContent({
                     <Text style={[styles.toastUndoText, themed.toastUndoText]}>撤销</Text>
                   </V2Pressable>
                 ) : null}
-              </View>
+              </LiveStatusRegion>
             ) : null}
           </View>
         )}
@@ -898,44 +983,64 @@ function BoardScreenContent({
         animationType="fade"
         onRequestClose={() => setTextModalOpen(false)}
       >
-        <View style={[styles.modalBackdrop, themed.modalBackdrop]}>
-          <View style={[styles.modalCard, themed.modalCard]}>
-            <Text style={[styles.modalTitle, themed.modalTitle]}>贴一条文字便签</Text>
-            <TextInput
-              testID="shared-text-input"
-              value={draftText}
-              onChangeText={setDraftText}
-              placeholder="写下时间点、推理或疑问…"
-              placeholderTextColor={c.ink3}
-              multiline
-              autoFocus
-              style={[styles.modalInput, themed.modalInput]}
-            />
-            <View style={styles.modalActions}>
-              <V2Pressable onPress={() => setTextModalOpen(false)} style={[styles.modalBtn, themed.modalBtn]}>
-                <Text style={[styles.modalBtnText, themed.modalBtnText]}>取消</Text>
-              </V2Pressable>
-              <V2Pressable
-                testID="shared-text-confirm"
-                disabled={!draftText.trim()}
-                onPress={handleAddText}
-                style={[
-                  styles.modalBtn,
-                  draftText.trim() ? themed.modalBtnPrimary : themed.modalBtnPrimaryDisabled,
-                ]}
-              >
-                <Text
+        <WebDialogContainer
+          visible={textModalOpen}
+          accessibilityLabel="贴一条文字便签"
+          onClose={() => setTextModalOpen(false)}
+          accessibilityViewIsModal
+          style={[styles.modalBackdrop, themed.modalBackdrop]}
+        >
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={styles.modalKeyboardAvoid}
+          >
+            <View style={[styles.modalCard, themed.modalCard]}>
+              <Text style={[styles.modalTitle, themed.modalTitle]}>贴一条文字便签</Text>
+              <TextInput
+                testID="shared-text-input"
+                accessibilityLabel="便签内容"
+                value={draftText}
+                onChangeText={setDraftText}
+                placeholder="写下时间点、推理或疑问…"
+                placeholderTextColor={c.ink3}
+                multiline
+                autoFocus
+                style={[styles.modalInput, themed.modalInput]}
+              />
+              <View style={styles.modalActions}>
+                <V2Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="取消贴便签"
+                  onPress={() => setTextModalOpen(false)}
+                  style={[styles.modalBtn, themed.modalBtn]}
+                >
+                  <Text style={[styles.modalBtnText, themed.modalBtnText]}>取消</Text>
+                </V2Pressable>
+                <V2Pressable
+                  testID="shared-text-confirm"
+                  accessibilityRole="button"
+                  accessibilityLabel="贴到黑板"
+                  accessibilityState={{ disabled: !draftText.trim() }}
+                  disabled={!draftText.trim()}
+                  onPress={handleAddText}
                   style={[
-                    styles.modalBtnPrimaryText,
-                    draftText.trim() ? themed.modalBtnPrimaryText : themed.modalBtnPrimaryTextDisabled,
+                    styles.modalBtn,
+                    draftText.trim() ? themed.modalBtnPrimary : themed.modalBtnPrimaryDisabled,
                   ]}
                 >
-                  贴到黑板
-                </Text>
-              </V2Pressable>
+                  <Text
+                    style={[
+                      styles.modalBtnPrimaryText,
+                      draftText.trim() ? themed.modalBtnPrimaryText : themed.modalBtnPrimaryTextDisabled,
+                    ]}
+                  >
+                    贴到黑板
+                  </Text>
+                </V2Pressable>
+              </View>
             </View>
-          </View>
-        </View>
+          </KeyboardAvoidingView>
+        </WebDialogContainer>
       </Modal>
 
       {/* Clue card picker modal */}
@@ -945,39 +1050,57 @@ function BoardScreenContent({
         animationType="fade"
         onRequestClose={() => setCardPickerOpen(false)}
       >
-        <View style={[styles.modalBackdrop, themed.modalBackdrop]}>
+        <WebDialogContainer
+          visible={cardPickerOpen}
+          accessibilityLabel="选一张线索卡贴到黑板"
+          onClose={() => setCardPickerOpen(false)}
+          accessibilityViewIsModal
+          style={[styles.modalBackdrop, themed.modalBackdrop]}
+        >
           <View style={[styles.modalCard, themed.modalCard]}>
             <Text style={[styles.modalTitle, themed.modalTitle]}>选一张线索卡贴到黑板</Text>
             <ScrollView style={styles.cardList}>
-              {app.catalog.cards.length === 0 ? (
+              {availableCards.length === 0 ? (
                 <Text style={[styles.emptyCardsText, themed.emptyCardsText]}>当前还没有已公开的线索卡。</Text>
               ) : (
-                app.catalog.cards.map((card) => (
-                  <V2Pressable
-                    key={card.cardId}
-                    testID={`shared-pick-card-${card.cardId}`}
-                    onPress={() => {
-                      app.sharedBoard.addCardReference({
-                        cardId: card.cardId,
-                        sourceLabel: card.displayName,
-                      });
-                      setCardPickerOpen(false);
-                    }}
-                    style={[styles.cardPickRow, themed.cardPickRow]}
-                  >
-                    <Text style={[styles.cardPickTitle, themed.cardPickTitle]}>{card.displayName}</Text>
-                    <Text style={[styles.cardPickMeta, themed.cardPickMeta]}>{card.cardId}</Text>
-                  </V2Pressable>
-                ))
+                availableCards.map((card) => {
+                  const id = card.cardId;
+                  return (
+                    <V2Pressable
+                      key={id}
+                      testID={`shared-pick-card-${id}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`贴线索卡 ${card.displayName}`}
+                      onPress={() => {
+                        app.sharedBoard.addCardReference({
+                          cardId: id,
+                          sourceLabel: card.displayName,
+                        });
+                        setCardPickerOpen(false);
+                      }}
+                      style={[styles.cardPickRow, themed.cardPickRow]}
+                    >
+                      <Text style={[styles.cardPickTitle, themed.cardPickTitle]}>{card.displayName}</Text>
+                      <Text style={[styles.cardPickMeta, themed.cardPickMeta]}>
+                        {card.groupDisplayName || card.groupName || '线索卡'}
+                      </Text>
+                    </V2Pressable>
+                  );
+                })
               )}
             </ScrollView>
             <View style={styles.modalActions}>
-              <V2Pressable onPress={() => setCardPickerOpen(false)} style={[styles.modalBtn, themed.modalBtn]}>
+              <V2Pressable
+                accessibilityRole="button"
+                accessibilityLabel="关闭线索卡选择"
+                onPress={() => setCardPickerOpen(false)}
+                style={[styles.modalBtn, themed.modalBtn]}
+              >
                 <Text style={[styles.modalBtnText, themed.modalBtnText]}>关闭</Text>
               </V2Pressable>
             </View>
           </View>
-        </View>
+        </WebDialogContainer>
       </Modal>
 
       <RoleSeatModal {...seatModal} />
@@ -1040,7 +1163,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    zIndex: 25,
+    zIndex: V2_LAYERS.floatingPill,
   },
   viewersRow: {
     flexDirection: 'row',
@@ -1070,6 +1193,29 @@ const styles = StyleSheet.create({
   syncBadgeText: {
     fontSize: 12,
   },
+  syncErrorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  syncErrorText: {
+    fontSize: 12,
+  },
+  syncRetryBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    minHeight: 32,
+    justifyContent: 'center',
+    borderRadius: 999,
+  },
+  syncRetryText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
   toolbar: {
     position: 'absolute',
     top: 12,
@@ -1082,11 +1228,13 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 999,
     borderWidth: 1,
-    zIndex: 25,
+    zIndex: V2_LAYERS.floatingPill,
   },
   toolBtn: {
-    paddingHorizontal: 9,
-    paddingVertical: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    minHeight: 36,
+    justifyContent: 'center',
     borderRadius: 999,
   },
   toolBtnDisabled: {
@@ -1104,17 +1252,24 @@ const styles = StyleSheet.create({
     right: 16,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    gap: 2,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
     borderRadius: 999,
     borderWidth: 1,
-    zIndex: 25,
+    zIndex: V2_LAYERS.floatingPill,
+  },
+  colorDotHit: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 17,
   },
   colorDot: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
     borderWidth: 2,
     borderColor: 'transparent',
   },
@@ -1128,11 +1283,13 @@ const styles = StyleSheet.create({
     padding: 6,
     borderRadius: 12,
     borderWidth: 1,
-    zIndex: 30,
+    zIndex: V2_LAYERS.bottomDock,
   },
   moreItem: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    minHeight: 38,
+    justifyContent: 'center',
     borderRadius: 8,
   },
   moreDangerText: {
@@ -1149,14 +1306,16 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     borderRadius: 999,
     borderWidth: 1,
-    zIndex: 35,
+    zIndex: V2_LAYERS.toast,
   },
   toastText: {
     fontSize: 13,
   },
   toastUndoBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 3,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    minHeight: 32,
+    justifyContent: 'center',
     borderRadius: 999,
   },
   toastUndoText: {
@@ -1168,6 +1327,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
+  },
+  modalKeyboardAvoid: {
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   modalCard: {
     width: '100%',

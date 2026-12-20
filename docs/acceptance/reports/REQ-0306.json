@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0306",
+  "claims": [
+    {
+      "statement": "appState.askHostWithCard 支持可选 target 参数（talk/whisper），CardActionBar 新增私聊问主持人入口，ReaderCaptureOverlay 与 readerCapture 支持将截取片段直接预填至私聊并跳转私聊页；验收测试通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0306/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0306.test.mjs",
+      "expect_exit": 0,
+      "commit": "a6f5891e6660d276d4b385b56bde06d9bab8a7d6",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

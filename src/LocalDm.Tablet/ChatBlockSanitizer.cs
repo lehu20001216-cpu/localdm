@@ -292,7 +292,7 @@ public static class ChatBlockSanitizer
         // The tablet intentionally allows browsing every card. Sharing or narrating it is a
         // different decision: an unrestricted image endpoint is not permission to broadcast.
         var metadata = context.Package?.Tablet?.Cards.GetValueOrDefault(card.CardId);
-        var requiresGrant = context.Content.RequiresCardGrant(card.CardId) || metadata?.RequiresGrant == true;
+        var requiresGrant = context.Content.RequiresCardGrant(card.CardId);
         var recipient = context.Content.GetCardRecipientRoleId(card.CardId) ?? metadata?.RecipientRoleId;
 
         if (!context.IsPrivate)

@@ -26,7 +26,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/primitive
 import bootLogoUrl from './assets/paletale.ico?url'
 import type { PcIntroRoleReview, PcIntroSource, PcLibraryIntroReview, PcLibraryPreview, PcLibraryRow, PcRoleStagePlan } from './webview2-adapter'
 import type { WebView2Adapter } from './webview2-adapter'
-import type { PcActionRequest } from './pc-shell-contract'
+import type { PcActionRequest, PcQuarantinedPackage } from './pc-shell-contract'
 import { usePendingActions } from './usePendingActions'
 import {
   getCachedSourceThumbnailUrl,
@@ -106,6 +106,12 @@ export function ProductionLibrary({
   const [introReviewCache, setIntroReviewCache] = useState<Record<string, PcLibraryIntroReview>>(() => getIntroReviewSnapshot())
   const [localLastPlayed, setLocalLastPlayed] = useState<Record<string, number>>(() => readLocalLastPlayed())
   const [error, setError] = useState('')
+  const [avatarError, setAvatarError] = useState('')
+  const [quarantinedCount, setQuarantinedCount] = useState(0)
+  const [quarantinedPackages, setQuarantinedPackages] = useState<readonly PcQuarantinedPackage[]>([])
+  const [playerFilter, setPlayerFilter] = useState<number | null>(null)
+  const [readinessFilter, setReadinessFilter] = useState<'all' | 'ready' | 'pending'>('all')
+  const [sortMode, setSortMode] = useState<'recent' | 'title' | 'players'>('recent')
   const [loadingCatalog, setLoadingCatalog] = useState(false)
   const [catalogFailed, setCatalogFailed] = useState(false)
   const catalogReqRef = useRef(0)
@@ -213,6 +219,8 @@ export function ProductionLibrary({
       }
       window.sessionStorage.setItem('paletale-pc-library-count', String(list.length))
       setRows(list)
+      setQuarantinedCount(typeof adapter.getQuarantinedCount === 'function' ? adapter.getQuarantinedCount() : 0)
+      setQuarantinedPackages(typeof adapter.getQuarantinedPackages === 'function' ? adapter.getQuarantinedPackages() : [])
       setError('')
       setCatalogFailed(false)
       setLoadingCatalog(false)
@@ -360,11 +368,34 @@ export function ProductionLibrary({
     }
   }, [adapter, clearPreviewTimers, loadPreviewForRow, selected])
 
-  const displayedRows = useMemo(
-    () => sortShelfRows(rows, rows.length > 4, localLastPlayed),
-    [rows, localLastPlayed],
-  )
-  const empty = displayedRows.length === 0 || (Boolean(arrivalKey) && !arrivalSettled)
+  const playerCounts = useMemo(() => {
+    const counts = new Set<number>()
+    for (const row of rows) {
+      if (row.playerCount > 0) counts.add(row.playerCount)
+    }
+    return [...counts].sort((a, b) => a - b)
+  }, [rows])
+
+  const hasActiveFilter = playerFilter !== null || readinessFilter !== 'all'
+
+  const displayedRows = useMemo(() => {
+    let list = sortShelfRows(rows, rows.length > 4, localLastPlayed)
+    if (playerFilter !== null) {
+      list = list.filter(row => row.playerCount === playerFilter)
+    }
+    if (readinessFilter === 'ready') {
+      list = list.filter(row => row.canStart)
+    } else if (readinessFilter === 'pending') {
+      list = list.filter(row => !row.canStart)
+    }
+    if (sortMode === 'title') {
+      list = [...list].sort((a, b) => a.title.localeCompare(b.title, 'zh-Hans-CN'))
+    } else if (sortMode === 'players') {
+      list = [...list].sort((a, b) => a.playerCount - b.playerCount || a.title.localeCompare(b.title, 'zh-Hans-CN'))
+    }
+    return list
+  }, [rows, localLastPlayed, playerFilter, readinessFilter, sortMode])
+  const empty = (rows.length === 0 && !hasActiveFilter) || (Boolean(arrivalKey) && !arrivalSettled)
   const selIndex = useMemo(() => {
     if (!selectedKey || displayedRows.length === 0) return 0
     const idx = displayedRows.findIndex(r => libraryRowKey(r.key) === selectedKey)
@@ -457,6 +488,7 @@ export function ProductionLibrary({
 
   async function replaceRoleAvatar(targetRoleId: string, file: File) {
     if (!selected) throw new Error('no-selection')
+    setAvatarError('')
     const dataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader()
       reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('read-failed'))
@@ -499,6 +531,7 @@ export function ProductionLibrary({
   function openRole(role: { id: string }) {
     pendingRoleFocusRef.current = null
     shouldFocusRoleDetailRef.current = true
+    setAvatarError('')
     setRoleId(role.id)
     playUiSound('tap')
   }
@@ -651,7 +684,7 @@ export function ProductionLibrary({
     const accent = row.accentColor && /^#[a-f0-9]{6}$/i.test(row.accentColor) ? row.accentColor : null
     if (url && !failedCovers[key]) {
       return (
-        <span className="pic">
+        <span className="pic" aria-hidden="true">
           <img
             src={url}
             alt=""
@@ -675,13 +708,22 @@ export function ProductionLibrary({
     }
     const chars = Math.max(1, [...row.title].length)
     return (
-      <span className="pic">
+      <span className="pic" aria-hidden="true">
         <span
           className="nc"
           data-gl={accent ? undefined : '0'}
           style={accent ? ({ '--c': accent } as CSSProperties) : undefined}
         >
-          <b style={{ fontSize: `${Math.min(30, 112 / chars)}cqw` }}>{row.title}</b>
+          <b
+            style={{
+              fontSize: `${Math.max(12, Math.min(30, 112 / chars))}cqw`,
+              maxHeight: '74%',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+          >
+            {row.title}
+          </b>
         </span>
       </span>
     )
@@ -806,6 +848,13 @@ export function ProductionLibrary({
           )}
         </div>
       )}
+      {(quarantinedCount > 0 || quarantinedPackages.length > 0) && (
+        <div role="status" className="v2-lib-error" data-testid="library-quarantined-banner">
+          <span>
+            已隔离 {quarantinedCount || quarantinedPackages.length} 个损坏或无法读取的剧本包（原文件未改动，请检查剧本包目录）。
+          </span>
+        </div>
+      )}
 
         {empty ? (
           <div className="none" data-testid="shelf-empty">
@@ -867,6 +916,103 @@ export function ProductionLibrary({
               )
             })()}
 
+            {rows.length > 1 && (
+              <div
+                role="region"
+                aria-label="剧本筛选与排序"
+                data-testid="library-filter-bar"
+                style={{
+                  position: 'absolute',
+                  left: '50%',
+                  bottom: 24,
+                  transform: 'translateX(-50%)',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 10,
+                  padding: '4px 12px',
+                  maxWidth: 'min(760px, calc(100% - 480px))',
+                  zIndex: 12,
+                }}
+              >
+                <div role="group" aria-label="按人数筛选" style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 8 }}>
+                  <button
+                    type="button"
+                    className={playerFilter === null ? 'tx on' : 'tx'}
+                    aria-pressed={playerFilter === null}
+                    onClick={() => setPlayerFilter(null)}
+                  >
+                    全部人数
+                  </button>
+                  {playerCounts.map(count => (
+                    <button
+                      key={count}
+                      type="button"
+                      className={playerFilter === count ? 'tx on' : 'tx'}
+                      aria-pressed={playerFilter === count}
+                      onClick={() => setPlayerFilter(prev => (prev === count ? null : count))}
+                    >
+                      {cnNumber(count)}人
+                    </button>
+                  ))}
+                </div>
+                <div role="group" aria-label="按就绪状态筛选" style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 8 }}>
+                  {([
+                    ['all', '全部状态'],
+                    ['ready', '可开局'],
+                    ['pending', '待准备'],
+                  ] as const).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className={readinessFilter === value ? 'tx on' : 'tx'}
+                      aria-pressed={readinessFilter === value}
+                      onClick={() => setReadinessFilter(value)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+                  <span>排序</span>
+                  <select
+                    aria-label="剧本排序"
+                    data-testid="library-sort-select"
+                    value={sortMode}
+                    onChange={event => setSortMode(event.target.value as 'recent' | 'title' | 'players')}
+                    style={{
+                      background: 'transparent',
+                      color: 'inherit',
+                      border: '1px solid currentColor',
+                      borderRadius: 6,
+                      padding: '2px 6px',
+                      fontSize: 13,
+                    }}
+                  >
+                    <option value="recent">最近游玩</option>
+                    <option value="title">按标题</option>
+                    <option value="players">按人数</option>
+                  </select>
+                </label>
+              </div>
+            )}
+
+            {displayedRows.length === 0 ? (
+              <div className="none" data-testid="shelf-filter-empty" role="status">
+                <p>没有符合筛选条件的剧本</p>
+                <button
+                  type="button"
+                  className="tx on"
+                  onClick={() => {
+                    setPlayerFilter(null)
+                    setReadinessFilter('all')
+                  }}
+                >
+                  重置筛选
+                </button>
+              </div>
+            ) : (
             <div
               ref={reelRef}
               className="reel"
@@ -924,6 +1070,7 @@ export function ProductionLibrary({
                 )
               })}
             </div>
+            )}
 
             <div className="facts" id="ft" data-testid="shelf-scene-details">{factsText}</div>
 
@@ -1247,11 +1394,20 @@ export function ProductionLibrary({
                               style={{ display: 'none' }}
                               onChange={e => {
                                 const file = e.target.files?.[0]
-                                if (file) void replaceRoleAvatar(activeRole.id, file).catch(() => {})
+                                if (file) {
+                                  void replaceRoleAvatar(activeRole.id, file).catch(() => {
+                                    setAvatarError('头像更换失败，请检查图片大小或格式后重试。')
+                                  })
+                                }
                                 e.target.value = ''
                               }}
                             />
                           </label>
+                        )}
+                        {avatarError && (
+                          <p role="alert" data-testid="avatar-upload-error" className="v2-lib-error">
+                            {avatarError}
+                          </p>
                         )}
                       </div>
                       <div>

@@ -1,9 +1,43 @@
-import React, { useRef } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useWebModalA11y } from './useWebModalA11y';
 import type { WebDialogContainerProps } from './WebDialogContainer';
 
 export type { WebDialogContainerProps };
+
+type RegisterDialogFn = () => () => void;
+
+const WebDialogActivityContext = createContext<RegisterDialogFn | null>(null);
+
+export function WebDialogActivityProvider({
+  onActiveCountChange,
+  children,
+}: {
+  onActiveCountChange: (count: number) => void;
+  children: React.ReactNode;
+}) {
+  const countRef = useRef(0);
+  const callbackRef = useRef(onActiveCountChange);
+  callbackRef.current = onActiveCountChange;
+
+  const registerDialog = useCallback<RegisterDialogFn>(() => {
+    countRef.current += 1;
+    callbackRef.current(countRef.current);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      countRef.current = Math.max(0, countRef.current - 1);
+      callbackRef.current(countRef.current);
+    };
+  }, []);
+
+  return (
+    <WebDialogActivityContext.Provider value={registerDialog}>
+      {children}
+    </WebDialogActivityContext.Provider>
+  );
+}
 
 /**
  * Web modal dialog container.
@@ -24,6 +58,12 @@ export function WebDialogContainer({
   children,
 }: WebDialogContainerProps) {
   const containerRef = useRef<unknown>(null);
+  const registerDialog = useContext(WebDialogActivityContext);
+
+  useEffect(() => {
+    if (!visible || !registerDialog) return;
+    return registerDialog();
+  }, [visible, registerDialog]);
 
   useWebModalA11y({
     visible,

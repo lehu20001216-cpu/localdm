@@ -1,0 +1,20 @@
+REQ-0512 Verification Summary (b07-tablet-voice-audio, verify=device)
+=====================================================================
+Fix Commit: c7767aaddddc7960e5d35a10449324fe05df7582
+
+Changes (diagnostics hardening without rewriting Android PCM capture protocol):
+1. apps/tablet-rn/src/data/useAndroidPcmRecorder.android.ts
+   - Guarded missing/unavailable expo-audio stream before stream.start().
+   - Surfaced explicit diagnostic errors on stream.start() failure and PCM format mismatch (including actual sampleRate/channels/encoding).
+   - Ensured safe cleanup of temporary files and stream state in all error/stop paths.
+2. apps/tablet-rn/src/data/useVoiceRecorderController.ts
+   - Distinguished permanent microphone permission denial (canAskAgain === false) with actionable settings guidance.
+   - Normalized Error messages surfaced to UI via reportInterruption so failures never appear silent.
+
+Sandbox Verification:
+- apps/tablet-rn Jest (useVoiceRecorderController.test.tsx, androidPcmRecorder.test.ts, talkMentionBar.test.tsx, tabletFixRegressions.test.tsx, audioApi.test.ts, voiceInputTask.test.ts): 12 suites / 82 tests passed.
+- TypeScript tsc --noEmit: 0 errors.
+- ESLint on modified files: 0 errors.
+
+Pending Real-Device Verification:
+- Real Android tablet APK microphone permission prompt, waveform/timer updates, and adb logcat diagnostics remain to be verified on physical Android hardware.

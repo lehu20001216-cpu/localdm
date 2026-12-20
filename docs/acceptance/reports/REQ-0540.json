@@ -1,0 +1,16 @@
+{
+  "requirement": "REQ-0540",
+  "claims": [
+    {
+      "statement": "在 ReaderPort.tsx 构建章节目录（chapters）并透传至 ReaderView.tsx，在跳页浮层新增「目录」标签与关键词/页码搜索框（reader-jump-search-input）。云端沙盒已完成 Expo Web 截图与 v2ReaderView 单测，真机多章实本待实测。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0540/check-summary.txt",
+        "docs/acceptance/evidence/REQ-0540/reader-jump-sandbox.png"
+      ],
+      "commit": "9ade4e737f9246dcd5e9450d75d24e9ab469060c",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

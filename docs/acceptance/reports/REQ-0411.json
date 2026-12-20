@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0411",
+  "claims": [
+    {
+      "statement": "在 rolePdfTask.ts 的 runRolePdfExport 中对多页导出改用有界并发工作池（并发上限 3，位于 2..4 之间），按页索引回填保证严格页序并单调上报进度；验收测试与基线 rolePdfTask 单测均通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0411/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0411.test.mjs",
+      "expect_exit": 0,
+      "commit": "9ade4e737f9246dcd5e9450d75d24e9ab469060c",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

@@ -1099,6 +1099,7 @@ export class AppState {
   private publicPrefetchTotal = 0;
   private publicPrefetchReadyPaths = new Set<string>();
   private roleLayerKey: string | null = null;
+  private inGameLatchedRoleKey: string | null = null;
 
   private invalidateBothCacheLayers(): void {
     ++this.publicPrefetchEpoch;
@@ -1166,6 +1167,20 @@ export class AppState {
    * 唯一写入 stage 的入口：所有开局阶段转换都由 routeFor 从快照与本机事实推导。
    */
   private recomputeStage(): void {
+    const activeRoleKey = this.catalog.mine
+      ? roleCacheKey(
+          {
+            packageId: this.catalog.packageId,
+            storyId: this.catalog.storyId,
+            storyTitle: this.catalog.storyTitle,
+            generation: this.catalog.generation,
+          },
+          this.catalog.mine,
+        )
+      : null;
+    if (!activeRoleKey || (this.inGameLatchedRoleKey && this.inGameLatchedRoleKey !== activeRoleKey)) {
+      this.inGameLatchedRoleKey = null;
+    }
     this.stage = routeFor(
       {
         storyState: this.catalog.storyState,
@@ -1189,8 +1204,12 @@ export class AppState {
         cacheComplete: this.readerCache.complete,
         myRoleId: this.myRoleId,
         waitingForSeats: this.waitingSeatKey !== null,
+        inGameLatched: activeRoleKey !== null && this.inGameLatchedRoleKey === activeRoleKey,
       },
     );
+    if (this.stage === 'inGame' && activeRoleKey !== null) {
+      this.inGameLatchedRoleKey = activeRoleKey;
+    }
   }
 
   skipDownload(): void {
@@ -1200,6 +1219,7 @@ export class AppState {
   }
 
   async restartReaderDownload(): Promise<void> {
+    this.inGameLatchedRoleKey = null;
     this.downloadDisabled = false;
     this.downloadSkipped = false;
     this.downloadSpaceShortage = null;
@@ -1312,6 +1332,9 @@ export class AppState {
   private transportToken = 0;
   private pollingForTransport: number | null = null;
   private whisperRefreshPending = false;
+  private whisperBackoffMs = 0;
+  private whisperNextRetryAt = 0;
+  private whisperCursorResetPending = false;
   private bookReloadPending = false;
   private readonly listeners = new Set<() => void>();
   private fetchFactory: (() => FetchLike | undefined) | null = null;
@@ -2461,13 +2484,39 @@ export class AppState {
       this.fetchFactory?.() ?? null,
       deviceSecret,
     );
-    this.api = api;
-    this.recomputeStage();
     this.avatarLegacyUnsupported = false;
     this.lastAvatarHealAttemptAt = 0;
+    this.whisperBackoffMs = 0;
+    this.whisperNextRetryAt = 0;
+    this.whisperCursorResetPending = false;
     // Older desktop servers may not expose join; catalog remains the compatibility path.
-    await api.post('/tablet/join', undefined, 3000).catch(() => null);
+    const joinRes = await api.post('/tablet/join', undefined, 3000).catch(() => null);
     if (token !== this.connectToken) return;
+    let handshakeConfirmed = joinRes !== null && joinRes.status >= 200 && joinRes.status < 300;
+    if (!handshakeConfirmed) {
+      try {
+        const probe = await api.jsonConditional<Record<string, unknown>>('/tablet/catalog');
+        if (token !== this.connectToken) return;
+        if (probe.status === 'ok' || probe.status === 'notModified') {
+          handshakeConfirmed = true;
+          api.clearEtags();
+        } else {
+          this.recordControlFailure(new TabletApiError('notLocalDm', 'catalog'), api);
+        }
+      } catch (probeError) {
+        if (token !== this.connectToken) return;
+        this.recordControlFailure(probeError, api);
+      }
+    }
+    if (!handshakeConfirmed) {
+      api.close();
+      this.api = null;
+      this.recomputeStage();
+      this.notify();
+      return;
+    }
+    this.api = api;
+    this.recomputeStage();
     await this.poll();
     if (token !== this.connectToken) return;
     if (!this.online && !this.catalogConfirmedSinceConnect && this.linkFailure !== 'notLocalDm') {
@@ -2967,20 +3016,69 @@ export class AppState {
   private async refreshWhispers(api: TabletApi): Promise<void> {
     const signal = this.talkReadSignal;
     if (this.whisperRefreshPending || signal.aborted) return;
+    const now = Date.now();
+    if (this.whisperNextRetryAt > now) return;
     const identity = captureTaskIdentity(this);
     if (!identity || identity.api !== api) return;
     this.whisperRefreshPending = true;
     try {
-      const whisperRes = await api.jsonConditional<Record<string, unknown>>('/tablet/whisper', signal);
-      if (signal.aborted || whisperRes.status !== 'ok') return;
+      const afterSeq = this.whisperCursorResetPending
+        ? 0
+        : this.whisperMessages.reduce((max, m) => Math.max(max, m.sequence), 0);
+      const whisperRes = await api.jsonConditional<Record<string, unknown>>(
+        `/tablet/whisper?afterSeq=${afterSeq}`,
+        signal,
+      );
+      if (signal.aborted) return;
+      if (whisperRes.status === 'notModified') {
+        this.whisperBackoffMs = 0;
+        this.whisperNextRetryAt = 0;
+        if (
+          this.pendingWhisper &&
+          (isPendingWhisperConfirmed(this.whisperMessages, this.pendingWhisper) ||
+            Date.now() - this.pendingWhisper.createdAt.getTime() >= 15000)
+        ) {
+          this.recordConfirmedWhisperRequest(this.pendingWhisper.requestId);
+          this.pendingWhisper = null;
+          this.streamingWhisper = null;
+          this.notify();
+        }
+        return;
+      }
+      if (whisperRes.status === 'error') {
+        const nextBackoffMs = Math.min(30000, this.whisperBackoffMs > 0 ? this.whisperBackoffMs * 2 : 2000);
+        this.whisperBackoffMs = nextBackoffMs;
+        this.whisperNextRetryAt = Date.now() + nextBackoffMs;
+        if (whisperRes.httpStatus === 409) {
+          this.whisperCursorResetPending = true;
+          api.clearEtags();
+          if (this.pendingWhisper) {
+            this.pendingWhisper = null;
+            this.streamingWhisper = null;
+            this.notify();
+          }
+          this.requestTableResync(true);
+        }
+        return;
+      }
+      this.whisperBackoffMs = 0;
+      this.whisperNextRetryAt = 0;
+      this.whisperCursorResetPending = false;
       const whisper = whisperRes.data;
       if (!whisper || !Array.isArray(whisper.messages) || !isTaskIdentityCurrent(this, identity) ||
           whisper.sessionId !== identity.sessionId || whisper.generation !== identity.generation ||
           whisper.roleId !== identity.roleId) return;
-      const merged = mergePrivateMessages(this.whisperMessages, parsePrivateMessages(whisper.messages));
+      const incoming = parsePrivateMessages(whisper.messages);
+      const merged = afterSeq === 0
+        ? incoming
+        : mergePrivateMessages(this.whisperMessages, incoming);
       const messagesChanged = !privateMessagesEqual(this.whisperMessages, merged);
       let pendingCleared = false;
-      if (this.pendingWhisper && isPendingWhisperConfirmed(merged, this.pendingWhisper)) {
+      if (
+        this.pendingWhisper &&
+        (isPendingWhisperConfirmed(merged, this.pendingWhisper) ||
+          Date.now() - this.pendingWhisper.createdAt.getTime() >= 15000)
+      ) {
         this.recordConfirmedWhisperRequest(this.pendingWhisper.requestId);
         this.pendingWhisper = null;
         this.streamingWhisper = null;
@@ -2993,7 +3091,15 @@ export class AppState {
         this.notify();
       }
     } catch {
-      // 私聊历史独立刷新；失败不影响公屏与状态轮询。
+      // 私聊历史独立刷新；失败时按指数退避延后重试，不阻塞公屏与状态轮询。
+      const nextBackoffMs = Math.min(30000, this.whisperBackoffMs > 0 ? this.whisperBackoffMs * 2 : 2000);
+      this.whisperBackoffMs = nextBackoffMs;
+      this.whisperNextRetryAt = Date.now() + nextBackoffMs;
+      if (this.pendingWhisper && Date.now() - this.pendingWhisper.createdAt.getTime() >= 15000) {
+        this.pendingWhisper = null;
+        this.streamingWhisper = null;
+        this.notify();
+      }
     } finally {
       this.whisperRefreshPending = false;
     }
@@ -4120,16 +4226,16 @@ export class AppState {
     return current.sequence;
   }
 
-  askHostWithCard(cardId: string): void {
+  askHostWithCard(cardId: string, target: 'talk' | 'whisper' = 'talk'): void {
     const trimmed = cardId.trim();
     if (!trimmed) return;
     this.pendingComposerPrefill = {
       id: ++this.composerPrefillSeq,
-      target: 'talk',
+      target,
       cardId: trimmed,
-      mentionHost: true,
+      mentionHost: target === 'talk',
     };
-    this.select('talk');
+    this.select(target);
   }
 
   prefillComposer(prefill: Omit<ComposerPrefill, 'id'>): void {

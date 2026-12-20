@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0110",
+  "claims": [
+    {
+      "statement": "在 webview2-adapter.ts 的 checkMineruReadiness 中移除未注册的 settings.check-mineru 宿主请求，直接基于现有 setup 状态返回就绪推导，避免阻塞设置串行队列 10 秒。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0110/node-test.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0110.test.mjs",
+      "expect_exit": 0,
+      "commit": "f74e89e72b62a9c9952fcf5c2db628c9589ffd17",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

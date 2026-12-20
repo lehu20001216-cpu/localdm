@@ -1,0 +1,16 @@
+{
+  "requirement": "REQ-0544",
+  "claims": [
+    {
+      "statement": "在 ClueCard.tsx 中为装饰性封面容器（clue-cover-*）设置 accessible={false}、accessibilityElementsHidden、importantForAccessibility=\"no-hide-descendants\" 与 aria-hidden，并在 kit.tsx 的 Avatar 中隐藏装饰性头像与首字母节点。云端沙盒已完成 Expo Web 截图与 ARIA 核对，真机 VoiceOver/TalkBack 朗读待实测。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0544/check-summary.txt",
+        "docs/acceptance/evidence/REQ-0544/clues-a11y-sandbox.png"
+      ],
+      "commit": "9ade4e737f9246dcd5e9450d75d24e9ab469060c",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

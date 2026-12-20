@@ -88,6 +88,14 @@ export interface ReaderNoteEntry {
   phaseTitle?: string | null;
 }
 
+export interface ReaderChapterItem {
+  id: string;
+  title: string;
+  startPage: number;
+  endPage?: number;
+  snippet?: string;
+}
+
 export interface PersonalBoardReaderConfig {
   open: boolean;
   onChangeOpen: (open: boolean) => void;
@@ -126,6 +134,8 @@ export interface ReaderViewProps {
   hideChrome?: boolean;
   frame: Omit<FrameProps, 'section'>;
   pages: readonly ReaderPageItem[];
+  /** 角色本章节目录元数据，供跳页浮层「目录」与搜索使用 */
+  chapters?: readonly ReaderChapterItem[];
   /** 页码分母（默认非封面页数；样例未加载全页时可传真实总页数） */
   displayTotalPages?: number;
   currentIndex: number;
@@ -765,7 +775,8 @@ export function ReaderView(p: ReaderViewProps) {
   const [localJump, setLocalJump] = useState(false);
   const [localNotesOpen, setLocalNotesOpen] = useState(false);
   const [captureActive, setCaptureActive] = useState(false);
-  const [jumpFilter, setJumpFilter] = useState<'all' | 'bookmarked' | 'annotated'>('all');
+  const [jumpFilter, setJumpFilter] = useState<'all' | 'chapters' | 'bookmarked' | 'annotated'>('all');
+  const [jumpSearch, setJumpSearch] = useState('');
   const [notesScope, setNotesScope] = useState<'page' | 'all'>('page');
   const [notesKeyboardHeight, setNotesKeyboardHeight] = useState(0);
   const [internalTip, setInternalTip] = useState<string | null>(null);
@@ -1022,6 +1033,10 @@ export function ReaderView(p: ReaderViewProps) {
     if (tipTimerRef.current) clearTimeout(tipTimerRef.current);
     tipTimerRef.current = setTimeout(() => setInternalTip(null), 2600);
   }, []);
+
+  const handleStageUnsealPressHint = useCallback(() => {
+    flashTip('长按按钮以一键拆封本阶段');
+  }, [flashTip]);
 
   useEffect(() => {
     return () => {
@@ -2085,10 +2100,36 @@ export function ReaderView(p: ReaderViewProps) {
     const cellW = Math.max(64, Math.floor((w - padLeft - padRight - gapCol * (cols - 1)) / cols));
     const cellH = Math.round(cellW / 0.7071);
 
+    const query = jumpSearch.trim().toLowerCase();
+    const chaptersList = p.chapters ?? [];
+    const filteredChapters = chaptersList.filter((ch) => {
+      if (!query) return true;
+      return (
+        ch.title.toLowerCase().includes(query) ||
+        (ch.snippet?.toLowerCase().includes(query) ?? false) ||
+        String(ch.startPage).includes(query) ||
+        (ch.endPage !== undefined && String(ch.endPage).includes(query))
+      );
+    });
+    const matchedChapterPages = new Set<number>();
+    if (query) {
+      for (const ch of filteredChapters) {
+        const end = ch.endPage ?? ch.startPage;
+        for (let pg = ch.startPage; pg <= end; pg++) matchedChapterPages.add(pg);
+      }
+    }
+
     const filteredPages = p.pages.filter(item => {
-      if (jumpFilter === 'all') return true;
-      if (item.isCover || isPageSealed(item)) return false;
-      return jumpFilter === 'bookmarked' ? Boolean(item.bookmarked) : Boolean(item.annotated);
+      if (jumpFilter === 'bookmarked' || jumpFilter === 'annotated') {
+        if (item.isCover || isPageSealed(item)) return false;
+        const ok = jumpFilter === 'bookmarked' ? Boolean(item.bookmarked) : Boolean(item.annotated);
+        if (!ok) return false;
+      }
+      if (!query) return true;
+      if (item.isCover) return '封面'.includes(query);
+      if (String(item.pageNum).includes(query)) return true;
+      if (item.label?.toLowerCase().includes(query)) return true;
+      return matchedChapterPages.has(item.pageNum);
     });
 
     const rows: ReaderPageItem[][] = [];
@@ -2096,8 +2137,9 @@ export function ReaderView(p: ReaderViewProps) {
       rows.push(filteredPages.slice(i, i + cols));
     }
 
-    const filterTabs: readonly (readonly ['all' | 'bookmarked' | 'annotated', string])[] = [
+    const filterTabs: readonly (readonly ['all' | 'chapters' | 'bookmarked' | 'annotated', string])[] = [
       ['all', '全部'],
+      ...(chaptersList.length > 0 ? ([['chapters', '目录']] as const) : []),
       ['bookmarked', '书签'],
       ['annotated', '有批注'],
     ];
@@ -2134,17 +2176,19 @@ export function ReaderView(p: ReaderViewProps) {
                 <V2Pressable
                   testID="jump-stage-unseal-btn"
                   accessibilityRole="button"
-                  accessibilityLabel={`一键拆封本阶段（至第 ${p.stageUnseal.displayEndPage} 页）`}
+                  accessibilityLabel={`长按一键拆封本阶段（至第 ${p.stageUnseal.displayEndPage} 页）`}
                   accessibilityState={{ disabled: Boolean(p.stageUnseal.busy), busy: Boolean(p.stageUnseal.busy) }}
                   disabled={Boolean(p.stageUnseal.busy)}
-                  onPress={p.stageUnseal.onUnsealStage}
+                  delayLongPress={500}
+                  onLongPress={p.stageUnseal.onUnsealStage}
+                  onPress={handleStageUnsealPressHint}
                   style={[
                     styles.stageUnsealBtn,
                     { backgroundColor: c.acc, opacity: p.stageUnseal.busy ? 0.6 : 1 },
                   ]}
                 >
                   <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 15, color: c.on }}>
-                    {`一键拆封本阶段（至第 ${p.stageUnseal.displayEndPage} 页）`}
+                    {`长按拆封本阶段（至第 ${p.stageUnseal.displayEndPage} 页）`}
                   </Text>
                 </V2Pressable>
               )}
@@ -2184,6 +2228,18 @@ export function ReaderView(p: ReaderViewProps) {
                 );
               })}
             </View>
+            <V2TextInput
+              testID="reader-jump-search-input"
+              value={jumpSearch}
+              onChangeText={setJumpSearch}
+              placeholder="搜索页码或章节关键词"
+              placeholderTextColor={c.ink3}
+              accessibilityLabel="搜索页码或章节关键词"
+              style={[
+                styles.jumpSearchInput,
+                { backgroundColor: mix(c.bg, 0.76), borderColor: c.hair, color: c.ink },
+              ]}
+            />
             <IconButton testID="jump-close-btn" icon="x" label="关闭" onPress={() => setJumpOpen(false)} />
           </View>
           <ScrollView
@@ -2209,14 +2265,67 @@ export function ReaderView(p: ReaderViewProps) {
               style={StyleSheet.absoluteFill}
               {...WEB_NON_FOCUSABLE_PROPS}
             />
-            {rows.length === 0 ? (
+            {jumpFilter === 'chapters' ? (
+              filteredChapters.length === 0 ? (
+                <View testID="jump-chapters-empty" style={styles.jumpEmptyState}>
+                  <Text style={{ fontFamily: SONG, fontSize: 18, color: c.ink2 }}>
+                    未找到匹配的章节
+                  </Text>
+                </View>
+              ) : (
+                <View testID="reader-jump-chapters-list" style={styles.jumpChaptersList}>
+                  {filteredChapters.map((ch) => {
+                    const targetItem = p.pages.find((pg) => !pg.isCover && pg.pageNum === ch.startPage);
+                    const targetLocked = targetItem ? targetItem.index > maxReachableIdx : ch.startPage > p.openedPages;
+                    return (
+                      <V2Pressable
+                        key={ch.id}
+                        testID={`jump-chapter-${ch.id}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${ch.title}，第 ${ch.startPage} 页${targetLocked ? '，未拆封' : ''}`}
+                        onPress={() => {
+                          if (!targetItem || targetLocked) {
+                            flashTip(`第 ${ch.startPage} 页尚未拆封`);
+                            return;
+                          }
+                          setJumpOpen(false);
+                          p.onChangeIndex(targetItem.index);
+                        }}
+                        style={[
+                          styles.jumpChapterRow,
+                          { backgroundColor: mix(c.pop, 0.78), borderColor: c.hair, opacity: targetLocked ? 0.55 : 1 },
+                        ]}
+                      >
+                        <View style={styles.jumpChapterMeta}>
+                          <Text style={{ fontFamily: SONG, fontSize: 17, fontWeight: '600', color: c.ink }}>
+                            {ch.title}
+                          </Text>
+                          {ch.snippet ? (
+                            <Text numberOfLines={1} style={{ fontFamily: SONG, fontSize: 13, color: c.ink3 }}>
+                              {ch.snippet}
+                            </Text>
+                          ) : null}
+                        </View>
+                        <Text style={{ fontFamily: SONG, fontSize: 15, fontWeight: '600', color: targetLocked ? c.ink3 : c.acc }}>
+                          {ch.endPage && ch.endPage > ch.startPage
+                            ? `第 ${ch.startPage}-${ch.endPage} 页`
+                            : `第 ${ch.startPage} 页`}
+                        </Text>
+                      </V2Pressable>
+                    );
+                  })}
+                </View>
+              )
+            ) : rows.length === 0 ? (
               <View testID="jump-empty-state" style={styles.jumpEmptyState}>
                 <Text style={{ fontFamily: SONG, fontSize: 18, color: c.ink2 }}>
-                  {jumpFilter === 'bookmarked'
-                    ? '还没有添加书签'
-                    : jumpFilter === 'annotated'
-                      ? '还没有批注或笔记'
-                      : '还没有页面'}
+                  {query
+                    ? '没有匹配的页面'
+                    : jumpFilter === 'bookmarked'
+                      ? '还没有添加书签'
+                      : jumpFilter === 'annotated'
+                        ? '还没有批注或笔记'
+                        : '还没有页面'}
                 </Text>
               </View>
             ) : (
@@ -2718,10 +2827,12 @@ export function ReaderView(p: ReaderViewProps) {
               <V2Pressable
                 testID="reader-stage-unseal-btn"
                 accessibilityRole="button"
-                accessibilityLabel={`一键拆封本阶段（至第 ${p.stageUnseal.displayEndPage} 页）`}
+                accessibilityLabel={`长按一键拆封本阶段（至第 ${p.stageUnseal.displayEndPage} 页）`}
                 accessibilityState={{ disabled: Boolean(p.stageUnseal.busy), busy: Boolean(p.stageUnseal.busy) }}
                 disabled={Boolean(p.stageUnseal.busy)}
-                onPress={p.stageUnseal.onUnsealStage}
+                delayLongPress={500}
+                onLongPress={p.stageUnseal.onUnsealStage}
+                onPress={handleStageUnsealPressHint}
                 style={[
                   styles.stageUnsealBtn,
                   {
@@ -2732,7 +2843,7 @@ export function ReaderView(p: ReaderViewProps) {
                 ]}
               >
                 <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 12, color: c.ink2 }}>
-                  {`一键拆封本阶段（至第 ${p.stageUnseal.displayEndPage} 页）`}
+                  {`长按拆封本阶段（至第 ${p.stageUnseal.displayEndPage} 页）`}
                 </Text>
               </V2Pressable>
             ) : (
@@ -2943,7 +3054,9 @@ const styles = StyleSheet.create({
     borderRadius: 5,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    paddingHorizontal: 20,
+    paddingBottom: 72,
+    gap: 10,
   },
   sealedBox: {
     position: 'absolute',
@@ -3106,6 +3219,36 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 6,
     borderRadius: 999,
+  },
+  jumpSearchInput: {
+    minWidth: 180,
+    maxWidth: 260,
+    height: 36,
+    paddingHorizontal: 14,
+    borderRadius: 18,
+    borderWidth: 1,
+    fontFamily: SONG,
+    fontSize: 14,
+  },
+  jumpChaptersList: {
+    gap: 10,
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
+  },
+  jumpChapterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  jumpChapterMeta: {
+    flex: 1,
+    gap: 4,
   },
   jumpScroll: {
     paddingHorizontal: 46,

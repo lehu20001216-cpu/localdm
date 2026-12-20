@@ -29,6 +29,8 @@ export interface V2Clue {
   fresh: boolean;
   /** 本座私密收藏，独立于 seen */
   bookmarked?: boolean;
+  /** 专属线索归属角色 ID（无归属为 null/undefined） */
+  recipientRoleId?: string | null;
 }
 export type CardNode = React.ComponentRef<typeof View>;
 export type ClueImage = (id: string, side: 'front' | 'back', size: 'thumb' | 'full') => ImageSource | null;
@@ -100,6 +102,10 @@ export function ClueFace({ clue, side, image, size, height, radius, groupName, g
         ? (
           <View
             testID={`clue-cover-${clue.id}`}
+            accessible={false}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            aria-hidden
             style={[styles.coverBody, { paddingHorizontal: padX, paddingVertical: padY, gap: coverGap }]}
           >
             <Text
@@ -174,9 +180,10 @@ export const ClueThumb = React.memo(function ClueThumb({ clue, height, radius, i
   const showSeen = clue.seen && !clue.fresh;
   const width = height * faceRatio(clue);
   const safeGroupName = resolveClueGroupLabel(groupName || clue.group, undefined, groupName);
+  const hasOwner = typeof clue.recipientRoleId === 'string' && clue.recipientRoleId.trim().length > 0;
   return (
     <Pressable testID={`grid-card-${clue.id}`} accessibilityRole="button"
-      accessibilityLabel={`${safeGroupName} 编号 ${clue.order}${clue.fresh || !clue.seen ? '，未读' : '，已看过'}${clue.hasBack && clue.showBack ? '，背面' : ''}${clue.bookmarked ? '，已收藏' : ''}`}
+      accessibilityLabel={`${safeGroupName} 编号 ${clue.order}${hasOwner ? '，专属线索' : ''}${clue.fresh || !clue.seen ? '，未读' : '，已看过'}${clue.hasBack && clue.showBack ? '，背面' : ''}${clue.bookmarked ? '，已收藏' : ''}`}
       onPress={() => onOpen(clue, node.current)}
       style={({ pressed }) => [
         styles.thumbWrap,
@@ -189,6 +196,19 @@ export const ClueThumb = React.memo(function ClueThumb({ clue, height, radius, i
         side !== 'cover' && { height },
         ring ? { boxShadow: `0 0 0 3px ${c.acc}` } : shadow && { boxShadow: SHADOW.card }]}>
         <ClueFace clue={clue} side={side} image={image} size="thumb" height={height} radius={radius} groupName={safeGroupName} grid={grid} autoGrow={side === 'cover'} />
+        {hasOwner && (
+          <View
+            pointerEvents="none"
+            testID={`owner-badge-${clue.id}`}
+            accessible={false}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            aria-hidden
+            style={[styles.ownerBadge, { backgroundColor: c.pop, borderColor: c.hair }]}
+          >
+            <Text style={[styles.ownerBadgeText, { color: c.acc }]}>专属</Text>
+          </View>
+        )}
         {clue.bookmarked && <View pointerEvents="none" testID={`bookmark-mark-${clue.id}`} style={styles.starBadge}><Icon name="starFill" size={12} color={c.acc} /></View>}
         {dot && <View testID={`fresh-${clue.id}`} style={[styles.dot, { backgroundColor: c.acc }]} />}
       </View>
@@ -228,4 +248,6 @@ const styles = StyleSheet.create({
   rule: { position: 'absolute', left: '5%', right: '5%', top: '5%', bottom: '5%', borderWidth: 1, borderRadius: 6 },
   dot: { position: 'absolute', right: 9, top: 9, width: 9, height: 9, borderRadius: 5, boxShadow: SHADOW.dot },
   starBadge: { position: 'absolute', right: 4, bottom: 4, width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: COVER.lo },
+  ownerBadge: { position: 'absolute', left: 6, top: 6, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 8, borderWidth: StyleSheet.hairlineWidth },
+  ownerBadgeText: { fontFamily: SONG, fontSize: 10, fontWeight: '600', lineHeight: 13 },
 });

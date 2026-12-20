@@ -39,7 +39,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(here, '..')
@@ -650,7 +650,7 @@ function buildProofSheetPng(tiles, outFile, provenance = null) {
   return outFile
 }
 
-function stitchPairPng(leftBuf, rightBuf) {
+export function stitchPairPng(leftBuf, rightBuf) {
   const l = PNG.sync.read(leftBuf)
   const r = PNG.sync.read(rightBuf)
   const h = Math.max(l.height, r.height)
@@ -1380,33 +1380,35 @@ function signoff(write) {
 
 // ---------- 入口路由 ----------
 
-const defaultOut = path.join(repoRoot, '.dev-data/design-oracle', 'run-' + crypto.randomUUID())
-const outDir = path.resolve(argValue('out', defaultOut))
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  const defaultOut = path.join(repoRoot, '.dev-data/design-oracle', 'run-' + crypto.randomUUID())
+  const outDir = path.resolve(argValue('out', defaultOut))
 
-if (['stage-gate','check-signoff','review-packet','record-human-signoff','matrix-dir','live','verify-provenance'].filter(hasFlag).length !== 1)
-  throw Error('请指定且仅指定一种验收命令')
-if (hasFlag('stage-gate')) {
-  runStageGate()
-} else if (hasFlag('verify-provenance')) {
-  const target = argValue('verify-provenance', '')
-  if (!target) throw Error('请指定 --verify-provenance <截图/HTML/目录>')
-  const res = verifyArtifactProvenance(repoRoot, target, {
-    allowDirty: hasFlag('allow-dirty'),
-    requireRealBook: true,
-    requireVersionedNames: !hasFlag('allow-unversioned-names'),
-  })
-  console.log(`✅ 验收产物溯源校验通过（共 ${res.checkedCount} 项，匹配 HEAD=${res.expectedHead.slice(0, 12)}）`)
-} else if (hasFlag('review-packet')) {
-  signoff(false)
-} else if (hasFlag('check-signoff')) {
-  signoff(false)
-} else if (hasFlag('record-human-signoff')) {
-  signoff(true)
-} else if (argValue('matrix-dir', '')) {
-  auditExistingMatrixDir(argValue('matrix-dir'), outDir)
-} else if (hasFlag('live')) {
-  await runLiveAudit(outDir)
-} else {
-  console.log('请指定运行模式：--live | --matrix-dir <dir> | --stage-gate --allow-pages <csv> | --check-signoff')
-  process.exit(2)
+  if (['stage-gate','check-signoff','review-packet','record-human-signoff','matrix-dir','live','verify-provenance'].filter(hasFlag).length !== 1)
+    throw Error('请指定且仅指定一种验收命令')
+  if (hasFlag('stage-gate')) {
+    runStageGate()
+  } else if (hasFlag('verify-provenance')) {
+    const target = argValue('verify-provenance', '')
+    if (!target) throw Error('请指定 --verify-provenance <截图/HTML/目录>')
+    const res = verifyArtifactProvenance(repoRoot, target, {
+      allowDirty: hasFlag('allow-dirty'),
+      requireRealBook: true,
+      requireVersionedNames: !hasFlag('allow-unversioned-names'),
+    })
+    console.log(`✅ 验收产物溯源校验通过（共 ${res.checkedCount} 项，匹配 HEAD=${res.expectedHead.slice(0, 12)}）`)
+  } else if (hasFlag('review-packet')) {
+    signoff(false)
+  } else if (hasFlag('check-signoff')) {
+    signoff(false)
+  } else if (hasFlag('record-human-signoff')) {
+    signoff(true)
+  } else if (argValue('matrix-dir', '')) {
+    auditExistingMatrixDir(argValue('matrix-dir'), outDir)
+  } else if (hasFlag('live')) {
+    await runLiveAudit(outDir)
+  } else {
+    console.log('请指定运行模式：--live | --matrix-dir <dir> | --stage-gate --allow-pages <csv> | --check-signoff')
+    process.exit(2)
+  }
 }

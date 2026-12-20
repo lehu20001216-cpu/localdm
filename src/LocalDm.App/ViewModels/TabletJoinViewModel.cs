@@ -111,8 +111,23 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
     private bool _isTakeoverPinActive;
     private bool _isTakeoverPinLockedOut;
 
+    private readonly object _enrichmentGate = new();
+    private CancellationTokenSource? _enrichmentCts;
     private readonly LocalDm.Core.Ports.IMagpieGateway? _modelGateway;
     private readonly Func<(string? ModelId, string? ModelProvider)>? _modelConfig;
+
+    internal Func<ScriptPackage, string, string?, string, LocalDm.Core.Ports.IMagpieGateway, string, string?, CancellationToken, Task<PackageTabletContent>> BackgroundAiEnricher { get; set; } =
+        static (ready, assetRoot, gameId, packagePath, gateway, modelId, modelProvider, ct) =>
+            PackageTabletContent.CreateAsync(
+                ready,
+                assetRoot,
+                gameId,
+                PublicIntroService.SeatThumbnail,
+                packagePath,
+                gateway,
+                modelId,
+                modelProvider,
+                ct);
 
     public TabletJoinViewModel(
         IPublicFeedSource feed,
@@ -288,6 +303,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                     var nextContent = await PackageTabletContent.CreateAsync(
                         ensured, assetsRoot, _content.GameId, PublicIntroService.SeatThumbnail, packagePath,
                         _modelGateway, modelId, modelProvider);
+                    CancelEnrichmentCts();
                     _content.ReplaceContentInPlace(nextContent);
                     replaced = true;
                 }
@@ -625,6 +641,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         try
         {
             if (_disposed) { return; }
+            CancelEnrichmentCts();
             _content.BeginSessionTransition();
             try
             {
@@ -652,6 +669,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
                         LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "保留座位重开备材料失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.GetType().Name)));
+                        CancelEnrichmentCts();
                         await ResetStateAsync(state => _content.SetNoneAsync(state));
                         SetReady("这本剧本的平板材料没有备好，这一局请用纸质材料。电脑端主持不受影响。");
                         return;
@@ -697,6 +715,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "备材料失败：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(Convert.ToString(ex.GetType().Name)));
+                    CancelEnrichmentCts();
                     _content.SetNone();
                     NotifyStateChanged();
                     SetReady("这本剧本的平板材料没有备好，这一局请用纸质材料。电脑端主持不受影响。");
@@ -717,30 +736,82 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         PackageTabletContent initialContent)
     {
         var gateway = _modelGateway;
-        if (gateway is null || string.IsNullOrWhiteSpace(modelId)) return;
+        if (gateway is null || string.IsNullOrWhiteSpace(modelId))
+        {
+            CancelEnrichmentCts();
+            return;
+        }
+
+        var cts = ReplaceEnrichmentCts();
+        var ct = cts.Token;
+        var enricher = BackgroundAiEnricher;
         _ = Task.Run(async () =>
         {
             try
             {
-                var enriched = await PackageTabletContent.CreateAsync(
+                ct.ThrowIfCancellationRequested();
+                var enriched = await enricher(
                     ready,
                     assetRoot,
                     gameId,
-                    PublicIntroService.SeatThumbnail,
                     packagePath,
                     gateway,
                     modelId,
-                    modelProvider).ConfigureAwait(false);
-                if (_disposed) return;
-                if (!ReferenceEquals(_content.Snapshot.Inner, initialContent)) return;
-                _content.ReplaceContentInPlace(enriched, CurrentSeatState);
-                LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"后台 AI 线索分组与停读点分析完成：《{ready.Title}》");
+                    modelProvider,
+                    ct).ConfigureAwait(false);
+                var applied = false;
+                lock (_enrichmentGate)
+                {
+                    if (!ct.IsCancellationRequested && !_disposed && ReferenceEquals(_content.Snapshot.Inner, initialContent))
+                    {
+                        _content.ReplaceContentInPlace(enriched, CurrentSeatState);
+                        applied = true;
+                    }
+                }
+                if (applied)
+                {
+                    LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"后台 AI 线索分组与停读点分析完成：《{ready.Title}》");
+                }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
             {
                 LocalDm.Core.Diagnostics.RunLog.Write("Tablet", "后台 AI 增强失败（不影响开局）：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(ex.GetType().Name));
             }
         });
+    }
+
+    private CancellationTokenSource ReplaceEnrichmentCts()
+    {
+        var next = new CancellationTokenSource();
+        CancellationTokenSource? previous;
+        lock (_enrichmentGate)
+        {
+            previous = _enrichmentCts;
+            _enrichmentCts = next;
+        }
+        CancelAndDisposeCts(previous);
+        return next;
+    }
+
+    private void CancelEnrichmentCts()
+    {
+        CancellationTokenSource? previous;
+        lock (_enrichmentGate)
+        {
+            previous = _enrichmentCts;
+            _enrichmentCts = null;
+        }
+        CancelAndDisposeCts(previous);
+    }
+
+    private static void CancelAndDisposeCts(CancellationTokenSource? cts)
+    {
+        if (cts is null) return;
+        try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        cts.Dispose();
     }
 
     private async Task ResetStateAsync(Func<TabletSpikeState?, Task> resetAction)
@@ -1118,6 +1189,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         _lanAddressMonitor.Stop();
         StopTakeoverPinTimer();
         CancelFirewallCts();
+        CancelEnrichmentCts();
         _activePort = 0;
         _recordingGate = null;
         DisposeDictationRecognizer();
@@ -1379,6 +1451,7 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
         _lanAddressMonitor.Dispose();
         StopTakeoverPinTimer();
         CancelFirewallCts();
+        CancelEnrichmentCts();
         TabletSessions.Changed -= OnTabletSessionsChanged;
         _recordingGate = null;
         DisposeDictationRecognizer();

@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0412",
+  "claims": [
+    {
+      "statement": "将 MiniGameHost.tsx 的 1 Hz 计时读数抽离为基于 MinigameElapsedContext 的外部订阅存储，仅在 GameShellHeader.tsx 的 MinigameElapsedText 叶子节点订阅刷新，setInterval 内不再调用 setDisplayElapsedMs；同时将传给 activeReg.Component 的 handleSaveGameState、handleResetGameSave、handleReportFatalError 全部用 useCallback 稳定化并通过 ref 读取 roomId/activeGameId。node --test tests/acceptance/node/req-0412.test.mjs 2/2 通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0412/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0412.test.mjs",
+      "expect_exit": 0,
+      "commit": "fd479deaea36df757c3d13529d2fd2d85a5ca049",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

@@ -60,6 +60,18 @@ public interface ITabletContent
     /// </summary>
     bool TryGetRoleSourcePage(string roleId, int pageNumber, out byte[] bytes, out string contentType);
 
+    /// <summary>异步取角色本的原稿页图片（只给本人），避免阻塞请求线程。</summary>
+    ValueTask<(bool Found, byte[] Bytes, string ContentType)> TryGetRoleSourcePageAsync(
+        string roleId,
+        int pageNumber,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return TryGetRoleSourcePage(roleId, pageNumber, out var bytes, out var contentType)
+            ? ValueTask.FromResult((true, bytes, contentType))
+            : ValueTask.FromResult<(bool, byte[], string)>((false, [], "application/octet-stream"));
+    }
+
     /// <summary>经审核可公开的组织者流程页数；没有公共流程页时为 0，页签不出现。</summary>
     int HandbookPageCount => 0;
 

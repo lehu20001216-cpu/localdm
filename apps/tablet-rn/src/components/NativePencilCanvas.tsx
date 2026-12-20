@@ -1,6 +1,6 @@
 import { friction } from '../data/friction';
 import { requireNativeViewManager } from 'expo-modules-core';
-import React, { useState, useSyncExternalStore } from 'react';
+import React, { useMemo, useState, useSyncExternalStore } from 'react';
 import { Platform, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import type { ExpoImageSource } from '../data/fakeAssets';
@@ -15,6 +15,26 @@ import { alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
 
 const noSubscription = () => () => {};
+const strokePathCache = new WeakMap<InkStroke, string>();
+
+function formatStrokePath(stroke: InkStroke): string | null {
+  if (!stroke.points || stroke.points.length === 0) return null;
+  const pts = stroke.points.filter((pt) => Number.isFinite(pt.x) && Number.isFinite(pt.y));
+  if (pts.length === 0) return null;
+  return pts.length === 1
+    ? `M ${(pts[0]!.x * 400).toFixed(1)} ${(pts[0]!.y * 560).toFixed(1)} L ${(pts[0]!.x * 400 + 0.1).toFixed(1)} ${(pts[0]!.y * 560).toFixed(1)}`
+    : pts
+        .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${(pt.x * 400).toFixed(1)} ${(pt.y * 560).toFixed(1)}`)
+        .join(' ');
+}
+
+function getCachedStrokePath(stroke: InkStroke): string | null {
+  const cached = strokePathCache.get(stroke);
+  if (cached !== undefined) return cached || null;
+  const d = formatStrokePath(stroke);
+  strokePathCache.set(stroke, d ?? '');
+  return d;
+}
 
 function resolveSourceKey(src: ExpoImageSource | null | undefined): string {
   if (src == null) return '';
@@ -127,6 +147,44 @@ export function NativePencilCanvas({
     NativePencilView ? noSubscription : inkNotes?.subscribeDraft ?? noSubscription,
     () => inkPage !== undefined ? inkNotes?.erasePreviewFor?.(inkPage) ?? null : null,
   );
+  const committedStrokes = erasePreview ?? fallbackStrokes;
+  const committedPathNodes = useMemo(
+    () =>
+      committedStrokes.map((s, idx) => {
+        const d = getCachedStrokePath(s);
+        if (!d) return null;
+        const strokeWidth = Number.isFinite(s.width) && s.width > 0 ? Math.max(1.5, s.width * 400) : 1.5;
+        return (
+          <Path
+            key={idx}
+            d={d}
+            stroke={s.color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            fill="none"
+          />
+        );
+      }),
+    [committedStrokes],
+  );
+  const draftPathNode = useMemo(() => {
+    if (erasePreview || !draft) return null;
+    const d = formatStrokePath(draft);
+    if (!d) return null;
+    const strokeWidth = Number.isFinite(draft.width) && draft.width > 0 ? Math.max(1.5, draft.width * 400) : 1.5;
+    return (
+      <Path
+        key="draft"
+        d={d}
+        stroke={draft.color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      />
+    );
+  }, [erasePreview, draft]);
   const palette = useTheme();
   const [boxSize, setBoxSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [failedSourceKey, setFailedSourceKey] = useState<string | null>(null);
@@ -245,7 +303,7 @@ export function NativePencilCanvas({
   }
 
   // Fallback：Expo Go / Web / Android
-  const strokes = erasePreview ?? (draft ? [...fallbackStrokes, draft] : fallbackStrokes);
+  const hasVisibleStrokes = committedStrokes.length > 0 || Boolean(draftPathNode);
   const eraseCut = Math.min(100, Math.round(eraseProgress * 116));
   const eraseMaskStyle =
     Platform.OS === 'web' && eraseProgress > 0
@@ -295,7 +353,7 @@ export function NativePencilCanvas({
       ) : (
         renderMissingPageFallback(isFallbackSourceFailed)
       )}
-      {strokes.length > 0 ? (
+      {hasVisibleStrokes ? (
         <View
           pointerEvents="none"
           style={[
@@ -310,28 +368,8 @@ export function NativePencilCanvas({
             viewBox="0 0 400 560"
             preserveAspectRatio="none"
           >
-            {strokes.map((s, idx) => {
-              if (!s.points || s.points.length === 0) return null;
-              const pts = s.points.filter((pt) => Number.isFinite(pt.x) && Number.isFinite(pt.y));
-              if (pts.length === 0) return null;
-              const d = pts.length === 1
-                ? `M ${(pts[0]!.x * 400).toFixed(1)} ${(pts[0]!.y * 560).toFixed(1)} L ${(pts[0]!.x * 400 + 0.1).toFixed(1)} ${(pts[0]!.y * 560).toFixed(1)}`
-                : pts
-                    .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${(pt.x * 400).toFixed(1)} ${(pt.y * 560).toFixed(1)}`)
-                    .join(' ');
-              const strokeWidth = Number.isFinite(s.width) && s.width > 0 ? Math.max(1.5, s.width * 400) : 1.5;
-              return (
-                <Path
-                  key={idx}
-                  d={d}
-                  stroke={s.color}
-                  strokeWidth={strokeWidth}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  fill="none"
-                />
-              );
-            })}
+            {committedPathNodes}
+            {draftPathNode}
           </Svg>
         </View>
       ) : null}

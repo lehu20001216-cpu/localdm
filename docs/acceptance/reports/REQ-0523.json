@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0523",
+  "claims": [
+    {
+      "statement": "已修复 PersonalBoardCanvas 中 BoardItemCard 的 PanResponder 拖拽死锁（改为 6px 移动阈值直接接管并按当前 scale 换算位移），同时通过 cardDraggingRef 锁定外层 panZoomResponder 防止拖拽元素时被整页平移抢占。注：SkiaBoardCanvas.tsx 不在本批 allowed_paths 内，未越界修改。沙盒已完成测试与构建；真机黑板拖拽手感待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0523/sandbox-verify.log"
+      ],
+      "commit": "325ba4ea91e8ac9617b88bc03095283e900c37bc",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

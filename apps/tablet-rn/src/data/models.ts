@@ -24,6 +24,8 @@ export interface ClueCard {
   groupName: string;
   groupDisplayName?: string | null;
   groupSortOrder?: number | null;
+  phaseId?: string | null;
+  phaseTitle?: string | null;
   sourceOrder: number;
   isAvailable: boolean;
   notReadyReason?: string | null;
@@ -37,6 +39,7 @@ export interface ClueCard {
   inspectedText?: string | null;
   frontHash?: string | null;
   backHash?: string | null;
+  recipientRoleId?: string | null;
 }
 
 export function cardFrontAspectRatio(card: ClueCard): number | null {
@@ -565,6 +568,8 @@ export function parseClueCard(j: Record<string, unknown>): ClueCard {
     groupSortOrder: typeof j.groupSortOrder === 'number' && Number.isFinite(j.groupSortOrder)
       ? Math.trunc(j.groupSortOrder)
       : null,
+    phaseId: typeof j.phaseId === 'string' && j.phaseId.trim().length > 0 ? j.phaseId.trim() : null,
+    phaseTitle: typeof j.phaseTitle === 'string' && j.phaseTitle.trim().length > 0 ? j.phaseTitle.trim() : null,
     sourceOrder: typeof j.sourceOrder === 'number' ? Math.trunc(j.sourceOrder) : 0,
     isAvailable: j.isAvailable === true,
     notReadyReason: typeof j.notReadyReason === 'string' ? j.notReadyReason : null,
@@ -578,6 +583,9 @@ export function parseClueCard(j: Record<string, unknown>): ClueCard {
     frontHeight: typeof j.frontHeight === 'number' ? Math.trunc(j.frontHeight) : null,
     frontHash: typeof j.frontHash === 'string' ? j.frontHash : null,
     backHash: typeof j.backHash === 'string' ? j.backHash : null,
+    recipientRoleId: typeof j.recipientRoleId === 'string' && j.recipientRoleId.trim().length > 0
+      ? j.recipientRoleId.trim()
+      : null,
   };
 }
 

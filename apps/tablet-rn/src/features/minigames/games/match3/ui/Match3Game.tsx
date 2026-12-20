@@ -10,12 +10,14 @@ import {
   View,
   type ViewStyle,
 } from 'react-native';
-import { useAndroidBack } from '../../../../../components/androidSystemUi';
-import { V2_LAYERS } from '../../../../../v2/layers';
 import { safeDispatch, safeTimeout } from '../../../host/safeDispatch';
 import { safeHaptics } from '../../../host/safeHaptics';
-import { formatElapsedTime } from '../../../host/timer';
-import { GameShellHeader } from '../../../shared/GameShellHeader';
+import { GameShellHeader, MinigameElapsedText } from '../../../shared/GameShellHeader';
+import {
+  MinigameHelpModal,
+  MinigamePauseOverlay,
+  useMinigameOverlays,
+} from '../../../shared/MinigameOverlays';
 import { getMinigamePalette } from '../../../shared/palette';
 import type { GameProps } from '../../../types';
 import {
@@ -72,16 +74,28 @@ export function Match3Game({
   const [invalidKeys, setInvalidKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [animating, setAnimating] = useState(false);
   const [cascadeBanner, setCascadeBanner] = useState<string | null>(null);
-  const [manualPaused, setManualPaused] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
   const [isSwiping, setIsSwiping] = useState(false);
+
+  const {
+    manualPaused,
+    setManualPaused,
+    isEffectivePaused,
+    helpOpen,
+    handleTogglePause,
+    openHelp,
+    closeHelp,
+  } = useMinigameOverlays({
+    paused,
+    canPause: true,
+    onSetTimerPaused,
+  });
 
   const stateRef = useRef(state);
   stateRef.current = state;
   const animatingRef = useRef(animating);
   animatingRef.current = animating;
-  const pausedRef = useRef(paused || manualPaused);
-  pausedRef.current = paused || manualPaused;
+  const pausedRef = useRef(isEffectivePaused);
+  pausedRef.current = isEffectivePaused;
 
   const activeTimersRef = useRef<Array<() => void>>([]);
   const swipeOriginRef = useRef<CellPos | null>(null);
@@ -113,12 +127,6 @@ export function Match3Game({
     [onReportFatalError],
   );
 
-  const isEffectivePaused = paused || manualPaused;
-
-  useEffect(() => {
-    onSetTimerPaused?.(manualPaused);
-  }, [manualPaused, onSetTimerPaused]);
-
   useEffect(() => {
     if (isEffectivePaused || animating) {
       panActiveRef.current = false;
@@ -126,11 +134,6 @@ export function Match3Game({
       setSwipingActive(false);
     }
   }, [animating, isEffectivePaused, setSwipingActive]);
-
-  useAndroidBack(V2_LAYERS.minigameBanner, helpOpen, () => {
-    setHelpOpen(false);
-    return true;
-  });
 
   const layout = useMemo(
     () => computeMatch3Layout({ viewportWidth, viewportHeight }),
@@ -299,12 +302,7 @@ export function Match3Game({
       })
       .catch(() => {});
     safeHaptics('selection');
-  }, [clearAllAnimationTimers, onReportFatalError, onResetSavedState, onResetTimer, onSaveState, onSetTimerPaused, setSwipingActive]);
-
-  const handleTogglePause = useCallback(() => {
-    setManualPaused((prev) => !prev);
-    safeHaptics('selection');
-  }, []);
+  }, [clearAllAnimationTimers, onReportFatalError, onResetSavedState, onResetTimer, onSaveState, onSetTimerPaused, setManualPaused, setSwipingActive]);
 
   const panResponder = useMemo(
     () =>
@@ -399,9 +397,11 @@ export function Match3Game({
         </View>
         <View style={[styles.hudCard, { backgroundColor: palette.surfaceElevated, borderColor: palette.cardBorder }]}>
           <Text style={[styles.hudLabel, { color: palette.inkSubtle }]}>用时</Text>
-          <Text testID="match3-elapsed" style={[styles.hudValue, { color: palette.ink }]}>
-            {formatElapsedTime(elapsedMs)}
-          </Text>
+          <MinigameElapsedText
+            fallbackElapsedMs={elapsedMs}
+            testID="match3-elapsed"
+            style={[styles.hudValue, { color: palette.ink }]}
+          />
         </View>
       </View>
 
@@ -425,7 +425,7 @@ export function Match3Game({
         requireResetConfirm={state.moves > 0}
         canPause
         onTogglePause={handleTogglePause}
-        onOpenHelp={() => setHelpOpen(true)}
+        onOpenHelp={openHelp}
         onExitToLobby={onExitToLobby}
         onResetGame={handleRestart}
         onReturnToMain={onReturnToMain}
@@ -531,70 +531,33 @@ export function Match3Game({
             </View>
           </ScrollView>
 
-          {isEffectivePaused ? (
-            <View
-              testID="match3-pause-overlay"
-              style={[styles.pauseOverlay, { backgroundColor: palette.scrim }]}
-            >
-              <View
-                style={[
-                  styles.modalCard,
-                  { backgroundColor: palette.surface, borderColor: palette.cardBorder },
-                ]}
-              >
-                <Text style={[styles.modalTitle, { color: palette.ink }]}>游戏已暂停</Text>
-                <Text style={[styles.modalBody, { color: palette.inkMuted }]}>
-                  计时已暂停，当前棋盘已安全保存。随时点击继续返回本局。
-                </Text>
-                {manualPaused ? (
-                  <Pressable
-                    testID="match3-resume-btn"
-                    accessibilityRole="button"
-                    onPress={handleTogglePause}
-                    style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
-                  >
-                    <Text style={[styles.primaryBtnText, { color: palette.onAccent }]}>继续游戏</Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            </View>
-          ) : null}
+          <MinigamePauseOverlay
+            visible={isEffectivePaused}
+            manualPaused={manualPaused}
+            palette={palette}
+            testIDPrefix="match3"
+            body="计时已暂停，当前棋盘已安全保存。随时点击继续返回本局。"
+            onResume={handleTogglePause}
+          />
         </View>
 
         {controlsPanel}
       </View>
 
-      {helpOpen ? (
-        <View
-          testID="match3-help-modal"
-          style={[styles.helpBackdrop, { backgroundColor: palette.scrim }]}
-        >
-          <View
-            style={[
-              styles.modalCard,
-              styles.helpCard,
-              { backgroundColor: palette.surface, borderColor: palette.cardBorder },
-            ]}
-          >
-            <Text style={[styles.modalTitle, { color: palette.ink }]}>消消乐玩法说明</Text>
-            <Text style={[styles.modalBody, { color: palette.inkMuted }]}>
-              • 操作方式：支持在棋子上向四方向滑动交换，或先后点击两个相邻棋子完成交换；无效交换会弹回且不计步。{'\n'}
-              • 计分规则：3 连得 30 分、4 连得 60 分、5 连及以上得 100 分；第 n 次连锁得分乘以 n 倍。{'\n'}
-              • 自动洗牌：每次稳定后自动检测可行步，若无步可走将自动洗牌至无现成连消且至少有一步可走的稳定盘面。{'\n'}
-              • 稳态存档：交换结算结果立即落盘，动画播放期间锁定输入；中途切出主局后返回直接恢复最终稳态，本房最高分随存档保留。{'\n'}
-              • 复古徽章：6 种棋子外形与颜色均不相同，亮暗主题与色觉障碍场景下均可清晰辨认。
-            </Text>
-            <Pressable
-              testID="match3-help-close-btn"
-              accessibilityRole="button"
-              onPress={() => setHelpOpen(false)}
-              style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
-            >
-              <Text style={[styles.primaryBtnText, { color: palette.onAccent }]}>知道了</Text>
-            </Pressable>
-          </View>
-        </View>
-      ) : null}
+      <MinigameHelpModal
+        visible={helpOpen}
+        palette={palette}
+        testIDPrefix="match3"
+        title="消消乐玩法说明"
+        body={
+          '• 操作方式：支持在棋子上向四方向滑动交换，或先后点击两个相邻棋子完成交换；无效交换会弹回且不计步。\n' +
+          '• 计分规则：3 连得 30 分、4 连得 60 分、5 连及以上得 100 分；第 n 次连锁得分乘以 n 倍。\n' +
+          '• 自动洗牌：每次稳定后自动检测可行步，若无步可走将自动洗牌至无现成连消且至少有一步可走的稳定盘面。\n' +
+          '• 稳态存档：交换结算结果立即落盘，动画播放期间锁定输入；中途切出主局后返回直接恢复最终稳态，本房最高分随存档保留。\n' +
+          '• 复古徽章：6 种棋子外形与颜色均不相同，亮暗主题与色觉障碍场景下均可清晰辨认。'
+        }
+        onClose={closeHelp}
+      />
     </View>
   );
 }
@@ -678,55 +641,5 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
     fontWeight: '600',
-  },
-  pauseOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  helpBackdrop: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  modalCard: {
-    width: '100%',
-    maxWidth: 420,
-    borderRadius: 18,
-    borderWidth: 1,
-    padding: 20,
-    gap: 12,
-  },
-  helpCard: {
-    maxWidth: 500,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-  },
-  modalBody: {
-    fontSize: 13,
-    lineHeight: 22,
-  },
-  primaryBtn: {
-    minHeight: 40,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-  },
-  primaryBtnText: {
-    fontSize: 14,
-    fontWeight: '700',
   },
 });

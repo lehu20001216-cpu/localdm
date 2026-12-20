@@ -29,6 +29,7 @@ import { mix, SONG, useV2 } from '../v2/theme';
 import { BoardSlateSurface } from './BoardSlateSurface';
 import { clampBoardZoom } from './boardConstants';
 import { SkiaBoardCanvas } from './SkiaBoardCanvas';
+import { WebDialogContainer } from './WebDialogContainer';
 
 export type SharedBoardToolMode = 'scroll' | 'pen' | 'eraser' | 'lasso' | 'text';
 
@@ -682,6 +683,8 @@ export function SharedBoardCanvas({
                   </Text>
                   <V2Pressable
                     testID="shared-board-lasso-copy"
+                    accessibilityRole="button"
+                    accessibilityLabel="复制套索选中内容"
                     onPress={onCopyLasso}
                     style={[styles.lassoBtn, menuBtnTheme]}
                   >
@@ -689,6 +692,8 @@ export function SharedBoardCanvas({
                   </V2Pressable>
                   <V2Pressable
                     testID="shared-board-lasso-clear"
+                    accessibilityRole="button"
+                    accessibilityLabel="取消套索选择"
                     onPress={onClearLasso}
                     style={[styles.lassoBtn, menuBtnTheme]}
                   >
@@ -702,7 +707,10 @@ export function SharedBoardCanvas({
 
         {/* Native long-press attribution & action menu */}
         {menu ? (
-          <View
+          <WebDialogContainer
+            visible
+            accessibilityLabel="共享黑板元素操作菜单"
+            onClose={() => setMenu(null)}
             testID="shared-board-attribution-menu"
             style={[
               styles.attributionMenu,
@@ -725,6 +733,8 @@ export function SharedBoardCanvas({
               {menu.kind === 'element' ? (
                 <V2Pressable
                   testID="shared-board-menu-copy"
+                  accessibilityRole="button"
+                  accessibilityLabel="复制该元素"
                   onPress={() => {
                     onCopyElement(menu.element);
                     setMenu(null);
@@ -740,6 +750,8 @@ export function SharedBoardCanvas({
                 : menu.stroke.authorRoleId === currentRoleId) ? (
                 <V2Pressable
                   testID="shared-board-menu-delete"
+                  accessibilityRole="button"
+                  accessibilityLabel="删除该元素"
                   onPress={() => {
                     if (menu.kind === 'element') {
                       onDeleteElement(menu.element.id);
@@ -755,13 +767,15 @@ export function SharedBoardCanvas({
               ) : null}
               <V2Pressable
                 testID="shared-board-menu-close"
+                accessibilityRole="button"
+                accessibilityLabel="关闭操作菜单"
                 onPress={() => setMenu(null)}
                 style={[styles.menuBtn, menuBtnTheme]}
               >
                 <Text style={[styles.menuBtnText, { color: c.ink }]}>关闭</Text>
               </V2Pressable>
             </View>
-          </View>
+          </WebDialogContainer>
         ) : null}
 
         {/* Native blank long-press paste popover */}
@@ -779,6 +793,8 @@ export function SharedBoardCanvas({
           >
             <V2Pressable
               testID="shared-board-paste-here"
+              accessibilityRole="button"
+              accessibilityLabel="贴到这里"
               onPress={() => {
                 onPasteAt(pasteMenuPos.x, pasteMenuPos.y);
                 setPasteMenuPos(null);
@@ -792,7 +808,10 @@ export function SharedBoardCanvas({
 
         {/* Native inline text edit overlay */}
         {nativeEditElement ? (
-          <View
+          <WebDialogContainer
+            visible
+            accessibilityLabel="编辑文字便签"
+            onClose={() => setNativeEditElement(null)}
             testID="shared-board-native-text-editor"
             style={[
               styles.nativeEditorOverlay,
@@ -803,6 +822,7 @@ export function SharedBoardCanvas({
               <Text style={[styles.attributionTitle, { color: c.acc }]}>编辑文字便签</Text>
               <TextInput
                 testID="shared-board-native-text-input"
+                accessibilityLabel="编辑文字便签"
                 value={nativeEditDraft}
                 onChangeText={setNativeEditDraft}
                 multiline
@@ -812,6 +832,8 @@ export function SharedBoardCanvas({
               <View style={styles.attributionRow}>
                 <V2Pressable
                   testID="shared-board-native-text-cancel"
+                  accessibilityRole="button"
+                  accessibilityLabel="取消编辑文字便签"
                   onPress={() => setNativeEditElement(null)}
                   style={[styles.menuBtn, menuBtnTheme]}
                 >
@@ -819,6 +841,8 @@ export function SharedBoardCanvas({
                 </V2Pressable>
                 <V2Pressable
                   testID="shared-board-native-text-save"
+                  accessibilityRole="button"
+                  accessibilityLabel="保存文字便签"
                   onPress={() => {
                     const trimmed = nativeEditDraft.trim();
                     if (trimmed && trimmed !== (nativeEditElement.text ?? '')) {
@@ -832,7 +856,7 @@ export function SharedBoardCanvas({
                 </V2Pressable>
               </View>
             </View>
-          </View>
+          </WebDialogContainer>
         ) : null}
       </View>
     );

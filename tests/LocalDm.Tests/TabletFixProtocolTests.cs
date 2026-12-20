@@ -292,10 +292,10 @@ public sealed class TabletFixProtocolTests
                 Assert.Equal(true, pubJson2?["host"]?["speaking"]?.GetValue<bool>());
                 Assert.Equal(true, pubJson2?["host"]?["paused"]?.GetValue<bool>());
 
-                // 忙碌时重播 409 BUSY
+                // REQ-0305：忙碌时重播进入排队受理（200 OK）
                 var busyReplay = await client.PostAsJsonAsync("/tablet/say/replay", new { messageId = "m1" }, ct);
-                Assert.Equal(HttpStatusCode.Conflict, busyReplay.StatusCode);
-                Assert.Equal("BUSY", (await busyReplay.Content.ReadFromJsonAsync<JsonObject>(ct))?["code"]?.ToString());
+                Assert.Equal(HttpStatusCode.OK, busyReplay.StatusCode);
+                Assert.Equal(true, (await busyReplay.Content.ReadFromJsonAsync<JsonObject>(ct))?["ok"]?.GetValue<bool>());
 
                 var resumed = await (await client.PostAsync("/tablet/say/resume", null, ct)).Content.ReadFromJsonAsync<JsonObject>(ct);
                 Assert.Equal(true, resumed?["ok"]?.GetValue<bool>());

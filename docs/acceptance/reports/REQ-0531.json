@@ -1,0 +1,16 @@
+{
+  "requirement": "REQ-0531",
+  "claims": [
+    {
+      "statement": "新建 shared/MinigameOverlays.tsx 统一导出 useMinigameOverlays、MinigamePauseOverlay、MinigameHelpModal 与 MinigameOverlays，统一托管暂停遮罩、帮助弹窗、居中排版与 Android 返回键（V2_LAYERS.minigameBanner），并替换数独、扫雷、蜘蛛纸牌、消消乐四款游戏中的重复实现且保留既有 testID 与玩法文案。沙盒单测（304 通过）、类型检查与 Expo Web 截图通过，真机交互待真机实测。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0531/spider-pause-overlay.png",
+        "docs/acceptance/evidence/REQ-0531/sudoku-help-modal.png"
+      ],
+      "commit": "fd479deaea36df757c3d13529d2fd2d85a5ca049",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

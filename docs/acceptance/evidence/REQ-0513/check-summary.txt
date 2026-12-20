@@ -1,0 +1,1 @@
+已修改 apps/tablet-rn/src/v2-pages/ReaderView.tsx：offlineMissingBox 增加 paddingBottom: 72, paddingHorizontal: 20。已附 Expo Web 阅读器沙盒截图与 8/8 Playwright 布局门禁通过记录。待真机验证。

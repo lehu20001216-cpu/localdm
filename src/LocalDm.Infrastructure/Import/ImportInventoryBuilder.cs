@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
@@ -37,14 +38,16 @@ public static class ImportInventoryBuilder
         IReadOnlyList<ScriptGroup>? confirmedGroups = null,
         string? dataRoot = null,
         IReadOnlyList<string>? roleNames = null,
-        IReadOnlyDictionary<string, string>? manualRolePosterAssignments = null)
+        IReadOnlyDictionary<string, string>? manualRolePosterAssignments = null,
+        ConcurrentDictionary<string, string>? fileHashCache = null)
     {
         var (inventory, _) = BuildSyncCore(
             storyRoot,
             confirmedGroups,
             dataRoot,
             roleNames,
-            manualRolePosterAssignments);
+            manualRolePosterAssignments,
+            fileHashCache);
         return inventory;
     }
 
@@ -59,14 +62,16 @@ public static class ImportInventoryBuilder
         IReadOnlyDictionary<string, string>? manualRolePosterAssignments = null,
         IFallbackOcr? fallbackOcr = null,
         IReadOnlyDictionary<int, string>? manualBgmTrackMatches = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        ConcurrentDictionary<string, string>? fileHashCache = null)
     {
         var (inventory, diskPathByRelPath) = BuildSyncCore(
             storyRoot,
             confirmedGroups,
             dataRoot,
             roleNames,
-            manualRolePosterAssignments);
+            manualRolePosterAssignments,
+            fileHashCache);
 
         var (bgmManifest, updatedEntries) = await BuildBgmManifestAsync(
             inventory.Entries,
@@ -92,7 +97,8 @@ public static class ImportInventoryBuilder
         IReadOnlyList<ScriptGroup>? confirmedGroups,
         string? dataRoot,
         IReadOnlyList<string>? roleNames,
-        IReadOnlyDictionary<string, string>? manualRolePosterAssignments)
+        IReadOnlyDictionary<string, string>? manualRolePosterAssignments,
+        ConcurrentDictionary<string, string>? fileHashCache = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(storyRoot);
         var root = Path.GetFullPath(storyRoot);
@@ -132,7 +138,9 @@ public static class ImportInventoryBuilder
         foreach (var (fullPath, relativePath) in allFiles)
         {
             diskPathByRelPath[relativePath] = fullPath;
-            var sha256 = ComputeFileSha256(fullPath);
+            var sha256 = fileHashCache is not null
+                ? fileHashCache.GetOrAdd(fullPath, ComputeFileSha256)
+                : ComputeFileSha256(fullPath);
             var isJunk = ScriptFileTypes.IsJunk(fullPath);
             var isHidden = IsHiddenRelativePath(relativePath) || IsFileOrParentHidden(root, fullPath);
 

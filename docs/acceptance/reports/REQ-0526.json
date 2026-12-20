@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0526",
+  "claims": [
+    {
+      "statement": "在 readerCapture.ts 中为 Android 平台加载 sourceBase64 并新增基于 @shopify/react-native-skia 的离屏裁切（renderSkiaOffscreenCrop -> JPEG Data URI），失败时安全回退 SVG。云端沙盒仅完成静态编译与单测，Android 真机 Skia 离屏渲染待实测。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0526/check-summary.txt"
+      ],
+      "commit": "9ade4e737f9246dcd5e9450d75d24e9ab469060c",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

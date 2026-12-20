@@ -60,7 +60,7 @@ public static partial class TabletWebHost
         var resolvedSharedBoardStore = sharedBoardStore ?? source as ISharedBoardStore ?? readingProgressStore as ISharedBoardStore ?? new InMemorySharedBoardStore();
         builder.Services.AddSingleton(content);
         builder.Services.AddSingleton(resolvedSharedBoardStore);
-        builder.Services.AddSingleton(_ => new TabletSpikeState(content, grantStorePath, File.WriteAllText, time, resolvedReadingProgressStore, logWriter));
+        builder.Services.AddSingleton(_ => new TabletSpikeState(content, grantStorePath, File.WriteAllText, time, resolvedReadingProgressStore, logWriter, resolvedSharedBoardStore));
         if (resolvedReadingProgressStore is not null) builder.Services.AddSingleton(resolvedReadingProgressStore);
         if (persistPrivateAudioPlayed is not null)
         {
@@ -285,12 +285,12 @@ public static partial class TabletWebHost
         }
 
         // 释放角色：让别的会话可以认领；同时清掉本会话的阅读状态。
-        app.MapPost("/tablet/release", (TabletSpikeState state, HttpContext context) =>
+        app.MapPost("/tablet/release", async (TabletSpikeState state, HttpContext context) =>
         {
             var key = TabletSessions.KeyFor(context);
             if (key is not null)
             {
-                state.Release(key);
+                await state.ReleaseAsync(key, context.RequestAborted);
                 state.RaiseChanged();
             }
 
@@ -395,13 +395,12 @@ public static partial class TabletWebHost
             if (!state.AuthenticateDevice(key, context.Request.Headers[TabletSessions.SecretHeader].ToString()))
                 return Results.Json(new { ok = false, code = "INVALID_DEVICE", message = "设备凭据不匹配。" }, statusCode: 403);
             // 探针也可能提供非空会话 ID；认领成功和加入记录必须走同一条会话来源。
-            var (result, sessionId, claimEpoch, sessionStarted) = await InvokeWithAuthoritativeSessionAsync(source, liveId =>
-            {
-                var current = CurrentSession(source, liveId);
-                var claimed = state.TryClaimDetailed(key, roleId, takeoverToken, liveId, current);
-                if (claimed == TabletSpikeState.ClaimResult.Claimed) state.JoinCurrentSession(key, liveId);
-                return (claimed, liveId, state.Session(key).ClaimEpoch, SessionStarted(current));
-            }, context.RequestAborted);
+            var (sessionId, current) = await InvokeWithAuthoritativeSessionAsync(source, liveId =>
+                (liveId, CurrentSession(source, liveId)), context.RequestAborted);
+            var result = await state.TryClaimDetailedAsync(key, roleId, takeoverToken, sessionId, current, context.RequestAborted);
+            if (result == TabletSpikeState.ClaimResult.Claimed) state.JoinCurrentSession(key, sessionId);
+            var claimEpoch = state.Session(key).ClaimEpoch;
+            var sessionStarted = SessionStarted(current);
             if (result == TabletSpikeState.ClaimResult.NotFound)
             {
                 return Results.NotFound();
@@ -1701,7 +1700,10 @@ public static partial class TabletWebHost
 
             // R2：角色本导出 PDF 必须允许导出本人角色本的全部页（含未翻开页）。
             // 原稿读取和哈希校验走既有实现，且不持有全局状态锁或 UI Dispatcher。
-            var found = snapshot.Content.TryGetRoleSourcePage(snapshot.Identity.RoleId!, page, out var bytes, out var contentType);
+            var (found, bytes, contentType) = await snapshot.Content.TryGetRoleSourcePageAsync(
+                snapshot.Identity.RoleId!,
+                page,
+                context.RequestAborted);
             var current = await InvokeWithAuthoritativeSessionAsync(source,
                 liveId => CaptureRoleExport(state, context, key, liveId), context.RequestAborted);
             if (snapshot.Identity != current.Identity || !ReferenceEquals(snapshot.Content, current.Content))

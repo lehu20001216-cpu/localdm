@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0521",
+  "claims": [
+    {
+      "statement": "在 TabletWebHost.AudioEndpoint.cs 新增跳过转写的直发语音分支（?direct=1 或 x-localdm-direct-voice: 1，未配置 ASR 时也可独立存入 TabletRecordingCache 并走 TryCommitAudioIdentity 局次隔离），在 useVoiceRecorderController.ts 增加直发语音模式回调，并在 ChatCore.tsx 输入栏补充直发语音入口且保留原语音转文字按钮与音频条渲染；沙盒校验通过，真机录音直发与双端回放待实测。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0521/verification.txt"
+      ],
+      "commit": "c7767aaddddc7960e5d35a10449324fe05df7582",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

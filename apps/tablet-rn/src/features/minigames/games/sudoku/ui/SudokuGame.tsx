@@ -9,12 +9,15 @@ import {
   View,
   type ViewStyle,
 } from 'react-native';
-import { useAndroidBack } from '../../../../../components/androidSystemUi';
-import { V2_LAYERS } from '../../../../../v2/layers';
 import { safeDispatch, safeTimeout } from '../../../host/safeDispatch';
 import { safeHaptics } from '../../../host/safeHaptics';
 import { formatElapsedTime } from '../../../host/timer';
 import { GameShellHeader } from '../../../shared/GameShellHeader';
+import {
+  MinigameHelpModal,
+  MinigamePauseOverlay,
+  useMinigameOverlays,
+} from '../../../shared/MinigameOverlays';
 import { getMinigamePalette, type MinigamePalette } from '../../../shared/palette';
 import type { GameProps } from '../../../types';
 import {
@@ -250,17 +253,32 @@ export function SudokuGame({
     recordUsedPuzzleId(roomId, fresh.puzzleId);
     return fresh;
   });
-  const [manualPaused, setManualPaused] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
   const [pendingDifficulty, setPendingDifficulty] = useState<SudokuDifficulty | null>(null);
   const [feedbackNotice, setFeedbackNotice] = useState<string | null>(null);
+
+  const isPlaying = state.status === 'playing';
+  const isWon = state.status === 'won';
+  const hasProgress = state.undoStack.length > 0 || state.hintsUsed > 0;
+  const {
+    manualPaused,
+    setManualPaused,
+    isEffectivePaused,
+    helpOpen,
+    handleTogglePause,
+    openHelp,
+    closeHelp,
+  } = useMinigameOverlays({
+    paused,
+    canPause: isPlaying,
+    onSetTimerPaused,
+  });
 
   const stateRef = useRef(state);
   stateRef.current = state;
   const roomIdRef = useRef(roomId);
   roomIdRef.current = roomId;
-  const pausedRef = useRef(paused || manualPaused);
-  pausedRef.current = paused || manualPaused;
+  const pausedRef = useRef(isEffectivePaused);
+  pausedRef.current = isEffectivePaused;
 
   // 同房间跨大厅记忆已做过的题目，优先出新题
   useEffect(() => {
@@ -290,21 +308,6 @@ export function SudokuGame({
     },
     [clearNoticeTimer, onReportFatalError],
   );
-
-  const isPlaying = state.status === 'playing';
-  const isWon = state.status === 'won';
-  const hasProgress = state.undoStack.length > 0 || state.hintsUsed > 0;
-  const isEffectivePaused = paused || manualPaused;
-
-  useEffect(() => {
-    const shouldPauseTimer = state.status !== 'playing' || manualPaused;
-    onSetTimerPaused?.(shouldPauseTimer);
-  }, [state.status, manualPaused, onSetTimerPaused]);
-
-  useAndroidBack(V2_LAYERS.minigameBanner, helpOpen, () => {
-    setHelpOpen(false);
-    return true;
-  });
 
   const layout = useMemo(
     () => computeSudokuLayout({ viewportWidth, viewportHeight }),
@@ -378,7 +381,7 @@ export function SudokuGame({
         .catch(() => {});
       safeHaptics('selection');
     },
-    [clearNoticeTimer, onReportFatalError, onResetSavedState, onResetTimer, onSaveState, onSetTimerPaused],
+    [clearNoticeTimer, onReportFatalError, onResetSavedState, onResetTimer, onSaveState, onSetTimerPaused, setManualPaused],
   );
 
   const handleResetGame = useCallback(() => {
@@ -399,12 +402,6 @@ export function SudokuGame({
     },
     [startFreshGame],
   );
-
-  const handleTogglePause = useCallback(() => {
-    if (stateRef.current.status !== 'playing') return;
-    setManualPaused((prev) => !prev);
-    safeHaptics('selection');
-  }, []);
 
   const handleCellPress = useCallback(
     (index: number) => {
@@ -740,7 +737,7 @@ export function SudokuGame({
         requireResetConfirm={isPlaying && hasProgress}
         canPause={isPlaying}
         onTogglePause={handleTogglePause}
-        onOpenHelp={() => setHelpOpen(true)}
+        onOpenHelp={openHelp}
         onExitToLobby={onExitToLobby}
         onResetGame={handleResetGame}
         onReturnToMain={onReturnToMain}
@@ -765,7 +762,7 @@ export function SudokuGame({
             onPress={handleResetGame}
             style={[styles.smallBtn, { backgroundColor: palette.success }]}
           >
-            <Text style={[styles.smallBtnText, { color: '#FFFFFF' }]}>下一题</Text>
+            <Text style={[styles.smallBtnText, { color: palette.onSuccess }]}>下一题</Text>
           </Pressable>
         </View>
       ) : null}
@@ -834,70 +831,33 @@ export function SudokuGame({
             </View>
           </ScrollView>
 
-          {isEffectivePaused && isPlaying ? (
-            <View
-              testID="sudoku-pause-overlay"
-              style={[styles.pauseOverlay, { backgroundColor: palette.scrim }]}
-            >
-              <View
-                style={[
-                  styles.modalCard,
-                  { backgroundColor: palette.surface, borderColor: palette.cardBorder },
-                ]}
-              >
-                <Text style={[styles.modalTitle, { color: palette.ink }]}>游戏已暂停</Text>
-                <Text style={[styles.modalBody, { color: palette.inkMuted }]}>
-                  计时已暂停，盘面已遮挡防止偷看。点击继续即可恢复作答。
-                </Text>
-                {manualPaused ? (
-                  <Pressable
-                    testID="sudoku-resume-btn"
-                    accessibilityRole="button"
-                    onPress={handleTogglePause}
-                    style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
-                  >
-                    <Text style={[styles.primaryBtnText, { color: palette.onAccent }]}>继续游戏</Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            </View>
-          ) : null}
+          <MinigamePauseOverlay
+            visible={isEffectivePaused && isPlaying}
+            manualPaused={manualPaused}
+            palette={palette}
+            testIDPrefix="sudoku"
+            body="计时已暂停，盘面已遮挡防止偷看。点击继续即可恢复作答。"
+            onResume={handleTogglePause}
+          />
         </View>
 
         {controlsPanel}
       </View>
 
-      {helpOpen ? (
-        <View
-          testID="sudoku-help-modal"
-          style={[styles.helpBackdrop, { backgroundColor: palette.scrim }]}
-        >
-          <View
-            style={[
-              styles.modalCard,
-              styles.helpCard,
-              { backgroundColor: palette.surface, borderColor: palette.cardBorder },
-            ]}
-          >
-            <Text style={[styles.modalTitle, { color: palette.ink }]}>数独玩法说明</Text>
-            <Text style={[styles.modalBody, { color: palette.inkMuted }]}>
-              • 目标：在 9×9 棋盘中填入 1 到 9，使每行、每列及每个 3×3 宫格内均不重复。{'\n'}
-              • 双填写模式：可选择「先选格再填数」，或切换「锁定数字连填」后选中数字连续点击目标格快速填写。{'\n'}
-              • 草稿联动：开启草稿后可标记候选数；填入正式数字时自动清除同行、同列、同宫的同数字草稿，撤销会一并恢复。{'\n'}
-              • 冲突标记：仅标示同行、同列、同宫重复数字（红字加下划线与角标 !），不提前剧透答案。{'\n'}
-              • 视觉区分：预置数字为加粗字重，玩家填入数字带底部小点标记，方便亮暗主题下快速分辨。
-            </Text>
-            <Pressable
-              testID="sudoku-help-close-btn"
-              accessibilityRole="button"
-              onPress={() => setHelpOpen(false)}
-              style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
-            >
-              <Text style={[styles.primaryBtnText, { color: palette.onAccent }]}>知道了</Text>
-            </Pressable>
-          </View>
-        </View>
-      ) : null}
+      <MinigameHelpModal
+        visible={helpOpen}
+        palette={palette}
+        testIDPrefix="sudoku"
+        title="数独玩法说明"
+        body={
+          '• 目标：在 9×9 棋盘中填入 1 到 9，使每行、每列及每个 3×3 宫格内均不重复。\n' +
+          '• 双填写模式：可选择「先选格再填数」，或切换「锁定数字连填」后选中数字连续点击目标格快速填写。\n' +
+          '• 草稿联动：开启草稿后可标记候选数；填入正式数字时自动清除同行、同列、同宫的同数字草稿，撤销会一并恢复。\n' +
+          '• 冲突标记：仅标示同行、同列、同宫重复数字（红字加下划线与角标 !），不提前剧透答案。\n' +
+          '• 视觉区分：预置数字为加粗字重，玩家填入数字带底部小点标记，方便亮暗主题下快速分辨。'
+        }
+        onClose={closeHelp}
+      />
     </View>
   );
 }
@@ -1129,56 +1089,6 @@ const styles = StyleSheet.create({
   },
   smallBtnText: {
     fontSize: 12,
-    fontWeight: '700',
-  },
-  pauseOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  helpBackdrop: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  modalCard: {
-    width: '100%',
-    maxWidth: 420,
-    borderRadius: 18,
-    borderWidth: 1,
-    padding: 20,
-    gap: 12,
-  },
-  helpCard: {
-    maxWidth: 500,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-  },
-  modalBody: {
-    fontSize: 13,
-    lineHeight: 22,
-  },
-  primaryBtn: {
-    minHeight: 40,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-  },
-  primaryBtnText: {
-    fontSize: 14,
     fontWeight: '700',
   },
 });

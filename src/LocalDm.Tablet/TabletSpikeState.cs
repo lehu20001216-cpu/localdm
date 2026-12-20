@@ -104,6 +104,7 @@ public sealed class TabletSpikeState
     private readonly Action<string, string> _writeAdminFile;
     private readonly Action<string, string> _logWriter;
     private readonly TimeProvider _timeProvider;
+    private readonly ISharedBoardStore? _sharedBoardStore;
     private readonly object _catalogLogGate = new();
     private readonly HashSet<string> _loggedJoinedDevices = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string StoryState, string? SessionId)> _loggedCatalogStates = new(StringComparer.Ordinal);
@@ -154,8 +155,9 @@ public sealed class TabletSpikeState
         ITabletContent content,
         string? grantStorePath = null,
         IReadingProgressStore? readingProgressStore = null,
-        Action<string, string>? logWriter = null)
-        : this(content, grantStorePath, File.WriteAllText, TimeProvider.System, readingProgressStore, logWriter) { }
+        Action<string, string>? logWriter = null,
+        ISharedBoardStore? sharedBoardStore = null)
+        : this(content, grantStorePath, File.WriteAllText, TimeProvider.System, readingProgressStore, logWriter, sharedBoardStore) { }
 
     // 可注入文件写入与时间提供器用于确定性慢 I/O 及离线超时测试；原有构造及文件格式保持不变。
     public TabletSpikeState(
@@ -164,13 +166,15 @@ public sealed class TabletSpikeState
         Action<string, string> writeAdminFile,
         TimeProvider? timeProvider = null,
         IReadingProgressStore? readingProgressStore = null,
-        Action<string, string>? logWriter = null)
+        Action<string, string>? logWriter = null,
+        ISharedBoardStore? sharedBoardStore = null)
     {
         Content = content;
         _writeAdminFile = writeAdminFile;
         _logWriter = logWriter ?? RunLog.Write;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _readingProgressStore = readingProgressStore;
+        _sharedBoardStore = sharedBoardStore ?? readingProgressStore as ISharedBoardStore;
         _grantStorePath = grantStorePath;
         _adminStorePath = grantStorePath is null
             ? null
@@ -467,57 +471,7 @@ public sealed class TabletSpikeState
     public TabletStoryState StoryState => Content.StoryState;
 
     /// <summary>清空全部设备认领、卡片状态与授权并递增内容代次；由调用方在会话切换窗口内显式等待完成。</summary>
-    public async Task ResetAllAndRaiseChangedAsync()
-    {
-        ITabletContent? readyInner = null;
-        int readyGeneration = 0;
-        await _claimMutationGate.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            lock (_claimGate) { _resetPendingCount++; }
-            try
-            {
-                await WaitForActiveCommitsAsync().ConfigureAwait(false);
-                lock (_claimGate)
-                {
-                    readyGeneration = Interlocked.Increment(ref _contentGeneration);
-                    foreach (var session in _sessions.Values)
-                    {
-                        session.SeatHold = null;
-                        session.TakenOverRoleId = null;
-                        session.RoleId = null;
-                        session.SelectedCardId = null;
-                        session.ReadingOffset = 0;
-                        session.OpenedPages = 0;
-                        session.Settings = session.Settings with { SourcePageNumber = 1 };
-                        ClearRoleBoundAvatar(session);
-                    }
-
-                    _cardViews.Clear();
-                    Interlocked.Increment(ref _cardViewsVersion);
-                    Interlocked.Increment(ref _stateVersion);
-                    _cardGrants.Clear();
-                    _restoredReadingProgress.Clear();
-                    _allowedReadingStageByRole.Clear();
-                    _globalAllowedReadingStage = 1;
-                    _activeSessionId = null;
-                    _startedSessionId = null;
-                    var (storyState, inner) = ResolveActiveContent();
-                    if (storyState == TabletStoryState.Ready && inner is not null)
-                    {
-                        readyInner = inner;
-                    }
-                }
-            }
-            finally
-            {
-                lock (_claimGate) { _resetPendingCount--; }
-            }
-        }
-        finally { _claimMutationGate.Release(); }
-
-        NotifyResetCompleted(readyInner, readyGeneration);
-    }
+    public Task ResetAllAndRaiseChangedAsync() => ResetCoreAsync(clearSeats: true);
 
     /// <summary>过渡期内已完成全量重置后，新剧本装载就绪时同步广播并预热缩图（不重复重置或递增代次）。</summary>
     public void SyncReadyContent()
@@ -578,10 +532,13 @@ public sealed class TabletSpikeState
     }
 
     /// <summary>保留玩家已认领的座位与管理员身份，仅重置翻页进度、线索状态与卡面授权。</summary>
-    public async Task ResetForReplayKeepingSeatsAsync()
+    public Task ResetForReplayKeepingSeatsAsync() => ResetCoreAsync(clearSeats: false);
+
+    private async Task ResetCoreAsync(bool clearSeats)
     {
         ITabletContent? readyInner = null;
         int readyGeneration = 0;
+        string? sessionIdToPersist = null;
         await _claimMutationGate.WaitAsync().ConfigureAwait(false);
         try
         {
@@ -591,9 +548,17 @@ public sealed class TabletSpikeState
                 await WaitForActiveCommitsAsync().ConfigureAwait(false);
                 lock (_claimGate)
                 {
+                    sessionIdToPersist = _activeSessionId;
                     readyGeneration = Interlocked.Increment(ref _contentGeneration);
                     foreach (var session in _sessions.Values)
                     {
+                        if (clearSeats)
+                        {
+                            session.SeatHold = null;
+                            session.TakenOverRoleId = null;
+                            session.RoleId = null;
+                            ClearRoleBoundAvatar(session);
+                        }
                         session.SelectedCardId = null;
                         session.ReadingOffset = 0;
                         session.OpenedPages = 0;
@@ -614,6 +579,11 @@ public sealed class TabletSpikeState
                     {
                         readyInner = inner;
                     }
+                }
+
+                if (sessionIdToPersist is not null && _sharedBoardStore is not null)
+                {
+                    _sharedBoardStore.SaveContentGeneration(sessionIdToPersist, readyGeneration);
                 }
             }
             finally
@@ -1062,57 +1032,6 @@ public sealed class TabletSpikeState
         }
     }
 
-    /// <summary>从持久化存储加载整局所有角色的阅读进度到内存缓存，并应用到已认领设备。</summary>
-    public async Task RestoreReadingProgressAsync(string sessionId, CancellationToken cancellationToken = default)
-    {
-        if (_readingProgressStore is null || string.IsNullOrWhiteSpace(sessionId))
-        {
-            return;
-        }
-
-        int generation;
-        lock (_claimGate)
-        {
-            if (_resetPendingCount > 0 || Content is SwitchableTabletContent switching && switching.IsTransitioning)
-            {
-                return;
-            }
-            generation = ContentGeneration;
-        }
-
-        var persisted = await _readingProgressStore.LoadSessionReadingProgressAsync(sessionId, cancellationToken).ConfigureAwait(false);
-        lock (_claimGate)
-        {
-            if (_resetPendingCount > 0
-                || Content is SwitchableTabletContent activeSwitch && activeSwitch.IsTransitioning
-                || ContentGeneration != generation)
-            {
-                return;
-            }
-
-            var (_, activeContent) = ResolveActiveContent();
-            foreach (var (roleId, record) in persisted)
-            {
-                _restoredReadingProgress[(sessionId, roleId)] = (record.CharacterOffset, record.Settings);
-                var maxPage = activeContent is not null && activeContent.RoleBooks.TryGetValue(roleId, out var book)
-                    ? Math.Max(1, book.SourcePageAssetIds.Count)
-                    : int.MaxValue;
-                foreach (var session in _sessions.Values)
-                {
-                    if (string.Equals(session.RoleId, roleId, StringComparison.Ordinal)
-                        && string.Equals(_activeSessionId, sessionId, StringComparison.Ordinal))
-                    {
-                        session.ReadingOffset = record.CharacterOffset;
-                        session.Settings = ReadingSettings.Clamp(record.Settings with
-                        {
-                            SourcePageNumber = Math.Clamp(record.Settings.SourcePageNumber, 1, maxPage),
-                        });
-                    }
-                }
-            }
-        }
-    }
-
     /// <summary>将刚从存储读出的阅读进度应用到刚认领角色的设备会话。</summary>
     public void TryApplyRestoredReadingProgress(
         string key,
@@ -1280,93 +1199,103 @@ public sealed class TabletSpikeState
         return HashCredential($"{owner.OfflineNonce}:{viewer}:{liveId}");
     }
 
-    public ClaimResult TryClaimDetailed(string key, string? roleId, string? takeoverToken = null,
-        string? liveId = null, LocalDm.Core.Domain.Session? savedSession = null)
+    public async Task<ClaimResult> TryClaimDetailedAsync(string key, string? roleId, string? takeoverToken = null,
+        string? liveId = null, LocalDm.Core.Domain.Session? savedSession = null, CancellationToken cancellationToken = default)
     {
-        _claimMutationGate.Wait();
+        await _claimMutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            lock (_claimGate)
-            {
-                var (storyState, activeContent) = ResolveActiveContent();
-                if (activeContent is null
-                    || storyState != TabletStoryState.Ready
-                    || string.IsNullOrEmpty(roleId)
-                    || activeContent.Roles.All(r => r.RoleId != roleId))
-                {
-                    return ClaimResult.NotFound;
-                }
-
-                var session = Session(key);
-                if (takeoverToken is null && session.RoleId == roleId) return ClaimResult.Claimed;
-                var owner = _sessions.Values.FirstOrDefault(s => s.RoleId == roleId);
-                long offset = 0;
-                int openedPages = 0, page = 1;
-                ReadingSettings? restoredSettings = null;
-                if (takeoverToken is not null)
-                {
-                    // A stale confirmation must never turn into an ordinary claim, even after a PC release.
-                    if (owner is null || TakeoverTokenLocked(key, liveId, owner, _timeProvider.GetUtcNow()) != takeoverToken)
-                        return ClaimResult.Taken;
-
-                    offset = owner.ReadingOffset;
-                    openedPages = owner.OpenedPages;
-                    page = owner.Settings.SourcePageNumber;
-                    restoredSettings = owner.Settings;
-                    ReleaseRoleLocked(roleId);
-                    owner.TakenOverRoleId = roleId;
-                }
-                else if (owner is not null)
-                {
-                    LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 想认领 {roleId}，已被占用");
-                    return ClaimResult.Taken;
-                }
-                else
-                {
-                    if (activeContent is PackageTabletContent package && savedSession is not null &&
-                        !string.IsNullOrEmpty(liveId) && savedSession.SessionId == liveId)
-                    {
-                        // 正常续局从同局、同版本、本人账本还原；换机接管仍优先保留原机的阅读位置。
-                        openedPages = package.RestoredOpenedPages(savedSession, roleId);
-                        page = Math.Max(1, openedPages);
-                    }
-
-                    if (!string.IsNullOrEmpty(liveId)
-                        && _restoredReadingProgress.TryGetValue((liveId, roleId), out var persisted))
-                    {
-                        offset = persisted.Offset;
-                        var maxPage = activeContent.RoleBooks.TryGetValue(roleId, out var book)
-                            ? Math.Max(1, book.SourcePageAssetIds.Count)
-                            : int.MaxValue;
-                        page = Math.Clamp(persisted.Settings.SourcePageNumber, 1, maxPage);
-                        restoredSettings = ReadingSettings.Clamp(persisted.Settings with { SourcePageNumber = page });
-                    }
-                }
-
-                foreach (var other in _sessions.Values)
-                    if (other == session || other.SeatHold?.Role == roleId) other.SeatHold = null;
-                session.RoleId = roleId;
-                session.TakenOverRoleId = null;
-                session.SelectedCardId = null;
-                session.ReadingOffset = offset;
-                session.OpenedPages = openedPages;
-                session.Settings = restoredSettings ?? (session.Settings with { SourcePageNumber = page });
-                ClearRoleBoundAvatar(session);
-                Interlocked.Increment(ref _stateVersion);
-                LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 认领 {roleId}");
-                return ClaimResult.Claimed;
-            }
+            return TryClaimDetailedCore(key, roleId, takeoverToken, liveId, savedSession);
         }
         finally { _claimMutationGate.Release(); }
+    }
+
+    public ClaimResult TryClaimDetailed(string key, string? roleId, string? takeoverToken = null,
+        string? liveId = null, LocalDm.Core.Domain.Session? savedSession = null) =>
+        TryClaimDetailedCore(key, roleId, takeoverToken, liveId, savedSession);
+
+    private ClaimResult TryClaimDetailedCore(string key, string? roleId, string? takeoverToken,
+        string? liveId, LocalDm.Core.Domain.Session? savedSession)
+    {
+        lock (_claimGate)
+        {
+            var (storyState, activeContent) = ResolveActiveContent();
+            if (activeContent is null
+                || storyState != TabletStoryState.Ready
+                || string.IsNullOrEmpty(roleId)
+                || activeContent.Roles.All(r => r.RoleId != roleId))
+            {
+                return ClaimResult.NotFound;
+            }
+
+            var session = Session(key);
+            if (takeoverToken is null && session.RoleId == roleId) return ClaimResult.Claimed;
+            var owner = _sessions.Values.FirstOrDefault(s => s.RoleId == roleId);
+            long offset = 0;
+            int openedPages = 0, page = 1;
+            ReadingSettings? restoredSettings = null;
+            if (takeoverToken is not null)
+            {
+                // A stale confirmation must never turn into an ordinary claim, even after a PC release.
+                if (owner is null || TakeoverTokenLocked(key, liveId, owner, _timeProvider.GetUtcNow()) != takeoverToken)
+                    return ClaimResult.Taken;
+
+                offset = owner.ReadingOffset;
+                openedPages = owner.OpenedPages;
+                page = owner.Settings.SourcePageNumber;
+                restoredSettings = owner.Settings;
+                ReleaseRoleLocked(roleId);
+                owner.TakenOverRoleId = roleId;
+            }
+            else if (owner is not null)
+            {
+                LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 想认领 {roleId}，已被占用");
+                return ClaimResult.Taken;
+            }
+            else
+            {
+                if (activeContent is PackageTabletContent package && savedSession is not null &&
+                    !string.IsNullOrEmpty(liveId) && savedSession.SessionId == liveId)
+                {
+                    // 正常续局从同局、同版本、本人账本还原；换机接管仍优先保留原机的阅读位置。
+                    openedPages = package.RestoredOpenedPages(savedSession, roleId);
+                    page = Math.Max(1, openedPages);
+                }
+
+                if (!string.IsNullOrEmpty(liveId)
+                    && _restoredReadingProgress.TryGetValue((liveId, roleId), out var persisted))
+                {
+                    offset = persisted.Offset;
+                    var maxPage = activeContent.RoleBooks.TryGetValue(roleId, out var book)
+                        ? Math.Max(1, book.SourcePageAssetIds.Count)
+                        : int.MaxValue;
+                    page = Math.Clamp(persisted.Settings.SourcePageNumber, 1, maxPage);
+                    restoredSettings = ReadingSettings.Clamp(persisted.Settings with { SourcePageNumber = page });
+                }
+            }
+
+            foreach (var other in _sessions.Values)
+                if (other == session || other.SeatHold?.Role == roleId) other.SeatHold = null;
+            session.RoleId = roleId;
+            session.TakenOverRoleId = null;
+            session.SelectedCardId = null;
+            session.ReadingOffset = offset;
+            session.OpenedPages = openedPages;
+            session.Settings = restoredSettings ?? (session.Settings with { SourcePageNumber = page });
+            ClearRoleBoundAvatar(session);
+            Interlocked.Increment(ref _stateVersion);
+            LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"设备 {Short(key)} 认领 {roleId}");
+            return ClaimResult.Claimed;
+        }
     }
 
     /// <summary>认领角色：被别人抢先认领时返回 false，界面提示重选。</summary>
     public bool TryClaim(string key, string roleId) =>
         TryClaimDetailed(key, roleId) == ClaimResult.Claimed;
 
-    public void Release(string key)
+    public async Task ReleaseAsync(string key, CancellationToken cancellationToken = default)
     {
-        _claimMutationGate.Wait();
+        await _claimMutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             lock (_claimGate)
@@ -1376,6 +1305,15 @@ public sealed class TabletSpikeState
             }
         }
         finally { _claimMutationGate.Release(); }
+    }
+
+    public void Release(string key)
+    {
+        lock (_claimGate)
+        {
+            ReleaseLocked(key, Session(key));
+            Interlocked.Increment(ref _stateVersion);
+        }
     }
 
     private static void ReleaseLocked(string key, SessionEntry session)
@@ -2115,12 +2053,7 @@ public sealed class TabletSpikeState
     public void ReleaseRole(string roleId)
     {
         LocalDm.Core.Diagnostics.RunLog.Write("Tablet", $"电脑上释放 {roleId}");
-        _claimMutationGate.Wait();
-        try
-        {
-            ReleaseRoleLocked(roleId);
-        }
-        finally { _claimMutationGate.Release(); }
+        ReleaseRoleLocked(roleId);
     }
 
     public async Task ReleaseRoleAsync(string roleId)
@@ -2566,6 +2499,14 @@ public sealed class TabletSpikeState
 
         if (!string.Equals(_activeSessionId, normalized, StringComparison.Ordinal))
         {
+            if (_sharedBoardStore is not null)
+            {
+                var persistedGeneration = _sharedBoardStore.LoadContentGeneration(normalized);
+                if (persistedGeneration > Volatile.Read(ref _contentGeneration))
+                {
+                    Volatile.Write(ref _contentGeneration, persistedGeneration);
+                }
+            }
             Interlocked.Increment(ref _stateVersion);
         }
         _activeSessionId = normalized;

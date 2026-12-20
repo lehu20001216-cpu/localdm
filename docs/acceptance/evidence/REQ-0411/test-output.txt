@@ -1,0 +1,17 @@
+$ node --test tests/acceptance/node/req-0411.test.mjs
+TAP version 13
+# Subtest: REQ-0411 runRolePdfExport 10 页导出有界并发（2..4）、页序严格正确且进度单调不回退
+ok 1 - REQ-0411 runRolePdfExport 10 页导出有界并发（2..4）、页序严格正确且进度单调不回退
+  ---
+  duration_ms: 179.034924
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 865.345413

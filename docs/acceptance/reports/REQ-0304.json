@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0304",
+  "claims": [
+    {
+      "statement": "在 clueBindings.ts 的 orderCards 中对每组普通卡与秘密卡分别按 sourceOrder 升序排序，避免依赖后端原始数组顺序；验收测试通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0304/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0304.test.mjs",
+      "expect_exit": 0,
+      "commit": "9ade4e737f9246dcd5e9450d75d24e9ab469060c",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

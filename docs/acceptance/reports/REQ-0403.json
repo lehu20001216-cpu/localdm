@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0403",
+  "claims": [
+    {
+      "statement": "PersonalTimelineStore 在 bind 入口递增 bindEpoch 并在 await getPref 前同步清空旧数据，丢弃过期的异步读盘结果防止 A-B-A 乱序覆盖，并将 persist 改造为单在途串行写入队列；已通过自动验收测试，未覆盖真机切局实测。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0403/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0403.test.mjs",
+      "expect_exit": 0,
+      "commit": "65abffa2983f67ca40f0f7746739d4031cecc2cf",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

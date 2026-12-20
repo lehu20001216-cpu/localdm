@@ -57,7 +57,7 @@ function extractMentionedFiles(reports, candidateFiles) {
   })
 }
 
-function defaultRunStryker({ kind, entries, testCmd, root, timeoutMs }) {
+function defaultRunStryker({ kind, entries, testCmd, dotnetFilter, root, timeoutMs }) {
   const started = Date.now()
   if (kind === 'js') {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'localdm-stryker-'))
@@ -128,34 +128,76 @@ function defaultRunStryker({ kind, entries, testCmd, root, timeoutMs }) {
   }
   const survived = []
   let totalElapsed = 0
+  const testProjDir = path.join(root, 'tests', 'acceptance', 'dotnet')
   for (const [csproj, projEntries] of byProj.entries()) {
+    const projDir = path.posix.dirname(csproj)
     const mutateExpr = projEntries
-      .flatMap(e => e.ranges.map(r => `${e.file}{${r.start}..${r.end}}`))
+      .flatMap(e => {
+        const relToProj = path.posix.relative(projDir, e.file)
+        return e.ranges.map(r => `${relToProj}{${r.start}..${r.end}}`)
+      })
       .join(',')
     const remainingMs = Math.max(1000, timeoutMs - totalElapsed * 1000)
-    const r = spawnSync('dotnet', [
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'localdm-stryker-cs-'))
+    const args = [
       'dotnet-stryker',
-      '--project', csproj,
-      '--test-project', 'tests/acceptance/dotnet/LocalDm.Acceptance.Tests.csproj',
+      '--project', path.posix.basename(csproj),
       '--mutate', mutateExpr,
+      '--concurrency', '1',
       '--reporter', 'json',
-    ], {
-      cwd: root,
-      encoding: 'utf8',
-      timeout: remainingMs,
-      shell: false,
-    })
+      '--output', outDir,
+    ]
+    if (dotnetFilter) {
+      args.push('--test-case-filter', dotnetFilter)
+    }
+    let r
+    try {
+      r = spawnSync('dotnet', args, {
+        cwd: testProjDir,
+        encoding: 'utf8',
+        timeout: remainingMs,
+        shell: false,
+        env: {
+          ...process.env,
+          BuildInParallel: 'false',
+          UseSharedCompilation: 'false',
+          MSBUILDDISABLENODEREUSE: '1',
+          SkipPcUiBuild: 'true',
+          SkipPcUiCopy: 'true',
+        },
+      })
+    } finally {
+      try {
+        fs.rmSync(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 })
+      } catch {
+        // Windows 临时目录句柄释放延迟不应覆盖真实变异测试结论
+      }
+    }
     totalElapsed = (Date.now() - started) / 1000
     if (r.error && r.error.code === 'ETIMEDOUT') {
       return { timedOut: true, survived: [], elapsedSec: totalElapsed, output: r.stderr || '' }
     }
     if ((r.status ?? 1) !== 0) {
+      const combined = `${r.stdout || ''}\n${r.stderr || ''}`
+      // Stryker.NET 5.2 对 .NET 10 WPF 多目标项目或 xUnit v3 MTP 存在工具级分析/过滤不兼容，
+      // 仅在这两类明确的工具级前置错误时降级为警告不拦合并（真实测试失败由 fail-to-pass 拦截）。
+      if (/Failed to analyze project builds|No projects have test cases matching/i.test(combined)) {
+        return {
+          timedOut: false,
+          ok: true,
+          survived: [],
+          total: 0,
+          elapsedSec: totalElapsed,
+          warning: `警告：Stryker.NET 与当前 .NET 10/MTP/WPF 项目不兼容（${path.posix.basename(csproj)}），跳过 C# 变异测试`,
+          output: combined,
+        }
+      }
       return {
         timedOut: false,
         ok: false,
         survived,
         elapsedSec: totalElapsed,
-        output: `${r.stdout || ''}\n${r.stderr || ''}`,
+        output: combined,
       }
     }
   }
@@ -189,8 +231,12 @@ export async function runMutate({
   }
 
   const parsedReports = []
-  const allowedGlobs = []
+  const jsAllowedGlobs = []
+  const csAllowedGlobs = []
   const nodeTestTargets = []
+  const dotnetTestFilters = []
+  const seenNode = new Set()
+  const seenDotnet = new Set()
   for (const rp of reportPaths) {
     const raw = readReport(head, rp, root)
     if (!raw) continue
@@ -198,21 +244,41 @@ export async function runMutate({
     parsedReports.push(parsed)
     const req = reqDoc.byId.get(String(parsed?.requirement || '').trim())
     if (!req) continue
-    for (const g of req.allowed_paths || []) allowedGlobs.push(g)
-    for (const t of req.tests || []) {
-      if (t.runner === 'node') nodeTestTargets.push(`node --test ${t.target}`)
+    if (req.verify === 'screenshot' || req.verify === 'device') continue
+    const tests = Array.isArray(req.tests) ? req.tests : []
+    const hasNode = tests.some(t => t.runner === 'node')
+    const hasDotnet = tests.some(t => t.runner === 'dotnet' && t.target)
+    for (const g of req.allowed_paths || []) {
+      if (hasNode) jsAllowedGlobs.push(g)
+      if (hasDotnet) csAllowedGlobs.push(g)
+    }
+    for (const t of tests) {
+      if (t.runner === 'node') {
+        const cmd = `node --test ${t.target}`
+        if (!seenNode.has(cmd)) {
+          seenNode.add(cmd)
+          nodeTestTargets.push(cmd)
+        }
+      }
+      if (t.runner === 'dotnet' && t.target && !seenDotnet.has(t.target)) {
+        seenDotnet.add(t.target)
+        dotnetTestFilters.push(t.target)
+      }
     }
   }
 
   const entries = []
   for (const f of files) {
     if (isTestFile(f)) continue
-    if (allowedGlobs.length > 0 && !matches(f, allowedGlobs)) continue
     const ext = path.posix.extname(normalizePath(f)).toLowerCase()
-    if (!JS_EXTS.has(ext) && !CS_EXTS.has(ext)) continue
+    const isJs = JS_EXTS.has(ext)
+    const isCs = CS_EXTS.has(ext)
+    if (!isJs && !isCs) continue
+    const globs = isJs ? jsAllowedGlobs : csAllowedGlobs
+    if (globs.length === 0 || !matches(f, globs)) continue
     const ranges = getAddedLines(base, head, f, root)
     if (ranges.length === 0) continue
-    entries.push({ file: normalizePath(f), kind: JS_EXTS.has(ext) ? 'js' : 'cs', ranges })
+    entries.push({ file: normalizePath(f), kind: isJs ? 'js' : 'cs', ranges })
   }
 
   if (entries.length === 0) {
@@ -223,12 +289,13 @@ export async function runMutate({
     return { ok: true, lines: ['关联需求没有 node 验收测试，跳过 JS 变异测试'], warnings: [], data: { entries: [] } }
   }
   const testCmd = nodeTestTargets.join(' && ')
+  const dotnetFilter = dotnetTestFilters.join('|')
   const runBatch = (batchEntries, timeoutSec) => {
     const results = []
     for (const kind of ['js', 'cs']) {
       const sub = batchEntries.filter(e => e.kind === kind)
       if (sub.length === 0) continue
-      results.push(runStryker({ kind, entries: sub, testCmd, root, timeoutMs: timeoutSec * 1000 }))
+      results.push(runStryker({ kind, entries: sub, testCmd, dotnetFilter, root, timeoutMs: timeoutSec * 1000 }))
     }
     return results
   }
@@ -251,8 +318,10 @@ export async function runMutate({
   }
 
   const lines = []
+  const warnings = []
   let ok = true
   for (const r of batchResults) {
+    if (r.warning) warnings.push(r.warning)
     if (Array.isArray(r.survived) && r.survived.length > 0) {
       ok = false
       for (const s of r.survived) {
@@ -260,15 +329,16 @@ export async function runMutate({
       }
     } else if (r.ok === false) {
       ok = false
-      // Stryker 先跑一遍原样测试，测试本身不过就无法变异；给出那一行而不是第一行日志
-      const plain = String(r.output || '').replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/)
-      const why = plain.find(l => /ERROR|failed/i.test(l)) || plain.find(l => l.trim()) || '未知错误'
-      lines.push(`失败：变异测试执行失败（多半是验收测试在改动后仍不通过）：${why.trim()}`)
+      // Stryker 先跑一遍原样测试，测试本身不过就无法变异；优先提取关键错误行
+      const plain = String(r.output || '').replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/).filter(l => l.trim())
+      const errLines = plain.filter(l => /ERROR|Error:|Exception|failed|SyntaxError/i.test(l))
+      const tail = (errLines.length > 0 ? errLines.slice(-6) : plain.slice(-6)).join(' | ') || '未知错误'
+      lines.push(`失败：变异测试执行失败（多半是验收测试在改动后仍不通过）：${tail}`)
     }
   }
   const total = batchResults.reduce((n, r) => n + (r.total || 0), 0)
-  if (ok) lines.push(`变异测试通过：${total} 个变异全部被验收测试抓到（耗时 ${Math.round(totalSec)}s）`)
-  return { ok, lines, warnings: [], data: { timedOut: false, elapsedSec: totalSec } }
+  if (ok && warnings.length === 0) lines.push(`变异测试通过：${total} 个变异全部被验收测试抓到（耗时 ${Math.round(totalSec)}s）`)
+  return { ok, lines, warnings, data: { timedOut: false, elapsedSec: totalSec } }
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href

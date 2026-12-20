@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0209",
+  "claims": [
+    {
+      "statement": "在 PcLibraryEndpoint 新增异步入口 HandleAsync（在调用线程完成守卫校验与状态快照后卸载投影与缩略图渲染至后台线程），在 PcWebViewWindow 与 PcDevWebSocketBridge 中接入异步调用，并在 PublicIntroService.RenderSourceThumbnailJpegBytes 引入按文件元数据键控的流式 SHA-256 校验缓存消除直接 ReadAllBytes+HashData。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0209/test-output.txt"
+      ],
+      "command": "dotnet test tests/acceptance/dotnet --filter \"FullyQualifiedName~REQ0209\"",
+      "expect_exit": 0,
+      "commit": "583e47218cdc5568c97031a413a4eb680bc54155",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

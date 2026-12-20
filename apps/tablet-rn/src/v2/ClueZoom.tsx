@@ -30,6 +30,7 @@ export interface ClueZoomCardActions {
   relatedNotesForCard: (cardId: string) => readonly NotebookEntry[];
   notesRevision?: number;
   onAskHost: (cardId: string) => void;
+  onAttachToTalkDraft?: (cardId: string) => void;
   onShareToRole: (card: ClueCard, role: Role) => Promise<{ ok: boolean; message: string }>;
   onJumpToChannel: (channel: 'talk' | 'whisper', sequence?: number) => void;
   onAddCardNote: (cardId: string, text: string) => boolean;
@@ -477,6 +478,8 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
   });
   if (!clue) return null;
   const activeCardLabel = p.groupName(clue.group);
+  const ownerRoleId = resolvedCard?.recipientRoleId ?? clue.recipientRoleId ?? null;
+  const hasOwner = typeof ownerRoleId === 'string' && ownerRoleId.trim().length > 0;
   const barRightOffset = relatedOpen && cardActions && resolvedCard ? getRelatedDrawerWidth(w) : 0;
   return (
     <WebDialogContainer
@@ -527,6 +530,7 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
       <Animated.View pointerEvents="none" style={[styles.title, { top: 26 + dt }, chrome]}>
         <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 20, color: c.ink2 }}>
           {activeCardLabel}　编号 {clue.order}　{positionOf(clue)} / {total}
+          {hasOwner && <Text testID={`focus-owner-badge-${clue.id}`} style={{ color: c.acc }}>　专属线索</Text>}
           {isRecalled && '　已收回'}
           {clue.seen && !clue.fresh && <Text testID={`focus-seen-mark-${clue.id}`}>　已看</Text>}
         </Text>
@@ -574,6 +578,13 @@ export function ClueZoom({ album, index, from, total, positionOf, onStep, onComp
                 p.onClose();
                 cardActions.onAskHost(clue.id);
               }}
+              onAttachToTalkDraft={cardActions.onAttachToTalkDraft ? () => {
+                setShareOpen(false);
+                setMoreOpen(false);
+                setRelatedOpen(false);
+                p.onClose();
+                cardActions.onAttachToTalkDraft?.(clue.id);
+              } : undefined}
               onShareToRole={(role) => cardActions.onShareToRole(resolvedCard, role)}
               onToggleRelated={() => {
                 setShareOpen(false);

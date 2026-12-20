@@ -10,6 +10,7 @@ import type {
   PcActionRequest,
   PcCommandReceipt,
   PcMineruReadinessResult,
+  PcQuarantinedPackage,
   PcShellSnapshot,
 } from './pc-shell-contract'
 // Read-only production transport foundation. Never fall back to MockAdapter.
@@ -39,6 +40,7 @@ export type PcEnvelope=Readonly<PcContext&{version:1;requestId:string;command:Co
 export interface PcTransport {send(message:PcEnvelope):void;subscribe(listener:(data:unknown)=>void):()=>void}
 type Pending={context:PcContext;command:Command;key?:PcPackageKey;selectionSequence?:number;resolve:(value:unknown)=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}
 const MAX_SAFE_RETRY_ATTEMPTS=3
+const MAX_COVER_DATA_URL_LENGTH = 2_000_000
 const SELECTION_SCOPED_COMMANDS=new Set<Command>(['library.preview','library.intro-review','library.cover'])
 class HostRejectedError extends Error{
   readonly hostError:string
@@ -76,12 +78,15 @@ function isRow(o:unknown):o is PcLibraryRow{
   return true
 }
 function isCoverResult(o:unknown):o is PcCoverResult{
-  const jpeg=(v:unknown)=>v===null||(text(v)&&v.length<160000&&/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+=*$/.test(v))
+  const jpeg=(v:unknown)=>v===null||(text(v)&&v.length<=MAX_COVER_DATA_URL_LENGTH&&/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+=*$/.test(v))
   return own(o,['key','external','coverUrl','accentColor','preview','ticket','index','count'])&&isKey(o.key)&&
     typeof o.external==='boolean'&&jpeg(o.coverUrl)&&jpeg(o.preview)&&
     (o.accentColor===null||(text(o.accentColor)&&/^#[a-f0-9]{6}$/i.test(o.accentColor)))&&
     (o.preview===null?o.ticket===null:text(o.ticket)&&/^[a-f0-9]{32}$/.test(o.ticket))&&
     integer(o.index)&&integer(o.count)&&o.index<Math.max(1,o.count)
+}
+function isQuarantinedPackage(o:unknown):o is PcQuarantinedPackage{
+  return own(o,['fileName','reasonCode','publicReason'])&&text(o.fileName)&&text(o.reasonCode)&&text(o.publicReason)
 }
 function isInventoryEntry(o:unknown):o is PcInventoryEntry{
   if(typeof o!=='object'||o===null||Array.isArray(o))return false
@@ -185,6 +190,8 @@ export class WebView2Adapter {
   private shellState:PcShellSnapshot|null=null
   private stateRevision=-1
   private readonly stateListeners=new Set<()=>void>()
+  private lastQuarantinedCount=0
+  private lastQuarantinedPackages:readonly PcQuarantinedPackage[]=[]
   constructor(private readonly transport:PcTransport,context:PcContext){
     this.context=validateContext(context)
     this.unsubscribe=transport.subscribe(data=>this.receive(data))
@@ -216,39 +223,8 @@ export class WebView2Adapter {
     return isSerializedSettingsOrZoomCommand(request.command)?this.enqueueSettingsZoom(execute):execute()
   }
   checkMineruReadiness():Promise<PcMineruReadinessResult>{
-    return this.enqueueSettingsZoom(async()=>{
-      const startEpoch=this.context.epoch
-      for(let attempt=1;;attempt++){
-        try{
-          const raw=await this.request('settings.check-mineru',{})
-          if(isMineruReadinessProbeData(raw)){
-            return Object.freeze({
-              status:raw.available?'ready':'unavailable',
-              available:raw.available,
-              verified:true,
-              source:'live',
-              supported:true,
-              summary:raw.summary??(raw.available?'MinerU 实时探测可用':'MinerU 实时探测不可用'),
-              detail:raw.detail,
-              errorCode:raw.errorCode,
-              executablePath:Object.hasOwn(raw,'executablePath')?(raw.executablePath??null):(this.shellState?.setup.mineruExecutable??null),
-              ocrPythonPath:Object.hasOwn(raw,'ocrPythonPath')?(raw.ocrPythonPath??null):(this.shellState?.setup.ocrPythonPath??null),
-              elapsedMs:raw.elapsedMs,
-            })
-          }
-          return deriveFallbackMineruReadiness(this.shellState?.setup)
-        }catch(err:unknown){
-          if(isUnsupportedHostError(err)){
-            return deriveFallbackMineruReadiness(this.shellState?.setup)
-          }
-          const msg=err instanceof Error?err.message:''
-          if(attempt<MAX_SAFE_RETRY_ATTEMPTS&&msg==='context-changed'&&!this.disposed&&this.context.epoch===startEpoch){
-            continue
-          }
-          throw err
-        }
-      }
-    })
+    if(this.disposed)return Promise.reject(new Error('disposed'))
+    return Promise.resolve(deriveFallbackMineruReadiness(this.shellState?.setup))
   }
   private enqueueSettingsZoom<T>(fn:()=>Promise<T>):Promise<T>{
     if(this.disposed)return Promise.reject(new Error('disposed'))
@@ -316,6 +292,8 @@ export class WebView2Adapter {
     this.stateListeners.forEach(listener=>listener())
   }
   listLibrary():Promise<readonly PcLibraryRow[]>{return this.request('library.list',{}) as Promise<readonly PcLibraryRow[]>}
+  getQuarantinedCount=()=>this.lastQuarantinedCount
+  getQuarantinedPackages=()=>this.lastQuarantinedPackages
   previewLibrary(key:PcPackageKey):Promise<PcLibraryPreview>{
     if(!isKey(key))return Promise.reject(new Error('invalid-package-key'))
     return this.request('library.preview',Object.freeze({...key})) as Promise<PcLibraryPreview>
@@ -470,7 +448,17 @@ export class WebView2Adapter {
       this.reject(result.requestId,new HostRejectedError(result.error));return
     }
     // Ignore reflected requests or unknown envelope shapes; they cannot produce success.
-    if(result.ok!==true||!own(result,['version','requestId','epoch','revision','ok','data']))return
+    const isLibraryListEnvelope=pending.command==='library.list'&&result.ok===true&&(()=>{
+      const required=['version','requestId','epoch','revision','ok','data']
+      const optional=['quarantinedCount','quarantinedPackages']
+      const keys=Object.keys(result)
+      if(!required.every(k=>Object.hasOwn(result,k)))return false
+      if(!keys.every(k=>required.includes(k)||optional.includes(k)))return false
+      if(Object.hasOwn(result,'quarantinedCount')&&!integer(result.quarantinedCount))return false
+      if(Object.hasOwn(result,'quarantinedPackages')&&(!Array.isArray(result.quarantinedPackages)||!result.quarantinedPackages.every(isQuarantinedPackage)))return false
+      return true
+    })()
+    if(result.ok!==true||(!isLibraryListEnvelope&&!own(result,['version','requestId','epoch','revision','ok','data'])))return
     const valid=pending.command==='library.list'?Array.isArray(result.data)&&result.data.every(isRow):
       pending.command==='library.cover'?isCoverResult(result.data)&&!!pending.key&&sameKey(result.data.key,pending.key):
       pending.command==='library.preview'?isPreview(result.data)&&!!pending.key&&sameKey(result.data.key,pending.key):
@@ -479,6 +467,12 @@ export class WebView2Adapter {
       pending.command==='settings.check-mineru'?isMineruReadinessProbeData(result.data)||isReceipt(result.data):
       pending.command==='state.get'?isShellSnapshot(result.data):isReceipt(result.data)
     if(!valid){this.reject(result.requestId,'invalid-response');return}
+    if(pending.command==='library.list'){
+      const pkgs=Array.isArray(result.quarantinedPackages)?Object.freeze([...result.quarantinedPackages]):[]
+      const count=typeof result.quarantinedCount==='number'?result.quarantinedCount:pkgs.length
+      this.lastQuarantinedPackages=pkgs
+      this.lastQuarantinedCount=count
+    }
     if(this.selection?.id===result.requestId){
       this.selection.ack=true
       // 部分旧宿主对重复选择不推送相同快照；不要无限阻塞书架。

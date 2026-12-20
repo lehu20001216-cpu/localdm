@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0305",
+  "claims": [
+    {
+      "statement": "移除 ChatCore 中写死必须 @主持人的提示语，并在 TabletSpeechService 中将并发发言/提示/重播从直接拒绝 Busy 改为基于 ConcurrentQueue 与 SemaphoreSlim 的真实串行排队机制；验收测试通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0305/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0305.test.mjs",
+      "expect_exit": 0,
+      "commit": "a6f5891e6660d276d4b385b56bde06d9bab8a7d6",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

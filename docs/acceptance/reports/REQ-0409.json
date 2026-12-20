@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0409",
+  "claims": [
+    {
+      "statement": "TimelineScreen.tsx 中的线索卡缩略图 Image 已补充非空 alt 替代文本；已通过自动验收测试，未覆盖真机读屏器实测。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0409/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0409.test.mjs",
+      "expect_exit": 0,
+      "commit": "5ef4d44b7dd92e0508f1c475eeb25a2002a51458",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

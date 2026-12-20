@@ -95,7 +95,7 @@ export async function executeReaderCaptureAction(
       : null;
   const targetInkPage = readerInkPage('role', sourcePage);
   const sourceBase64 =
-    Platform.OS === 'ios' && isNativePencilKitAvailable()
+    (Platform.OS === 'ios' && isNativePencilKitAvailable()) || Platform.OS === 'android'
       ? await loadRolePageSourceBase64(app, sourcePage)
       : null;
 
@@ -162,6 +162,16 @@ export async function executeReaderCaptureAction(
       },
     });
     app.select('talk');
+  } else if (action === 'ask-host-whisper') {
+    app.prefillComposer({
+      target: 'whisper',
+      mentionHost: false,
+      quote: {
+        speakerName: '',
+        text: `${captured.sourceLabel} 截取片段`,
+      },
+    });
+    app.select('whisper');
   } else if (action === 'note') {
     // 走 personalBoard.pasteSticker：既写入同一份 NotebookEntry，又能被个人黑板统一撤销栈撤回。
     if (app.personalBoard?.pasteSticker) {
@@ -310,9 +320,93 @@ async function renderWebCanvasCrop(
   }
 }
 
+async function renderSkiaOffscreenCrop(
+  sourceBase64: string,
+  crop: NotebookCropRect,
+  strokes: readonly InkStroke[],
+  maxDimension: number,
+): Promise<{ dataUri: string; width: number; height: number } | null> {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const skiaMod = require('@shopify/react-native-skia') as {
+      Skia?: {
+        Data?: { fromBase64?: (b64: string) => unknown };
+        Image?: { MakeImageFromEncoded?: (data: unknown) => { width: () => number; height: () => number } | null };
+        Surface?: { MakeOffscreen?: (w: number, h: number) => { getCanvas: () => unknown; makeImageSnapshot: () => { encodeToBase64: (fmt?: number, quality?: number) => string } | null } | null };
+        Paint?: () => { setColor?: (c: unknown) => void; setStyle?: (s: number) => void; setStrokeWidth?: (w: number) => void; setAlphaf?: (a: number) => void };
+        Color?: (c: string) => unknown;
+        Path?: { Make?: () => { moveTo: (x: number, y: number) => void; lineTo: (x: number, y: number) => void } };
+        XYWHRect?: (x: number, y: number, w: number, h: number) => unknown;
+      };
+      ImageFormat?: { JPEG?: number; PNG?: number };
+      PaintStyle?: { Stroke?: number };
+    };
+    const Skia = skiaMod?.Skia;
+    if (!Skia?.Data?.fromBase64 || !Skia.Image?.MakeImageFromEncoded || !Skia.Surface?.MakeOffscreen || !Skia.XYWHRect) {
+      return null;
+    }
+    const encoded = Skia.Data.fromBase64(sourceBase64);
+    const img = Skia.Image.MakeImageFromEncoded(encoded);
+    if (!img) return null;
+    const natW = img.width();
+    const natH = img.height();
+    if (natW <= 0 || natH <= 0) return null;
+
+    const sx = Math.floor(crop.x * natW);
+    const sy = Math.floor(crop.y * natH);
+    const sw = Math.max(8, Math.ceil(crop.width * natW));
+    const sh = Math.max(8, Math.ceil(crop.height * natH));
+    const longest = Math.max(sw, sh);
+    const ratio = longest > maxDimension ? maxDimension / longest : 1;
+    const outW = Math.max(16, Math.round(sw * ratio));
+    const outH = Math.max(16, Math.round(sh * ratio));
+
+    const surface = Skia.Surface.MakeOffscreen(outW, outH);
+    if (!surface) return null;
+    const canvas = surface.getCanvas() as {
+      drawImageRect?: (image: unknown, src: unknown, dst: unknown, paint: unknown) => void;
+      drawPath?: (path: unknown, paint: unknown) => void;
+    };
+    if (typeof canvas.drawImageRect !== 'function') return null;
+    const imgPaint = Skia.Paint ? Skia.Paint() : null;
+    canvas.drawImageRect(
+      img,
+      Skia.XYWHRect(sx, sy, sw, sh),
+      Skia.XYWHRect(0, 0, outW, outH),
+      imgPaint,
+    );
+
+    if (strokes.length > 0 && Skia.Path?.Make && Skia.Paint && Skia.Color && typeof canvas.drawPath === 'function') {
+      for (const stroke of strokes) {
+        if (!stroke.points.length) continue;
+        const path = Skia.Path.Make();
+        stroke.points.forEach((pt, idx) => {
+          const px = (pt.x * natW - sx) * ratio;
+          const py = (pt.y * natH - sy) * ratio;
+          if (idx === 0) path.moveTo(px, py);
+          else path.lineTo(px, py);
+        });
+        const paint = Skia.Paint();
+        paint.setColor?.(Skia.Color(stroke.color));
+        paint.setStyle?.(skiaMod.PaintStyle?.Stroke ?? 1);
+        paint.setStrokeWidth?.(Math.max(1.5, stroke.width * natW * ratio));
+        paint.setAlphaf?.(stroke.tool === 'highlighter' ? 0.35 : 0.95);
+        canvas.drawPath(path, paint);
+      }
+    }
+
+    const snapshot = surface.makeImageSnapshot();
+    const b64 = snapshot?.encodeToBase64(skiaMod.ImageFormat?.JPEG ?? 0, 80);
+    if (!b64) return null;
+    return { dataUri: `data:image/jpeg;base64,${b64}`, width: outW, height: outH };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 复用原生 renderRolePdfPage（带裁切矩形）把「角色本原文页 + 本页已有笔迹」合成为压缩小图；
- * Web / 测试环境提供等价裁切合成降级。
+ * Android 走 Skia 离屏裁切导出真实 JPEG base64 Data URI；Web / 测试环境提供等价裁切合成降级。
  */
 export async function captureReaderPageRegion(
   params: CaptureReaderPageParams,
@@ -347,6 +441,20 @@ export async function captureReaderPageRegion(
         cropRect: crop,
         width: fallbackW,
         height: fallbackH,
+        sourceLabel,
+        usedNativeComposite: true,
+      };
+    }
+  }
+
+  if (Platform.OS === 'android' && params.sourceBase64) {
+    const rendered = await renderSkiaOffscreenCrop(params.sourceBase64, crop, strokes, maxDimension);
+    if (rendered) {
+      return {
+        imageDataUri: rendered.dataUri,
+        cropRect: crop,
+        width: rendered.width,
+        height: rendered.height,
         sourceLabel,
         usedNativeComposite: true,
       };

@@ -1,0 +1,9 @@
+REQ-0516 沙盒核对记录（待真机验收）
+提交：a6f5891e6660d276d4b385b56bde06d9bab8a7d6
+涉及文件：apps/tablet-rn/src/v2-pages/ChatCore.tsx
+
+核对内容：
+1. chat-text-input 已启用 multiline（minHeight: 46, maxHeight: 120），通过 onContentSizeChange 动态调整输入框高度，草稿清空后自动恢复单行高度。
+2. 状态提示条与底部列表内边距随输入框高度和状态条可见性联动计算（nbBottom / composerHeight / listPadBottom），避免与最近消息重叠。
+3. TypeScript（tsc --noEmit 对 src/）0 错误，scripts/check-app-source.mjs 通过。
+4. 说明：本项为 verify=screenshot，云端沙盒未做真实 iPad/Android 软键盘真机实测，报告状态保持「待真机」、environment 为「沙盒」。

@@ -1,0 +1,9 @@
+Running tests from /tmp/dotnet-run/bin/Debug/net10.0/AcceptanceHarness.dll (net10.0|x64)
+/tmp/dotnet-run/bin/Debug/net10.0/AcceptanceHarness.dll (net10.0|x64) passed (1s 124ms)
+
+Test run summary: Passed!
+  total: 3
+  failed: 0
+  succeeded: 3
+  skipped: 0
+  duration: 1s 591ms

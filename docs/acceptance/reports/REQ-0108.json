@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0108",
+  "claims": [
+    {
+      "statement": "在 TabletSharedBoardService.ReadEventsAsync 中拒绝未认领角色设备读取并返回 409 STALE_SESSION，在 ValidateAndNormalizePayload 的 UpdateElement 分支校验作者角色并对跨角色修改返回 403 FORBIDDEN_NOT_AUTHOR，同时保留跨角色 MoveElement 返回 200 与 DeleteElement 返回 403；已通过 REQ0108 自动验收测试。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0108/test-output.txt"
+      ],
+      "command": "dotnet test tests/acceptance/dotnet --filter \"FullyQualifiedName~REQ0108\"",
+      "expect_exit": 0,
+      "commit": "699286e005faf91bb4fd24cf5abc4a3e07cf9091",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

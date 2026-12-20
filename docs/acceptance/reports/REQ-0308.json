@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0308",
+  "claims": [
+    {
+      "statement": "将 ReaderView.tsx 中的 jump-stage-unseal-btn 与 reader-stage-unseal-btn 改为长按 onLongPress（delayLongPress=500）触发整阶段拆封，单击仅弹出长按提示，防止误触；验收测试通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0308/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0308.test.mjs",
+      "expect_exit": 0,
+      "commit": "9ade4e737f9246dcd5e9450d75d24e9ab469060c",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

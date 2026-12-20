@@ -1,0 +1,16 @@
+{
+  "requirement": "REQ-0541",
+  "claims": [
+    {
+      "statement": "在 CardActionBar.tsx 新增「附到群聊草稿」快捷按钮（card-action-attach-talk-draft）并在 ClueZoom.tsx 透传联动，支持直接预填群聊草稿并跳转对话页。云端沙盒已完成 Expo Web 截图与构建检查，真机草稿联动待实测。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0541/check-summary.txt",
+        "docs/acceptance/evidence/REQ-0541/clue-zoom-sandbox.png"
+      ],
+      "commit": "9ade4e737f9246dcd5e9450d75d24e9ab469060c",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

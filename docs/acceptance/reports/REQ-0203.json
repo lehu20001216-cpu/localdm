@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0203",
+  "claims": [
+    {
+      "statement": "在 TabletSpikeState 中将 ResetAllAndRaiseChangedAsync 与 ResetForReplayKeepingSeatsAsync 的加锁、排空提交、清理与代际递增持久化协议抽取为单一私有核心方法 ResetCoreAsync(bool clearSeats)，两个公开入口仅做参数委托并保留清座位与保座位的行为差异；已通过 REQ0203 自动验收测试。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0203/test-output.txt"
+      ],
+      "command": "dotnet test tests/acceptance/dotnet --filter \"FullyQualifiedName~REQ0203\"",
+      "expect_exit": 0,
+      "commit": "699286e005faf91bb4fd24cf5abc4a3e07cf9091",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

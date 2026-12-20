@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0515",
+  "claims": [
+    {
+      "statement": "已在 TimelineScreen 左侧人名列顶部表头角新增固定置顶的「+ 时间」按钮（竖屏 768×1024 无需横滑至末尾即可直接新增时间点，同时保留末尾追加列），并在 PickView 竖屏下调优头像行左右留白与溢出滑动提示。沙盒已完成 Web 768×1024 竖屏截图目视复核；真机竖屏交互待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0515/sandbox-verify.log",
+        "docs/acceptance/evidence/REQ-0515/pick-portrait-768x1024.png",
+        "docs/acceptance/evidence/REQ-0515/timeline-portrait-day-768x1024.png"
+      ],
+      "commit": "325ba4ea91e8ac9617b88bc03095283e900c37bc",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

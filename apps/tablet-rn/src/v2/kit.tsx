@@ -153,6 +153,8 @@ export const V2TextInput = React.forwardRef<React.ComponentRef<typeof TextInput>
           } as unknown as TextStyle)
         : null;
 
+    if (!TextInput) return null;
+
     const webCompositionProps =
       Platform.OS === 'web'
         ? ({
@@ -874,15 +876,21 @@ export function Avatar({ source, name, size, dim, decorative = false }: {
   const avatarAlt = decorative ? '' : (name ? `${name}的头像` : '头像');
   const ExpoImage = source && failed !== source ? getExpoImage() : null;
   return (
-    <View style={[styles.center, { width: size, height: size, borderRadius: size / 2, overflow: 'hidden', backgroundColor: c.soft,
-      opacity: dim === 'taken' ? 0.6 : dim === 'idle' ? 0.7 : 1 }]}>
+    <View
+      accessible={!decorative}
+      accessibilityElementsHidden={decorative}
+      importantForAccessibility={decorative ? 'no-hide-descendants' : 'auto'}
+      aria-hidden={decorative || undefined}
+      style={[styles.center, { width: size, height: size, borderRadius: size / 2, overflow: 'hidden', backgroundColor: c.soft,
+        opacity: dim === 'taken' ? 0.6 : dim === 'idle' ? 0.7 : 1 }]}
+    >
       {source && failed !== source && ExpoImage
         ? <ExpoImage source={source} alt={avatarAlt} accessibilityLabel={avatarAlt}
             accessible={!decorative} accessibilityElementsHidden={decorative}
             importantForAccessibility={decorative ? 'no' : 'auto'}
             contentFit="cover" transition={0} cachePolicy="memory-disk" onError={() => setFailed(source)}
             style={[StyleSheet.absoluteFill, dim === 'taken' && GREY]} />
-        : <Text allowFontScaling={false} style={{ fontFamily: SONG, fontWeight: '600', fontSize: size * 0.42, color: c.ink2 }}>{[...name][0]}</Text>}
+        : <Text allowFontScaling={false} aria-hidden={decorative || undefined} style={{ fontFamily: SONG, fontWeight: '600', fontSize: size * 0.42, color: c.ink2 }}>{[...name][0]}</Text>}
     </View>
   );
 }

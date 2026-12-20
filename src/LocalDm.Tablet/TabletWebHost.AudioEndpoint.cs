@@ -32,6 +32,8 @@ public static partial class TabletWebHost
 
             var recordingId = context.Request.Query.TryGetValue("recordingId", out var value) ? value.ToString() : null;
             var whisperTranscription = context.Request.Headers["x-localdm-whisper-transcription"] == "1";
+            var directVoice = string.Equals(context.Request.Query["direct"], "1", StringComparison.Ordinal)
+                || context.Request.Headers["x-localdm-direct-voice"] == "1";
             long? recordingSeq = null;
             if (context.Request.Query.TryGetValue("recordingSeq", out var sequenceValue))
             {
@@ -42,8 +44,10 @@ public static partial class TabletWebHost
                 recordingSeq = parsedSequence;
             }
             if (!whisperTranscription) recordingGate.EndTabletRecording(device, identity.Generation, recordingId, recordingSeq);
-            if (transcribe is null) return Results.Problem("电脑未配置语音识别。", statusCode: 503);
-            const int maximumBytes = 16000 * 2 * 60;
+            if (!directVoice && transcribe is null) return Results.Problem("电脑未配置语音识别。", statusCode: 503);
+            const int maxAudioDurationSeconds = 180;
+            const int wavHeaderAllowanceBytes = 4096;
+            const int maximumBytes = 16000 * 2 * maxAudioDurationSeconds + wavHeaderAllowanceBytes;
             if (context.Request.ContentLength is > maximumBytes) return Results.StatusCode(413);
             // 在任何大缓冲分配之前准入：最多 6 台不同设备（包含正在识别的一台）。
             if (!admission.TryEnter(device))
@@ -77,13 +81,28 @@ public static partial class TabletWebHost
                 bytes = pcm;
             }
             if (bytes.Length == 0 || bytes.Length % 2 != 0) return Results.BadRequest();
+            if (directVoice)
+            {
+                var effectiveRecordingId = string.IsNullOrWhiteSpace(recordingId) ? Guid.NewGuid().ToString("N") : recordingId;
+                var directWav = Pcm16Wav.Build(bytes);
+                var directStored = !string.IsNullOrEmpty(identity.SessionId) && await invokeWithCurrentSession(source,
+                    liveId => state.TryCommitAudioIdentity(
+                        identity,
+                        device,
+                        liveId,
+                        requireLiveSession: true,
+                        commit: () => recordings.TryStore(identity.Generation, identity.SessionId, roleId, device, effectiveRecordingId, directWav)),
+                    token);
+                return Results.Ok(new { text = "", recordingId = directStored ? effectiveRecordingId : null, direct = true });
+            }
             var samples = new float[bytes.Length / 2];
             for (var i = 0; i < samples.Length; i++) samples[i] = System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(i * 2, 2)) / 32768f;
+            var transcribeFn = transcribe!;
             await gate.WaitAsync(token);
             try
             {
                 // 原生同步识别可能无法立即取消。实际返回前不得释放准入/识别许可。
-                var text = await Task.Run(() => transcribe(samples), token);
+                var text = await Task.Run(() => transcribeFn(samples), token);
                 var asrEnd = System.Diagnostics.Stopwatch.GetTimestamp();
                 token.ThrowIfCancellationRequested();
                 // 识别成功才留存原声：这段录音确实说出口了，才值得让人回听。

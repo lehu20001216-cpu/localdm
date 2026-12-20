@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0525",
+  "claims": [
+    {
+      "statement": "已通过 PersonalBoardCanvas 中的 cardDraggingRef 拖拽互斥锁与明确移动阈值解决单指拖拽卡片与外层画布平移/缩放手势的冲突，且保持个人黑板 allowFingerDrawing={false} 以隔离 Apple Pencil 与手指手势。注：SkiaBoardCanvas.tsx 不在本批 allowed_paths 内，未越界修改。真机多指缩放与 Apple Pencil 并发交互待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0525/sandbox-verify.log"
+      ],
+      "commit": "325ba4ea91e8ac9617b88bc03095283e900c37bc",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

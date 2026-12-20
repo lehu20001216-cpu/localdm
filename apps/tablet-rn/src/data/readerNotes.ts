@@ -361,6 +361,10 @@ export class ReaderNotes {
     return this._entries.filter((e) => e.page === page);
   }
 
+  notesFor(page: number): readonly NotebookEntry[] {
+    return this.entriesForPage(page);
+  }
+
   entriesForCard(cardId: string): readonly NotebookEntry[] {
     const trimmed = cardId.trim();
     if (!trimmed) return [];

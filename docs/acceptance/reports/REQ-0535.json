@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0535",
+  "claims": [
+    {
+      "statement": "纯前端在 PC 剧本库（ProductionLibraryScreen.tsx）增加人数芯片筛选、就绪状态筛选、排序下拉与空筛选重置提示，并在平板大厅（LobbyView.tsx）与选本弹窗（StoryPickerModal.tsx）同步增加人数筛选芯片与排序切换，未改动后端接口。沙盒无头浏览器截图核对 PC 筛选条排版与筛选生效，平板端 2466 项单测全部通过，待多端人工核对。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0535/library-filter.png"
+      ],
+      "commit": "f74e89e72b62a9c9952fcf5c2db628c9589ffd17",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

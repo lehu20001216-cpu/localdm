@@ -155,7 +155,7 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
             onlyCurrentPage={onlyCurrentPage}
             toolMode={toolMode}
             penColor={penColor}
-            allowFingerDrawing={props.allowFingerDrawing}
+            allowFingerDrawing={false}
             showToolPicker={props.showToolPicker}
             canUndo={props.canUndo}
             canRedo={props.canRedo}
@@ -252,21 +252,27 @@ export function PersonalBoardPanel(props: PersonalBoardPanelProps) {
                     <V2Pressable
                       key={hex}
                       testID={`personal-board-color-${hex.slice(1)}`}
-                      accessibilityRole="button"
+                      accessibilityRole="radio"
                       accessibilityLabel={`选择笔色 ${hex}`}
+                      accessibilityState={{ checked: penColorIndex === idx }}
+                      hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
                       onPress={() => {
                         setPenColorIndex(idx);
                         setToolMode('pen');
                       }}
-                      style={[
-                        styles.colorDot,
-                        {
-                          backgroundColor: hex,
-                          borderColor: penColorIndex === idx ? c.acc : c.hair,
-                          borderWidth: penColorIndex === idx ? 2 : 1,
-                        },
-                      ]}
-                    />
+                      style={styles.colorDotHit}
+                    >
+                      <View
+                        style={[
+                          styles.colorDot,
+                          {
+                            backgroundColor: hex,
+                            borderColor: penColorIndex === idx ? c.acc : c.hair,
+                            borderWidth: penColorIndex === idx ? 2 : 1,
+                          },
+                        ]}
+                      />
+                    </V2Pressable>
                   ))}
                 </View>
               </>
@@ -610,8 +616,10 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   pillBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    minHeight: 36,
+    justifyContent: 'center',
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
   },
@@ -661,15 +669,24 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   toolChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    minHeight: 36,
+    justifyContent: 'center',
     borderRadius: 999,
   },
   colorRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 4,
+    gap: 2,
+    paddingHorizontal: 2,
+  },
+  colorDotHit: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 16,
   },
   colorDot: {
     width: 18,
@@ -720,8 +737,10 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   jumpChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    minHeight: 36,
+    justifyContent: 'center',
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
   },

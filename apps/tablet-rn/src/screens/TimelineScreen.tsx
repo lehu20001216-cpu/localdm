@@ -7,6 +7,7 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
   PanResponder,
   Platform,
@@ -50,9 +51,10 @@ import {
   type TimelinePenTool,
 } from '../components/TimelineStrokeSurface';
 import { CardRelatedRecordsSheet } from '../components/CardRelatedRecordsSheet';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import { Frame } from '../v2/Frame';
 import { FadeMask } from '../v2/FadeMask';
-import { Avatar, Icon, IconButton, V2Pressable } from '../v2/kit';
+import { Avatar, Icon, IconButton, LiveStatusRegion, V2Pressable } from '../v2/kit';
 import { V2_LAYERS } from '../v2/layers';
 import { SONG, mix, useV2 } from '../v2/theme';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
@@ -1432,12 +1434,14 @@ function TimelineScreenContent({
             setAddOpen(false);
             setMoreOpen(false);
           }}
-          style={[StyleSheet.absoluteFill, { zIndex: V2_LAYERS.frameChrome + 9 }]}
+          style={[StyleSheet.absoluteFill, { zIndex: V2_LAYERS.menuBackdrop }]}
         />
       )}
       {/* 加一个人弹层：单行横排（头像 + 手写风输入） */}
       {addOpen && (
-        <View
+        <WebDialogContainer
+          accessibilityLabel="加一个人"
+          onClose={() => setAddOpen(false)}
           testID="timeline-add-popover"
           style={[
             styles.popover,
@@ -1474,6 +1478,7 @@ function TimelineScreenContent({
               <Icon name="pen" size={18} color={c.ink3} />
               <TextInput
                 testID="timeline-custom-name-input"
+                accessibilityLabel="输入自定义角色名"
                 value={customRoleName}
                 onChangeText={setCustomRoleName}
                 placeholder="写一个名字"
@@ -1494,12 +1499,14 @@ function TimelineScreenContent({
               ) : null}
             </View>
           </View>
-        </View>
+        </WebDialogContainer>
       )}
 
       {/* 更多菜单（撤销、重做、全局缩小、清空时间线） */}
       {moreOpen && (
-        <View
+        <WebDialogContainer
+          accessibilityLabel="时间线更多操作"
+          onClose={() => setMoreOpen(false)}
           testID="timeline-more-popover"
           style={[
             styles.moreMenu,
@@ -1563,7 +1570,7 @@ function TimelineScreenContent({
           >
             <Text style={[styles.moreItemText, { color: dangerInk }]}>清空时间线</Text>
           </V2Pressable>
-        </View>
+        </WebDialogContainer>
       )}
 
       {/* 极简笔工具栏（仅在网页预览/Expo Go 激活格子书写时出现；iOS 原生端由 PKToolPicker 接管） */}
@@ -1603,6 +1610,7 @@ function TimelineScreenContent({
                 testID={`timeline-color-${hex.slice(1)}`}
                 accessibilityRole="button"
                 accessibilityLabel={`颜色 ${hex}`}
+                hitSlop={6}
                 onPress={() => {
                   setPenColor(hex);
                   if (penTool === 'eraser') setPenTool('pen');
@@ -1610,7 +1618,7 @@ function TimelineScreenContent({
                 style={[
                   styles.penColorDot,
                   { backgroundColor: hex },
-                  penColor === hex && penTool !== 'eraser' && { borderColor: '#fff', borderWidth: 2 },
+                  penColor === hex && penTool !== 'eraser' && { borderColor: c.ink, borderWidth: 2 },
                 ]}
               />
             ))}
@@ -1629,7 +1637,8 @@ function TimelineScreenContent({
 
       {/* 底部 3 秒「撤销」Toast（删列 / 移出泳道 / 清空）或提示 Toast */}
       {toast && (
-        <View
+        <LiveStatusRegion
+          mode="status"
           testID="timeline-undo-toast"
           style={[
             styles.undoToast,
@@ -1654,7 +1663,7 @@ function TimelineScreenContent({
               <Text style={[styles.undoToastAction, { color: c.acc }]}>撤销</Text>
             </V2Pressable>
           )}
-        </View>
+        </LiveStatusRegion>
       )}
     </>
   );
@@ -1715,6 +1724,8 @@ function TimelineScreenContent({
             </Text>
             <V2Pressable
               testID="timeline-mode-cancel"
+              accessibilityRole="button"
+              accessibilityLabel="完成当前模式"
               onPress={() => {
                 setMoveEventState(null);
                 setSpanEventId(null);
@@ -1748,6 +1759,46 @@ function TimelineScreenContent({
                 },
               ]}
             >
+              {/* 左上角固定追加时间点按钮：竖屏 768×1024 下无需横滑到末尾即可直接新增时间点 */}
+              <View
+                style={[
+                  styles.stickyAddTickHeader,
+                  {
+                    height: axisHeaderH,
+                    borderBottomColor: mix(c.ink, dark ? 0.22 : 0.18),
+                  },
+                ]}
+              >
+                <V2Pressable
+                  testID="timeline-sticky-add-tick"
+                  accessibilityRole="button"
+                  accessibilityLabel="新增时间点"
+                  onPress={() => {
+                    commitActiveEdits();
+                    clearPopovers();
+                    const created = timeline.insertTick({ label: '' });
+                    setEditingTickId(created.id);
+                    setTickDraft('');
+                  }}
+                  style={[
+                    styles.stickyAddTickBtn,
+                    {
+                      borderColor: mix(c.acc, dark ? 0.48 : 0.42),
+                      backgroundColor: mix(c.acc, dark ? 0.14 : 0.1),
+                    },
+                  ]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.stickyAddTickText,
+                      { color: c.acc, fontSize: Math.max(12, Math.round(14 * scale)) },
+                    ]}
+                  >
+                    + 时间
+                  </Text>
+                </V2Pressable>
+              </View>
               {rows.map((row) => {
                 const { lane } = row;
                 const avatarSrc = resolveAvatar(lane);
@@ -2080,6 +2131,7 @@ function TimelineScreenContent({
                           <View style={[styles.tickEditWrap, { left: x - 6, top: 2 }]}>
                             <TextInput
                               testID="timeline-tick-input"
+                              accessibilityLabel="时间点名称"
                               value={tickDraft}
                               onChangeText={setTickDraft}
                               onSubmitEditing={handleCloseTickEdit}
@@ -2175,6 +2227,8 @@ function TimelineScreenContent({
                           >
                             <V2Pressable
                               testID="timeline-tick-insert-before"
+                              accessibilityRole="button"
+                              accessibilityLabel="前面加一格"
                               onPress={() => {
                                 const t = timeline.insertTickRelative(tick.id, 'before', '');
                                 setTickMenuId(null);
@@ -2187,6 +2241,8 @@ function TimelineScreenContent({
                             </V2Pressable>
                             <V2Pressable
                               testID="timeline-tick-insert-after"
+                              accessibilityRole="button"
+                              accessibilityLabel="后面加一格"
                               onPress={() => {
                                 const t = timeline.insertTickRelative(tick.id, 'after', '');
                                 setTickMenuId(null);
@@ -2209,6 +2265,8 @@ function TimelineScreenContent({
                             {idx > 0 && (
                               <V2Pressable
                                 testID="timeline-tick-move-left"
+                                accessibilityRole="button"
+                                accessibilityLabel="时间点左移"
                                 onPress={() => {
                                   timeline.reorderTick(tick.id, idx - 1);
                                   setTickMenuId(null);
@@ -2221,6 +2279,8 @@ function TimelineScreenContent({
                             {idx < ticks.length - 1 && (
                               <V2Pressable
                                 testID="timeline-tick-move-right"
+                                accessibilityRole="button"
+                                accessibilityLabel="时间点右移"
                                 onPress={() => {
                                   timeline.reorderTick(tick.id, idx + 1);
                                   setTickMenuId(null);
@@ -2232,6 +2292,8 @@ function TimelineScreenContent({
                             )}
                             <V2Pressable
                               testID="timeline-tick-reorder"
+                              accessibilityRole="button"
+                              accessibilityLabel="重排时间点"
                               onPress={() => {
                                 setTickMenuId(null);
                                 setDraggingTickId(tick.id);
@@ -2242,6 +2304,8 @@ function TimelineScreenContent({
                             </V2Pressable>
                             <V2Pressable
                               testID="timeline-tick-delete"
+                              accessibilityRole="button"
+                              accessibilityLabel="删掉时间点"
                               onPress={() => handleDeleteTick(tick.id)}
                               style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
                             >
@@ -2773,7 +2837,7 @@ function TimelineScreenContent({
                                 </>
                               )}
 
-                              {/* 事件卡片正文 / 行内编辑 */}
+                                {/* 事件卡片正文 / 行内编辑 */}
                               {isEditingThis && inlineEditor ? (
                                 <View
                                   testID="timeline-inline-editor"
@@ -2790,6 +2854,7 @@ function TimelineScreenContent({
                                 >
                                   <TextInput
                                     testID="timeline-editor-place"
+                                    accessibilityLabel="事件地点"
                                     value={inlineEditor.place}
                                     onChangeText={(val) =>
                                       setInlineEditor((prev) => (prev ? { ...prev, place: val } : null))
@@ -2801,6 +2866,7 @@ function TimelineScreenContent({
                                   />
                                   <TextInput
                                     testID="timeline-editor-text"
+                                    accessibilityLabel="事件内容"
                                     value={inlineEditor.text}
                                     onChangeText={(val) =>
                                       setInlineEditor((prev) => (prev ? { ...prev, text: val } : null))
@@ -2813,12 +2879,16 @@ function TimelineScreenContent({
                                   <View style={styles.editorActions}>
                                     <V2Pressable
                                       testID="timeline-editor-save"
+                                      accessibilityRole="button"
+                                      accessibilityLabel="保存事件"
                                       onPress={handleCommitInlineEditor}
                                     >
                                       <Text style={[styles.editorActionText, { color: c.acc }]}>完成</Text>
                                     </V2Pressable>
                                     <V2Pressable
                                       testID="timeline-editor-cancel"
+                                      accessibilityRole="button"
+                                      accessibilityLabel="取消编辑事件"
                                       onPress={() => setInlineEditor(null)}
                                     >
                                       <Text style={[styles.editorActionText, { color: c.ink3 }]}>取消</Text>
@@ -2904,6 +2974,7 @@ function TimelineScreenContent({
                                                   uri: cardThumbSource.uri,
                                                   headers: cardThumbSource.headers,
                                                 }}
+                                                alt="线索卡图片"
                                                 style={styles.clueCardThumb}
                                                 contentFit="cover"
                                               />
@@ -3324,6 +3395,7 @@ function TimelineScreenContent({
                                 >
                                   <TextInput
                                     testID="timeline-editor-place"
+                                    accessibilityLabel="事件地点"
                                     value={inlineEditor.place}
                                     onChangeText={(val) =>
                                       setInlineEditor((prev) => (prev ? { ...prev, place: val } : null))
@@ -3335,6 +3407,7 @@ function TimelineScreenContent({
                                   />
                                   <TextInput
                                     testID="timeline-editor-text"
+                                    accessibilityLabel="事件内容"
                                     value={inlineEditor.text}
                                     onChangeText={(val) =>
                                       setInlineEditor((prev) => (prev ? { ...prev, text: val } : null))
@@ -3347,12 +3420,16 @@ function TimelineScreenContent({
                                   <View style={styles.editorActions}>
                                     <V2Pressable
                                       testID="timeline-editor-save"
+                                      accessibilityRole="button"
+                                      accessibilityLabel="保存事件"
                                       onPress={handleCommitInlineEditor}
                                     >
                                       <Text style={[styles.editorActionText, { color: c.acc }]}>完成</Text>
                                     </V2Pressable>
                                     <V2Pressable
                                       testID="timeline-editor-cancel"
+                                      accessibilityRole="button"
+                                      accessibilityLabel="取消新建事件"
                                       onPress={() => setInlineEditor(null)}
                                     >
                                       <Text style={[styles.editorActionText, { color: c.ink3 }]}>取消</Text>
@@ -3405,6 +3482,8 @@ function TimelineScreenContent({
                       >
                         <V2Pressable
                           testID="timeline-crop-copy"
+                          accessibilityRole="button"
+                          accessibilityLabel="复制框选时间线片段"
                           onPress={() => handleCropAction('copy')}
                           style={styles.editMenuBtn}
                         >
@@ -3412,6 +3491,8 @@ function TimelineScreenContent({
                         </V2Pressable>
                         <V2Pressable
                           testID="timeline-crop-share"
+                          accessibilityRole="button"
+                          accessibilityLabel="将框选时间线片段贴到共享黑板"
                           onPress={() => handleCropAction('share')}
                           style={[styles.editMenuBtn, styles.editMenuBorder, { borderLeftColor: c.hair }]}
                         >
@@ -3431,7 +3512,7 @@ function TimelineScreenContent({
                         commitActiveEdits();
                         clearPopovers();
                       }}
-                      style={[StyleSheet.absoluteFill, { zIndex: 24 }]}
+                      style={[StyleSheet.absoluteFill, { zIndex: V2_LAYERS.menuBackdrop }]}
                     />
                   )}
                 </View>
@@ -3460,35 +3541,43 @@ function TimelineScreenContent({
           statusBarTranslucent
           onRequestClose={() => setRoleNotesLane(null)}
         >
-          <View
-            testID="timeline-role-notes-overlay"
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={StyleSheet.absoluteFill}
             pointerEvents="box-none"
-            style={[StyleSheet.absoluteFill, { zIndex: V2_LAYERS.modal + 10 }]}
           >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="关闭人物笔记"
-              onPress={() => setRoleNotesLane(null)}
-              style={StyleSheet.absoluteFill}
-            />
-            <CardRelatedRecordsSheet
-              title={`关于 ${roleNotesLane.name} 的笔记`}
-              showMessagesSection={false}
-              notesSectionTitle="笔记"
-              messages={[]}
-              notes={app.readerNotes?.entriesForRole?.(roleNotesLane.roleId ?? roleNotesLane.id) ?? []}
-              onJumpToChannel={() => {}}
-              onAddNote={(text) => {
-                const targetRoleId = roleNotesLane.roleId ?? roleNotesLane.id;
-                const entry = app.readerNotes?.addRoleNote?.(targetRoleId, text, {
-                  phaseTitle: app.ui?.phaseTitle ?? null,
-                  speakerName: roleNotesLane.name,
-                });
-                return Boolean(entry);
-              }}
+            <WebDialogContainer
+              testID="timeline-role-notes-overlay"
+              accessibilityLabel={`关于 ${roleNotesLane.name} 的笔记`}
               onClose={() => setRoleNotesLane(null)}
-            />
-          </View>
+              pointerEvents="box-none"
+              style={[StyleSheet.absoluteFill, { zIndex: V2_LAYERS.modal }]}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="关闭人物笔记"
+                onPress={() => setRoleNotesLane(null)}
+                style={StyleSheet.absoluteFill}
+              />
+              <CardRelatedRecordsSheet
+                title={`关于 ${roleNotesLane.name} 的笔记`}
+                showMessagesSection={false}
+                notesSectionTitle="笔记"
+                messages={[]}
+                notes={app.readerNotes?.entriesForRole?.(roleNotesLane.roleId ?? roleNotesLane.id) ?? []}
+                onJumpToChannel={() => {}}
+                onAddNote={(text) => {
+                  const targetRoleId = roleNotesLane.roleId ?? roleNotesLane.id;
+                  const entry = app.readerNotes?.addRoleNote?.(targetRoleId, text, {
+                    phaseTitle: app.ui?.phaseTitle ?? null,
+                    speakerName: roleNotesLane.name,
+                  });
+                  return Boolean(entry);
+                }}
+                onClose={() => setRoleNotesLane(null)}
+              />
+            </WebDialogContainer>
+          </KeyboardAvoidingView>
         </Modal>
       )}
       <ReadingSettingsModal {...controls.settings} />
@@ -3521,8 +3610,31 @@ const styles = StyleSheet.create({
     minHeight: 160,
   },
   namesCol: {
-    zIndex: 40,
+    zIndex: V2_LAYERS.floatingControl,
     overflow: 'visible',
+  },
+  stickyAddTickHeader: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 10,
+  },
+  stickyAddTickBtn: {
+    minHeight: 34,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stickyAddTickText: {
+    fontFamily: SONG,
+    fontWeight: '600',
   },
   laneNameCell: {
     position: 'relative',
@@ -3748,14 +3860,14 @@ const styles = StyleSheet.create({
   },
   editMenu: {
     position: 'absolute',
-    zIndex: 25,
+    zIndex: V2_LAYERS.bottomDock,
     flexDirection: 'row',
     borderRadius: 10,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
   },
   laneMenuWide: {
-    zIndex: 60,
+    zIndex: V2_LAYERS.bottomDock + 2,
     flexWrap: 'nowrap',
     ...(Platform.OS === 'web' ? ({ width: 'max-content' } as object) : null),
   },
@@ -3775,7 +3887,7 @@ const styles = StyleSheet.create({
   },
   popover: {
     position: 'absolute',
-    zIndex: V2_LAYERS.frameChrome + 10,
+    zIndex: V2_LAYERS.bottomDock,
     flexDirection: 'row',
     flexWrap: 'nowrap',
     alignItems: 'center',
@@ -3787,7 +3899,7 @@ const styles = StyleSheet.create({
   },
   mountPopover: {
     position: 'absolute',
-    zIndex: 26,
+    zIndex: V2_LAYERS.bottomDock,
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 14,
@@ -3863,7 +3975,7 @@ const styles = StyleSheet.create({
   },
   moreMenu: {
     position: 'absolute',
-    zIndex: V2_LAYERS.frameChrome + 10,
+    zIndex: V2_LAYERS.bottomDock,
     borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
     paddingVertical: 6,
@@ -3912,7 +4024,7 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: 20,
     marginBottom: 6,
-    zIndex: 20,
+    zIndex: V2_LAYERS.floatingPill,
   },
   modeBannerText: {
     fontFamily: SONG,
@@ -3926,7 +4038,7 @@ const styles = StyleSheet.create({
   zoomResetPill: {
     position: 'absolute',
     alignSelf: 'center',
-    zIndex: V2_LAYERS.frameChrome + 8,
+    zIndex: V2_LAYERS.floatingPill,
     paddingHorizontal: 18,
     paddingVertical: 8,
     borderRadius: 24,
@@ -3940,7 +4052,7 @@ const styles = StyleSheet.create({
   undoToast: {
     position: 'absolute',
     alignSelf: 'center',
-    zIndex: V2_LAYERS.frameChrome + 12,
+    zIndex: V2_LAYERS.toast,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 20,
@@ -4027,7 +4139,7 @@ const styles = StyleSheet.create({
   penPickerBar: {
     position: 'absolute',
     alignSelf: 'center',
-    zIndex: V2_LAYERS.frameChrome + 11,
+    zIndex: V2_LAYERS.bottomDock,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,

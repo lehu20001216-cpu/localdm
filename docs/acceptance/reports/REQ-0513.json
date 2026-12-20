@@ -1,0 +1,16 @@
+{
+  "requirement": "REQ-0513",
+  "claims": [
+    {
+      "statement": "在 ReaderView.tsx 为离线缺失页容器 offlineMissingBox 增加底部安全区与水平内边距（paddingBottom: 72, paddingHorizontal: 20），避免底部栏或手势条遮挡离线提示按钮。云端沙盒已完成 Expo Web 截图与构建检查，真机离线态待实测。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0513/check-summary.txt",
+        "docs/acceptance/evidence/REQ-0513/reader-sandbox.png"
+      ],
+      "commit": "9ade4e737f9246dcd5e9450d75d24e9ab469060c",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

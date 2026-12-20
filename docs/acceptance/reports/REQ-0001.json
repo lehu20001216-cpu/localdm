@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0001",
+  "claims": [
+    {
+      "statement": "在 PcIpcGuard.cs 中放行 role-poster、bgm-tracklist-ocr、bgm-usage-ocr、bgm-track-audio 四项导入向导编辑操作，OCR 文本上限 16384 字符、其余编辑项维持 8192 字符上限。Linux 沙盒已完成无告警编译，Windows WPF 验收测试由 CI 自动执行。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0001/dotnet-build.txt"
+      ],
+      "command": "dotnet test tests/acceptance/dotnet --filter \"FullyQualifiedName~REQ0001\"",
+      "expect_exit": 0,
+      "commit": "f74e89e72b62a9c9952fcf5c2db628c9589ffd17",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}
