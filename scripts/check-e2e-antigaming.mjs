@@ -106,12 +106,33 @@ function getPropertyName(node) {
   return null
 }
 
-function isForceTrueOption(arg) {
-  if (!arg || !ts.isObjectLiteralExpression(arg)) return false
-  return arg.properties.some(prop => {
-    if (!ts.isPropertyAssignment(prop)) return false
-    const key = getPropertyName(prop.name)
-    return key === 'force' && prop.initializer.kind === ts.SyntaxKind.TrueKeyword
+const FORCE_OPTION_KEYS = new Set(['force'])
+
+function unwrapExpr(node) {
+  let cur = node
+  while (ts.isParenthesizedExpression(cur) || ts.isAsExpression(cur)) {
+    cur = cur.expression
+  }
+  return cur
+}
+
+function isTruthyExpr(node, constMap) {
+  const cur = unwrapExpr(node)
+  if (cur.kind === ts.SyntaxKind.TrueKeyword) return true
+  if (cur.operator === ts.SyntaxKind.ExclamationToken) {
+    return !isTruthyExpr(cur.operand, constMap)
+  }
+  const next = constMap.get(cur.escapedText)
+  return next ? isTruthyExpr(next, constMap) : false
+}
+
+function isForceTrueOption(arg, constMap) {
+  const cur = unwrapExpr(arg)
+  const next = constMap.get(cur.escapedText)
+  if (next) return isForceTrueOption(next, constMap)
+  return Array.from(cur.properties || new Set()).some(prop => {
+    if (ts.isSpreadAssignment(prop)) return isForceTrueOption(prop.expression, constMap)
+    return FORCE_OPTION_KEYS.has(getPropertyName(prop.name)) && isTruthyExpr(prop.initializer || prop.name, constMap)
   })
 }
 
@@ -334,9 +355,14 @@ export function checkSource(code, filePath = 'input.ts') {
   }
 
   const ancestors = []
+  const constMap = new Map()
 
   function visit(node) {
     ancestors.push(node)
+
+    if (ts.isVariableDeclaration(node) && node.name.escapedText) {
+      constMap.set(node.name.escapedText, node.initializer)
+    }
 
     if (ts.isCallExpression(node)) {
       if (ts.isPropertyAccessExpression(node.expression)) {
@@ -388,7 +414,7 @@ export function checkSource(code, filePath = 'input.ts') {
         // 4. Playwright { force: true }
         if (PLAYWRIGHT_ACTION_METHODS.has(method)) {
           for (const arg of node.arguments) {
-            if (isForceTrueOption(arg)) {
+            if (isForceTrueOption(arg, constMap)) {
               report(
                 arg,
                 'no-force-true',

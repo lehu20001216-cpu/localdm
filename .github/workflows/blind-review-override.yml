@@ -36,6 +36,17 @@ jobs:
               return;
             }
 
+            const actor = String(context.actor || '').toLowerCase();
+            const owner = String(context.repo.owner || '').toLowerCase();
+            if (!actor || !owner || actor !== owner) {
+              core.setOutput('overridden', 'false');
+              await core.summary
+                .addHeading('Blind Review Override Ignored', 2)
+                .addRaw('Override labels are only honored when triggered by the repository owner. Standard blind-review governance applies.\n')
+                .write();
+              return;
+            }
+
             const labels = (pr.labels || []).map(l => String(l.name || '').toLowerCase());
             const overrideLabels = labels.filter(l => l === 'hotfix' || l === 'emergency-override').sort();
 

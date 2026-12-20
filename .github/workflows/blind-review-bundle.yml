@@ -22,13 +22,18 @@ jobs:
         env:
           PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          REPO_OWNER: ${{ github.repository_owner }}
         run: |
           node -e '
             const fs = require("node:fs");
+            const actor = String(process.env.GITHUB_ACTOR || "").toLowerCase();
+            const owner = String(process.env.REPO_OWNER || "").toLowerCase();
+            const isOwner = Boolean(actor && owner && actor === owner);
             const labels = JSON.parse(process.env.PR_LABELS_JSON || "[]").map(l => String(l).toLowerCase());
             const bypassLabels = ["hotfix", "emergency-override"];
             const matched = labels.filter(l => bypassLabels.includes(l));
-            const bypassed = matched.length > 0;
+            const bypassed = isOwner && matched.length > 0;
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `bypassed=${bypassed}\n`);
             if (bypassed) {
               const shortSha = (process.env.HEAD_SHA || "").slice(0, 12);

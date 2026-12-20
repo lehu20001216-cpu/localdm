@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0002",
+  "claims": [
+    {
+      "statement": "为 .github/workflows/full-check.yml 中 ios-native-build 任务的 actions/checkout@v4 补充 with.ref: ${{ inputs.ref || github.sha }}，保持 scope 任务与其他执行任务不变；验收测试通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0002/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0002.test.mjs",
+      "expect_exit": 0,
+      "commit": "88d977f3a68649594d9434a98782d9d42989f254",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}
