@@ -141,17 +141,21 @@ public sealed record PcTabletCard(string Label, bool Granted);
 public sealed record PcTabletRole(string Label, bool Admin, IReadOnlyList<PcTabletCard> Cards);
 public sealed record PcTabletDevice(string Id, string Label, string RoleName, bool Admin, bool Online);
 public sealed record PcSeat(string RoleId, string Name, string? Image, bool Joined, bool Holding,
-    bool Online, string? Device, bool Admin, string? DeviceId = null);
+    bool Online, string? Device, bool Admin, string? DeviceId = null,
+    int? ReadPage = null, int? TotalPages = null, bool? StopPointReady = null);
 public static class PcSeats
 {
     public static PcSeat[] Project(IReadOnlyList<TabletRole> roles, IReadOnlyList<string> claimed,
-        IReadOnlyList<string> held, IReadOnlyList<LocalDm.Tablet.TabletSpikeState.ConnectedDevice> devices)
+        IReadOnlyList<string> held, IReadOnlyList<LocalDm.Tablet.TabletSpikeState.ConnectedDevice> devices,
+        Func<string, (int? ReadPage, int? TotalPages, bool? StopPointReady)>? readingProgressProvider = null)
         => roles.Select(role =>
         {
             var joined = claimed.Contains(role.RoleId);
             var device = joined ? devices.FirstOrDefault(d => d.RoleId == role.RoleId) : null;
+            var progress = joined && readingProgressProvider is not null ? readingProgressProvider(role.RoleId) : default;
             return new PcSeat(role.RoleId, role.DisplayName, role.SeatImage, joined,
-                !joined && held.Contains(role.RoleId), device?.Online == true, device?.Label, device?.IsAdmin == true, device?.Id);
+                !joined && held.Contains(role.RoleId), device?.Online == true, device?.Label, device?.IsAdmin == true, device?.Id,
+                progress.ReadPage, progress.TotalPages, progress.StopPointReady);
         }).ToArray();
 }
 public sealed record PcTabletAddress(string Url, string Kind, string AdapterName, bool HasGateway, int Rank, bool Recommended);
@@ -174,8 +178,10 @@ public sealed record PcCommandReceipt(bool Accepted, string Command);
 /// Must be called on the WPF dispatcher; never serialize a ViewModel or a raw package.</summary>
 public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = null,
     Func<PcRequest, bool>? windowCommands = null, WindowsUpdateCheckEntry? updateCheckEntry = null,
-    Func<string?, bool>? mineruAvailabilityProbe = null)
+    Func<string?, bool>? mineruAvailabilityProbe = null,
+    Func<IDisposable>? suspendSnapshots = null)
 {
+    private IDisposable? SuspendSnapshots() => suspendSnapshots?.Invoke();
     private static readonly ConcurrentDictionary<string, string> CardTokenCache = new(StringComparer.Ordinal);
     private static long _cardTokenHashComputeCount;
     private static readonly string[] ExportedExperiencePresets = ExperiencePack.Presets.Select(x => x.Export()).ToArray();
@@ -511,7 +517,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             tablet.QrCodeDataUrl,
             devices,
             PcSeats.Project(tablet.TabletContent.Roles, seats?.ClaimedRoles.ToArray() ?? [],
-                seats?.HeldSeats ?? [], seats?.ConnectedDevices() ?? []),
+                seats?.HeldSeats ?? [], seats?.ConnectedDevices() ?? [],
+                seats is null ? null : roleId => ProjectSeatReadingProgress(seats, roleId)),
             tablet.AddressItems.Select(a => new PcTabletAddress(a.Url, a.Kind, a.AdapterName, a.HasGateway, a.Rank, a.Recommended)).ToArray(),
             new PcTabletTakeoverPin(
                 tablet.ActiveTakeoverPin,
@@ -546,6 +553,17 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
 
     private static void Add(List<PcAction> list, bool visible, bool enabled, string command, string label)
     { if (visible) list.Add(new(command, label, enabled)); }
+
+    private static (int? ReadPage, int? TotalPages, bool? StopPointReady) ProjectSeatReadingProgress(
+        LocalDm.Tablet.TabletSpikeState seats, string roleId)
+    {
+        var (stages, _, allowedMaxPage) = seats.GetReadingStageBoundary(roleId);
+        if (allowedMaxPage <= 0) return default;
+        var totalPages = stages.Count > 0 ? stages[^1].EndPage : allowedMaxPage;
+        if (totalPages <= 0) return default;
+        var stopReady = stages.Count == 0 || allowedMaxPage >= totalPages;
+        return (allowedMaxPage, totalPages, stopReady);
+    }
 
     private static string FormatElapsed(long elapsedSeconds) =>
         $"{elapsedSeconds / 60}:{elapsedSeconds % 60:00}";
@@ -1164,6 +1182,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
     private bool ExportExperience(string? raw)
     {
         if (!CanEditSetup || owner is null || ExperiencePack.Read(raw) is not { } pack) return false;
+        using var _ = SuspendSnapshots();
         var dialog = new SaveFileDialog
         {
             Title = "导出主题包", FileName = "localdm-theme.json", DefaultExt = ".json",
@@ -1181,6 +1200,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
     private string? PickCover()
     {
         if (owner is null) return null;
+        using var _ = SuspendSnapshots();
         var dialog = new OpenFileDialog
         {
             Title = "请选择有权向全桌公开的封面或海报",
@@ -1194,6 +1214,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
     private bool PickExecutable(bool ocr)
     {
         if (!CanEditSetup || owner is null) return false;
+        using var _ = SuspendSnapshots();
         var dialog = new OpenFileDialog { Title = ocr ? "选择 OCR 解释器" : "选择文档工具", Filter = "可执行文件 (*.exe)|*.exe",
             CheckFileExists = true, Multiselect = false };
         if (dialog.ShowDialog(owner) != true) return false;
@@ -1221,6 +1242,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
     private bool ExportLogs()
     {
         if (!CanEditSetup || owner is null || !shell.Setup.ExportLogsCommand.CanExecute(null)) return false;
+        using var _ = SuspendSnapshots();
         if (MessageBox.Show(owner, "诊断包可能包含私有会话记录。确认仅导出到本机桌面？", "导出诊断",
             MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return false;
         return Run(shell.Setup.ExportLogsCommand);
@@ -1606,6 +1628,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
     private bool ChooseFolder()
     {
         if (shell.Import is not { IsFolderStep: true, Busy: false } wizard || owner is null) return false;
+        using var _ = SuspendSnapshots();
         var dialog = new OpenFolderDialog { Title = "选择导入目录", Multiselect = false };
         if (dialog.ShowDialog(owner) != true) return false;
         wizard.SetFolder(dialog.FolderName); return true;

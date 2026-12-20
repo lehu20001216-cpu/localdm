@@ -77,7 +77,7 @@ export type PcWizardState={step:string;label:string;folderSelected:boolean;title
 export type PcTabletDevice={id:string;label:string;roleName:string;admin:boolean;online:boolean}
 export type PcTabletAddressKind='wifi'|'ethernet'|'virtual'|'other'
 export type PcTabletAddress={url:string;kind:PcTabletAddressKind;adapterName:string;hasGateway:boolean;rank:number;recommended:boolean}
-export type PcSeat={roleId:string;name:string;image:string|null;joined:boolean;holding:boolean;device:string|null;deviceId?:string|null;admin:boolean;online:boolean}
+export type PcSeat={roleId:string;name:string;image:string|null;joined:boolean;holding:boolean;device:string|null;deviceId?:string|null;admin:boolean;online:boolean;readPage?:number|null;totalPages?:number|null;stopPointReady?:boolean|null}
 export type PcTabletTakeoverPin={activePin:string;countdown:string;statusText:string;isActive:boolean;isLockedOut:boolean;remainingAttempts:number}
 export type PcTabletFirewallState='Unknown'|'Checking'|'Ready'|'BlockedOrMissing'|'UnsupportedPlatform'|'Error'
 export type PcTabletFirewall={state:PcTabletFirewallState;statusText:string;hintText:string;commandText:string;isBusy:boolean;canConfigure:boolean}
@@ -282,7 +282,7 @@ const tabletAddressKind:Validator=v=>v==='wifi'||v==='ethernet'||v==='virtual'||
 const tabletAddress=object({url:str,kind:tabletAddressKind,adapterName:str,hasGateway:bool,rank:int,recommended:bool})
 const seatImage:Validator=v=>typeof v==='string' && /^[a-f0-9]{64}$/.test(v)
 // PcSeats.Project 始终序列化 deviceId（未占用时为 null）；仍严格拒收未知属性。
-const seat=strictObject({roleId:str,name:str,image:nullable(seatImage),joined:bool,holding:bool,device:nullable(str),admin:bool,online:bool},{deviceId:nullable(str)})
+const seat=strictObject({roleId:str,name:str,image:nullable(seatImage),joined:bool,holding:bool,device:nullable(str),admin:bool,online:bool},{deviceId:nullable(str),readPage:nullable(int),totalPages:nullable(int),stopPointReady:nullable(bool)})
 const tabletTakeoverPin=object({activePin:str,countdown:str,statusText:str,isActive:bool,isLockedOut:bool,remainingAttempts:int})
 const tabletFirewallState:Validator=v=>v==='Unknown'||v==='Checking'||v==='Ready'||v==='BlockedOrMissing'||v==='UnsupportedPlatform'||v==='Error'
 const tabletFirewall=object({state:tabletFirewallState,statusText:str,hintText:str,commandText:str,isBusy:bool,canConfigure:bool})
