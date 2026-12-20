@@ -6892,7 +6892,7 @@ export function ProductionSettings({
     const restored = { ...latestRef.current, [k]: confirmed }
     latestRef.current = restored
     setValue(restored)
-    setSaveError('设置未能保存，已恢复原值。主持人生成或朗读时不能改，停下后再试。')
+    setSaveError('设置未能保存，已恢复原值。若主持人正在生成或朗读，停下后再试。')
   }
 
   function persist(next: PcSettingsInput): Promise<boolean> {

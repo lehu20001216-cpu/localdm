@@ -851,10 +851,10 @@ public static class HostNarration
             foreach (var next in CurrentStepHandbookPages(package, nextPhase.SourceRef).GroupBy(p => p.FileId))
             {
                 var ownLast = pages.Where(p => p.FileId == next.Key).Select(p => p.Page).DefaultIfEmpty(0).Max();
-                var nextStart = next.Min(p => p.Page);
-                for (var page = ownLast + 1; ownLast > 0 && page <= nextStart; page++)
+                // 只补紧挨着的那一页；隔了几页的空档可能是别的环节的真相页，不放。
+                if (ownLast > 0 && next.Min(p => p.Page) == ownLast + 1)
                 {
-                    pages.Add((next.Key, page));
+                    pages.Add((next.Key, ownLast + 1));
                 }
             }
         }

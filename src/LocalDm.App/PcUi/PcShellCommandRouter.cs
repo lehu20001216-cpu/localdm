@@ -1056,12 +1056,16 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         var setup = shell.Setup;
         if (setup.Busy || shell.Host.IsBusy)
         {
-            LocalDm.Core.Diagnostics.RunLog.Write("Settings", "主持台正忙，设置未保存。");
+            LocalDm.Core.Diagnostics.RunLog.Write("Settings", "设置页或主持台正在处理，设置未保存。");
             return false;
         }
         if (input is null || !ModelCatalog.TryResolveSelection(input.ModelId, null, out _) ||
             input.ContextTokens is < ToolSettings.MinContextWindowTokens or > ToolSettings.MaxContextWindowTokens ||
-            !setup.AvailableVoices.Any(v => v.Name == input.VoiceId)) return false;
+            !setup.AvailableVoices.Any(v => v.Name == input.VoiceId))
+        {
+            LocalDm.Core.Diagnostics.RunLog.Write("Settings", $"设置校验未通过，未保存：ModelId={input?.ModelId} VoiceId={input?.VoiceId}");
+            return false;
+        }
         DictationMode? parsedDictationMode = null;
         if (input.DictationMode is { } dMode)
         {
