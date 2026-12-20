@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0528",
+  "claims": [
+    {
+      "statement": "已将 BoardScreen 与 TimelineScreen 中全部硬编码浮动 zIndex（如 20/24/25/26/30/35/40/60）统一替换为 V2_LAYERS 语义层级常量，并为 BoardScreen 文本便签弹窗与 TimelineScreen 角色笔记弹窗补充 KeyboardAvoidingView。沙盒已完成 keyboardOverlap 与 webModal 测试及 Web 截图复核；真机软键盘避让待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0528/sandbox-verify.log",
+        "docs/acceptance/evidence/REQ-0528/board-shared-pen-day-768x1024.png",
+        "docs/acceptance/evidence/REQ-0528/timeline-portrait-day-768x1024.png"
+      ],
+      "commit": "325ba4ea91e8ac9617b88bc03095283e900c37bc",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0532",
+  "claims": [
+    {
+      "statement": "已为 BoardScreen（更多菜单、文字便签弹窗、选卡弹窗）、SharedBoardCanvas（归属菜单与原生文字便签编辑层）及 TimelineScreen（加人弹层、更多菜单、人物笔记弹窗）接入 WebDialogContainer 并补齐输入框与按钮的无障碍语义。沙盒已完成 webModalAndAriaA11y 等 154 条 Jest 测试与 Web 截图复核；真机读屏与焦点管理待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0532/sandbox-verify.log",
+        "docs/acceptance/evidence/REQ-0532/board-shared-pen-day-768x1024.png",
+        "docs/acceptance/evidence/REQ-0532/timeline-portrait-day-768x1024.png"
+      ],
+      "commit": "325ba4ea91e8ac9617b88bc03095283e900c37bc",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0508",
+  "claims": [
+    {
+      "statement": "已将 LocalDmBoardCanvasView 中 12000×12000 整幅点阵子视图替换为仅按当前可见视口 bounds 大小绘制并随 contentOffset/zoomScale 平铺偏移的 LocalDmDotGridView，消除 iPad Retina 放大时的离屏显存暴涨风险。沙盒已完成代码与构建检查；真机 iPad Instruments 内存与缩放渲染表现待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0508/sandbox-verify.log"
+      ],
+      "commit": "325ba4ea91e8ac9617b88bc03095283e900c37bc",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

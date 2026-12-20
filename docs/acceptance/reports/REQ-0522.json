@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0522",
+  "claims": [
+    {
+      "statement": "已在 LocalDmBoardCanvasView（原生 iOS）与 PersonalBoardCanvas（JS/Web 回退层）实现 Notability 风格双轴指示条：静止时隐藏，滚动或缩放时按视口/内容比例显现（最小长度 36pt）并在 0.9s 后自动淡出，同时扩展 onViewportChanged 视口与内容包络元数据。真机 iPad 手势滚动与缩放淡入淡出效果待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0522/sandbox-verify.log"
+      ],
+      "commit": "325ba4ea91e8ac9617b88bc03095283e900c37bc",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

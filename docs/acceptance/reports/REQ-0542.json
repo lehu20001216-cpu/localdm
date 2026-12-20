@@ -1,0 +1,18 @@
+{
+  "requirement": "REQ-0542",
+  "claims": [
+    {
+      "statement": "已修复日间主题下共享黑板第 4 支画笔色值（由浅米白 #ece7dd 改为高对比深森绿 #2c6b4f）以及共享黑板、时间线笔色选中态外框（由硬编码 #fff 改为主题色 c.ink）。沙盒已完成 Web 日间主题 768×1024 截图目视复核，选中环与 4 支笔色在浅色宣纸底上清晰可辨；真机日间观感待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0542/sandbox-verify.log",
+        "docs/acceptance/evidence/REQ-0542/board-shared-pen-day-768x1024.png",
+        "docs/acceptance/evidence/REQ-0542/board-personal-day-768x1024.png",
+        "docs/acceptance/evidence/REQ-0542/timeline-portrait-day-768x1024.png"
+      ],
+      "commit": "325ba4ea91e8ac9617b88bc03095283e900c37bc",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}
