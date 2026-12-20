@@ -1,0 +1,39 @@
+name: probe-guard-push
+
+# pull_request_target：工作流和门禁脚本都取目标分支上的版本，PR 改不了阅卷规则。
+# 这里只读 git 数据，不执行 PR 里的任何代码。
+on:
+  push:
+    branches: [acceptance/probe-main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: acceptance-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 取 PR 提交（只作数据）
+        run: git fetch --no-tags origin "+refs/pull/${{ github.event.pull_request.number }}/head:refs/remotes/pr/head"
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: 验收文件锁定与范围检查
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: node scripts/acceptance/guard.mjs --base "$BASE" --head "$HEAD" --pr-author "$PR_AUTHOR"
