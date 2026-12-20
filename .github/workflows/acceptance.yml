@@ -70,10 +70,14 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: 'utf-8'
         run: node scripts/acceptance/fail-to-pass.mjs --base "$BASE" --head "$HEAD"
       - name: 变异测试（只测改动行）
         shell: bash
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: 'utf-8'
         run: node scripts/acceptance/mutate.mjs --base "$BASE" --head "$HEAD"
