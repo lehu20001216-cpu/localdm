@@ -1,68 +1,1333 @@
 # 需求追溯表。格式见 docs/acceptance/design.md 第 1 节。
-# 只由需求作者（Claude）改；用户签 quote 和 given/when/then（signed: true）。
+# 只由需求作者改；用户签 quote 和 given/when/then（signed: true）。
 # 执行者（executors）的提交改动本文件会被 scripts/acceptance/guard.mjs 拦下。
-# 每条的根因与改法见 docs/audit/issue-verify-20261220/修复方案.md 第零部分。
+# 每条的根因与改法见 docs/audit/issue-verify-20261220/修复方案.md。
 version: 1
 executors:
-  - "google-labs-stitch[bot]"
+  - google-labs-stitch[bot]
 requirements:
   - id: REQ-0001
-    quote: "（Stitch S2-02）导入向导 4 项编辑被 PC 通信守卫丢弃并超时"
+    quote: （Stitch S2-02）导入向导 4 项编辑被 PC 通信守卫丢弃并超时
     signed: true
-    given: "PC 导入向导的流程核对页，前端按契约发出海报指派、两份 BGM 识别文本或 BGM 音轨绑定的编辑"
-    when: "宿主通信守卫收到这 4 种编辑，识别文本最长 16384 字"
-    then: "守卫放行并交给宿主路由处理；识别文本超过 16384 字仍拒绝；其他编辑项的 8192 字上限不变"
-    allowed_paths: ["src/LocalDm.App/PcUi/PcIpcGuard.cs"]
+    given: PC 导入向导的流程核对页，前端按契约发出海报指派、两份 BGM 识别文本或 BGM 音轨绑定的编辑
+    when: 宿主通信守卫收到这 4 种编辑，识别文本最长 16384 字
+    then: 守卫放行并交给宿主路由处理；识别文本超过 16384 字仍拒绝；其他编辑项的 8192 字上限不变
+    allowed_paths:
+      - src/LocalDm.App/PcUi/PcIpcGuard.cs
     verify: auto
     tests:
       - runner: dotnet
-        target: "FullyQualifiedName~REQ0001"
+        target: FullyQualifiedName~REQ0001
     status: 未完成
   - id: REQ-0002
-    quote: "（Stitch S2-06）手动触发的 iOS 编译任务忽略传入的 ref"
+    quote: （Stitch S2-06）手动触发的 iOS 编译任务忽略传入的 ref
     signed: true
-    given: "手动触发 full-check 并传入要验的分支"
-    when: "各执行任务检出代码"
-    then: "除 scope 外，每个任务都检出传入的分支，包括 ios-native-build"
-    allowed_paths: [".github/workflows/full-check.yml"]
+    given: 手动触发 full-check 并传入要验的分支
+    when: 各执行任务检出代码
+    then: 除 scope 外，每个任务都检出传入的分支，包括 ios-native-build
+    allowed_paths:
+      - .github/workflows/full-check.yml
     verify: auto
     tests:
       - runner: node
         target: tests/acceptance/node/req-0002.test.mjs
     status: 未完成
   - id: REQ-0003
-    quote: "（Stitch S2-08）E2E 反作弊脚本可被绕过"
+    quote: （Stitch S2-08）E2E 反作弊脚本可被绕过
     signed: true
-    given: "E2E 测试源码里给 Playwright 操作传了强制点击参数"
-    when: "参数写成取反、括号、类型断言、展开对象、先存常量再传或属性简写"
+    given: E2E 测试源码里给 Playwright 操作传了强制点击参数
+    when: 参数写成取反、括号、类型断言、展开对象、先存常量再传或属性简写
     then: "反作弊检查每种写法都拦下；force: false 和非 Playwright 调用不误伤；原有字面量写法照样拦"
-    allowed_paths: ["scripts/check-e2e-antigaming.mjs"]
+    allowed_paths:
+      - scripts/check-e2e-antigaming.mjs
     verify: auto
     tests:
       - runner: node
         target: tests/acceptance/node/req-0003.test.mjs
     status: 未完成
   - id: REQ-0004
-    quote: "（Stitch S2-10）盲审豁免可被越权绕过"
+    quote: （Stitch S2-10）盲审豁免可被越权绕过
     signed: true
-    given: "PR 上被加了 hotfix 或 emergency-override 标签"
-    when: "盲审打包和豁免审计两个工作流判断是否放行"
-    then: "只有触发者是仓库所有者时才放行，否则按没有标签处理"
-    allowed_paths: [".github/workflows/blind-review-bundle.yml", ".github/workflows/blind-review-override.yml"]
+    given: PR 上被加了 hotfix 或 emergency-override 标签
+    when: 盲审打包和豁免审计两个工作流判断是否放行
+    then: 只有触发者是仓库所有者时才放行，否则按没有标签处理
+    allowed_paths:
+      - .github/workflows/blind-review-bundle.yml
+      - .github/workflows/blind-review-override.yml
     verify: auto
     tests:
       - runner: node
         target: tests/acceptance/node/req-0004.test.mjs
     status: 未完成
   - id: REQ-0005
-    quote: "（Stitch S2-22 附带发现）行为不变量一对一校验在 main 上报红"
+    quote: （Stitch S2-22 附带发现）行为不变量一对一校验在 main 上报红
     signed: true
-    given: "docs/INVARIANTS.md 里有 A6、P4 两条底线"
-    when: "运行 python scripts/invariants/mutate.py --check"
-    then: "manifest.json 里每条底线都有探针，检查退出码 0"
-    allowed_paths: ["scripts/invariants/manifest.json"]
+    given: docs/INVARIANTS.md 里有 A6、P4 两条底线
+    when: 运行 python scripts/invariants/mutate.py --check
+    then: manifest.json 里每条底线都有探针，检查退出码 0
+    allowed_paths:
+      - scripts/invariants/manifest.json
     verify: auto
     tests:
       - runner: node
         target: tests/acceptance/node/req-0005.test.mjs
+    status: 未完成
+  - id: REQ-0101
+    quote: （Stitch S2-01）重启或换本后共享黑板消失（已定：重开一局时清空共享黑板；重启程序不丢当前局画作，代际持久化随对局存数据库）
+    signed: true
+    given: 共享黑板按对局号与内容代际存取，且当前局已有画作记录
+    when: 重开一局触发重置，或程序重启后重新初始化 TabletSpikeState 指向同一数据库
+    then: 重开一局时内容代际递增并清空共享黑板；重启程序时从数据库恢复当前局代际而不丢失画作
+    allowed_paths:
+      - src/LocalDm.Tablet/TabletSpikeState.cs
+      - src/LocalDm.Core/Ports/ISharedBoardStore.cs
+      - src/LocalDm.Infrastructure/Storage/SessionStore.cs
+      - src/LocalDm.Tablet/TabletWebHost.cs
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0101
+    status: 未完成
+  - id: REQ-0102
+    quote: （Stitch S2-04）后台 AI 增强与换本、停服抢跑（已定：同意加可注入测试缝，加取消令牌在锁内检查并替换）
+    signed: true
+    given: TabletJoinViewModel 在开局后调度后台 AI 增强任务
+    when: 增强完成前发生换本、停服或对象销毁
+    then: 通过取消令牌取消旧任务，在锁内检查当前内容引用后才执行替换，并提供可注入测试缝
+    allowed_paths:
+      - src/LocalDm.App/ViewModels/TabletJoinViewModel.cs
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0102
+    status: 未完成
+  - id: REQ-0103
+    quote: （B7）PC 换头像时稍大图片失败且无提示
+    signed: true
+    given: PC 剧本库替换角色头像时选择了大于 48KB 的合法图片
+    when: 前端发出 library.replace-role-avatar 消息或请求发生失败
+    then: PcIpcGuard 放行合法的 49KB+ 头像上传且继续拒绝超限的非头像命令；前端不再用空 catch 吞掉异常
+    allowed_paths:
+      - src/LocalDm.App/PcUi/PcIpcGuard.cs
+      - apps/pc-ui/src/ProductionLibraryScreen.tsx
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0103
+      - runner: node
+        target: tests/acceptance/node/req-0103.test.mjs
+    status: 未完成
+  - id: REQ-0104
+    quote: （D2）专属线索没标明归属（DTO 与平板模型透传）
+    signed: true
+    given: 剧本清单里的线索卡可能带有 RecipientRoleId 专属归属
+    when: 服务端通过 TabletQueries.BuildCatalog 投影目录，且平板端定义 ClueCard 模型
+    then: TabletCatalogItem 与 ClueCard 均透传可选的 RecipientRoleId/recipientRoleId，无归属卡片保持 null
+    allowed_paths:
+      - src/LocalDm.Core/Tablet/TabletQueries.cs
+      - src/LocalDm.Tablet/**
+      - apps/tablet-rn/src/data/models.ts
+      - apps/tablet-rn/src/v2/ClueCard.tsx
+      - apps/tablet-rn/src/v2/ClueZoom.tsx
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0104
+      - runner: node
+        target: tests/acceptance/node/req-0104.test.mjs
+    status: 未完成
+  - id: REQ-0105
+    quote: （D13）剧本配置文件直接覆盖写入（非原子）
+    signed: true
+    given: 保存剧本公开介绍、卡片版式或提取缓存等配置文件
+    when: 调用 PublicIntroService、CardSheet.Save 或 ScriptImportService.Extract 写入文件
+    then: 均走临时文件加原子替换写入，源码不再直接调用 File.WriteAllText/WriteAllTextAsync 覆盖目标且无 .tmp 残留
+    allowed_paths:
+      - src/LocalDm.Infrastructure/Import/PublicIntroService.cs
+      - src/LocalDm.Infrastructure/Import/CardSheet.cs
+      - src/LocalDm.Infrastructure/Import/ScriptImportService.Extract.cs
+      - src/LocalDm.Infrastructure/Import/AtomicFile.cs
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0105
+    status: 未完成
+  - id: REQ-0106
+    quote: （C3）长对话语音识别硬上限过多
+    signed: true
+    given: 玩家提交满 60 秒 16kHz 单声道 16 位 PCM 并带 44 字节 WAV 头的录音
+    when: POST 到平板音频识别接口 /tablet/say/audio
+    then: 接口为 WAV 头预留字节余量，不再返回 413
+    allowed_paths:
+      - src/LocalDm.Tablet/TabletWebHost.AudioEndpoint.cs
+      - apps/tablet-rn/src/data/useVoiceRecorderController.ts
+      - apps/tablet-rn/modules/localdm-apple-speech/ios/LocalDmAppleSpeechModule.swift
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0106
+    status: 未完成
+  - id: REQ-0107
+    quote: （C7）共享黑板每笔重读整局事件
+    signed: true
+    given: 共享黑板已存在多笔历史事件并继续连续写入
+    when: 调用 TabletSharedBoardService.AppendEventAsync 连续写入 15 笔
+    then: 维护增量索引缓存，除首次加载外不再每笔从 afterSeq=0 全量重读
+    allowed_paths:
+      - src/LocalDm.Tablet/TabletSharedBoardService.cs
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0107
+    status: 未完成
+  - id: REQ-0108
+    quote: （C8）共享黑板两处越权
+    signed: true
+    given: 甲角色在共享黑板上创建了便签元素，乙角色和未认领设备同时访问黑板
+    when: 未认领设备读黑板，乙角色分别尝试移动、删除和修改甲的元素
+    then: 未认领读返回 409，跨角色协作移动返回 200，跨角色删除和修改内容均返回 403
+    allowed_paths:
+      - src/LocalDm.Tablet/TabletSharedBoardService.cs
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0108
+    status: 未完成
+  - id: REQ-0109
+    quote: （E4）global.json 锁定 SDK 功能段
+    signed: true
+    given: 开发环境安装了高于 10.0.4xx 的 .NET 10 SDK 功能段
+    when: 检查仓库根目录 global.json 的 sdk.rollForward 配置
+    then: rollForward 为 latestFeature 且 allowPrerelease 为 false
+    allowed_paths:
+      - global.json
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0109.test.mjs
+    status: 未完成
+  - id: REQ-0110
+    quote: （Stitch S2-13）MinerU 就绪探测阻塞设置通信队列 10 秒
+    signed: true
+    given: PC 前端调用 WebView2Adapter.checkMineruReadiness
+    when: 探测 MinerU 就绪状态
+    then: 不再发送宿主未注册的 settings.check-mineru 命令，避免阻塞设置串行队列 10 秒
+    allowed_paths:
+      - apps/pc-ui/src/webview2-adapter.ts
+      - apps/pc-ui/src/P5Settings.tsx
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0110.test.mjs
+    status: 未完成
+  - id: REQ-0111
+    quote: （Stitch S2-14）需授权的线索卡在私聊里发不出去
+    signed: true
+    given: 线索卡静态 metadata.RequiresGrant 为 true 且无固定接收人，但运行时 RequiresCardGrant 返回 false
+    when: 玩家在私聊场景调用 ChatBlockSanitizer.ValidatePlayerAttachments 附带该卡
+    then: 仅以运行时 RequiresCardGrant 为权威，放行该卡片
+    allowed_paths:
+      - src/LocalDm.Tablet/ChatBlockSanitizer.cs
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0111
+    status: 未完成
+  - id: REQ-0112
+    quote: （Stitch S2-17）原生系统弹窗超过 10 秒或后台推快照即被中断
+    signed: true
+    given: PC 端弹出原生系统文件或目录选择框
+    when: 弹窗保持打开超过 10 秒或后台状态变化触发快照推送
+    then: PcSnapshotCoalescer 提供可重入 Suspend() 作用域暂缓推送并在释放后补发，webview2-adapter 为全部原生弹窗命令使用 >= 180000ms 长超时
+    allowed_paths:
+      - src/LocalDm.App/PcUi/PcSnapshotCoalescer.cs
+      - src/LocalDm.App/PcUi/PcShellCommandRouter.cs
+      - apps/pc-ui/src/webview2-adapter.ts
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0112
+      - runner: node
+        target: tests/acceptance/node/req-0112.test.mjs
+    status: 未完成
+  - id: REQ-0113
+    quote: （Stitch S2-18）封面选择器拒绝 1280px 高清 JPEG 封面
+    signed: true
+    given: 宿主返回 1280px 高清 JPEG 封面 Data URI（例如 300,000 字符）
+    when: 前端 webview2-adapter 的 isCoverResult 校验返回结果
+    then: 放行 300,000 字符的合法 JPEG Data URI，并继续拒绝超过 2,000,000 字符或非 JPEG 前缀的数据
+    allowed_paths:
+      - apps/pc-ui/src/webview2-adapter.ts
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0113.test.mjs
+    status: 未完成
+  - id: REQ-0114
+    quote: （Stitch S2-19）平板并发压测 100ms 延迟断言导致 CI 偶发误红
+    signed: true
+    given: 在共享 CI 虚拟机上运行 TabletConcurrencyStressTests
+    when: 评估压测断言
+    then: 保留零失败与 Bulkhead 并发上限校验，取消无条件的 100ms 墙钟延迟断言
+    allowed_paths:
+      - tests/LocalDm.Core.Tests/TabletConcurrencyStressTests.cs
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0114
+    status: 未完成
+  - id: REQ-0201
+    quote: （Stitch S2-08 后半）真机验收 validate-device-acceptance.mjs --release 严格门接入发 ipa 工作流
+    signed: true
+    given: 仓库已有 scripts/validate-device-acceptance.mjs 和 .github/workflows/tablet-ipa.yml
+    when: 查看发 ipa 工作流的任务步骤
+    then: tablet-ipa.yml 中存在非注释且不设置 continue-on-error 的步骤调用 validate-device-acceptance.mjs --release
+    allowed_paths:
+      - .github/workflows/tablet-ipa.yml
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0201.test.mjs
+    status: 未完成
+  - id: REQ-0202
+    quote: （Stitch S2-21）文档断链检查脚本与单测未接入 CI 工作流
+    signed: true
+    given: 仓库已有 scripts/check-doc-links.mjs 和 scripts/check-doc-links.test.mjs
+    when: 查看 full-check.yml 的 provenance-gate 任务
+    then: provenance-gate 包含非注释且不设置 continue-on-error 的步骤运行 node --test scripts/check-doc-links.test.mjs 和 node scripts/check-doc-links.mjs
+    allowed_paths:
+      - .github/workflows/full-check.yml
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0202.test.mjs
+    status: 未完成
+  - id: REQ-0203
+    quote: （Stitch S3-10）TabletSpikeState 里两个重置方法重复了同一套加锁和清理协议
+    signed: true
+    given: TabletSpikeState 提供 ResetAllAndRaiseChangedAsync 和 ResetForReplayKeepingSeatsAsync 两个重置入口
+    when: 执行全量重置或保留座位重置并检查源码结构
+    then: 两者委托同一个私有核心方法完成加锁、排空提交与清理协议，全量重置清座位、保留座位重置留座位且都清空进度并递增代次
+    allowed_paths:
+      - src/LocalDm.Tablet/TabletSpikeState.cs
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0203
+    status: 未完成
+  - id: REQ-0204
+    quote: （Stitch S3-13）TabletSpikeState 留着废弃恢复链路和无调用的 CanReadCard
+    signed: true
+    given: TabletSpikeState 中 RestoreReadingProgressAsync 无外部调用，而 CanReadCard 仍被 TabletSharedBoardService 使用
+    when: 检查 TabletSpikeState 类型成员
+    then: RestoreReadingProgressAsync 已被移除，CanReadCard 仍保留
+    allowed_paths:
+      - src/LocalDm.Tablet/TabletSpikeState.cs
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0204
+    status: 未完成
+  - id: REQ-0205
+    quote: （Stitch S3-14）三个库里留着未被调用的旧类型和辅助函数（如 TabletNotReadyText.cs）
+    signed: true
+    given: src/LocalDm.Tablet/TabletNotReadyText.cs 在全仓无外部引用
+    when: 检查 LocalDm.Tablet 程序集与文件
+    then: TabletNotReadyText 类型与源文件均已移除
+    allowed_paths:
+      - src/LocalDm.Tablet/TabletNotReadyText.cs
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0205
+    status: 未完成
+  - id: REQ-0206
+    quote: （Stitch S4-13）平板导出角色本和认领/释放座位接口同步阻塞 Kestrel 线程
+    signed: true
+    given: 平板导出接口、PackageTabletContent 文件读取和 TabletSpikeState 座位认领/释放路径
+    when: 审查这三处实现
+    then: TabletSpikeState 无同步 _claimMutationGate.Wait()，导出接口不再同步调用 TryGetRoleSourcePage，PackageTabletContent 无同步 File.ReadAllBytes
+    allowed_paths:
+      - src/LocalDm.Tablet/TabletWebHost.cs
+      - src/LocalDm.Tablet/PackageTabletContent.cs
+      - src/LocalDm.Tablet/TabletSpikeState.cs
+      - src/LocalDm.Tablet/ITabletContent.cs
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0206
+    status: 未完成
+  - id: REQ-0207
+    quote: （Stitch S4-14）私聊轮询缺少游标分页，每次 304 前仍读取全量历史且有新消息时整串回传
+    signed: true
+    given: 平板端轮询 /tablet/whisper 且服务端已存在历史私聊消息
+    when: 发起私聊拉取请求
+    then: 客户端携带 afterSeq 游标，服务端 GET /tablet/whisper 支持 afterSeq 且不再在 304 前无条件全量 ReadAsync
+    allowed_paths:
+      - src/LocalDm.Tablet/TabletWebHost.WhisperEndpoints.cs
+      - apps/tablet-rn/src/data/appState.ts
+      - src/LocalDm.Tablet/TabletWhisperService.cs
+      - src/LocalDm.Core/Tablet/ITabletWhisper.cs
+      - src/LocalDm.Infrastructure/Storage/SessionStore.cs
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0207
+      - runner: node
+        target: tests/acceptance/node/req-0207.test.mjs
+    status: 未完成
+  - id: REQ-0208
+    quote: （Stitch S4-22）剧本导入对同一源文件重复多次计算 SHA-256 哈希
+    signed: true
+    given: 单次剧本导入会同时经历提取和清单构建阶段
+    when: 计算源文件 SHA-256 哈希
+    then: ScriptImportService.Extract.cs 的 ManifestHashFor 与 ImportInventoryBuilder.cs 均接入共享哈希缓存复用
+    allowed_paths:
+      - src/LocalDm.Infrastructure/Import/ScriptImportService.Extract.cs
+      - src/LocalDm.Infrastructure/Import/ImportInventoryBuilder.cs
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0208
+    status: 未完成
+  - id: REQ-0209
+    quote: （Stitch S4-23）桌面端剧本库预览与刷新在 UI 线程同步阻塞
+    signed: true
+    given: 桌面端通过 PcLibraryEndpoint 获取剧本库列表与源页缩略图预览
+    when: 调用库接口并渲染源页缩略图
+    then: PcLibraryEndpoint 提供 HandleAsync 异步入口，PublicIntroService 缩略图预览不再每次无缓存同步 ReadAllBytes 后直接 SHA256.HashData
+    allowed_paths:
+      - src/LocalDm.App/PcUi/PcLibraryEndpoint.cs
+      - src/LocalDm.Infrastructure/Import/PublicIntroService.cs
+      - src/LocalDm.App/PcUi/PcWebViewWindow.cs
+      - src/LocalDm.App/PcUi/PcDevWebSocketBridge.cs
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0209
+    status: 未完成
+  - id: REQ-0210
+    quote: （试玩 C11）PC 前端 ESLint 有 4 处错误
+    signed: true
+    given: apps/pc-ui/src/ProductionShell.tsx 与 apps/pc-ui/e2e/detail-signed-drafts.spec.ts
+    when: 对这两个文件运行 ESLint
+    then: 退出码为 0 且 errorCount 为 0
+    allowed_paths:
+      - apps/pc-ui/src/ProductionShell.tsx
+      - apps/pc-ui/e2e/detail-signed-drafts.spec.ts
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0210.test.mjs
+    status: 未完成
+  - id: REQ-0211
+    quote: （试玩 D12）倒计时让主持台每 0.5 秒整体重绘
+    signed: true
+    given: PC 主持台倒计时运行期间
+    when: 倒计时触发 500ms tick
+    then: ProductionHost 顶层不再持有 countdownNowMs 状态或运行 500ms setInterval，tick 下沉到独立子组件
+    allowed_paths:
+      - apps/pc-ui/src/ProductionShell.tsx
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0211.test.mjs
+    status: 未完成
+  - id: REQ-0212
+    quote: （Stitch S1-09）PC 导入向导 BGM 识别文本失焦才保存、无受控状态、超 16KiB 静默拒绝，且海报无预览图
+    signed: true
+    given: PC 导入向导流程核对页展示 BGM OCR 编辑框与角色海报归属列表
+    when: 编辑 BGM OCR 文本、提交超过 16384 字符内容或查看海报列表
+    then: 两处 OCR 编辑框为受控 value，海报列表渲染带 src 的 <img> 缩略图，后端对超 16384 字符不再静默穿透返回 false
+    allowed_paths:
+      - apps/pc-ui/src/ProductionWizardP2.tsx
+      - src/LocalDm.App/PcUi/PcShellCommandRouter.cs
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0212.test.mjs
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0212
+    status: 未完成
+  - id: REQ-0213
+    quote: （Stitch S1-10）PC 书架隐藏了被隔离的损坏剧本包，用户看不到提示
+    signed: true
+    given: 本地剧本库存在被隔离的损坏剧本包
+    when: PC 书架加载并渲染剧本列表
+    then: PcLibraryEndpoint、pc-shell-contract.ts 与 ProductionLibraryScreen.tsx 均透出并展示 quarantinedCount 或 quarantinedPackages 提示
+    allowed_paths:
+      - src/LocalDm.App/PcUi/PcLibraryEndpoint.cs
+      - apps/pc-ui/src/pc-shell-contract.ts
+      - apps/pc-ui/src/ProductionLibraryScreen.tsx
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0213
+      - runner: node
+        target: tests/acceptance/node/req-0213.test.mjs
+    status: 未完成
+  - id: REQ-0301
+    quote: （Stitch S3-11）ProductionShell.tsx 里存在早返回后面的旧主持界面代码
+    signed: true
+    given: apps/pc-ui/src/ProductionShell.tsx 中 ProductionHost 的三个分支已穷尽 showLaunch 与 session.hasSession 的全部组合
+    when: 检查 ProductionHost 函数体
+    then: 不再保留穷尽早返回之后不可达的旧主持界面 fy-host dg dg-local dg-host 渲染树与旧准备态容器
+    allowed_paths:
+      - apps/pc-ui/src/ProductionShell.tsx
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0301.test.mjs
+    status: 未完成
+  - id: REQ-0302
+    quote: （Stitch S3-22）PC 主持台和剧本库部分按钮的播报名称与可见文字不一致
+    signed: true
+    given: PC 剧本库 shelf-book-* 按钮同时渲染封面装饰标题与 em 可见书名
+    when: 读取 shelf-book-* 按钮的无障碍名称与装饰封面结构
+    then: aria-label 以可见书名开头，且装饰封面 renderCover(row) 标记 aria-hidden="true" 不再重复进入播报名称
+    allowed_paths:
+      - apps/pc-ui/src/ProductionLibraryScreen.tsx
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0302.test.mjs
+    status: 未完成
+  - id: REQ-0303
+    quote: （Stitch S4-24）PC 主持台高频推送全量快照并做全量校验，破坏记忆化
+    signed: true
+    given: PC 主持台连续收到两份仅 host.messages 变化、其余顶层切片内容未变的快照
+    when: webview2-adapter.ts 的 applyShellState 合并并发布新状态
+    then: 未变化的顶层切片保持 === 引用相等，仅发生变化的切片产生新引用
+    allowed_paths:
+      - apps/pc-ui/src/webview2-adapter.ts
+      - src/LocalDm.App/PcUi/PcSnapshotCoalescer.cs
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0303.test.mjs
+    status: 未完成
+  - id: REQ-0304
+    quote: （试玩 D1）线索组内没按剧本顺序排列
+    signed: true
+    given: 同一线索组内包含乱序且带不同 sourceOrder 的线索卡
+    when: 调用 orderCards(cards) 对线索排序
+    then: 每个组内的普通卡与秘密卡各自严格按 sourceOrder 升序排列
+    allowed_paths:
+      - apps/tablet-rn/src/screens/utils/clueBindings.ts
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0304.test.mjs
+    status: 未完成
+  - id: REQ-0305
+    quote: （试玩 D4）@主持人操作麻烦且缺少免 @ 队列
+    signed: true
+    given: 玩家在公开对话不带 @主持人 发言或多人同时发言
+    when: 检查 ChatCore 输入提示与 TabletSpeechService 忙碌处理
+    then: 不再提示必须 @主持人 才会回应，且主持忙碌时并发发言不再直接返回 Busy 丢弃而应支持排队
+    allowed_paths:
+      - apps/tablet-rn/src/v2-pages/ChatCore.tsx
+      - src/LocalDm.Tablet/**
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0305.test.mjs
+    status: 未完成
+  - id: REQ-0306
+    quote: （试玩 D5）线索只能跳公开对话问主持人，不能私聊问
+    signed: true
+    given: 玩家在线索大图或阅读器摘录操作栏点击问主持人
+    when: 发起带目标通道的提问
+    then: "appState.askHostWithCard 支持可选 target: 'talk' | 'whisper'，CardActionBar 与 readerCapture 提供私聊问主持人入口"
+    allowed_paths:
+      - apps/tablet-rn/src/data/appState.ts
+      - apps/tablet-rn/src/data/readerCapture.ts
+      - apps/tablet-rn/src/components/CardActionBar.tsx
+      - apps/tablet-rn/src/components/ReaderCaptureOverlay.tsx
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0306.test.mjs
+    status: 未完成
+  - id: REQ-0307
+    quote: （试玩 D9）IP 输错后直接进大厅，不能原地改
+    signed: true
+    given: 玩家在连接页输入错误或不可达的 IP 发起连接
+    when: appState.connect 尚未收到首次 /tablet/join 或 poll 有效响应
+    then: connect 不得提前赋值 this.api 或调用 this.recomputeStage() 离开 connect 页，应留在原页供修改 IP
+    allowed_paths:
+      - apps/tablet-rn/src/data/appState.ts
+      - apps/tablet-rn/src/data/route.ts
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0307.test.mjs
+    status: 未完成
+  - id: REQ-0308
+    quote: （试玩 F3）「一键拆封本阶段」改成长按
+    signed: true
+    given: 角色本阅读器主界面与跳页弹窗里的两个一键拆封本阶段按钮
+    when: 检查 jump-stage-unseal-btn 与 reader-stage-unseal-btn 的事件绑定
+    then: 两处均不再使用 onPress 单击触发，改为 onLongPress 长按触发整阶段拆封
+    allowed_paths:
+      - apps/tablet-rn/src/v2-pages/ReaderView.tsx
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0308.test.mjs
+    status: 未完成
+  - id: REQ-0309
+    quote: （试玩 N1）私聊发给主持人的消息停在「等待发送」
+    signed: true
+    given: 玩家在私聊发送消息后轮询遇非 ok 响应或服务端尚未返回回复气泡
+    when: 检查 appState.refreshWhispers 与 WhisperScreen 发送门禁
+    then: refreshWhispers 正确处理非 ok 状态校准 pendingWhisper，WhisperScreen 不再仅凭未清 pendingWhisper 无上限锁死下次发送
+    allowed_paths:
+      - apps/tablet-rn/src/data/appState.ts
+      - apps/tablet-rn/src/screens/WhisperScreen.tsx
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0309.test.mjs
+    status: 未完成
+  - id: REQ-0310
+    quote: （试玩 C10）轮询遇 409/404 不退避
+    signed: true
+    given: 平板私聊与秘密提交轮询连续收到 409/404 或网络错误
+    when: 调度下一次轮询请求
+    then: SecretSubmissionCard 不再使用固定 2 秒 setInterval 空撞，两处轮询均实现退避与失败处理
+    allowed_paths:
+      - apps/tablet-rn/src/data/appState.ts
+      - apps/tablet-rn/src/components/SecretSubmissionCard.tsx
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0310.test.mjs
+    status: 未完成
+  - id: REQ-0311
+    quote: （试玩 E3）平板 ESLint 有 102 条警告
+    signed: true
+    given: 平板端 apps/tablet-rn 源码
+    when: 使用 ESLint 检查整个 apps/tablet-rn 目录
+    then: error 数与 warning 数均为 0
+    allowed_paths:
+      - apps/tablet-rn/src/**
+      - apps/tablet-rn/App.tsx
+      - apps/tablet-rn/e2e/**
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0311.test.mjs
+    status: 未完成
+  - id: REQ-0312
+    quote: （Stitch S1-05）共享黑板丢弃被拒操作，失败后界面不显示错误也不给重试，删除失败也不提示
+    signed: true
+    given: 共享黑板同步被拒产生 lastError 或 deleteElement 返回失败结果
+    when: 检查 BoardScreen.tsx 的错误展示与删除回调
+    then: 界面读取并展示 lastError 且提供重试按钮，调用 deleteElement 后检查返回值并向用户提示失败
+    allowed_paths:
+      - apps/tablet-rn/src/screens/BoardScreen.tsx
+      - apps/tablet-rn/src/data/sharedBoardStore.ts
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0312.test.mjs
+    status: 未完成
+  - id: REQ-0313
+    quote: （Stitch S1-06）共享黑板选线索弹窗列出不可用卡片，且副标题直接显示内部编号
+    signed: true
+    given: 共享黑板选线索卡弹窗同时存在可用与 isAvailable 为 false 的卡片
+    when: 渲染弹窗可选列表与每张卡片的副标题
+    then: 列表不再直接遍历未过滤的 app.catalog.cards，且副标题不再直接渲染内部 card.cardId
+    allowed_paths:
+      - apps/tablet-rn/src/screens/BoardScreen.tsx
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0313.test.mjs
+    status: 未完成
+  - id: REQ-0314
+    quote: （Stitch S1-16）平板网页端 E2E 测试只覆盖 4 个旧用例，缺少新页面、分屏视口与边界矩阵
+    signed: true
+    given: apps/tablet-rn 的 Playwright 配置与网页端 E2E 用例
+    when: 检查视口项目与用例覆盖范围
+    then: playwright.config.ts 包含宽度小于 768 的窄分屏视口，tablet-web.spec.ts 超过 4 个用例并覆盖黑板、时间线和小游戏路由且不含 waitForTimeout
+    allowed_paths:
+      - apps/tablet-rn/playwright.config.ts
+      - apps/tablet-rn/e2e/tablet-web.spec.ts
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0314.test.mjs
+    status: 未完成
+  - id: REQ-0401
+    quote: （Stitch S2-12）共享黑板同步在切局或重连时卡住或丢修改
+    signed: true
+    given: 共享黑板正在发送待同步操作、异步读取本地快照或连续写入本地快照
+    when: 在 flush 期间切到新 scope 并入队新操作，或在 restoreSnapshot 期间到达实时事件，或连续两次调用 persistSnapshot
+    then: 旧 flush 结束后新 scope 的待发操作会被发出；restoreSnapshot 会合并而非覆盖期间到达的实时事件；persistSnapshot 按顺序串行落盘不并发覆盖
+    allowed_paths:
+      - apps/tablet-rn/src/data/sharedBoardStore.ts
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0401.test.mjs
+    status: 未完成
+  - id: REQ-0402
+    quote: （Stitch S2-15）阅读器个人黑板面板点线索/聊天摘录回跳失败
+    signed: true
+    given: 玩家在阅读器个人黑板面板点击已保存的摘录条目
+    when: 触发 handleJumpToSource 回跳出处
+    then: 线索卡条目调用 jumpToCard，talk/whisper 聊天摘录调用 jumpToMessage，其余页码条目继续走 validateSourceJumpBack 并跳回角色本
+    allowed_paths:
+      - apps/tablet-rn/src/screens/ReaderPort.tsx
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0402.test.mjs
+    status: 未完成
+  - id: REQ-0403
+    quote: （Stitch S2-16）切换角色或会话会串漏或覆盖个人时间线
+    signed: true
+    given: 个人时间线已绑定某个会话与角色并存在数据
+    when: 切换到新 scope、快速发生 A->B->A 切换且旧读取延迟返回，或连续触发两次写入
+    then: bind 在 await getPref 前同步清空旧数据；旧 A 的延迟读取不会覆盖新 A；连续写入按顺序串行化落盘
+    allowed_paths:
+      - apps/tablet-rn/src/data/personalTimelineStore.ts
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0403.test.mjs
+    status: 未完成
+  - id: REQ-0404
+    quote: （Stitch S3-03）平板阅读器留着大量已不可达的旧版界面代码
+    signed: true
+    given: Shell.tsx 已无条件向 ReaderScreen 传入 renderFrame
+    when: 检查 ReaderScreen.tsx 与 Shell.tsx
+    then: ReaderScreen 的 renderFrame 为必填属性且不再保留 if (renderFrame) 早返回后的旧版 v1 界面死代码；Shell.tsx 中所有 ReaderScreen 仍传入 renderFrame
+    allowed_paths:
+      - apps/tablet-rn/src/screens/ReaderScreen.tsx
+      - apps/tablet-rn/src/screens/Shell.tsx
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0404.test.mjs
+    status: 未完成
+  - id: REQ-0405
+    quote: （Stitch S3-08）平板聊天页留着大量旧版界面死代码
+    signed: true
+    given: Shell.tsx 已无条件向 TalkScreen 与 WhisperScreen 传入 renderChat
+    when: 检查 TalkScreen.tsx、WhisperScreen.tsx 与 Shell.tsx
+    then: 两个页面的 renderChat 均为必填且移除 if (renderChat) 早返回后的旧版 v1 界面死代码；Shell.tsx 仍向两组件传入 renderChat
+    allowed_paths:
+      - apps/tablet-rn/src/screens/TalkScreen.tsx
+      - apps/tablet-rn/src/screens/WhisperScreen.tsx
+      - apps/tablet-rn/src/screens/Shell.tsx
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0405.test.mjs
+    status: 未完成
+  - id: REQ-0406
+    quote: （Stitch S3-09）平板生产包静态打包了废弃的对照演示代码
+    signed: true
+    given: 平板入口文件 apps/tablet-rn/App.tsx
+    when: 检查对照演示模块 parityShowcase 与 parityDeepLink 的引入方式
+    then: 不含顶层静态值导入；若保留动态 import()，必须处于 __DEV__ 条件分支内
+    allowed_paths:
+      - apps/tablet-rn/App.tsx
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0406.test.mjs
+    status: 未完成
+  - id: REQ-0407
+    quote: （Stitch S3-12）CardsScreen.tsx 一处无用重导出让旧版 CardStage.tsx 仍可达
+    signed: true
+    given: 平板线索卡页面 apps/tablet-rn/src/screens/CardsScreen.tsx
+    when: 检查其导入与重导出语句
+    then: 不再从 CardStage 重导出 RollingCount 或引用 CardStage
+    allowed_paths:
+      - apps/tablet-rn/src/screens/CardsScreen.tsx
+      - apps/tablet-rn/src/screens/CardStage.tsx
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0407.test.mjs
+    status: 未完成
+  - id: REQ-0408
+    quote: （Stitch S3-16）小游戏、共享黑板和时间线提示横幅缺少屏幕阅读器实时播报区
+    signed: true
+    given: BoardScreen.tsx、TimelineScreen.tsx 与 MiniGameHost.tsx 三个页面的提示横幅
+    when: 检查其 JSX 节点中的无障碍实时播报声明
+    then: 三个文件均挂载 LiveStatusRegion 或在 JSX 节点上声明有效的 accessibilityLiveRegion（polite 或 assertive）
+    allowed_paths:
+      - apps/tablet-rn/src/screens/BoardScreen.tsx
+      - apps/tablet-rn/src/screens/TimelineScreen.tsx
+      - apps/tablet-rn/src/features/minigames/host/MiniGameHost.tsx
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0408.test.mjs
+    status: 未完成
+  - id: REQ-0409
+    quote: （Stitch S3-21）黑板和时间线图片缺少替代文本
+    signed: true
+    given: apps/tablet-rn/src/screens/TimelineScreen.tsx 中渲染的 Image 组件
+    when: 检查所有 Image 标签的属性
+    then: 每个 Image 均包含 alt 或 accessibilityLabel，装饰图显式标 accessible={false} 与 aria-hidden
+    allowed_paths:
+      - apps/tablet-rn/src/screens/TimelineScreen.tsx
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0409.test.mjs
+    status: 未完成
+  - id: REQ-0410
+    quote: （Stitch S4-01）平板手写笔迹、文字笔记和书签只存本机，换设备或重装会丢，也没有笔记搜索且导出 PDF 不带文字笔记
+    signed: true
+    given: "角色本存在本机文字笔记条目，且用户调用 exportRolePdf(app, { includeLocalInk: true })"
+    when: 生成带本机批注的角色本 PDF 载荷
+    then: annotate 或 prepare 接收的导出载荷中包含对应文字笔记内容
+    allowed_paths:
+      - apps/tablet-rn/src/data/readerNotes.ts
+      - apps/tablet-rn/src/data/rolePdfExport.ts
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0410.test.mjs
+    status: 未完成
+  - id: REQ-0411
+    quote: （Stitch S4-15）平板导出角色本 PDF 串行逐页拉取、编码与批注，且多次串行校验
+    signed: true
+    given: 包含 10 页原稿的角色本导出任务，取页接口返回可控延迟 Promise
+    when: 运行 runRolePdfExport
+    then: 在途并发请求峰值介于 2 与 4 之间，输出页码严格按 1..10 排列，进度回调单调不回退
+    allowed_paths:
+      - apps/tablet-rn/src/data/rolePdfTask.ts
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0411.test.mjs
+    status: 未完成
+  - id: REQ-0412
+    quote: （Stitch S4-16）小游戏每秒定时器传出新回调和耗时，导致棋盘格和手势重建
+    signed: true
+    given: MiniGameHost 挂载运行中的小游戏并开启 1 Hz 定时器
+    when: 定时器每秒触发更新
+    then: setInterval 不在顶层调用 setDisplayElapsedMs 刷新整棵游戏树，且传给 activeReg.Component 的回调引用保持稳定（不使用内联箭头函数或未 memo 化的闭包）
+    allowed_paths:
+      - apps/tablet-rn/src/features/minigames/host/MiniGameHost.tsx
+      - apps/tablet-rn/src/features/minigames/shared/GameShellHeader.tsx
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0412.test.mjs
+    status: 未完成
+  - id: REQ-0413
+    quote: （Stitch S4-17）降级手写画布每次移动都重新拼接当前页所有笔迹的 SVG 路径
+    signed: true
+    given: NativePencilCanvas 处于非原生 PencilKit 的降级 SVG 绘制模式
+    when: 草稿笔迹随指针移动持续更新
+    then: 不再将 draft 合并进 fallbackStrokes 数组统一重绘，且已提交笔迹的 SVG 路径拼接具备缓存或记忆化
+    allowed_paths:
+      - apps/tablet-rn/src/components/NativePencilCanvas.tsx
+    verify: auto
+    tests:
+      - runner: node
+        target: tests/acceptance/node/req-0413.test.mjs
+    status: 未完成
+  - id: REQ-0501
+    quote: （B1）平板「黑板 → 我的」页用手指无法书写，用户反馈用笔也无反应且界面无开关。
+    signed: true
+    given: 存在 B1：个人黑板写不了字（笔与手指均无响应）
+    when: 保持 `allowFingerDrawing={false}`（遵循「手指书写只在角色本生效」），给 `PersonalBoardPanel` 传入 `showToolPicker={subTab === 'mine'}` 并透传到原生画布，让笔一碰即可进入 `PKToolPicker` 书写态且成为第一响应者。同步核对 `LocalDmBoardCanva
+    then: 打开「黑板 → 我的」，确认用笔直接能写出字且工具选择器可见；用手指滑动时只拖动画布而不落笔。
+    allowed_paths:
+      - apps/tablet-rn/src/screens/BoardScreen.tsx
+      - apps/tablet-rn/src/components/PersonalBoardPanel.tsx
+      - apps/tablet-rn/src/components/PersonalBoardCanvas.tsx
+      - apps/tablet-rn/modules/localdm-pencil-kit/ios/LocalDmBoardCanvasModule.swift
+      - docs/**
+    verify: device
+    status: 未完成
+  - id: REQ-0502
+    quote: （B2）用户在角色本全屏放大态停在待拆封页时卡住翻不动，只能重启应用（实际是角色本，不是线索看图器）。
+    signed: true
+    given: 存在 B2：角色本放大后卡在第 19 页
+    when: 检查 `ReaderScreen.tsx` 角色本全屏放大态在未拆封占位页上的手势接管与退出关闭路径，确保即使底层页面切换或重连也能响应返回/翻页；不改变正常已拆封页批注行为。
+    then: 在角色本中点进全屏放大并翻到未拆封占位页，尝试左右翻页和点击退出，确认界面不卡死且能正常返回。
+    allowed_paths:
+      - apps/tablet-rn/src/screens/ReaderScreen.tsx
+      - apps/tablet-rn/src/v2-pages/ReaderView.tsx
+    verify: device
+    status: 未完成
+  - id: REQ-0503
+    quote: （B3）总表核查发现「同意」在 PC 主持台而平板只有管理员「按住推进」；用户补充某一环节的「同意」按钮一直是灰的无法点击。
+    signed: true
+    given: 存在 B3：无法点击「同意推进环节」（有环节一直灰）
+    when: 暂不盲改。需先根据用户回放确认当时是 PC 主持台还是平板端、具体哪个环节按钮置灰，再定位对应 `disabled` 条件并修复。
+    then: 在对应环节打开主持台与管理员平板，确认该推进按钮的可点状态、置灰原因提示以及点击后是否正常推进。
+    allowed_paths:
+      - apps/pc-ui/src/ProductionShell.tsx
+      - apps/tablet-rn/src/screens/TalkScreen.tsx
+    verify: device
+    status: 未完成
+  - id: REQ-0504
+    quote: （B4）阅读角色本时界面会莫名跳到下载页再跳回，且两台平板都出现过角色本中间页空白。
+    signed: true
+    given: 存在 B4：角色本缺页空白与莫名跳回下载页
+    when: 在路由判定或 `appState.ts` 中避免「已在阅读中且仅因网络抖动/重连导致缓存标记瞬时波动」时强制跳回 `'downloading'`，改为原地后台补下载并保留已缓存页显示；缺页时明确提示状态而不展示纯白页。
+    then: 正在阅读角色本时模拟断网再重连，观察页面是否不再跳到下载页以及翻页时中间页能否正常加载或给出明确提示。
+    allowed_paths:
+      - apps/tablet-rn/src/data/route.ts
+      - apps/tablet-rn/src/data/appState.ts
+      - apps/tablet-rn/src/screens/ReaderScreen.tsx
+    verify: device
+    status: 未完成
+  - id: REQ-0505
+    quote: （C2）PC 端没有在私聊自由发音频的入口，只能分发剧本预置的专属音频，且用户反馈主持提示词误导说材料「在桌上」。
+    signed: true
+    given: 存在 C2：主持人没法在私聊里发音频
+    when: 更新主持提示词明确材料在平板上而非桌上；把预置专属音频分发接入「主持提议 → 确认执行」流程，确认后按收件人写入对应私聊消息流并推送到平板。
+    then: 主持说到发专属音频时，确认界面弹出分发确认框；点击确认后，检查各玩家平板私聊里是否收到对应音频条且可正常播放。
+    allowed_paths:
+      - src/LocalDm.App/PcUi/PcShellCommandRouter.cs
+      - src/LocalDm.App/PcUi/PcIpcGuard.cs
+      - apps/pc-ui/src/ProductionShell.tsx
+      - src/LocalDm.Infrastructure/**
+    verify: device
+    status: 未完成
+  - id: REQ-0506
+    quote: （C5）角色本全屏放大时，当前页面背后露出另一张页面的上沿/灰边叠层。
+    signed: true
+    given: 存在 C5：角色本放大后底下有叠层
+    when: "给角色本全屏放大容器显式设置不透明背景色和 `overflow: 'hidden'`，确保底层页面或过渡中的上一页在放大期间不会透出；若同时检查线索看图器，请拆成独立改动。"
+    then: 在角色本中打开全屏放大并来回翻页、双指缩放，观察画面边缘和背后是否还露出另一页的上沿或灰边。
+    allowed_paths:
+      - apps/tablet-rn/src/screens/ReaderScreen.tsx
+    verify: device
+    status: 未完成
+  - id: REQ-0507
+    quote: （D3）PC 主持台右侧「应急主持已锁定」下方的一叠线索卡没有可见标题，容易被误认为是应急主持子区。
+    signed: true
+    given: 存在 D3：应急主持下方已公开线索区无标题
+    when: 在 `released` 缩略图按钮上方（或内部头部）补一个简短的可见小标题（如「已公开线索」），沿用现有侧栏标题样式与字号变量。
+    then: 打开 PC 主持台右侧栏（应急主持锁定态），确认已公开线索区域上方有清晰的可见标题且不遮挡卡片。
+    allowed_paths:
+      - apps/pc-ui/src/ProductionShell.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0508
+    quote: （B5）iPad 黑板双指放大时点阵背景按 `12000 × 12000 × scale` 整张重绘，极大概率触发内存上限强杀。
+    signed: true
+    given: 存在 B5：iPad 黑板双指放大闪退（点阵背景内存暴涨）
+    when: 不要给点阵背景创建 `12000 × scale` 的大 `UIView` 后备缓冲；改为仅覆盖屏幕可视区尺寸的视图（或用 `CATiledLayer` / 轻量 `CAReplicatorLayer` / `UIColor(patternImage:)`）按当前 `contentOffset` 与 `zoomScale` 平铺绘制点阵。
+    then: 打开个人/共享黑板双指反复放大缩小并快速拖动，观察点阵跟随是否流畅、应用是否不再闪退。
+    allowed_paths:
+      - apps/tablet-rn/modules/localdm-pencil-kit/ios/LocalDmBoardCanvasModule.swift
+    verify: device
+    status: 未完成
+  - id: REQ-0509
+    quote: （B6）iPad 时间线小格子手写完成后退出格子，笔迹从格子内消失（坐标未换算）。
+    signed: true
+    given: 存在 B6：时间线格子里手写的字消失
+    when: 给 `LocalDmBoardCanvas` 增加可选初始视口/固定画布模式（时间线格子不需要 `12000×12000` 居中偏移，直接按格子宽高建坐标原点 `(0,0)`），或在导出/导入笔迹时统一换算回格子本地坐标系。
+    then: 在时间线任一格子里用笔写一笔后点击其他区域退出激活态，确认笔迹仍然显示在刚才写的那个格子里。
+    allowed_paths:
+      - apps/tablet-rn/src/components/TimelineStrokeSurface.tsx
+      - apps/tablet-rn/modules/localdm-pencil-kit/ios/LocalDmBoardCanvasModule.swift
+    verify: device
+    status: 未完成
+  - id: REQ-0510
+    quote: （C9）iPad 全屏看图器在主线程读图解码，且某页解码失败后没清「加载中」标记，导致该页永久空白不再重试。
+    signed: true
+    given: 存在 C9：全屏看图器解码失败后永久空白
+    when: 在 `:187` 失败返回前（或用 `defer { if self.decodeTasks[index] == task { self.decodeTasks[index] = nil } }`）清理任务标记，并将 `fetchAndDecode` 改为后台线程（`Task.detached` 或 `nonisolated`）执行读图、解码与滤镜处理，完成
+    then: 在全屏看图器快速连续翻页，若某页短暂加载失败后滑走再滑回，确认能重新触发加载而不是永久空白。
+    allowed_paths:
+      - apps/tablet-rn/modules/localdm-image-viewer/ios/LocalDmImageViewerModule.swift
+    verify: device
+    status: 未完成
+  - id: REQ-0511
+    quote: （C1）用户反馈推荐音频无法播放，但运行日志中无任何音频报错，尚无法区分是剧本包缺音频还是未点「确认执行」。
+    signed: true
+    given: 存在 C1：推荐音频放不出来
+    when: 暂不改代码。需用户说明当时点击的是哪一个推荐音频入口、对应剧本包是否包含音频文件，或在真机复现时抓一条控制台/运行日志后再定位。
+    then: 在 PC 主持台点击推荐音频（含提议类先点「确认执行」），确认是否有声音输出以及浏览器控制台或运行日志是否有报错。
+    allowed_paths:
+      - src/LocalDm.Infrastructure/Voice/TtsService.cs
+      - apps/pc-ui/src/ProductionShell.tsx
+    verify: device
+    status: 未完成
+  - id: REQ-0512
+    quote: （C4）安卓平板（APK）点击录音无反应、完全录不了，运行日志中无安卓/PCM 报错。
+    signed: true
+    given: 存在 C4：安卓平板录音/语音识别没反应
+    when: 暂不盲改。需在安卓平板连接 `adb logcat` 点一次录音，确认卡在权限申请、插件缺失还是采样率不匹配后再做最小修复。
+    then: 在安卓平板打开对话页点击录音按钮，观察是否弹出权限申请、录音波形/秒表是否走动以及报错提示。
+    allowed_paths:
+      - apps/tablet-rn/src/data/useAndroidPcmRecorder.android.ts
+      - apps/tablet-rn/src/data/useVoiceRecorderController.ts
+    verify: device
+    status: 未完成
+  - id: REQ-0513
+    quote: （D6）用户反馈断网时阅读器「离线未下载」文字与页码/圆点重叠，静态布局未见必然重叠。
+    signed: true
+    given: 存在 D6：断网时「离线未下载」压在大号页码上
+    when: 先拍断网截图复现；若确认重叠，则调整 `offlineMissingBox` 内间距或底部 `pagePill` / `dotsRow` 偏移避免相撞。
+    then: 平板断网打开未下载页的角色本，截取包含「离线未下载」、大号页码和底部翻页圆点的整页画面，确认文字与页码之间有无压盖。
+    allowed_paths:
+      - apps/tablet-rn/src/v2-pages/ReaderView.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0514
+    quote: （D7）个人/共享黑板工具栏色块为 `18×18`，部分文字按钮热区也偏小，易误触。
+    signed: true
+    given: 存在 D7：黑板按钮和色块太小
+    when: 在不改变整体工具栏风格前提下，扩大 `colorDot` 外层可点热区（`hitSlop` 或透明点击容器）及文字按钮 `minHeight` / 内边距；具体尺寸留给用户看截图定。
+    then: 打开个人和共享黑板工具栏截图，查看色块与工具按钮在手指点击时是否舒适、工具栏是否仍单行不溢出。
+    allowed_paths:
+      - apps/tablet-rn/src/screens/BoardScreen.tsx
+      - apps/tablet-rn/src/components/PersonalBoardPanel.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0515
+    quote: （D8）竖屏下时间线「+ 时间」列和选角页最后一个角色可能需横向滚动才能看到，视觉上像被切出右边。
+    signed: true
+    given: 存在 D8：竖屏时间线「+ 时间」跑出右边 / 选角页末位被挡
+    when: 先拍 768×1024 竖屏截图确认是否确实难发现或被遮挡；若确需优化，可给时间线增加更明显的滚动提示或固定「+ 时间」入口。
+    then: 在竖屏下分别打开时间线页和选角页，确认能否一眼看到右侧滚动提示以及「+ 时间」按钮与最后一个角色头像。
+    allowed_paths:
+      - apps/tablet-rn/src/screens/TimelineScreen.tsx
+      - apps/tablet-rn/src/v2/PickView.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0516
+    quote: （D10）对话输入框写死单行高度且未开 `multiline`，输入长文字时无法自动增高；连发提示是否压住分割线待截图。
+    signed: true
+    given: 存在 D10：对话输入框不随长文字增高
+    when: 给对话输入框开启 `multiline` 并设最大高度，让短文字保持原高度、长文字随内容自动增高并在超出上限后内部滚动；同步截图核实「主持人正在回应」浮条是否与环节分割线冲突。
+    then: 在对话页输入多行长文字并连续发送，确认输入框自动增高且发送后回落、浮条不遮挡上方消息与环节分割线。
+    allowed_paths:
+      - apps/tablet-rn/src/v2-pages/ChatCore.tsx
+      - apps/tablet-rn/src/screens/TalkScreen.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0517
+    quote: （D11）PC 设置 → 诊断页的「全部检查」圆形按钮文字疑似折成两行且底边被裁。
+    signed: true
+    given: 存在 D11：「全部检查」按钮文字折行/裁切
+    when: "在 `v2-settings.css` 的 `.p5-diag-cta-row .cta` 上单独覆盖合适的宽度/胶囊形样式或字号与 `white-space: nowrap`，不动全局 `.cta`。"
+    then: 在 PC 端 1440×820 窗口打开「设置 → 诊断」，确认「全部检查 / 重新检查 / 检查中…」三种文案都完整显示不折行、不裁边。
+    allowed_paths:
+      - apps/pc-ui/src/styles/v2-settings.css
+      - apps/pc-ui/src/P5Settings.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0518
+    quote: （E1）书架占位书脊的字号公式只有上限无下限，长剧本名会缩到看不清。
+    signed: true
+    given: 存在 E1：剧本名太长时书脊字号过小
+    when: 给字号公式加上最小字号下限（如 `Math.max(下限, Math.min(30, 112 / chars))`），并配合现有容器截断/换行策略确保超长标题可读不溢出。
+    then: 在 PC 书架查看无封面且标题较长的占位书脊，确认文字大小可读且不超出书脊边界。
+    allowed_paths:
+      - apps/pc-ui/src/ProductionLibraryScreen.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0519
+    quote: （E2）PC 主持台聊天区「读取更早记录」按钮疑似被 72px 高的顶栏遮挡/裁切。
+    signed: true
+    given: 存在 E2：「读取更早记录」被顶栏切掉
+    when: 在 `live-house.css` 中给聊天滚动容器顶部留足与顶栏高度匹配的 `padding-top`（或让 `.hist` 位于正常文档流且在顶栏下方留出可见间距），并截图复核。
+    then: 在 PC 主持台将聊天气泡区滚到最顶部，确认「读取更早记录」按钮完整露在顶栏下方、不被裁切且可正常点击。
+    allowed_paths:
+      - apps/pc-ui/src/styles/live-house.css
+      - apps/pc-ui/src/ProductionShell.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0520
+    quote: （F1）对话附卡选择器目前只做单行平铺和按回合/人物/收藏筛选，缺少按「环节」分组；用户要求同时支持把本环节线索全部列进对话，且线索名做成可点击跳转链接。
+    signed: true
+    given: 存在 F1：本环节线索列进对话且按环节归好
+    when: 在 `ChatCore.tsx` 附卡选择器中按环节（phase）分组展示并复用现有线索名跳转回调；同时在阶段开放线索消息里按顺序渲染本环节关联线索清单（每一项可点击直达大图）。
+    then: 进入新环节后打开对话页和附卡选择器，确认本环节开放的线索按顺序完整列出、点击任意线索名可直接跳转到对应线索大图。
+    allowed_paths:
+      - apps/tablet-rn/src/v2-pages/ChatCore.tsx
+      - apps/tablet-rn/src/data/**
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0521
+    quote: （F4）当前语音流程强制「录音 → 转文字 → 填草稿」，无法跳过转写直接把录音文件发给主持人。
+    signed: true
+    given: 存在 F4：录音直接发送，不转文字
+    when: 新增独立上传接口分支（或参数）允许直传音频文件写入对话流并播放，不经 ASR 转写；在对话输入栏新增「直发语音」按钮并复用现有音频播放条渲染，不破坏原有「语音转文字」按钮。
+    then: 在平板对话页点「直发语音」录一段并发送，确认不经过转文字就直接出现可播放的语音消息条，主持人端也能收到并播放。
+    allowed_paths:
+      - apps/tablet-rn/src/data/useVoiceRecorderController.ts
+      - src/LocalDm.Tablet/TabletWebHost.AudioEndpoint.cs
+      - apps/tablet-rn/src/v2-pages/ChatCore.tsx
+    verify: device
+    status: 未完成
+  - id: REQ-0522
+    quote: （B5-滚动条）黑板（个人/共享）画布静止无提示，拖动或缩放时玩家难以判断当前视野相对整块内容的位置和方向。
+    signed: true
+    given: 存在 B5-滚动条：给黑板加上 Notability 风格滚动条
+    when: 利用原生 `onViewportChanged`（或在原生视图内直接渲染双轴指示条）计算内容包围盒与当前可见矩形的比例，按 `条长 = 可见范围 ÷ 内容范围` 动态更新底边横条与右边缘竖条的位置和长度；交互开始时显示，静止后自动淡出隐藏。建议先确定「内容范围」取值口径（固定 `12000×12000` 还是「笔迹+元素包围盒并入当前视口」）。
+    then: 黑板静止时确认无滚动条；左右拖动时底边出现横条跟随移动，上下拖或缩放时右侧出现竖条并改变长度；把画拖出屏幕后确认能凭条的位置判断画在哪个方向，松手静止后滚动条淡出。
+    allowed_paths:
+      - apps/tablet-rn/modules/localdm-pencil-kit/ios/LocalDmBoardCanvasModule.swift
+      - apps/tablet-rn/src/components/PersonalBoardCanvas.tsx
+      - apps/tablet-rn/src/components/SharedBoardCanvas.tsx
+      - apps/tablet-rn/src/screens/BoardScreen.tsx
+    verify: device
+    status: 未完成
+  - id: REQ-0523
+    quote: （S2-03）JS 画布里拖不动个人/共享黑板上的卡片和贴纸
+    signed: true
+    given: 存在 S2-03：JS 画布里拖不动个人/共享黑板上的卡片和贴纸
+    when: 在 `PersonalBoardCanvas.tsx` 将 `onMoveShouldSetPanResponder` 改为基于移动距离阈值接管拖拽，移除死锁的 `dragActiveRef` 置位逻辑，并按当前缩放比换算位移增量。拖拽期间临时锁定外层 `ScrollView` 滚动，保持点击、内联编辑与长按菜单行为不变。
+    then: 在安卓平板或 Expo Web 打开个人黑板与共享黑板，手指按住贴纸/卡片拖动松手后应停留在新位置，短按仍正常触发编辑或菜单，空白处滑动仍能拖动画布。
+    allowed_paths:
+      - apps/tablet-rn/src/components/PersonalBoardCanvas.tsx
+      - apps/tablet-rn/src/components/SharedBoardCanvas.tsx
+    verify: device
+    status: 未完成
+  - id: REQ-0524
+    quote: （S3-02）黑板、截取和时间线核心操作只能用拖拽或长按触发
+    signed: true
+    given: 存在 S3-02：黑板、截取和时间线核心操作只能用拖拽或长按触发
+    when: 按 Stitch 方案 A 砍为最小改动：先在共享黑板工具按钮、色板与元素卡片补齐 `accessibilityRole`/`accessibilityLabel`/`accessibilityState`，并在共享黑板选中卡片与时间线单元格提供单击可达的“操作菜单/粘贴”入口按钮。暂不新建全量空间键盘控制器，避免改动范围失控。
+    then: 在平板网页端用 Tab 键聚焦共享黑板工具栏与时间线格子，确认能用 Enter 打开元素操作菜单并触发粘贴，且界面无按钮挤压或遮挡。
+    allowed_paths:
+      - apps/tablet-rn/src/components/SharedBoardCanvas.tsx
+      - apps/tablet-rn/src/screens/BoardScreen.tsx
+      - apps/tablet-rn/src/screens/TimelineScreen.tsx
+      - apps/tablet-rn/src/screens/ReaderScreen.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0525
+    quote: （S1-07）安卓与网页端黑板卡片无法拖动
+    signed: true
+    given: 存在 S1-07：安卓与网页端黑板卡片无法拖动
+    when: 与 S2-03 同根因，直接按 S2-03 方案把 `PersonalBoardCanvas.tsx` 改为基于移动阈值的 `PanResponder` 拖拽接管，不再引入新的 `GestureDetector` 重构。
+    then: 在安卓平板或 Expo Web 拖拽个人/共享黑板上的卡片与贴纸，确认能跟随手指移动并在松手后保留位置。
+    allowed_paths:
+      - apps/tablet-rn/src/components/PersonalBoardCanvas.tsx
+      - apps/tablet-rn/src/components/SharedBoardCanvas.tsx
+    verify: device
+    status: 未完成
+  - id: REQ-0526
+    quote: （S1-08）安卓平板从角色本摘录贴到黑板后显示空白
+    signed: true
+    given: 存在 S1-08：安卓平板从角色本摘录贴到黑板后显示空白
+    when: 在 `readerCapture.ts` 为安卓（非 iOS/Web）接入离屏裁剪（优先用现有 Skia/图片库导出 PNG/JPEG base64 Data URI），避免输出 React Native 与 iOS 均无法解码的非 base64 SVG 占位。
+    then: 在安卓平板从角色本框选摘录贴到个人/共享黑板，确认贴纸清晰显示原文片段且 iPad 端同步查看也不是空白。
+    allowed_paths:
+      - apps/tablet-rn/src/data/readerCapture.ts
+    verify: device
+    status: 未完成
+  - id: REQ-0527
+    quote: （S1-17）蜘蛛纸牌在窄分屏下横向溢出，且小游戏容器只处理了顶部安全区
+    signed: true
+    given: 存在 S1-17：蜘蛛纸牌在窄分屏下横向溢出，且小游戏容器只处理了顶部安全区
+    when: 在 `MiniGameHost.tsx` 补齐底/左/右安全区内边距；在 `layout.ts` 对窄屏等比缩减牌宽与列间距（保留合理下限），并在 `SpiderGame.tsx:749` 的 `ScrollView` 或内层棋盘容器加横向滚动兜底。
+    then: 在窄分屏视口（及带 Home 条的平板）打开蜘蛛纸牌，确认最右列可完整看到或横向滚到，且底部控制按钮不压在安全区上。
+    allowed_paths:
+      - apps/tablet-rn/src/features/minigames/games/spider/ui/layout.ts
+      - apps/tablet-rn/src/features/minigames/games/spider/ui/SpiderGame.tsx
+      - apps/tablet-rn/src/features/minigames/host/MiniGameHost.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0528
+    quote: （S1-18）黑板与时间线页面使用硬编码层级且缺少键盘避让
+    signed: true
+    given: 存在 S1-18：黑板与时间线页面使用硬编码层级且缺少键盘避让
+    when: 按最小改动，将 `BoardScreen.tsx` 与 `TimelineScreen.tsx` 浮层硬编码 `zIndex` 改为复用 `V2_LAYERS` 常量，调整碰撞的底部胶囊偏移，并用 `KeyboardAvoidingView` 包裹文本输入弹窗容器。
+    then: 在平板竖屏打开共享黑板文字弹窗与时间线编辑框并呼出键盘，确认输入框和提交按钮未被键盘遮挡，且顶部栏与浮层菜单不相互压字。
+    allowed_paths:
+      - apps/tablet-rn/src/screens/BoardScreen.tsx
+      - apps/tablet-rn/src/screens/TimelineScreen.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0529
+    quote: （S1-19）壳层横幅（倒计时、提示、管理员横幅）压在舞台弹窗之上且垂直位置未计入管理员横幅高度
+    signed: true
+    given: 存在 S1-19：壳层横幅（倒计时、提示、管理员横幅）压在舞台弹窗之上且垂直位置未计入管理员横幅高度
+    when: 在 `WebDialogContainer` 中维护一个轻量计数/上下文（或回调），当舞台内模态弹窗打开时由 `Shell.tsx` 隐藏顶部倒计时、提及提示与管理员横幅；同时在 `Shell.tsx:822` 的 `bannerBaseTop` 中加上 `AdminNoticeBanner` 可见时的高度偏移。
+    then: 同时触发管理员通知横幅和倒计时胶囊，确认两者上下错开不重叠；再打开线索大图或导出弹窗，确认横幅被隐藏或位于弹窗之下。
+    allowed_paths:
+      - apps/tablet-rn/src/screens/Shell.tsx
+      - apps/tablet-rn/src/components/WebDialogContainer.tsx
+      - apps/tablet-rn/src/components/WebDialogContainer.web.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0530
+    quote: （S1-20）PC 主持侧栏内嵌了一个独立可滚动的座位网格
+    signed: true
+    given: 存在 S1-20：PC 主持侧栏内嵌了一个独立可滚动的座位网格
+    when: '在 `apps/pc-ui/src/styles/live-house.css` 的桌面端 `@media (min-width: 1101px)` 作用域内为 `#dm-v2 .sc.on[data-live-scene="host"] > aside.ans .seats` 覆盖 `max-height: none; overflow: visible;'
+    then: 在 PC 主持台加载 8 名玩家座位，滚轮在座位区上下滚动时应直接驱动整个右侧栏滚动，不出现内嵌小滚动框。
+    allowed_paths:
+      - apps/pc-ui/src/styles/live-house.css
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0531
+    quote: （S3-04）四个平板小游戏各自复制了暂停遮罩、帮助弹窗和返回键处理
+    signed: true
+    given: 存在 S3-04：四个平板小游戏各自复制了暂停遮罩、帮助弹窗和返回键处理
+    when: 在 `apps/tablet-rn/src/features/minigames/shared/` 抽一个轻量 `MinigameOverlays` 组件与 `useMinigameOverlays` Hook，替换四个游戏里的重复暂停/帮助遮罩与返回键处理。
+    then: 分别在数独、扫雷、蜘蛛纸牌、三消中打开暂停与帮助弹窗，确认样式统一、文字居中且关闭后计时恢复。
+    allowed_paths:
+      - apps/tablet-rn/src/features/minigames/shared/MinigameOverlays.tsx
+      - apps/tablet-rn/src/features/minigames/games/sudoku/ui/SudokuGame.tsx
+      - apps/tablet-rn/src/features/minigames/games/minesweeper/ui/MinesweeperGame.tsx
+      - apps/tablet-rn/src/features/minigames/games/spider/ui/SpiderGame.tsx
+      - apps/tablet-rn/src/features/minigames/games/match3/ui/Match3Game.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0532
+    quote: （S3-15）多个平板弹窗直接画遮罩容器，绕过网页焦点锁定
+    signed: true
+    given: 存在 S3-15：多个平板弹窗直接画遮罩容器，绕过网页焦点锁定
+    when: 最小改动将上述三处核心菜单/编辑弹窗改为包裹 `WebDialogContainer`（支持焦点锁定与 Esc 关闭），并给共享黑板文本输入框补 `accessibilityLabel`。
+    then: 在平板网页端打开黑板与时间线的弹窗，按 Tab 确认焦点留在弹窗内，按 Esc 确认弹窗关闭，且背景遮罩样式正常。
+    allowed_paths:
+      - apps/tablet-rn/src/components/SharedBoardCanvas.tsx
+      - apps/tablet-rn/src/screens/BoardScreen.tsx
+      - apps/tablet-rn/src/screens/TimelineScreen.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0533
+    quote: （S3-18）小游戏深色模式下危险/成功按钮配白字导致对比度不足
+    signed: true
+    given: 存在 S3-18：小游戏深色模式下危险/成功按钮配白字导致对比度不足
+    when: 在 `palette.ts` 为深浅两套主题补充 `onDanger`/`onSuccess` 语义前景色 token（深色背景浅填充配深字，浅色配白字），并将 `SpiderGame.tsx:694,729` 等硬编码 `#FFFFFF` 替换为对应 token。
+    then: 切换平板深色主题打开蜘蛛纸牌确认/再来一局等按钮，确认按钮文字清晰可读、无发白刺眼或模糊。
+    allowed_paths:
+      - apps/tablet-rn/src/features/minigames/shared/palette.ts
+      - apps/tablet-rn/src/features/minigames/games/spider/ui/SpiderGame.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0534
+    quote: （S3-23）PC 配对弹窗里设备说明文字对比度偏低
+    signed: true
+    given: 存在 S3-23：PC 配对弹窗里设备说明文字对比度偏低
+    when: "将 `apps/pc-ui/src/styles.css:1284` 的 `color: var(--ink3)` 改为 `color: var(--ink2)`，仅改动这一处颜色 token。"
+    then: 分别在深色与浅色主题打开 PC 配对弹窗，确认设备名下方的说明小字清晰可辨、与整体风格协调。
+    allowed_paths:
+      - apps/pc-ui/src/styles.css
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0535
+    quote: （S4-02）剧本库不能按人数、就绪状态或最近游玩筛选和排序
+    signed: true
+    given: 存在 S4-02：剧本库不能按人数、就绪状态或最近游玩筛选和排序
+    when: 纯前端基于现有目录字段增加人数芯片筛选、就绪态筛选与排序下拉，不改后端 schema 或接口。
+    then: PC 书架与平板选本弹窗顶部筛选条排版是否整洁、窄窗不换行溢出，筛选后列表更新准确。
+    allowed_paths:
+      - apps/pc-ui/src/ProductionLibraryScreen.tsx
+      - apps/tablet-rn/src/v2-pages/LobbyView.tsx
+      - apps/tablet-rn/src/v2-pages/StoryPickerModal.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0536
+    quote: （S4-03）主持台看不到每位玩家的阅读进度和停顿点就绪状态
+    signed: true
+    given: 存在 S4-03：主持台看不到每位玩家的阅读进度和停顿点就绪状态
+    when: 在 `PcSeat` 增加可选只读字段（已读页数/总页数/就绪标志），在 `PcSeats.Project` 填充并在 PC 主持台座位卡内联显示紧凑进度文字。
+    then: 在 PC 主持台观看多座位卡片，确认阅读页数与就绪状态清晰且不导致卡片高度暴涨。
+    allowed_paths:
+      - src/LocalDm.App/PcUi/PcShellCommandRouter.cs
+      - apps/pc-ui/src/pc-shell-contract.ts
+      - apps/pc-ui/src/ProductionShell.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0537
+    quote: （S4-04）切歌或停歌没有淡入淡出，也缺少可点播的音效面板
+    signed: true
+    given: 存在 S4-04：切歌或停歌没有淡入淡出，也缺少可点播的音效面板
+    when: 最小改动先在 `TtsService.cs` 切歌/停歌前加短时长线性淡出包络（避免爆音），音效面板 UI 待用户确定后再单开。
+    then: 在 PC 音频浮层切换/停止背景音乐时听感平滑无咔哒硬切；若含音效面板，确认按钮不溢出浮层。
+    allowed_paths:
+      - src/LocalDm.Infrastructure/Voice/TtsService.cs
+      - src/LocalDm.Infrastructure/Voice/AudioMixerHost.cs
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0538
+    quote: （S4-09）聊天气泡区不能搜索、筛选或导出历史记录
+    signed: true
+    given: 存在 S4-09：聊天气泡区不能搜索、筛选或导出历史记录
+    when: 按 Stitch 方案 A，先仅在客户端内存做关键词搜索与发言人筛选芯片（暂不做导出与后端检索）。
+    then: 在 PC 日志抽屉和平板聊天页输入关键词、点选发言人筛选，确认只显示匹配消息且不挤压输入框。
+    allowed_paths:
+      - apps/pc-ui/src/ProductionShell.tsx
+      - apps/tablet-rn/src/v2-pages/ChatCore.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0539
+    quote: （S4-10）主持台缺少音乐、旁白、计时、日志的单键快捷键和速查表
+    signed: true
+    given: 存在 S4-10：主持台缺少音乐、旁白、计时、日志的单键快捷键和速查表
+    when: 在现有输入/弹窗保护判断下追加少量常用单键映射，并加一个 `?` 触发的只读速查弹窗。
+    then: 在 PC 主持台非输入焦点下按 `?` 打开速查表、按快捷键触发对应操作；输入文字时快捷键不误触发。
+    allowed_paths:
+      - apps/pc-ui/src/ProductionShell.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0540
+    quote: （S4-11）平板角色本阅读器内不能搜索关键词或浏览章节目录
+    signed: true
+    given: 存在 S4-11：平板角色本阅读器内不能搜索关键词或浏览章节目录
+    when: 将已加载的角色本章节元数据从 `ReaderPort.tsx` 传入 `ReaderView.tsx`，在跳页浮层内新增搜索框与章节目录标签页。
+    then: 打开平板角色本跳页浮层，切换“目录”与输入关键词搜索，确认命中列表清晰且点击可正确跳页。
+    allowed_paths:
+      - apps/tablet-rn/src/v2-pages/ReaderView.tsx
+      - apps/tablet-rn/src/screens/ReaderPort.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0541
+    quote: （S4-12）线索大图里不能直接把当前线索发到群聊或私聊
+    signed: true
+    given: 存在 S4-12：线索大图里不能直接把当前线索发到群聊或私聊
+    when: 在 `CardActionBar.tsx` / `ClueZoom.tsx` 的「更多」菜单或操作条补充一个“附到群聊草稿”入口，复用既有附卡到草稿的回调并切到公开对话页签。
+    then: 打开线索大图点击新入口，确认自动跳转到群聊页签且输入框上方已附上该线索卡、未自动发出 @主持人。
+    allowed_paths:
+      - apps/tablet-rn/src/v2/ClueZoom.tsx
+      - apps/tablet-rn/src/components/CardActionBar.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0542
+    quote: （S3-01）平板日间主题下黑板和时间线对比度不足，文字难认
+    signed: true
+    given: 存在 S3-01：平板日间主题下黑板和时间线对比度不足，文字难认
+    when: 先拍日间主题截图确认真实低对比度位置，再将写死的深色背景替换为主题感知表面 token，保持夜间主题观感不变。
+    then: 在平板网页端切到日间主题打开黑板与时间线，检查工具栏、便签、时间线横幅上的文字和图标是否清晰可辨。
+    allowed_paths:
+      - apps/tablet-rn/src/components/SharedBoardCanvas.tsx
+      - apps/tablet-rn/src/screens/BoardScreen.tsx
+      - apps/tablet-rn/src/screens/TimelineScreen.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0543
+    quote: （S3-17）PC 主持台倒计时和音频重试/倍速按钮对比度与尺寸偏小
+    signed: true
+    given: 存在 S3-17：PC 主持台倒计时和音频重试/倍速按钮对比度与尺寸偏小
+    when: "在 `live-house.css` 对 `.vc-rate`/`.vc-retry` 补 `min-height: 24px`、适当增加触控内边距并调整前景色为高对比度语义 ink token，移除过淡的容器透明度衰减。"
+    then: 在 PC 主持台触发音频进度胶囊与倒计时条，在深浅主题下确认倍速/重试按钮高度不显拥挤且文字清晰。
+    allowed_paths:
+      - apps/pc-ui/src/styles/live-house.css
+      - apps/pc-ui/src/AudioProgressPill.tsx
+    verify: screenshot
+    status: 未完成
+  - id: REQ-0544
+    quote: （S3-19）平板网页端部分按钮的播报名称覆盖了可见文字
+    signed: true
+    given: 存在 S3-19：平板网页端部分按钮的播报名称覆盖了可见文字
+    when: 先在网页端复核实际无障碍树中冲突的按钮；最小改动是隐藏装饰性封面占位文字（`aria-hidden`）并让 `accessibilityLabel` 以可见文字开头。
+    then: 在平板网页端打开线索网格与聊天带头像按钮，对照浏览器无障碍树检查按钮播报名称是否包含其可见文字。
+    allowed_paths:
+      - apps/tablet-rn/src/v2/ClueCard.tsx
+      - apps/tablet-rn/src/v2/kit.tsx
+    verify: screenshot
     status: 未完成
