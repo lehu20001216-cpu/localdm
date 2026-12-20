@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0401",
+  "claims": [
+    {
+      "statement": "SharedBoardStore 在 flushPendingOps 中校验 scope 与 bindEpoch 并在切 scope 后调度新队列冲刷，在 restoreSnapshot 返回时按 seq/clientOpId 去重合并挂起期间到达的实时事件，并将 persistSnapshot 改造为单在途串行写入队列；已通过自动验收测试，未覆盖真机多端弱网实测。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0401/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0401.test.mjs",
+      "expect_exit": 0,
+      "commit": "65abffa2983f67ca40f0f7746739d4031cecc2cf",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

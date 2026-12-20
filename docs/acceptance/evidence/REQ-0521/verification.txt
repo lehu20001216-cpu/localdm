@@ -1,0 +1,20 @@
+REQ-0521 Verification Summary (b07-tablet-voice-audio, verify=device)
+=====================================================================
+Fix Commit: c7767aaddddc7960e5d35a10449324fe05df7582
+
+Changes:
+1. src/LocalDm.Tablet/TabletWebHost.AudioEndpoint.cs
+   - Added direct-voice branch on POST /tablet/say/audio via query `?direct=1` or header `x-localdm-direct-voice: 1`.
+   - Bypasses transcribe(samples) and does not return 503 when transcribe is null; still enforces auth (401), claimed role (403), admission (429), 413 byte limit, deadline (408), ReadWav validation (400), and TryCommitAudioIdentity session isolation before storing into TabletRecordingCache.
+2. apps/tablet-rn/src/data/useVoiceRecorderController.ts
+   - Added VoiceCaptureIntent ('transcribe' | 'direct'), VoiceDirectCommitPayload, optional `direct` flag on uploadAudio, optional `onDirectVoiceCommit` callback, and returned `voiceIntent`, `startDirectVoice`, `toggleDirectVoice`.
+   - Skips Apple Speech / server transcription when capturing in 'direct' mode.
+3. apps/tablet-rn/src/v2-pages/ChatCore.tsx
+   - Added optional `voiceIntent` and `onDirectVoicePress` props and rendered a 「直发语音」 button (`testID="talk-direct-voice-btn"`, `accessibilityLabel="直发语音"`) without modifying existing `talk-mic-btn` or accessibility attributes; reuses existing MessageAudioBlock rendering.
+
+Sandbox Verification:
+- Isolated C# verification confirmed direct=1 works with transcribe=null (HTTP 200, stored in TabletRecordingCache), non-direct without ASR still returns 503, and oversized payload still returns 413.
+- Tablet Jest tests: 12 suites / 82 tests passed; tsc --noEmit: 0 errors; ESLint: 0 errors.
+
+Pending Real-Device Verification:
+- End-to-end physical tablet recording, direct voice send, and playback on tablet + host remain to be verified on real devices.

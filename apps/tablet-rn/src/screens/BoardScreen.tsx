@@ -25,7 +25,7 @@ import {
 } from '../components/SharedBoardCanvas';
 import { Frame } from '../v2/Frame';
 import { ExtraIconButton } from '../v2-pages/icons';
-import { Avatar, IconButton, V2Pressable } from '../v2/kit';
+import { Avatar, IconButton, LiveStatusRegion, V2Pressable } from '../v2/kit';
 import { V2_LAYERS } from '../v2/layers';
 import { SONG, fade, mix, useV2 } from '../v2/theme';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
@@ -62,6 +62,10 @@ function BoardScreenContent({
       viewersLabel: { color: c.ink2 },
       syncBadge: { backgroundColor: mix(c.acc, 0.16), borderColor: mix(c.acc, 0.35) },
       syncBadgeText: { color: c.acc },
+      syncErrorBanner: { backgroundColor: mix(c.modelClaude, 0.14), borderColor: mix(c.modelClaude, 0.4) },
+      syncErrorText: { color: c.modelClaude },
+      syncRetryBtn: { backgroundColor: mix(c.modelClaude, 0.18) },
+      syncRetryText: { color: c.modelClaude },
       toolbar: { backgroundColor: mix(c.pop, 0.9), borderColor: c.hair },
       toolBtnActive: { backgroundColor: mix(c.acc, 0.22) },
       toolText: { color: mix(c.ink, 0.86) },
@@ -220,14 +224,15 @@ function BoardScreenContent({
     [roleMap],
   );
 
-  const cardsById = useMemo(() => {
-    const m = new Map(
-      app.catalog.cards
-        .filter((card) => card.isAvailable !== false)
-        .map((card) => [card.cardId, card]),
-    );
-    return m;
-  }, [app.catalog.cards]);
+  const availableCards = useMemo(
+    () => app.catalog.cards.filter((card) => card.isAvailable !== false),
+    [app.catalog.cards],
+  );
+
+  const cardsById = useMemo(
+    () => new Map(availableCards.map((card) => [card.cardId, card])),
+    [availableCards],
+  );
 
   // app.cardViews is mutated in place; build a reactive signature so flipping any card
   // invalidates resolveCardDisplay and refreshes native iOS elementsJson immediately.
@@ -465,8 +470,23 @@ function BoardScreenContent({
     [app, currentRoleId, showToast],
   );
 
+  const handleRetrySync = useCallback(() => {
+    void app.sharedBoard.syncFromServer().then(() => app.sharedBoard.flushPendingOps());
+  }, [app.sharedBoard]);
+
+  const handleDeleteElement = useCallback(
+    (id: string) => {
+      const res = app.sharedBoard.deleteElement(id);
+      if (!res.ok) {
+        showToast(res.error ?? '删除失败', 2600);
+      }
+    },
+    [app.sharedBoard, showToast],
+  );
+
   const viewers = app.sharedBoard.viewers;
   const pendingCount = app.sharedBoard.pendingCount;
+  const syncError = app.sharedBoard.lastError;
   const hasClipItem = app.appClipboard.hasItem(app.boardIsolationScope);
 
   const sharedTools =
@@ -776,7 +796,7 @@ function BoardScreenContent({
                 return el?.id ?? null;
               }}
               onUpdateElementText={(id, text) => app.sharedBoard.updateElementText(id, text)}
-              onDeleteElement={(id) => app.sharedBoard.deleteElement(id)}
+              onDeleteElement={handleDeleteElement}
               onDeleteStroke={(id) => app.sharedBoard.deleteOwnStroke(id)}
               onCopyElement={handleCopyElement}
               onOpenCard={(cardId) => app.jumpToCard(cardId)}
@@ -850,6 +870,25 @@ function BoardScreenContent({
                   </Text>
                 </View>
               ) : null}
+
+              {syncError ? (
+                <LiveStatusRegion
+                  mode="alert"
+                  testID="shared-board-error-banner"
+                  style={[styles.syncErrorBanner, themed.syncErrorBanner]}
+                >
+                  <Text style={[styles.syncErrorText, themed.syncErrorText]}>{syncError}</Text>
+                  <V2Pressable
+                    testID="shared-board-retry-btn"
+                    accessibilityRole="button"
+                    accessibilityLabel="重试同步"
+                    onPress={handleRetrySync}
+                    style={[styles.syncRetryBtn, themed.syncRetryBtn]}
+                  >
+                    <Text style={[styles.syncRetryText, themed.syncRetryText]}>重试</Text>
+                  </V2Pressable>
+                </LiveStatusRegion>
+              ) : null}
             </View>
 
             {/* Pen color strip when pen active */}
@@ -871,7 +910,11 @@ function BoardScreenContent({
 
             {/* 3-second bottom undo toast */}
             {undoToast ? (
-              <View testID="shared-board-toast" style={[styles.toast, themed.toast, { bottom: 82 + db }]}>
+              <LiveStatusRegion
+                mode="status"
+                testID="shared-board-toast"
+                style={[styles.toast, themed.toast, { bottom: 82 + db }]}
+              >
                 <Text style={[styles.toastText, themed.toastText]}>{undoToast}</Text>
                 {undoToast === '已清空我的内容' && app.sharedBoard.canUndo ? (
                   <V2Pressable
@@ -885,7 +928,7 @@ function BoardScreenContent({
                     <Text style={[styles.toastUndoText, themed.toastUndoText]}>撤销</Text>
                   </V2Pressable>
                 ) : null}
-              </View>
+              </LiveStatusRegion>
             ) : null}
           </View>
         )}
@@ -949,26 +992,31 @@ function BoardScreenContent({
           <View style={[styles.modalCard, themed.modalCard]}>
             <Text style={[styles.modalTitle, themed.modalTitle]}>选一张线索卡贴到黑板</Text>
             <ScrollView style={styles.cardList}>
-              {app.catalog.cards.length === 0 ? (
+              {availableCards.length === 0 ? (
                 <Text style={[styles.emptyCardsText, themed.emptyCardsText]}>当前还没有已公开的线索卡。</Text>
               ) : (
-                app.catalog.cards.map((card) => (
-                  <V2Pressable
-                    key={card.cardId}
-                    testID={`shared-pick-card-${card.cardId}`}
-                    onPress={() => {
-                      app.sharedBoard.addCardReference({
-                        cardId: card.cardId,
-                        sourceLabel: card.displayName,
-                      });
-                      setCardPickerOpen(false);
-                    }}
-                    style={[styles.cardPickRow, themed.cardPickRow]}
-                  >
-                    <Text style={[styles.cardPickTitle, themed.cardPickTitle]}>{card.displayName}</Text>
-                    <Text style={[styles.cardPickMeta, themed.cardPickMeta]}>{card.cardId}</Text>
-                  </V2Pressable>
-                ))
+                availableCards.map((card) => {
+                  const id = card.cardId;
+                  return (
+                    <V2Pressable
+                      key={id}
+                      testID={`shared-pick-card-${id}`}
+                      onPress={() => {
+                        app.sharedBoard.addCardReference({
+                          cardId: id,
+                          sourceLabel: card.displayName,
+                        });
+                        setCardPickerOpen(false);
+                      }}
+                      style={[styles.cardPickRow, themed.cardPickRow]}
+                    >
+                      <Text style={[styles.cardPickTitle, themed.cardPickTitle]}>{card.displayName}</Text>
+                      <Text style={[styles.cardPickMeta, themed.cardPickMeta]}>
+                        {card.groupDisplayName || card.groupName || '线索卡'}
+                      </Text>
+                    </V2Pressable>
+                  );
+                })
               )}
             </ScrollView>
             <View style={styles.modalActions}>
@@ -1069,6 +1117,27 @@ const styles = StyleSheet.create({
   },
   syncBadgeText: {
     fontSize: 12,
+  },
+  syncErrorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  syncErrorText: {
+    fontSize: 12,
+  },
+  syncRetryBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  syncRetryText: {
+    fontSize: 12,
+    fontWeight: '600',
   },
   toolbar: {
     position: 'absolute',

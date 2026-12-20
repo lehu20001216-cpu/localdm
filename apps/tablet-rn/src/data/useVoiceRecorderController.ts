@@ -20,7 +20,7 @@ import { useAndroidPcmRecorder } from './useAndroidPcmRecorder';
 import { finishVoiceInputTask } from './voiceInputTask';
 
 export const VOICE_STOP_TIMEOUT_MS = 5000;
-export const VOICE_MAX_DURATION_SECONDS = 60;
+export const VOICE_MAX_DURATION_SECONDS = 180;
 export const VOICE_DRAFT_MAX_LENGTH = 300;
 
 export const PCM_16K_PRESET = {
@@ -97,6 +97,7 @@ export function mergeVoiceDraftText(
 }
 
 export type VoiceMode = 'idle' | 'preparing' | 'recording' | 'transcribing';
+export type VoiceCaptureIntent = 'transcribe' | 'direct';
 export type VoiceInterruptionReason = 'inactive' | 'background' | 'error';
 
 export const DEFAULT_VOICE_INACTIVE_INTERRUPTED_MESSAGE = '已离开当前页面，录音已中断，返回后可重新录音';
@@ -130,6 +131,14 @@ export interface VoiceCommitPayload {
   identity: TabletTaskIdentity;
 }
 
+export interface VoiceDirectCommitPayload {
+  recordingId: string | null;
+  wav: Uint8Array;
+  contentType: string | undefined;
+  durationSeconds: number;
+  identity: TabletTaskIdentity;
+}
+
 export interface VoiceRecorderControllerConfig<TBefore = void> {
   app: VoiceRecorderControllerApp;
   hostBusy: boolean;
@@ -137,6 +146,7 @@ export interface VoiceRecorderControllerConfig<TBefore = void> {
   isActive?: boolean;
   canStart?: () => boolean;
   getDraft: () => string;
+  maxDraftLength?: number;
   messages: VoiceRecorderMessages;
   onError: (message: string) => void;
   onInterrupted?: (reason: VoiceInterruptionReason, message: string) => void;
@@ -148,11 +158,13 @@ export interface VoiceRecorderControllerConfig<TBefore = void> {
     identity: TabletTaskIdentity;
     wav: Uint8Array;
     contentType: string | undefined;
+    direct?: boolean;
     isCurrent: () => boolean;
   }) => Promise<VoiceUploadResponse | null>;
   extractServerRecordingSaved?: (payload: unknown) => boolean;
   reveal?: (params: { before: string; after: string; isCurrent: () => boolean }) => Promise<void>;
   onCommit: (payload: VoiceCommitPayload) => void;
+  onDirectVoiceCommit?: (payload: VoiceDirectCommitPayload) => Promise<void> | void;
   onFinally?: () => void;
 }
 
@@ -163,6 +175,7 @@ export interface VoiceCancelOptions {
 
 export interface VoiceRecorderController {
   voiceMode: VoiceMode;
+  voiceIntent: VoiceCaptureIntent;
   voiceActive: boolean;
   voiceBusy: boolean;
   secs: number;
@@ -170,9 +183,11 @@ export interface VoiceRecorderController {
   interruptionMessage: string | null;
   clearInterruption: () => void;
   startVoice: () => Promise<void>;
+  startDirectVoice: () => Promise<void>;
   stopVoice: () => Promise<void>;
   cancelVoice: (options?: VoiceCancelOptions) => Promise<void>;
   toggleVoice: () => void;
+  toggleDirectVoice: () => void;
 }
 
 type InternalPhase = 'idle' | 'preparing' | 'recording' | 'stopping';
@@ -203,6 +218,7 @@ export function useVoiceRecorderController<TBefore = void>(
   configRef.current = config;
 
   const [voiceMode, setVoiceMode] = useState<VoiceMode>('idle');
+  const [voiceIntent, setVoiceIntent] = useState<VoiceCaptureIntent>('transcribe');
   const [cancelling, setCancelling] = useState(false);
   const [secs, setSecs] = useState(0);
   const [interruptionReason, setInterruptionReason] = useState<VoiceInterruptionReason | null>(null);
@@ -218,6 +234,8 @@ export function useVoiceRecorderController<TBefore = void>(
 
   const phaseRef = useRef<InternalPhase>('idle');
   const voiceModeRef = useRef<VoiceMode>('idle');
+  const intentRef = useRef<VoiceCaptureIntent>('transcribe');
+  const secsRef = useRef(0);
   const recordingIdentityRef = useRef<TabletTaskIdentity | null>(null);
   const preparedRecorderRef = useRef<typeof recorder | null>(null);
   const attemptIdRef = useRef(0);
@@ -237,6 +255,11 @@ export function useVoiceRecorderController<TBefore = void>(
   const updateVoiceMode = useCallback((next: VoiceMode) => {
     voiceModeRef.current = next;
     if (mountedRef.current) setVoiceMode(next);
+  }, []);
+
+  const updateVoiceIntent = useCallback((next: VoiceCaptureIntent) => {
+    intentRef.current = next;
+    if (mountedRef.current) setVoiceIntent(next);
   }, []);
 
   const clearInterruption = useCallback(() => {
@@ -283,6 +306,7 @@ export function useVoiceRecorderController<TBefore = void>(
       recordingIdentityRef.current = null;
       const prepared = preparedRecorderRef.current;
       preparedRecorderRef.current = null;
+      updateVoiceIntent('transcribe');
       updateVoiceMode('idle');
       if (options?.reason && options?.message) {
         reportInterruption(options.reason, options.message);
@@ -313,6 +337,7 @@ export function useVoiceRecorderController<TBefore = void>(
     recordingIdentityRef.current = null;
     const activeRecorder = preparedRecorderRef.current ?? recorderRef.current;
     preparedRecorderRef.current = null;
+    updateVoiceIntent('transcribe');
     updateVoiceMode('idle');
     if (options?.reason && options?.message) {
       reportInterruption(options.reason, options.message);
@@ -334,9 +359,9 @@ export function useVoiceRecorderController<TBefore = void>(
         if (mountedRef.current) setCancelling(false);
       }
     }
-  }, [clearTimer, notifySessionEndedBestEffort, reportInterruption, updateVoiceMode]);
+  }, [clearTimer, notifySessionEndedBestEffort, reportInterruption, updateVoiceIntent, updateVoiceMode]);
 
-  const startVoice = useCallback(async (): Promise<void> => {
+  const startVoiceWithIntent = useCallback(async (intent: VoiceCaptureIntent): Promise<void> => {
     const cfg = configRef.current;
     if (Platform.OS === 'web') {
       cfg.onError(cfg.messages.webUnsupported);
@@ -378,6 +403,7 @@ export function useVoiceRecorderController<TBefore = void>(
       phaseRef.current = 'idle';
       recordingIdentityRef.current = null;
       preparedRecorderRef.current = null;
+      updateVoiceIntent('transcribe');
       updateVoiceMode('idle');
     };
 
@@ -398,16 +424,26 @@ export function useVoiceRecorderController<TBefore = void>(
     };
 
     phaseRef.current = 'preparing';
+    updateVoiceIntent(intent);
     updateVoiceMode('preparing');
     cfg.onStartAttempt?.();
 
     let preparedRecorder: typeof recorder | null = null;
     let audioModeEnabled = false;
     try {
-      const { granted } = await requestRecordingPermissionsAsync();
+      const permission = await requestRecordingPermissionsAsync();
+      const granted = Boolean(permission?.granted);
       if (!granted || !isCurrentAttempt()) {
         if (!granted && mountedRef.current && attemptIdRef.current === attemptId && isTaskIdentityCurrent(configRef.current.app, identity)) {
-          reportInterruption('error', '请允许使用麦克风');
+          const deniedPermanently =
+            typeof permission === 'object' &&
+            permission !== null &&
+            'canAskAgain' in permission &&
+            (permission as { canAskAgain?: boolean }).canAskAgain === false;
+          reportInterruption(
+            'error',
+            deniedPermanently ? '麦克风权限已被拒绝，请在系统设置中开启麦克风权限' : '请允许使用麦克风',
+          );
         }
         finishPreparation();
         return;
@@ -468,10 +504,14 @@ export function useVoiceRecorderController<TBefore = void>(
       }
       finishPreparation();
       if (wasCurrent) {
-        reportInterruption('error', `录音失败：${String(e)}`);
+        const detail = e instanceof Error ? e.message : String(e);
+        reportInterruption('error', `录音失败：${detail}`);
       }
     }
-  }, [clearInterruption, reportInterruption, updateVoiceMode]);
+  }, [clearInterruption, reportInterruption, updateVoiceIntent, updateVoiceMode]);
+
+  const startVoice = useCallback(() => startVoiceWithIntent('transcribe'), [startVoiceWithIntent]);
+  const startDirectVoice = useCallback(() => startVoiceWithIntent('direct'), [startVoiceWithIntent]);
 
   const stopVoice = useCallback(async (): Promise<void> => {
     if (phaseRef.current === 'preparing') {
@@ -482,6 +522,8 @@ export function useVoiceRecorderController<TBefore = void>(
     clearTimer();
     phaseRef.current = 'stopping';
     const identity = recordingIdentityRef.current;
+    const captureIntent = intentRef.current;
+    const capturedSecs = secsRef.current;
     const isCurrent = () =>
       mountedRef.current &&
       identity !== null &&
@@ -496,7 +538,12 @@ export function useVoiceRecorderController<TBefore = void>(
     try {
       await finishVoiceInputTask<
         { wav: Uint8Array; fileUri: string; cleanup: () => void },
-        { before: string; after: string; serverRecordingSaved: boolean }
+        {
+          before: string;
+          after: string;
+          serverRecordingSaved: boolean;
+          direct?: Omit<VoiceDirectCommitPayload, 'identity'>;
+        }
       >({
         isCurrent,
         stopAndRead: async () => {
@@ -552,6 +599,52 @@ export function useVoiceRecorderController<TBefore = void>(
               configRef.current.onError(configRef.current.messages.invalidWav);
               return null;
             }
+            if (captureIntent === 'direct') {
+              const contentType = isWav ? 'audio/wav' : undefined;
+              const resp = await configRef.current.uploadAudio({
+                identity,
+                wav,
+                contentType,
+                direct: true,
+                isCurrent,
+              });
+              if (!resp || !isCurrent()) return null;
+              if (resp.status !== 200) {
+                configRef.current.onError(
+                  mapVoiceTranscriptionHttpStatus(resp.status, {
+                    forbiddenMessage: configRef.current.messages.forbidden,
+                  }),
+                );
+                return null;
+              }
+              let recordingId: string | null = null;
+              try {
+                const payload: unknown = JSON.parse(await resp.text());
+                if (
+                  typeof payload === 'object' &&
+                  payload !== null &&
+                  'recordingId' in payload &&
+                  typeof (payload as { recordingId?: unknown }).recordingId === 'string'
+                ) {
+                  const trimmed = (payload as { recordingId: string }).recordingId.trim();
+                  recordingId = trimmed.length > 0 ? trimmed : null;
+                }
+              } catch {
+                recordingId = null;
+              }
+              if (!isCurrent()) return null;
+              return {
+                before: '',
+                after: '',
+                serverRecordingSaved: recordingId !== null,
+                direct: {
+                  recordingId,
+                  wav,
+                  contentType,
+                  durationSeconds: capturedSecs,
+                },
+              };
+            }
             let reportedError = false;
             const result = await defaultAppleSpeechController.transcribeWithFallback({
               fileUri,
@@ -601,10 +694,11 @@ export function useVoiceRecorderController<TBefore = void>(
               }
               return null;
             }
-            const merged = mergeVoiceDraftText(configRef.current.getDraft(), result.text);
+            const draftMaxLength = configRef.current.maxDraftLength ?? VOICE_DRAFT_MAX_LENGTH;
+            const merged = mergeVoiceDraftText(configRef.current.getDraft(), result.text, draftMaxLength);
             if (merged.unchanged) {
               configRef.current.onError(
-                merged.before.length >= VOICE_DRAFT_MAX_LENGTH
+                merged.before.length >= draftMaxLength
                   ? '输入框已满，先编辑或发送当前内容'
                   : '未识别到有效语音',
               );
@@ -619,19 +713,24 @@ export function useVoiceRecorderController<TBefore = void>(
             recording.cleanup();
           }
         },
-        reveal: async ({ before, after }) => {
-          if (configRef.current.reveal) {
+        reveal: async ({ before, after, direct }) => {
+          if (!direct && configRef.current.reveal) {
             await configRef.current.reveal({ before, after, isCurrent });
           }
         },
-        commit: ({ before, after, serverRecordingSaved }) => {
+        commit: ({ before, after, serverRecordingSaved, direct }) => {
           if (!identity) return;
+          if (direct) {
+            void configRef.current.onDirectVoiceCommit?.({ ...direct, identity });
+            return;
+          }
           configRef.current.onCommit({ before, after, serverRecordingSaved, identity });
         },
       });
     } catch (e) {
       if (isCurrent()) {
-        reportInterruption('error', `语音识别失败：${String(e)}`);
+        const detail = e instanceof Error ? e.message : String(e);
+        reportInterruption('error', `语音识别失败：${detail}`);
       }
     } finally {
       clipCleanup.current?.();
@@ -641,9 +740,10 @@ export function useVoiceRecorderController<TBefore = void>(
       preparedRecorderRef.current = null;
       clearTimer();
       configRef.current.onFinally?.();
+      updateVoiceIntent('transcribe');
       updateVoiceMode('idle');
     }
-  }, [cancelVoice, clearTimer, notifySessionEndedBestEffort, reportInterruption, updateVoiceMode]);
+  }, [cancelVoice, clearTimer, notifySessionEndedBestEffort, reportInterruption, updateVoiceIntent, updateVoiceMode]);
 
   stopRef.current = stopVoice;
 
@@ -654,6 +754,14 @@ export function useVoiceRecorderController<TBefore = void>(
       void stopVoice();
     }
   }, [startVoice, stopVoice]);
+
+  const toggleDirectVoice = useCallback(() => {
+    if (phaseRef.current === 'idle') {
+      void startDirectVoice();
+    } else if (phaseRef.current === 'preparing' || phaseRef.current === 'recording') {
+      void stopVoice();
+    }
+  }, [startDirectVoice, stopVoice]);
 
   useEffect(() => {
     isActiveRef.current = isActive;
@@ -689,12 +797,14 @@ export function useVoiceRecorderController<TBefore = void>(
   useEffect(() => {
     clearTimer();
     if (voiceMode !== 'preparing' && voiceMode !== 'recording') {
+      secsRef.current = 0;
       setSecs(0);
       return;
     }
     const t0 = Date.now();
     const id = setInterval(() => {
       const s = Math.floor((Date.now() - t0) / 1000);
+      secsRef.current = s;
       if (mountedRef.current) setSecs(s);
       if (s >= VOICE_MAX_DURATION_SECONDS) {
         clearTimer();
@@ -760,6 +870,7 @@ export function useVoiceRecorderController<TBefore = void>(
 
   return {
     voiceMode,
+    voiceIntent,
     voiceActive: voiceMode === 'preparing' || voiceMode === 'recording',
     voiceBusy: voiceMode === 'transcribing' || cancelling,
     secs,
@@ -767,8 +878,10 @@ export function useVoiceRecorderController<TBefore = void>(
     interruptionMessage,
     clearInterruption,
     startVoice,
+    startDirectVoice,
     stopVoice,
     cancelVoice,
     toggleVoice,
+    toggleDirectVoice,
   };
 }

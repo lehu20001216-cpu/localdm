@@ -11,6 +11,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAndroidBack } from '../../../components/androidSystemUi';
 import { WebDialogContainer } from '../../../components/WebDialogContainer';
 import { IconButton } from '../../../v2/primitives';
+import { LiveStatusRegion } from '../../../v2/liveRegion';
 import { V2_LAYERS } from '../../../v2/layers';
 import { SONG, useV2 } from '../../../v2/theme';
 import { MiniGameLobby } from '../lobby/MiniGameLobby';
@@ -357,7 +358,8 @@ export function MiniGameHost() {
           style={[styles.bannerStack, { zIndex: V2_LAYERS.minigameBanner }]}
         >
           {persistentAlert ? (
-            <View
+            <LiveStatusRegion
+              mode={persistentAlert.tone === 'urgent' ? 'alert' : 'status'}
               testID={`minigame-persistent-${persistentAlert.type}`}
               style={[
                 styles.alertBar,
@@ -438,11 +440,12 @@ export function MiniGameHost() {
                   </Pressable>
                 ) : null}
               </View>
-            </View>
+            </LiveStatusRegion>
           ) : null}
 
           {banner ? (
-            <View
+            <LiveStatusRegion
+              mode="status"
               testID={`minigame-transient-${banner.type}`}
               style={[
                 styles.alertBar,
@@ -471,7 +474,7 @@ export function MiniGameHost() {
                   <Text style={[styles.alertDismissText, { color: p.inkMuted }]}>忽略</Text>
                 </Pressable>
               </View>
-            </View>
+            </LiveStatusRegion>
           ) : null}
         </View>
       ) : null}

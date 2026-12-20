@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0313",
+  "claims": [
+    {
+      "statement": "BoardScreen 选线索卡弹窗改为遍历过滤 isAvailable !== false 后的 availableCards，并将卡片副标题改为显示分组名（groupDisplayName / groupName / 线索卡）而非内部 cardId；已通过自动验收测试，未覆盖真机视觉检查。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0313/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0313.test.mjs",
+      "expect_exit": 0,
+      "commit": "65abffa2983f67ca40f0f7746739d4031cecc2cf",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

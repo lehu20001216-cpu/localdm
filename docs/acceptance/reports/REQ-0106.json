@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0106",
+  "claims": [
+    {
+      "statement": "将 TabletWebHost.AudioEndpoint.cs 的音频字节上限调整为按 180 秒计算并预留 4096 字节 WAV 头余量（同时保留超限 413 防护与 ReadWav 校验），放宽 useVoiceRecorderController.ts 的录音时长上限至 180 秒，并将 iOS 端侧识别超时保护从 12.0 秒调整至 45.0 秒；满 60 秒带 44 字节 WAV 头的录音 POST /tablet/say/audio 不再返回 413。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0106/verification.txt"
+      ],
+      "command": "dotnet test tests/acceptance/dotnet --filter \"FullyQualifiedName~REQ0106\"",
+      "expect_exit": 0,
+      "commit": "c7767aaddddc7960e5d35a10449324fe05df7582",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}
