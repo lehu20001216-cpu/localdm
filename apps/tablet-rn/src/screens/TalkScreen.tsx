@@ -72,6 +72,7 @@ function shallowEqualTopicStates(a: readonly HintTopicState[], b: readonly HintT
 
 /**
  * 公开对话页状态容器：负责消息、推进提案、私密题卡与输入草稿/语音/线索附件逻辑，
+ * 语音识别结果仅写回 renderChat 内的 TextInput 草稿而不自动发送，
  * 渲染完全交由 V2 的 renderChat 回调完成。
  */
 export function TalkScreen({
@@ -696,6 +697,11 @@ const TalkComposer = React.memo(function TalkComposer({
     voiceSeconds: secs,
     canUndoVoice: Boolean(voiceInsertion && !voiceActive && !voiceBusy),
     onUndoVoice: retractVoice,
-    onMicPress: toggleVoice,
+    onMicPress: () => {
+      if (!voiceActive && !voiceBusy && hostSpeaking) {
+        app.stopSpeaking();
+      }
+      toggleVoice();
+    },
   });
 });
