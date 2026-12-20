@@ -6,7 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const rootDir = path.resolve(here, '..', 'dist-web');
+const rootDir = process.env.TABLET_WEB_DIR
+  ? path.resolve(process.env.TABLET_WEB_DIR)
+  : path.resolve(here, '..', 'dist-web');
 const host = '127.0.0.1';
 const port = Number(process.env.TABLET_WEB_PORT || 4174);
 
