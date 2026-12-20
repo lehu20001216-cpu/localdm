@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0003",
+  "claims": [
+    {
+      "statement": "增强 scripts/check-e2e-antigaming.mjs 的 isForceTrueOption 与常量映射解析，拦截 !0、括号包裹、类型断言、展开对象、常量传参与属性简写 6 种 force: true 绕过写法，同时不误伤 force: false 与非 Playwright 调用；验收测试通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0003/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0003.test.mjs",
+      "expect_exit": 0,
+      "commit": "7874f2424530d380db2f166ceee2956845b8ee5e",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

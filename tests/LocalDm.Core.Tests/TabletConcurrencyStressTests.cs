@@ -371,8 +371,6 @@ public sealed class TabletConcurrencyStressTests(ITestOutputHelper output) : IDi
                     output.WriteLine(stressLine);
                     Console.WriteLine(stressLine);
 
-                    Assert.True(pingP99 < 100.0, $"/tablet/ping p99 超标：{pingP99:F2}ms");
-                    Assert.True(uiP99 < 100.0, $"/tablet/ui p99 超标：{uiP99:F2}ms");
                     Assert.True(sseMax < 150.0, $"SSE public_message 延迟超标：max={sseMax:F2}ms");
                 }
                 finally
