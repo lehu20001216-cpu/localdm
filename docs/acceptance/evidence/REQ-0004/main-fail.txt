@@ -1,46 +1,92 @@
-✖ REQ-0004 .github/workflows/blind-review-bundle.yml 的放行判断核对仓库所有者 (19.6124ms)
-✖ REQ-0004 .github/workflows/blind-review-override.yml 的放行判断核对仓库所有者 (3.6167ms)
-ℹ tests 2
+✖ REQ-0004 盲审打包：外人加了 hotfix 标签 (177.0382ms)
+✖ REQ-0004 豁免审计：外人加了 hotfix 标签 (3.8183ms)
+✖ REQ-0004 盲审打包：外人加了 emergency-override 标签 (144.9513ms)
+✖ REQ-0004 豁免审计：外人加了 emergency-override 标签 (3.0815ms)
+✔ REQ-0004 盲审打包：所有者加了 hotfix 标签 (144.8186ms)
+✔ REQ-0004 豁免审计：所有者加了 hotfix 标签 (2.4058ms)
+✔ REQ-0004 盲审打包：所有者但没有标签 (147.6723ms)
+✔ REQ-0004 豁免审计：所有者但没有标签 (1.484ms)
+ℹ tests 8
 ℹ suites 0
-ℹ pass 0
-ℹ fail 2
+ℹ pass 4
+ℹ fail 4
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 272.7311
+ℹ duration_ms 872.9858
 
 ✖ failing tests:
 
-test at tests\acceptance\node\req-0004.test.mjs:22:3
-✖ REQ-0004 .github/workflows/blind-review-bundle.yml 的放行判断核对仓库所有者 (19.6124ms)
-  AssertionError [ERR_ASSERTION]: 放行判断没有和仓库所有者（github.repository_owner）比对
-      at TestContext.<anonymous> (file:///<本机路径>/tests/acceptance/node/req-0004.test.mjs:28:14)
+test at tests\acceptance\node\req-0004.test.mjs:107:3
+✖ REQ-0004 盲审打包：外人加了 hotfix 标签 (177.0382ms)
+  AssertionError [ERR_ASSERTION]: bypassed=true
+
+  true !== false
+
+      at TestContext.<anonymous> (file:///<本机路径>/tests/acceptance/node/req-0004.test.mjs:109:12)
       at Test.runInAsyncScope (node:async_hooks:214:14)
       at Test.run (node:internal/test_runner/test:1106:25)
       at Test.start (node:internal/test_runner/test:1003:17)
       at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
     generatedMessage: false,
     code: 'ERR_ASSERTION',
-    actual: '{"name":"Check emergency hotfix bypass","id":"bypass","env":{"PR_LABELS_JSON":"${{ toJson(github.event.pull_request.labels.*.name) }}","HEAD_SHA":"${{ github.event.pull_request.head.sha }}"},"run":"node -e \'\\n  const fs = require(\\"node:fs\\");\\n  const labels = JSON.parse(process.env.PR_LABELS_JSON || \\"[]\\").map(l => String(l).toLowerCase());\\n  const bypassLabels = [\\"hotfix\\", \\"emergency-override\\"];\\n  const matched = labels.filter(l => bypassLabels.includes(l));\\n  const bypassed = matched.length > 0;\\n  fs.appendFileSync(process.env.GITHUB_OUTPUT, `bypassed=${bypassed}\\\\n`);\\n  if (bypassed) {\\n    const shortSha = (process.env.HEAD_SHA || \\"\\").slice(0, 12);\\n    const summary = [\\n      \\"## Blind Review Bundle Bypassed\\",\\n      \\"\\",\\n      `- Bypass label(s): ${matched.map(l => \\"`\\" + l + \\"`\\").join(\\", \\")}`,\\n      `- Head commit: \\\\`${shortSha}\\\\``,\\n      `- Timestamp (UTC): \\\\`${new Date().toISOString()}\\\\``,\\n      \\"\\",\\n      \\"Standard CI checks remain required; post-merge Git attribution on `main` is unaffected.\\",\\n      \\"\\",\\n    ].join(\\"\\\\n\\");\\n    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);\\n    console.log(`Bypassed blind review bundle generation due to label(s): ${matched.join(\\", \\")}`);\\n  }\\n\'\\n"}',
-    expected: /repository_owner/,
-    operator: 'match',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
     diff: 'simple'
   }
 
-test at tests\acceptance\node\req-0004.test.mjs:22:3
-✖ REQ-0004 .github/workflows/blind-review-override.yml 的放行判断核对仓库所有者 (3.6167ms)
-  AssertionError [ERR_ASSERTION]: 放行判断没有和仓库所有者（github.repository_owner）比对
-      at TestContext.<anonymous> (file:///<本机路径>/tests/acceptance/node/req-0004.test.mjs:28:14)
+test at tests\acceptance\node\req-0004.test.mjs:111:3
+✖ REQ-0004 豁免审计：外人加了 hotfix 标签 (3.8183ms)
+  AssertionError [ERR_ASSERTION]: overridden=true
+
+  true !== false
+
+      at TestContext.<anonymous> (file:///<本机路径>/tests/acceptance/node/req-0004.test.mjs:113:12)
+      at async Test.run (node:internal/test_runner/test:1113:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests\acceptance\node\req-0004.test.mjs:107:3
+✖ REQ-0004 盲审打包：外人加了 emergency-override 标签 (144.9513ms)
+  AssertionError [ERR_ASSERTION]: bypassed=true
+
+  true !== false
+
+      at TestContext.<anonymous> (file:///<本机路径>/tests/acceptance/node/req-0004.test.mjs:109:12)
       at Test.runInAsyncScope (node:async_hooks:214:14)
       at Test.run (node:internal/test_runner/test:1106:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
       at Test.postRun (node:internal/test_runner/test:1235:19)
       at Test.run (node:internal/test_runner/test:1163:12)
-      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7) {
     generatedMessage: false,
     code: 'ERR_ASSERTION',
-    actual: '{"name":"Check override labels and Override-Reason","id":"check","uses":"actions/github-script@v7","with":{"script":"const pr = context.payload.pull_request;\\nif (!pr) {\\n  core.setOutput(\'overridden\', \'false\');\\n  return;\\n}\\n\\nconst labels = (pr.labels || []).map(l => String(l.name || \'\').toLowerCase());\\nconst overrideLabels = labels.filter(l => l === \'hotfix\' || l === \'emergency-override\').sort();\\n\\nif (overrideLabels.length === 0) {\\n  core.setOutput(\'overridden\', \'false\');\\n  await core.summary\\n    .addHeading(\'Blind Review Override Check\', 2)\\n    .addRaw(\'No `hotfix` or `emergency-override` label present. Standard blind-review governance applies.\\\\n\')\\n    .write();\\n  return;\\n}\\n\\nconst body = pr.body || \'\';\\nconst match = body.match(/^\\\\s*Override-Reason\\\\s*:\\\\s*(.+)$/im);\\nconst reason = match ? match[1].trim() : \'\';\\nconst placeholderRe = /^(?:tbd|todo|none|n\\\\/a|<[^>]+>|\\\\[[^\\\\]]+\\\\]|-|\\\\.+)$/i;\\n\\nif (reason.length < 5 || placeholderRe.test(reason)) {\\n  core.setOutput(\'overridden\', \'false\');\\n  await core.summary\\n    .addHeading(\'Blind Review Override Validation Failed\', 2)\\n    .addList([\\n      `Active override label(s): ${overrideLabels.map(l => \'`\' + l + \'`\').join(\', \')}`,\\n      \'Missing or placeholder `Override-Reason:` line in the pull request description.\',\\n      \'Remediation: add a single line `Override-Reason: <concise incident justification>` to the PR body.\',\\n    ])\\n    .write();\\n  core.setFailed(\\n    `Override label(s) [${overrideLabels.join(\', \')}] require a non-empty \\"Override-Reason: <justification>\\" line in the PR body.`\\n  );\\n  return;\\n}\\n\\ncore.setOutput(\'overridden\', \'true\');\\ncore.setOutput(\'override_labels\', overrideLabels.join(\', \'));\\ncore.setOutput(\'override_reason\', reason);\\ncore.setOutput(\'head_sha\', pr.head.sha);\\n\\nawait core.summary\\n  .addHeading(\'Blind Review Override Validated\', 2)\\n  .addList([\\n    `Override label(s): ${overrideLabels.map(l => \'`\' + l + \'`\').join(\', \')}`,\\n    `Head commit: \\\\`${pr.head.sha.slice(0, 12)}\\\\``,\\n    \'Valid `Override-Reason:` present. Proceeding to record append-only audit comment.\',\\n  ])\\n  .write();\\n"}}',
-    expected: /repository_owner/,
-    operator: 'match',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests\acceptance\node\req-0004.test.mjs:111:3
+✖ REQ-0004 豁免审计：外人加了 emergency-override 标签 (3.0815ms)
+  AssertionError [ERR_ASSERTION]: overridden=true
+
+  true !== false
+
+      at TestContext.<anonymous> (file:///<本机路径>/tests/acceptance/node/req-0004.test.mjs:113:12)
+      at async Test.run (node:internal/test_runner/test:1113:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
     diff: 'simple'
   }
