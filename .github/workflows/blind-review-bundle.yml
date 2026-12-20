@@ -1,14 +1,22 @@
 name: Blind Review Bundle
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description: 'Base commit SHA (default: HEAD^)'
+        required: false
+        type: string
+      head_sha:
+        description: 'Head commit SHA (default: current ref)'
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: blind-review-bundle-${{ github.event.pull_request.number }}
+  group: blind-review-bundle-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -17,65 +25,30 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Check emergency hotfix bypass
-        id: bypass
-        env:
-          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          node -e '
-            const fs = require("node:fs");
-            const labels = JSON.parse(process.env.PR_LABELS_JSON || "[]").map(l => String(l).toLowerCase());
-            const bypassLabels = ["hotfix", "emergency-override"];
-            const matched = labels.filter(l => bypassLabels.includes(l));
-            const bypassed = matched.length > 0;
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, `bypassed=${bypassed}\n`);
-            if (bypassed) {
-              const shortSha = (process.env.HEAD_SHA || "").slice(0, 12);
-              const summary = [
-                "## Blind Review Bundle Bypassed",
-                "",
-                `- Bypass label(s): ${matched.map(l => "`" + l + "`").join(", ")}`,
-                `- Head commit: \`${shortSha}\``,
-                `- Timestamp (UTC): \`${new Date().toISOString()}\``,
-                "",
-                "Standard CI checks remain required; post-merge Git attribution on `main` is unaffected.",
-                "",
-              ].join("\n");
-              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
-              console.log(`Bypassed blind review bundle generation due to label(s): ${matched.join(", ")}`);
-            }
-          '
-
       - name: Checkout repository
-        if: steps.bypass.outputs.bypassed != 'true'
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ inputs.head_sha || github.sha }}
 
       - name: Setup Node.js
-        if: steps.bypass.outputs.bypassed != 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '24'
 
       - name: Generate anonymized blind review bundle
-        if: steps.bypass.outputs.bypassed != 'true'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_HEAD_REF: ${{ github.head_ref }}
-          PR_AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
+          BASE_SHA: ${{ inputs.base_sha || '' }}
+          HEAD_SHA: ${{ inputs.head_sha || github.sha }}
         run: |
           set -eu
-          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
-            git fetch --no-tags --depth=0 origin "${BASE_SHA}" || true
+          BASE="${BASE_SHA:-$(git rev-parse HEAD^)}"
+          if ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=0 origin "${BASE}" || true
           fi
           OUT_DIR="${RUNNER_TEMP}/blind-review-bundle"
           node scripts/build-blind-review-bundle.mjs \
-            --base "${BASE_SHA}" \
+            --base "${BASE}" \
             --head "${HEAD_SHA}" \
             --out-dir "${OUT_DIR}" \
             --json > "${RUNNER_TEMP}/blind-review-manifest.json"
@@ -98,7 +71,6 @@ jobs:
           '
 
       - name: Upload blind-review-bundle artifact
-        if: steps.bypass.outputs.bypassed != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: blind-review-bundle

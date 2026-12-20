@@ -483,3 +483,25 @@ jobs:
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
             ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tail -60
           exit ${PIPESTATUS[0]}
+
+  # 汇总必过门禁：GitHub 分支保护只需勾选这一项为 Required status check，避免条件 skipped 的任务卡住 PR。
+  ci-gate:
+    name: ci-gate
+    if: always() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    needs: [provenance-gate, dotnet-core, dotnet, pc-ui, tablet-rn]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 汇总必过检查结果
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          node -e '
+            const results = JSON.parse(process.env.RESULTS || "[]");
+            console.log("Required job results:", results);
+            const bad = results.filter(r => r !== "success" && r !== "skipped");
+            if (bad.length > 0) {
+              console.error("ci-gate failed due to job results:", bad);
+              process.exit(1);
+            }
+          '
