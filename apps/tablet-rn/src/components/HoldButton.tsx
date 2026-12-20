@@ -22,7 +22,7 @@ import { playSfx } from '../utils/sfx';
 import { controlState, hitArea } from '../theme/touch';
 import { timing } from '../theme/designEasing';
 import { setPressScale } from '../theme/controlFeedback';
-import { LEADING, SPACE, COLORS, alpha as designAlpha } from '../theme/design';
+import { LEADING, SPACE, alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
 import { type KeyDownEventLike, webKeyProps } from '../utils/webKeyboard';
 

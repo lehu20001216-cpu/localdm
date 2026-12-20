@@ -53,9 +53,10 @@ export function StylusInkOverlay(props: StylusInkOverlayProps) {
 
   useEffect(() => {
     mounted.current = true;
+    const pointers = webPointers.current;
     return () => {
       mounted.current = false;
-      webPointers.current.clear();
+      pointers.clear();
       finish(true);
     };
     // Handlers read current props via refs; cancel only on mode change or unmount.

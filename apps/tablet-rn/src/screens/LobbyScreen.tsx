@@ -38,7 +38,10 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
   const api = app.api;
   const { generation, sessionId } = app.catalog;
   const instance = app.catalog.taskIdentity?.instanceId;
-  const packages = view && view.api === api && view.generation === generation && view.instance === instance ? view.packages : [];
+  const packages = useMemo(
+    () => (view && view.api === api && view.generation === generation && view.instance === instance ? view.packages : []),
+    [view, api, generation, instance],
+  );
   const [index, setIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [unavailable, setUnavailable] = useState(false);
@@ -47,7 +50,7 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
   const [selected, setSelected] = useState(false);
   const action = useRef<{ id: string; ctx: AdminActionContext } | null>(null);
   const opening = useRef(false);
-  const epoch = useRef(0);
+  const epoch = useRef({ value: 0 });
   const visible = packages.filter((_, n) =>
     Math.abs(circularOffset(n, index, packages.length)) <= (selected ? 0 : 3));
   const images = usePublicStoryCovers(app.online && !unavailable ? api : null, generation,
@@ -64,7 +67,7 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
       setTip('操作进行中，请稍候');
       return;
     }
-    const token = ++epoch.current;
+    const token = ++epoch.current.value;
     const api = app.api;
     const generation = app.catalog.generation;
     setLoading(true);
@@ -73,24 +76,25 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
     if (!initial) playSfx('tap');
     try {
       const list = await app.fetchPackages(true);
-      if (token !== epoch.current || api !== app.api || generation !== app.catalog.generation ||
+      if (token !== epoch.current.value || api !== app.api || generation !== app.catalog.generation ||
           instance !== app.catalog.taskIdentity?.instanceId) return;
       setView({api, generation, instance, packages: list});
       setIndex(i => !list.length ? 0 : list.length === 3 && i === 0 ? 1 : Math.min(list.length - 1, i));
       if (!initial) playSfx('land');
     } catch {
-      if (token === epoch.current) {
+      if (token === epoch.current.value) {
         setUnavailable(true);
         setTip('未能读取剧本，请刷新重试');
       }
     } finally {
-      if (token === epoch.current) setLoading(false);
+      if (token === epoch.current.value) setLoading(false);
     }
   }
   useEffect(() => {
     if (opening.current) return;
+    const epochState = epoch.current;
     void refresh(true);
-    return () => { ++epoch.current; action.current = null; };
+    return () => { ++epochState.value; action.current = null; };
     // 不因画面重渲染重复读库；换主机或目录代次后重新确认。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [app, api, generation, instance]);

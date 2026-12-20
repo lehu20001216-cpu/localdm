@@ -2,7 +2,6 @@ import { Canvas, Picture, Skia, type SkCanvas } from '@shopify/react-native-skia
 import React, { useEffect, useMemo } from 'react';
 import {
   cancelAnimation,
-  Easing,
   runOnJS,
   type SharedValue,
   useAnimatedReaction,

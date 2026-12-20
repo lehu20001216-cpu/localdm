@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0314",
+  "claims": [
+    {
+      "statement": "在 apps/tablet-rn/playwright.config.ts 新增窄分屏视口项目 ipad-split-600x820（600x820），并在 apps/tablet-rn/e2e/tablet-web.spec.ts 新增黑板、时间线和小游戏 3 条确定性 E2E 用例（共 7 条用例，不含 waitForTimeout 或 force: true），3 个视口共 21 条 Playwright 用例全部通过，验收测试通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0314/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0314.test.mjs",
+      "expect_exit": 0,
+      "commit": "618c0eb51cbe6334e4cf715d099578bd915daff9",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

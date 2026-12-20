@@ -1,5 +1,4 @@
 import { ActionPressable } from './ActionPressable';
-import { hitArea } from '../theme/touch';
 import { MODAL_ORIENTATIONS } from '../utils/modalOrientations';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -23,11 +22,9 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AbstractClueFace } from './AbstractClueFace';
-import { AppIcon } from './AppIcon';
 import { CardActionBar, type CardMoreMenuItem } from './CardActionBar';
 import { CardRelatedRecordsSheet, getRelatedDrawerWidth } from './CardRelatedRecordsSheet';
 import { ClueSeenMark } from './ClueSeenMark';
-import { GlassSurface } from './GlassSurface';
 import { WebDialogContainer } from './WebDialogContainer';
 import { NightFilterImage } from './NightFilterImage';
 import { SingleSideCardCover } from './SingleSideCardCover';
@@ -40,7 +37,7 @@ import { usePresentedCard } from './usePresentedCard';
 import { formatCardDisplayTitle, clueCardBorderRadius } from '../utils/cardsLayout';
 import { cardImageSource, isCardFaceVisible, prefetchCardImages } from '../data/pageImages';
 import { useTheme } from '../theme/ThemeContext';
-import { FONT, MOTION } from '../theme/tokens';
+import { FONT } from '../theme/tokens';
 import { rubberPosition, swipeSpring, swipeTarget, usePagedPosition } from '../utils/pagedPosition';
 import { playSfx } from '../utils/sfx';
 import { SPACE, alpha as designAlpha } from '../theme/design';
@@ -201,7 +198,7 @@ export function FullscreenCardViewer({
       clearTimeout(peekTimerRef.current);
       peekTimerRef.current = null;
     }
-  }, [activeCard?.cardId, scale, savedScale, tx, ty, savedTx, savedTy, rotateSV]);
+  }, [activeCard?.cardId, scale, savedScale, tx, ty, savedTx, savedTy, zoomedSV, rotateSV]);
 
   useEffect(() => {
     rotateSV.value = withTiming(rotateDeg, { duration: 220 });

@@ -1,6 +1,6 @@
 import { ActionPressable } from './ActionPressable';
 import { hitArea, targetFor } from '../theme/touch';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   Pressable,
@@ -11,14 +11,6 @@ import {
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
-import Animated, {
-  Easing,
-  Extrapolation,
-  interpolate,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
 import { AudioProgressPill } from './AudioProgressPill';
 import { withAlpha } from './chatPalette';
 import { GlassSurface } from './GlassSurface';
@@ -45,7 +37,6 @@ import { SPACE, COLORS, alpha as designAlpha, dur } from '../theme/design';
 import { designTransition } from '../theme/designAnimation';
 import { MotionView } from '../theme/cssMotion';
 import { easingSpec } from '../theme/designEasing';
-import { EASE, timing } from '../theme/designEasing';
 import { APP_COLORS } from '../theme/appColors';
 
 export interface ChatClueAlbum {
@@ -84,7 +75,6 @@ type RenderGroup =
   | { type: 'links'; links: EntityLinkChatBlock[]; key: string };
 
 const ALBUM_PREVIEW_COUNT = 3;
-const EASE_FAN_SPREAD = EASE.overshoot;
 
 /**
  * 富内容消息块渲染器：支持 text / clue_card / entity_link / action_card / audio_clip。
@@ -527,7 +517,6 @@ const ClueCardGalleryBlock = React.memo(function ClueCardGalleryBlock({
   const catalogCards = useAppSelector((s) => s.catalog.cards);
   const nightMode = useAppSelector((s) => s.night);
   const palette = useTheme();
-  const reducedMotion = useAppReducedMotion();
   const [hovered, setHovered] = useState(false);
   const photoRef = useRef<{
     measureInWindow?: (cb: (x: number, y: number, width: number, height: number) => void) => void;
@@ -554,7 +543,7 @@ const ClueCardGalleryBlock = React.memo(function ClueCardGalleryBlock({
       });
     }
     return out;
-  }, [refs, app.catalog.cards]);
+  }, [refs, catalogCards]);
 
   if (items.length === 0) return null;
 

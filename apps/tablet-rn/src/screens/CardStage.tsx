@@ -165,11 +165,15 @@ export function CardStage() {
     return true;
   });
   const [activeGroup, setActiveGroup] = useState<string>('ALL');
-  const matchingCards = useMemo(() => allOrdered.filter(card => {
-    if (!card.isAvailable || (activeGroup !== 'ALL' && card.groupName !== activeGroup)) return false;
-    const opened = app.hasInspectedCard?.(card.cardId) ?? !!card.inspected;
-    return (readFilter === 'all' || opened === (readFilter === 'opened')) && matchesClue(card, query, opened);
-  }), [app, app.cardInspectionRevision, allOrdered, activeGroup, query, readFilter]);
+  const cardInspectionRevision = app.cardInspectionRevision;
+  const matchingCards = useMemo(() => {
+    void cardInspectionRevision;
+    return allOrdered.filter(card => {
+      if (!card.isAvailable || (activeGroup !== 'ALL' && card.groupName !== activeGroup)) return false;
+      const opened = app.hasInspectedCard?.(card.cardId) ?? !!card.inspected;
+      return (readFilter === 'all' || opened === (readFilter === 'opened')) && matchesClue(card, query, opened);
+    });
+  }, [app, cardInspectionRevision, allOrdered, activeGroup, query, readFilter]);
   const visibleCards = focus?.from ? focus.album : matchingCards;
 
   const [selectedId, setSelectedId] = useState<string | null>(() => app.pendingFocusCardId);
@@ -397,7 +401,7 @@ export function CardStage() {
       return { name, rows, start, count: cards.length };
     });
     return { layout, offsets };
-  }, [sections, flatWidth, target]);
+  }, [sections, flatWidth, target, sectionPad]);
   const userScroll = useRef(false);
   const scrollY = useRef(0);
   const jumpGrid = useCallback(
@@ -1217,8 +1221,9 @@ function FocusLayer({
     p.value = reduced ? 1 : withTiming(1, APP_MOTION.clueFlight);
   }, [p, reduced]);
 
+  const cardId = card?.cardId;
   useEffect(() => {
-    if (!card) {
+    if (!cardId) {
       onClosed();
       return;
     }
@@ -1232,7 +1237,7 @@ function FocusLayer({
     zoomedSV.value = false;
     setRowDisabled(false);
   }, [
-    card?.cardId,
+    cardId,
     index,
     cards.length,
     size.w,

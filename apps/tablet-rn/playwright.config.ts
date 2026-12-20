@@ -15,6 +15,10 @@ export default defineConfig({
   },
   projects: [
     {
+      name: 'ipad-split-600x820',
+      use: { viewport: { width: 600, height: 820 } },
+    },
+    {
       name: 'ipad-portrait-768x1024',
       use: { viewport: { width: 768, height: 1024 } },
     },

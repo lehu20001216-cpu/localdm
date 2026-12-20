@@ -92,13 +92,19 @@ function useChatCards(app: Session, available: readonly ClueCard[], source: 'cha
     const view = app.cardView(card.cardId);
     return Number(view.showBack) + 2 * Number(view.seen);
   }).join('');
-  const availableCards = useMemo<V2Clue[]>(() => app.readerAuthorizationPending ? [] : available.map((card, i) => ({
-    id: card.cardId, group: card.groupName, order: card.sourceOrder,
-    ratio: cardFaceAspectRatio(card, false), backRatio: cardFaceAspectRatio(card, true),
-    hasBack: card.hasBack, showBack: (Number(flags[i]) & 1) !== 0,
-    opened: app.hasInspectedCard(card.cardId), seen: (Number(flags[i]) & 2) !== 0, fresh: false,
-    bookmarked: bookmarkedIds.has(card.cardId),
-  })), [available, flags, app, app.cardInspectionRevision, app.readerAuthorizationPending, scope, bookmarkedIds]);
+  const cardInspectionRevision = app.cardInspectionRevision;
+  const readerAuthorizationPending = app.readerAuthorizationPending;
+  const availableCards = useMemo<V2Clue[]>(() => {
+    void cardInspectionRevision;
+    void scope;
+    return readerAuthorizationPending ? [] : available.map((card, i) => ({
+      id: card.cardId, group: card.groupName, order: card.sourceOrder,
+      ratio: cardFaceAspectRatio(card, false), backRatio: cardFaceAspectRatio(card, true),
+      hasBack: card.hasBack, showBack: (Number(flags[i]) & 1) !== 0,
+      opened: app.hasInspectedCard(card.cardId), seen: (Number(flags[i]) & 2) !== 0, fresh: false,
+      bookmarked: bookmarkedIds.has(card.cardId),
+    }));
+  }, [available, flags, app, cardInspectionRevision, readerAuthorizationPending, scope, bookmarkedIds]);
   const byId = useMemo(() => new Map(availableCards.map(c => [c.id, c])), [availableCards]);
   const current = useCallback((id: string) => {
     if (scope !== comparisonScope(app) || app.readerAuthorizationPending) return;
@@ -170,13 +176,22 @@ function useConversation(chrome: Chrome, available: readonly ClueCard[], source:
   const mine = app.myRoleId;
   const useSeatPhotos = shouldUseSeatPhotos(roles);
   const hostModelLabel = publicHostModelLabel(app.ui.hostModelLabel) ?? undefined;
-  const meAvatar = useMemo(() => avatar(app, resolveMyAvatar(app.effectiveMeAvatar, app.myRole ?? undefined, roles, useSeatPhotos)),
-    [app, app.meAvatar, roles, app.api, mine, useSeatPhotos, hostModelLabel]);
-  const hostAvatar = useMemo(() => avatar(app, resolveHostAvatar(app.effectiveHostAvatar, roles, useSeatPhotos)),
-    [app, app.hostAvatar, roles, app.api, useSeatPhotos, hostModelLabel]);
-  const peer = useCallback((roleId?: string | null, speakerName?: string | null, isAll?: boolean) =>
-    avatar(app, resolvePeerAvatar({ roleId, speakerName, isAll, roles, catalogAvatars: avatars, useSeatPhotos })),
-  [app, roles, avatars, app.api, useSeatPhotos, hostModelLabel]);
+  const { api, meAvatar: meAvatarKey, hostAvatar: hostAvatarKey } = app;
+  const meAvatar = useMemo(() => {
+    void api;
+    void meAvatarKey;
+    void mine;
+    return avatar(app, resolveMyAvatar(app.effectiveMeAvatar, app.myRole ?? undefined, roles, useSeatPhotos));
+  }, [app, meAvatarKey, roles, api, mine, useSeatPhotos]);
+  const hostAvatar = useMemo(() => {
+    void api;
+    void hostAvatarKey;
+    return avatar(app, resolveHostAvatar(app.effectiveHostAvatar, roles, useSeatPhotos));
+  }, [app, hostAvatarKey, roles, api, useSeatPhotos]);
+  const peer = useCallback((roleId?: string | null, speakerName?: string | null, isAll?: boolean) => {
+    void api;
+    return avatar(app, resolvePeerAvatar({ roleId, speakerName, isAll, roles, catalogAvatars: avatars, useSeatPhotos }));
+  }, [app, roles, avatars, api, useSeatPhotos]);
   const peers = useMemo(() => roles.filter(r => r.roleId !== mine).map(r => ({
     id: r.roleId, name: r.displayName, avatar: peer(r.roleId, r.displayName),
   })), [roles, mine, peer]);
@@ -311,9 +326,12 @@ export function PrivateChatPort({ chrome, binding: b }: { chrome: Chrome; bindin
   const pending = app.pendingWhisper;
   const stream = app.streamingWhisper;
   const mine = app.myRoleId;
+  const whisperMessages = app.whisperMessages;
+  const readerAuthorizationPending = app.readerAuthorizationPending;
+  const { failed: failedWhisper, retry: retryWhisper } = b;
   const messages = useMemo<ChatMessage[]>(() => {
-    if (!mine || app.readerAuthorizationPending) return [];
-    const source = app.whisperMessages;
+    if (!mine || readerAuthorizationPending) return [];
+    const source = whisperMessages;
     const pendingUserConfirmed = pending != null && hasPendingWhisperUserMessage(source, pending);
     const pendingReplyConfirmed = pending != null && isPendingWhisperConfirmed(source, pending);
     const headers = computeWhisperShowHeaders(source);
@@ -326,12 +344,12 @@ export function PrivateChatPort({ chrome, binding: b }: { chrome: Chrome; bindin
         ? { ...meta, kind: 'host', isLatest: n === source.length - 1 && (!pending || pendingReplyConfirmed), canReplay: false }
         : { ...meta, kind: 'me', sendState: m.pending ? 'pending' : 'sent' };
     });
-    const tail = pending ? (pendingUserConfirmed ? null : pending) : b.failed;
+    const tail = pending ? (pendingUserConfirmed ? null : pending) : failedWhisper;
     if (tail) {
       rows.push({
-        id: pending?.requestId ?? b.failed!.id, kind: 'me', text: tail.text, showHeader: rows.at(-1)?.kind !== 'me',
+        id: pending?.requestId ?? failedWhisper!.id, kind: 'me', text: tail.text, showHeader: rows.at(-1)?.kind !== 'me',
         clues: tail.attachedCardIds.flatMap(key => { const card = byId.get(key); return card ? [card] : []; }),
-        sendState: pending ? 'pending' : 'failed', onResend: pending ? undefined : b.retry,
+        sendState: pending ? 'pending' : 'failed', onResend: pending ? undefined : retryWhisper,
       });
     }
     if (pending && !pendingReplyConfirmed && stream?.requestId === pending.requestId && stream.text.trim()) {
@@ -339,7 +357,7 @@ export function PrivateChatPort({ chrome, binding: b }: { chrome: Chrome; bindin
         revealedCount: [...stream.text].length, isLatest: true, canReplay: false });
     }
     return rows;
-  }, [app, app.whisperMessages, app.readerAuthorizationPending, mine, pending, stream, b.failed, b.retry, byId, rich]);
+  }, [whisperMessages, readerAuthorizationPending, mine, pending, stream, failedWhisper, retryWhisper, byId, rich]);
   const focusMessageId = useMemo(() => {
     const pendingFocus = app.pendingFocusMessage;
     if (!pendingFocus || pendingFocus.channel !== 'whisper') return null;
@@ -370,8 +388,11 @@ export function PrivateChatPort({ chrome, binding: b }: { chrome: Chrome; bindin
 export function PublicChatPort({ chrome, binding: b }: { chrome: Chrome; binding: TalkBinding }) {
   const { app, base, peer, rich, modals, noteTip, dismissNoteTip } = useConversation(chrome, b.available, 'chat');
   const stream = app.streamingPublicMessage;
+  const { messages: publicMessages, onReplay: handleReplay } = b;
+  const { myRoleId, online, hostBusy, hostSpeaking, myRole } = app;
+  const catalogRoles = app.catalog.roles;
   const messages = useMemo<ChatMessage[]>(() => {
-    const list = buildPublicMessagePresentations(b.messages, { roles: app.catalog.roles, mine: app.myRoleId, online: app.online });
+    const list = buildPublicMessagePresentations(publicMessages, { roles: catalogRoles, mine: myRoleId, online });
     const lastFlow = list.filter(p => p.speaker.side === 'system').at(-1);
     const latest = list.filter(p => p.speaker.side === 'host').at(-1);
     const rows = list.map((item): ChatMessage => {
@@ -382,12 +403,12 @@ export function PublicChatPort({ chrome, binding: b }: { chrome: Chrome; binding
       if (s.side === 'host') return {
         ...body, id, kind: 'host', isLatest: item === latest && !stream, showHeader,
         modelLabel: publicHostModelLabel(m.hostModelLabel) ?? undefined,
-        canReplay: !!m.messageId && app.online && !!app.myRoleId && !app.hostBusy && !app.hostSpeaking,
-        onReplay: m.messageId ? () => b.onReplay(m.messageId!) : undefined,
+        canReplay: !!m.messageId && online && !!myRoleId && !hostBusy && !hostSpeaking,
+        onReplay: m.messageId ? () => handleReplay(m.messageId!) : undefined,
       };
       return { ...body, id, kind: s.side, showHeader, speakerId: s.roleId ?? undefined,
         speakerName: s.speakerName ?? undefined, avatar: s.side === 'peer' ? peer(s.roleId, s.speakerName, s.isAll) : undefined,
-        mentionsMe: s.side !== 'me' && !!app.myRole && splitMentions(body.text, [app.myRole.displayName]).some(part => part.isMention),
+        mentionsMe: s.side !== 'me' && !!myRole && splitMentions(body.text, [myRole.displayName]).some(part => part.isMention),
         sendState: m.pending ? 'pending' : 'sent' };
     });
     // 服务端只发送实际已到的增量，不预置下一句或伪造延迟。
@@ -396,7 +417,7 @@ export function PublicChatPort({ chrome, binding: b }: { chrome: Chrome; binding
       isLatest: true, revealedCount: [...stream.text].length, canReplay: false,
     });
     return rows;
-  }, [app, app.catalog.roles, app.myRoleId, app.online, app.hostBusy, app.hostSpeaking, stream, b.messages, b.onReplay, peer, rich]);
+  }, [catalogRoles, myRoleId, myRole, online, hostBusy, hostSpeaking, stream, publicMessages, handleReplay, peer, rich]);
   const focusMessageId = useMemo(() => {
     const pendingFocus = app.pendingFocusMessage;
     if (!pendingFocus || pendingFocus.channel !== 'talk') return null;

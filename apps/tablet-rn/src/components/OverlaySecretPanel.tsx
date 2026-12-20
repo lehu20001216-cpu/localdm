@@ -22,12 +22,10 @@ import { FONT } from '../theme/tokens';
 import { SPACE, COLORS, alpha as designAlpha, del, dur } from '../theme/design';
 import type { MotionName } from '../theme/design';
 import { bezierParams, easingSpec } from '../theme/designEasing';
-import { APP_COLORS } from '../theme/appColors';
 import { designAnimation, designTransition } from '../theme/designAnimation';
 import { MotionView } from '../theme/cssMotion';
 
 const SEAL_CIRC = 138.2; // 2 * pi * 22
-const SHORT_CIRC = 100.5; // 2 * pi * 16
 
 /** 采样三次贝塞尔曲线 Y 值（Newton-Raphson 近似），用于 SVG ring 平滑动画。 */
 function cubicBezierY(t: number, p1x: number, p1y: number, p2x: number, p2y: number): number {
@@ -688,10 +686,10 @@ function PasscodeCell({
   reducedMotion: boolean;
 }) {
   const palette = useTheme();
-  const popMotion = useMemo(
-    () => (filled ? designAnimation('b2tab_pop', '#sM .code span', { reducedMotion }) : null),
-    [char, filled, reducedMotion],
-  );
+  const popMotion = useMemo(() => {
+    void char;
+    return filled ? designAnimation('b2tab_pop', '#sM .code span', { reducedMotion }) : null;
+  }, [char, filled, reducedMotion]);
 
   return (
     <MotionView

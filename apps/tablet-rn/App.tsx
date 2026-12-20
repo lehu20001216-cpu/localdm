@@ -9,9 +9,7 @@ import { friction } from './src/data/friction';
 import { ExperienceSampler } from './src/components/ExperienceSampler';
 import { AppStateProvider, useAppState } from './src/data/AppStateContext';
 import { FIXTURE_WHISPER } from './src/data/fixtures';
-import { parsePrivateMessages, type Section, type Stage } from './src/data/models';
-import { applyParitySceneQuery } from './src/data/parityShowcase';
-import { watchParityDeepLink } from './src/data/parityDeepLink';
+import { parsePrivateMessages, type Stage } from './src/data/models';
 import { DownloadScreen } from './src/screens/DownloadScreen';
 import { ConnectScreen } from './src/screens/ConnectScreen';
 import { RolePickScreen } from './src/screens/RolePickScreen';
@@ -38,10 +36,6 @@ function applyWebQueryShowcase(app: AppState): { forceCameraUnavailable: boolean
     return { forceCameraUnavailable: false };
   }
   const params = new URLSearchParams(window.location.search);
-  const parityRes = applyParitySceneQuery(app, params);
-  if (parityRes.active) {
-    return { forceCameraUnavailable: parityRes.forceCameraUnavailable };
-  }
   const stageParam = params.get('stage') as Stage | null;
   if (!stageParam && params.get('demo') !== '1') {
     return { forceCameraUnavailable: false };
@@ -52,7 +46,15 @@ function applyWebQueryShowcase(app: AppState): { forceCameraUnavailable: boolean
   app.serverAddress = '192.168.1.20:5188';
   if (stageParam) app.stage = stageParam;
   const sec = params.get('section');
-  if (sec === 'book' || sec === 'cards' || sec === 'manual' || sec === 'talk' || sec === 'whisper') {
+  if (
+    sec === 'book'
+    || sec === 'cards'
+    || sec === 'manual'
+    || sec === 'talk'
+    || sec === 'whisper'
+    || sec === 'board'
+    || sec === 'timeline'
+  ) {
     app.section = sec;
   }
   const theme = params.get('theme');
@@ -320,15 +322,43 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    let stopParityLink: (() => void) | null = null;
     const { forceCameraUnavailable } = applyWebQueryShowcase(app);
     if (forceCameraUnavailable) setCamOff(true);
-    // 原生端入口：只有模拟器构建（EXPO_PUBLIC_PARITY=1）才订阅 `localdm://parity?scene=…`，
-    // 走的是 parityShowcase 里同一套数据注入；ipa / 真机构建里 watchParityDeepLink 直接返回空订阅。
-    const stopParityLink = watchParityDeepLink(app, (res) => {
-      if (res.forceCameraUnavailable) setCamOff(true);
-    });
+
+    if (__DEV__) {
+      // 原生端入口：仅开发构建动态加载对照演示模块，生产包可完全 tree-shake；
+      // ipa / 真机构建不走此分支，未开启 EXPO_PUBLIC_PARITY=1 时亦为空订阅。
+      void import('./src/data/parityDeepLink')
+        .then(({ watchParityDeepLink }) => {
+          const stop = watchParityDeepLink(app, (res) => {
+            if (active && res.forceCameraUnavailable) setCamOff(true);
+          });
+          if (!active) {
+            stop();
+            return;
+          }
+          stopParityLink = stop;
+        })
+        .catch(() => {});
+    }
 
     void (async () => {
+      if (__DEV__ && Platform.OS === 'web' && typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        if (params.has('parity')) {
+          try {
+            const { applyParitySceneQuery } = await import('./src/data/parityShowcase');
+            if (!active) return;
+            const parityRes = applyParitySceneQuery(app, params);
+            if (parityRes.active && parityRes.forceCameraUnavailable) {
+              setCamOff(true);
+            }
+          } catch {
+            // ignore dev parity loader error
+          }
+        }
+      }
       await Promise.all([
         app.showDemoMode ? Promise.resolve() : app.loadLocalPrefs(),
         ensureLocalFonts(),
@@ -351,7 +381,7 @@ export default function App() {
 
     return () => {
       active = false;
-      stopParityLink();
+      stopParityLink?.();
       sub.remove();
       app.dispose();
     };

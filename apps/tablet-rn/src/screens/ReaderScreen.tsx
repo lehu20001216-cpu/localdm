@@ -355,12 +355,13 @@ export function ReaderScreen({
     if (isRole && Platform.OS !== 'web') preloadUnsealSfx();
   }, [isRole]);
 
+  const pendingToast = app.pendingToast;
   useEffect(() => {
-    if (app.pendingToast) {
-      showToast(app.pendingToast);
+    if (pendingToast) {
+      showToast(pendingToast);
       app.pendingToast = null;
     }
-  }, [app.pendingToast]);
+  }, [app, pendingToast]);
 
   const splitPersonalBoard = Boolean(isRole && app.personalBoardOpen && !isPortrait);
   const effectiveW = splitPersonalBoard ? Math.round(winW / 2) : winW;
@@ -1413,12 +1414,12 @@ const TrioPageSlot = React.memo(function TrioPageSlot({
                     boxShadow: `0 30px 60px -28px ${designAlpha(APP_COLORS.black, 0.78)}`,
                   } as unknown as Record<string, unknown>)
       : null;
-  const flashRimMotion = useMemo(
-    () => flashRim
+  const flashRimMotion = useMemo(() => {
+    void flashRimKey;
+    return flashRim
       ? designAnimation('t4s3flash', '#t4s3 .pp.flash .flash-rim', { reducedMotion })
-      : null,
-    [flashRim, flashRimKey, reducedMotion],
-  );
+      : null;
+  }, [flashRim, flashRimKey, reducedMotion]);
 
   return (
     <Animated.View
@@ -1896,13 +1897,27 @@ function FullscreenReaderOverlay({
     isZoomedSV.value = isZoomed ? 1 : 0;
   }, [isZoomed, isZoomedSV]);
 
+  const fsLayoutRef = useRef({
+    containedW: containedRect.width,
+    containedH: containedRect.height,
+    fsAvailW,
+    winH,
+  });
+  fsLayoutRef.current = {
+    containedW: containedRect.width,
+    containedH: containedRect.height,
+    fsAvailW,
+    winH,
+  };
+
   useEffect(() => {
     setClearedTick(0);
     setUnlockStatus('idle');
     // 保持当前缩放倍数，翻页时回到新页左上角（R-03）
+    const { containedW, containedH, fsAvailW: availW, winH: availH } = fsLayoutRef.current;
     const curScale = savedScale.value > 1.05 ? savedScale.value : 1;
-    const nextTx = curScale > 1.05 ? Math.max(0, (containedRect.width * curScale - fsAvailW) / 2) : 0;
-    const nextTy = curScale > 1.05 ? Math.max(0, (containedRect.height * curScale - winH) / 2) : 0;
+    const nextTx = curScale > 1.05 ? Math.max(0, (containedW * curScale - availW) / 2) : 0;
+    const nextTy = curScale > 1.05 ? Math.max(0, (containedH * curScale - availH) / 2) : 0;
     scale.value = curScale;
     savedScale.value = curScale;
     tx.value = nextTx;
@@ -1911,7 +1926,7 @@ function FullscreenReaderOverlay({
     savedTy.value = nextTy;
     dismissY.value = 0;
     transformRef.current = { scale: curScale, tx: nextTx, ty: nextTy };
-  }, [page]);
+  }, [page, scale, savedScale, tx, ty, savedTx, savedTy, dismissY]);
 
   useEffect(() => {
     if (!isRole || typeof PencilKitBridge?.preloadDrawings !== 'function') return;
@@ -2453,10 +2468,10 @@ function FullscreenReaderOverlay({
 
   const strokes = app.readerNotes?.strokesFor?.(inkPage) ?? [];
   const pageIsCleared = clearedTick > 0 && strokes.length === 0 && eraseProgress === 0;
-  const flashRimMotion = useMemo(
-    () => (flashRim ? designAnimation('t4s3flash', '#t4s3 .pp.flash .flash-rim', { reducedMotion }) : null),
-    [flashRim, flashRimKey, reducedMotion],
-  );
+  const flashRimMotion = useMemo(() => {
+    void flashRimKey;
+    return flashRim ? designAnimation('t4s3flash', '#t4s3 .pp.flash .flash-rim', { reducedMotion }) : null;
+  }, [flashRim, flashRimKey, reducedMotion]);
 
   const mapPointToNorm = (x: number, y: number) => {
     const { scale: curS, tx: curTx, ty: curTy } = transformRef.current;

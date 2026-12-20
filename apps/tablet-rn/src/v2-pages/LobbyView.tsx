@@ -3,7 +3,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, type SharedValue, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
-import { APP_MOTION } from '../theme/appMotion';
 import { toggleButtonA11y } from '../components/webAria';
 import {
   carouselOffsetX,
@@ -16,7 +15,7 @@ import {
 import { chineseNumber } from '../v2/fanLayout';
 import { Capsule, Glow, HoldDial, IconButton, LiveStatusRegion, MainRegion, ScreenHeading, TextButton, Toast, V2Pressable } from '../v2/kit';
 import { MOTION } from '../v2/motion';
-import { SHADOW, SONG, fade, useV2 } from '../v2/theme';
+import { SONG, fade, useV2 } from '../v2/theme';
 import { DevicesModal, type DeviceItem } from './DevicesModal';
 import { ExtraIconButton } from './icons';
 import { AdminNoticeBanner, PageDots, StoryCoverArt } from './kitExtra';
