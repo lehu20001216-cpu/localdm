@@ -110,7 +110,11 @@ function defaultRunStryker({ kind, entries, testCmd, root, timeoutMs }) {
         output: `${r.stdout || ''}\n${r.stderr || ''}`,
       }
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 })
+      } catch {
+        // Windows 临时目录句柄释放延迟不应覆盖真实变异测试结论
+      }
     }
   }
 
@@ -132,7 +136,7 @@ function defaultRunStryker({ kind, entries, testCmd, root, timeoutMs }) {
     const r = spawnSync('dotnet', [
       'dotnet-stryker',
       '--project', csproj,
-      '--test-project', 'tests/acceptance/dotnet/LocalDm.AcceptanceTests.csproj',
+      '--test-project', 'tests/acceptance/dotnet/LocalDm.Acceptance.Tests.csproj',
       '--mutate', mutateExpr,
       '--reporter', 'json',
     ], {
