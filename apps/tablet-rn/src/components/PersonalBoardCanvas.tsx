@@ -96,6 +96,7 @@ interface BoardItemCardProps {
   initialEditing?: boolean;
   scale: number;
   onSelect: () => void;
+  onDragStateChange?: (dragging: boolean) => void;
   onMove: (toX: number, toY: number) => void;
   onResize?: (frame: BoardRect, autoWidth: boolean) => void;
   onCopy?: () => void;
@@ -113,6 +114,7 @@ function BoardItemCard({
   initialEditing = false,
   scale,
   onSelect,
+  onDragStateChange,
   onMove,
   onResize,
   onCopy,
@@ -126,8 +128,10 @@ function BoardItemCard({
   const [resizePreview, setResizePreview] = useState<TextBoxFrame | null>(null);
   const [editing, setEditing] = useState(initialEditing);
   const [draft, setDraft] = useState(entry.text);
-  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dragActiveRef = useRef(false);
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const onDragStateChangeRef = useRef(onDragStateChange);
+  onDragStateChangeRef.current = onDragStateChange;
   const frameRef = useRef(frame);
   frameRef.current = frame;
   const scaleRef = useRef(scale);
@@ -146,51 +150,31 @@ function BoardItemCard({
   const isText = !isCapture && !isCard;
   const sourceLabel = entry.sourceLabel || (entry.page > 0 ? `角色本 第 ${entry.page} 页` : null);
 
-  const clearHoldTimer = () => {
-    if (holdTimerRef.current !== null) {
-      clearTimeout(holdTimerRef.current);
-      holdTimerRef.current = null;
-    }
-  };
-
   const panResponder = useMemo(
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => false,
-        onMoveShouldSetPanResponder: () => dragActiveRef.current,
+        onMoveShouldSetPanResponder: (_, g) =>
+          !editingRef.current && (Math.abs(g.dx) > 6 || Math.abs(g.dy) > 6),
         onPanResponderGrant: () => {
-          dragActiveRef.current = false;
-          clearHoldTimer();
-          holdTimerRef.current = setTimeout(() => {
-            dragActiveRef.current = true;
-            setDragging(true);
-          }, LONG_PRESS_DRAG_MS);
+          setDragging(true);
+          onDragStateChangeRef.current?.(true);
         },
         onPanResponderMove: (_, g) => {
-          if (!dragActiveRef.current) {
-            if (Math.abs(g.dx) > 10 || Math.abs(g.dy) > 10) {
-              clearHoldTimer();
-            }
-            return;
-          }
           setDragOffset({ dx: g.dx / scaleRef.current, dy: g.dy / scaleRef.current });
         },
         onPanResponderRelease: (_, g) => {
-          clearHoldTimer();
-          if (dragActiveRef.current) {
-            const nextX = Math.round(frameRef.current.x + g.dx / scaleRef.current);
-            const nextY = Math.round(frameRef.current.y + g.dy / scaleRef.current);
-            onMove(nextX, nextY);
-          }
-          dragActiveRef.current = false;
+          const nextX = Math.round(frameRef.current.x + g.dx / scaleRef.current);
+          const nextY = Math.round(frameRef.current.y + g.dy / scaleRef.current);
+          onMove(nextX, nextY);
           setDragging(false);
           setDragOffset({ dx: 0, dy: 0 });
+          onDragStateChangeRef.current?.(false);
         },
         onPanResponderTerminate: () => {
-          clearHoldTimer();
-          dragActiveRef.current = false;
           setDragging(false);
           setDragOffset({ dx: 0, dy: 0 });
+          onDragStateChangeRef.current?.(false);
         },
       }),
     [onMove],
@@ -475,17 +459,44 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
     y: Math.round((evt.nativeEvent.locationY - panOffsetRef.current.y) / zoomScaleRef.current),
   });
 
+  const cardDraggingRef = useRef(false);
+  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
+  const [scrollbarsVisible, setScrollbarsVisible] = useState(false);
+  const scrollbarHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const revealScrollbars = () => {
+    setScrollbarsVisible(true);
+    if (scrollbarHideTimerRef.current !== null) {
+      clearTimeout(scrollbarHideTimerRef.current);
+    }
+    scrollbarHideTimerRef.current = setTimeout(() => {
+      scrollbarHideTimerRef.current = null;
+      setScrollbarsVisible(false);
+    }, 900);
+  };
+
+  useEffect(
+    () => () => {
+      if (scrollbarHideTimerRef.current !== null) {
+        clearTimeout(scrollbarHideTimerRef.current);
+      }
+    },
+    [],
+  );
+
   const panZoomResponder = useMemo(
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => false,
         onMoveShouldSetPanResponder: (_, g) =>
-          props.toolMode === 'scroll' && (Math.abs(g.dx) > 4 || Math.abs(g.dy) > 4),
+          props.toolMode === 'scroll' && !cardDraggingRef.current && (Math.abs(g.dx) > 4 || Math.abs(g.dy) > 4),
         onPanResponderGrant: () => {
           panStartRef.current = { ...panOffsetRef.current };
+          revealScrollbars();
         },
         onPanResponderMove: (_, g) => {
           if (!panStartRef.current) return;
+          revealScrollbars();
           setPanOffset({
             x: Math.round(panStartRef.current.x + g.dx),
             y: Math.round(panStartRef.current.y + g.dy),
@@ -857,6 +868,10 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
     <View
       testID="personal-board-canvas"
       style={[styles.slateRoot, { backgroundColor: dark ? '#141d19' : c.bg, overflow: 'hidden', position: 'relative' }]}
+      onLayout={(evt) => {
+        const { width, height } = evt.nativeEvent.layout;
+        setViewportSize({ width, height });
+      }}
       onTouchStart={(evt: { nativeEvent?: { touches?: ReadonlyArray<{ pageX: number; pageY: number }> } }) => {
         if (props.toolMode !== 'scroll') return;
         const touches = evt.nativeEvent?.touches;
@@ -872,6 +887,7 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
         if (!touches || touches.length < 2 || pinchRef.current.dist <= 1) return;
         const dx = touches[0]!.pageX - touches[1]!.pageX;
         const dy = touches[0]!.pageY - touches[1]!.pageY;
+        revealScrollbars();
         setZoomScale(clampBoardZoom(pinchRef.current.startZoom * (Math.hypot(dx, dy) / pinchRef.current.dist)));
       }}
       onTouchEnd={() => {
@@ -890,10 +906,12 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
               if (e.ctrlKey || e.metaKey) {
                 e.preventDefault?.();
                 const delta = (e.deltaY ?? 0) < 0 ? 0.12 : -0.12;
+                revealScrollbars();
                 setZoomScale((z) => clampBoardZoom(z + delta));
                 return;
               }
               if (props.toolMode === 'scroll') {
+                revealScrollbars();
                 setPanOffset((prev) => ({
                   x: Math.round(prev.x - (e.deltaX ?? 0)),
                   y: Math.round(prev.y - (e.deltaY ?? 0)),
@@ -958,6 +976,9 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
             initialEditing={autoEditEntryId === entry.id}
             scale={zoomScale}
             onSelect={() => setSelectedEntryId(entry.id)}
+            onDragStateChange={(d) => {
+              cardDraggingRef.current = d;
+            }}
             onMove={(toX, toY) => props.onMoveEntry(entry.id, toX, toY)}
             onResize={
               props.onResizeEntry
@@ -1129,6 +1150,79 @@ export function PersonalBoardCanvas(props: PersonalBoardCanvasProps) {
           {...drawPanResponder.panHandlers}
         />
       ) : null}
+
+      {/* Notability-style dual-axis scrollbars (visible on pan/zoom, hidden at rest) */}
+      {scrollbarsVisible && viewportSize.width > 40 && viewportSize.height > 40 ? (() => {
+        const visX = -panOffset.x / Math.max(0.1, zoomScale);
+        const visY = -panOffset.y / Math.max(0.1, zoomScale);
+        const visW = viewportSize.width / Math.max(0.1, zoomScale);
+        const visH = viewportSize.height / Math.max(0.1, zoomScale);
+        let minX = visX;
+        let minY = visY;
+        let maxX = visX + visW;
+        let maxY = visY + visH;
+        for (const { frame } of laidOut) {
+          minX = Math.min(minX, frame.x);
+          minY = Math.min(minY, frame.y);
+          maxX = Math.max(maxX, frame.x + frame.width);
+          maxY = Math.max(maxY, frame.y + frame.height);
+        }
+        for (const stroke of props.strokes) {
+          for (const pt of stroke.points) {
+            minX = Math.min(minX, pt.x);
+            minY = Math.min(minY, pt.y);
+            maxX = Math.max(maxX, pt.x);
+            maxY = Math.max(maxY, pt.y);
+          }
+        }
+        const contentW = Math.max(visW, maxX - minX);
+        const contentH = Math.max(visH, maxY - minY);
+        const inset = 16;
+        const minThumb = 36;
+        const trackW = Math.max(minThumb, viewportSize.width - inset * 2 - 12);
+        const thumbW = Math.max(minThumb, trackW * Math.min(1, visW / contentW));
+        const hRange = Math.max(0, contentW - visW);
+        const hProg = hRange > 1 ? Math.min(1, Math.max(0, (visX - minX) / hRange)) : 0;
+        const thumbX = inset + (trackW - thumbW) * hProg;
+
+        const trackH = Math.max(minThumb, viewportSize.height - inset * 2 - 12);
+        const thumbH = Math.max(minThumb, trackH * Math.min(1, visH / contentH));
+        const vRange = Math.max(0, contentH - visH);
+        const vProg = vRange > 1 ? Math.min(1, Math.max(0, (visY - minY) / vRange)) : 0;
+        const thumbY = inset + (trackH - thumbH) * vProg;
+
+        const thumbColor = mix(c.ink, dark ? 0.5 : 0.36);
+        return (
+          <>
+            <View
+              testID="personal-board-scrollbar-h"
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: thumbX,
+                bottom: 8,
+                width: thumbW,
+                height: 5,
+                borderRadius: 2.5,
+                backgroundColor: thumbColor,
+              }}
+            />
+            <View
+              testID="personal-board-scrollbar-v"
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                right: 8,
+                top: thumbY,
+                width: 5,
+                height: thumbH,
+                borderRadius: 2.5,
+                backgroundColor: thumbColor,
+              }}
+            />
+          </>
+        );
+      })() : null}
     </View>
   );
 }

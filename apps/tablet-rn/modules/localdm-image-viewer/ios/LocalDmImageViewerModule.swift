@@ -55,7 +55,7 @@ public class LocalDmImageViewerModule: Module {
 /// and releases pages outside the +/-1 neighbour window (per T3NativeImageViewer).
 private final class LocalDmGalleryController: UIPageViewController, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
   private static let maxCachedPixels = 48 * 1024 * 1024
-  private static let ciContext = CIContext(options: nil)
+  nonisolated(unsafe) private static let ciContext = CIContext(options: nil)
   private static let decodedImageCache: NSCache<NSString, UIImage> = {
     let cache = NSCache<NSString, UIImage>()
     cache.totalCostLimit = maxCachedPixels
@@ -83,6 +83,7 @@ private final class LocalDmGalleryController: UIPageViewController, UIPageViewCo
   private var currentIndex: Int
   private var decodedImages: [Int: UIImage] = [:]
   private var decodeTasks: [Int: Task<Void, Never>] = [:]
+  private var decodeTaskTokens: [Int: UUID] = [:]
   private var decodeQueue: Task<Void, Never>?
   private let closeButton = UIButton(type: .system)
   private var finished = false
@@ -127,6 +128,7 @@ private final class LocalDmGalleryController: UIPageViewController, UIPageViewCo
     finished = true
     for (_, task) in decodeTasks { task.cancel() }
     decodeTasks.removeAll()
+    decodeTaskTokens.removeAll()
     decodedImages.removeAll()
     let finalIdx = currentIndex
     dismiss(animated: true) { [onFinish] in
@@ -162,6 +164,7 @@ private final class LocalDmGalleryController: UIPageViewController, UIPageViewCo
     for (idx, task) in decodeTasks where abs(idx - currentIndex) > 1 {
       task.cancel()
       decodeTasks.removeValue(forKey: idx)
+      decodeTaskTokens.removeValue(forKey: idx)
     }
     for idx in max(0, currentIndex - 1)...min(items.count - 1, currentIndex + 1) {
       enqueueDecode(index: idx)
@@ -171,6 +174,8 @@ private final class LocalDmGalleryController: UIPageViewController, UIPageViewCo
   private func enqueueDecode(index: Int) {
     guard decodedImages[index] == nil, decodeTasks[index] == nil, items.indices.contains(index) else { return }
     let item = items[index]
+    let uri = item.uri
+    let headers = item.headers
     let mode = nightMode
     let key = Self.cacheIdentifier(item: item, nightMode: mode)
     if let cached = Self.decodedImageCache.object(forKey: key) {
@@ -180,42 +185,47 @@ private final class LocalDmGalleryController: UIPageViewController, UIPageViewCo
       }
       return
     }
+    let token = UUID()
     let previous = decodeQueue
     let task = Task { @MainActor [weak self] in
+      defer {
+        if let self, self.decodeTaskTokens[index] == token {
+          self.decodeTaskTokens[index] = nil
+          self.decodeTasks[index] = nil
+        }
+      }
       await previous?.value
       guard let self, !Task.isCancelled, !self.finished else { return }
-      guard let img = await Self.fetchAndDecode(item: item, nightMode: mode) else { return }
-      guard !Task.isCancelled, !self.finished else { return }
+      let img = await Task.detached(priority: .userInitiated) {
+        await Self.fetchAndDecode(uri: uri, headers: headers, nightMode: mode)
+      }.value
+      guard let img, !Task.isCancelled, !self.finished else { return }
       Self.decodedImageCache.setObject(img, forKey: key, cost: Self.pixelCost(of: img))
       self.decodedImages[index] = img
-      self.decodeTasks[index] = nil
       if let visible = self.viewControllers?.first as? GalleryZoomPageController, visible.index == index {
         visible.setImage(img)
       }
     }
     decodeQueue = task
     decodeTasks[index] = task
+    decodeTaskTokens[index] = token
   }
 
-  private static func fetchAndDecode(item: ViewerGalleryItem, nightMode: String) async -> UIImage? {
-    let key = cacheIdentifier(item: item, nightMode: nightMode)
-    if let cached = decodedImageCache.object(forKey: key) {
-      return cached
-    }
-    guard let url = URL(string: item.uri) else { return nil }
+  nonisolated private static func fetchAndDecode(uri: String, headers: [String: String]?, nightMode: String) async -> UIImage? {
+    guard let url = URL(string: uri) else { return nil }
     let data: Data?
     if url.isFileURL {
       data = try? Data(contentsOf: url)
     } else {
       var req = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 20)
-      item.headers?.forEach { k, v in req.setValue(v, forHTTPHeaderField: k) }
+      headers?.forEach { k, v in req.setValue(v, forHTTPHeaderField: k) }
       data = try? await URLSession.shared.data(for: req).0
     }
     guard let rawData = data, let rawImage = UIImage(data: rawData) else { return nil }
     return applyNightFilter(mode: nightMode, image: rawImage)
   }
 
-  private static func applyNightFilter(mode: String, image: UIImage) -> UIImage {
+  nonisolated private static func applyNightFilter(mode: String, image: UIImage) -> UIImage {
     guard mode == "dim" || mode == "invert", let ci = CIImage(image: image),
           let filter = CIFilter(name: "CIColorMatrix") else { return image }
     filter.setValue(ci, forKey: kCIInputImageKey)
