@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0113",
+  "claims": [
+    {
+      "statement": "在 webview2-adapter.ts 中将封面 Data URI 长度上限提取为 MAX_COVER_DATA_URL_LENGTH = 2_000_000，放行 1280px 高清 JPEG 封面并继续拒绝超限或非 JPEG 前缀数据。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0113/node-test.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0113.test.mjs",
+      "expect_exit": 0,
+      "commit": "f74e89e72b62a9c9952fcf5c2db628c9589ffd17",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

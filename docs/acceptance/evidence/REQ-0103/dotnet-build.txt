@@ -1,0 +1,17 @@
+PcIpcGuard.cs 保持非头像命令 65536 字符信封上限，对 library.replace-role-avatar 放宽信封上限至 10,200,000 字符（受 10MB dataUrl 校验保护）。
+Linux 沙盒缺少 Microsoft.WindowsDesktop.App 无法直接运行 net10.0-windows10.0.26100.0 测试宿主，已在 Linux 完成无告警编译，Windows WPF 验收测试由 CI 自动执行。
+
+$ dotnet /usr/lib/dotnet/sdk/10.0.115/dotnet.dll build tests/acceptance/dotnet -p:EnableWindowsTargeting=true -p:SkipPcUiBuild=true -p:SkipPcUiCopy=true -m:1 --no-restore
+exit_code: 0
+
+  LocalDm.Core -> /app/localdm/artifacts/bin/LocalDm.Core/debug/LocalDm.Core.dll
+  LocalDm.Tablet -> /app/localdm/artifacts/bin/LocalDm.Tablet/debug/LocalDm.Tablet.dll
+  LocalDm.Infrastructure -> /app/localdm/artifacts/bin/LocalDm.Infrastructure/debug_net10.0-windows10.0.26100.0/LocalDm.Infrastructure.dll
+  LocalDm.App -> /app/localdm/artifacts/bin/LocalDm.App/debug/LocalDm.dll
+  LocalDm.Acceptance.Tests -> /app/localdm/artifacts/bin/LocalDm.Acceptance.Tests/debug/LocalDm.Acceptance.Tests.dll
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:41.36

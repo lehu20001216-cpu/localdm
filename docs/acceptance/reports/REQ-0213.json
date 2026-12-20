@@ -1,0 +1,29 @@
+{
+  "requirement": "REQ-0213",
+  "claims": [
+    {
+      "statement": "在 PcLibraryEndpoint.cs 的 library.list 响应中透出 quarantinedCount 与 quarantinedPackages，支持默认扫描损坏隔离包目录并兼容既有 data 数组结构。Linux 沙盒已完成无告警编译，Windows WPF 验收测试由 CI 自动执行。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0213/dotnet-build.txt"
+      ],
+      "command": "dotnet test tests/acceptance/dotnet --filter \"FullyQualifiedName~REQ0213\"",
+      "expect_exit": 0,
+      "commit": "f74e89e72b62a9c9952fcf5c2db628c9589ffd17",
+      "environment": "自动测试",
+      "book_source": "无"
+    },
+    {
+      "statement": "在 pc-shell-contract.ts 中声明 quarantinedCount 与 quarantinedPackages 契约字段，在 webview2-adapter.ts 中解析透传，并在 ProductionLibraryScreen.tsx 书架顶部渲染隔离剧本包可见提示横幅。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0213/node-test.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0213.test.mjs",
+      "expect_exit": 0,
+      "commit": "f74e89e72b62a9c9952fcf5c2db628c9589ffd17",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

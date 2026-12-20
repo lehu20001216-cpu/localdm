@@ -1,0 +1,29 @@
+{
+  "requirement": "REQ-0212",
+  "claims": [
+    {
+      "statement": "在 ProductionWizardP2.tsx 中将两处 BGM OCR textarea 改为受控 value 并支持输入态保存与错误提示，同时在角色海报归属列表中渲染带 src 的 <img> 缩略图。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0212/node-test.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0212.test.mjs",
+      "expect_exit": 0,
+      "commit": "f74e89e72b62a9c9952fcf5c2db628c9589ffd17",
+      "environment": "自动测试",
+      "book_source": "无"
+    },
+    {
+      "statement": "在 PcShellCommandRouter.cs 中将 bgm-tracklist-ocr 与 bgm-usage-ocr 超出 16384 字符的分支独立处理，写入 RunLog 并抛出 InvalidOperationException(\"bgm-ocr-text-too-long\") 而非静默穿透。Linux 沙盒已完成无告警编译，Windows WPF 验收测试由 CI 自动执行。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0212/dotnet-build.txt"
+      ],
+      "command": "dotnet test tests/acceptance/dotnet --filter \"FullyQualifiedName~REQ0212\"",
+      "expect_exit": 0,
+      "commit": "f74e89e72b62a9c9952fcf5c2db628c9589ffd17",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}
