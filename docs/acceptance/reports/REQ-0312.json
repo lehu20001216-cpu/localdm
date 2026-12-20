@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0312",
+  "claims": [
+    {
+      "statement": "BoardScreen 读取并展示 sharedBoard.lastError 错误提示条，提供「重试」按钮触发 syncFromServer 与 flushPendingOps，并将 deleteElement 封装为结果检查回调在失败时通过轻提示告知用户；已通过自动验收测试，未覆盖真机手势交互。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0312/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0312.test.mjs",
+      "expect_exit": 0,
+      "commit": "65abffa2983f67ca40f0f7746739d4031cecc2cf",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}
