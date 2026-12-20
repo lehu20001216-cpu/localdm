@@ -11,7 +11,7 @@
 ## 下一步
 1. 用户批准 skill 草稿 → `stitch create skill --json` 先 `--dry-run` 再发。
 2. 用户说「推」才推送；推后在真实 PR 上看两个 workflow 第一次跑，并量变异测试耗时（5 分钟上限待确认）。C# 路径没跑过。
-3. 进行中：92 条未关闭 insight 分 4 组派 Helium 只读核实（输入 `.local/stitch/verify-input/g1-4.md`，输出到核查目录下的 stitch-verify 子目录；约 26 条是别的仓库如 brainplot/PPT 混进来的）。全回来后：与 37 条合并去重，出一条一条的 /html（用户要的），再写「修复方案.md」、录 `requirements.yaml`。
+3. 已出合并总表 `docs/audit/issue-verify-20261220/待修问题总表.html`（10356e0a）：试玩 37 + Stitch 本仓库 71 条（21 条别的仓库已剔除）。等用户看完批注，再写「修复方案.md」、录 `requirements.yaml`。
 4. deferred：非法汇报结构、伪造提交号、缺失证据、真本图片元数据、变异超时路径没有专门样例。
 
 ## 另一条线（暂停，等用户）
