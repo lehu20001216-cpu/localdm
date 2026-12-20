@@ -145,6 +145,7 @@ public sealed class PcIpcGuard
     }
 
     private const int MaxEnvelopeLength = 65536;
+    private const int MaxWizardEditEnvelopeLength = 131_072;
     private const int MaxAvatarEnvelopeLength = 10_200_000;
 
     public bool TryAccept(string? sender, string? topDocument, long revision, string? json,
@@ -166,7 +167,13 @@ public sealed class PcIpcGuard
                 !root.GetProperty("revision").TryGetInt64(out var requestRevision) ||
                 root.GetProperty("command").ValueKind != JsonValueKind.String) return false;
             var commandName = root.GetProperty("command").GetString();
-            if (json.Length > MaxEnvelopeLength && !string.Equals(commandName, "library.replace-role-avatar", StringComparison.Ordinal))
+            var maxEnvelopeLength = commandName switch
+            {
+                "library.replace-role-avatar" => MaxAvatarEnvelopeLength,
+                "wizard.edit" => MaxWizardEditEnvelopeLength,
+                _ => MaxEnvelopeLength,
+            };
+            if (json.Length > maxEnvelopeLength)
                 return false;
             error = "stale-context";
             if (epoch != _epoch || requestRevision != revision) return false;

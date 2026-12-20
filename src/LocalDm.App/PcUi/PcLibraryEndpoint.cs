@@ -198,6 +198,18 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
         return SerializeOutcome(request, data);
     }
 
+    private static readonly string[] CompanionJsonSuffixes =
+    [
+        ".flow.json",
+        ".tablet.json",
+        ".tablet.private.json",
+        ".clue-groups.json",
+        ".stop-points.json",
+    ];
+
+    private static bool IsCompanionJsonFile(string path) =>
+        CompanionJsonSuffixes.Any(suffix => path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+
     private IReadOnlyList<QuarantinedPackageEntry> ResolveQuarantinedPackages(IReadOnlyList<LibraryPackageRow> rows)
     {
         if (quarantinedLookup is not null)
@@ -240,7 +252,7 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
 
         foreach (var file in files)
         {
-            if (file.EndsWith(".flow.json", StringComparison.OrdinalIgnoreCase)) continue;
+            if (IsCompanionJsonFile(file)) continue;
             var fileName = Path.GetFileName(file);
             if (loadedFileNames.Contains(fileName)) continue;
             try
