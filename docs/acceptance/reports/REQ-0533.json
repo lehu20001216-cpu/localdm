@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0533",
+  "claims": [
+    {
+      "statement": "在 shared/palette.ts 为浅色与深色主题补充 onDanger 与 onSuccess 前景色令牌（浅色 #FFFFFF，深色 #131816），并将 SpiderGame.tsx（确认与再来一局按钮）及同类小游戏/宿主危险与成功按钮硬编码的 #FFFFFF 替换为 palette.onDanger / palette.onSuccess。沙盒深色模式 Expo Web 截图确认按钮文字为深色高对比度，真机视觉效果待真机实测。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0533/spider-dark-confirm-contrast.png"
+      ],
+      "commit": "fd479deaea36df757c3d13529d2fd2d85a5ca049",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

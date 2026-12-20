@@ -1,0 +1,22 @@
+TAP version 13
+# Subtest: REQ-0412 1Hz 定时器不在顶层 MiniGameHost 调用 setDisplayElapsedMs 刷新耗时 state
+ok 1 - REQ-0412 1Hz 定时器不在顶层 MiniGameHost 调用 setDisplayElapsedMs 刷新耗时 state
+  ---
+  duration_ms: 3.366842
+  type: 'test'
+  ...
+# Subtest: REQ-0412 传给 activeReg.Component 的回调引用必须稳定（无内联新建箭头函数，且用 useCallback 包裹）
+ok 2 - REQ-0412 传给 activeReg.Component 的回调引用必须稳定（无内联新建箭头函数，且用 useCallback 包裹）
+  ---
+  duration_ms: 4.206821
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 728.19896

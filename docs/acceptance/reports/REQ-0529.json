@@ -1,0 +1,16 @@
+{
+  "requirement": "REQ-0529",
+  "claims": [
+    {
+      "statement": "在 WebDialogContainer.tsx 与 WebDialogContainer.web.tsx 同步实现 WebDialogActivityProvider 弹窗计数上下文并通过 useEffect 清理函数配对递减，避免卸载或快速开关计数泄漏；在 Shell.tsx 用其包裹舞台容器，舞台内弹窗打开时隐藏管理员横幅、倒计时胶囊、倒计时警告与提及提示，并在计算 bannerBaseTop 时计入 AdminNoticeBanner 可见高度偏移（64pt）。沙盒构建、类型检查、单测与截图完成，真机并发管理员横幅与倒计时及弹窗交互待真机实测。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0529/shell-cards-before-dialog.png",
+        "docs/acceptance/evidence/REQ-0529/shell-dialog-hides-banners.png"
+      ],
+      "commit": "fd479deaea36df757c3d13529d2fd2d85a5ca049",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}
