@@ -1,0 +1,5 @@
+REQ-0112 C# / WPF Verification Summary (Linux Sandbox)
+Commit: 4493c0d1af7292d6cac8136d166d3aedb529dfed
+- PcSnapshotCoalescer.cs: Added thread-safe reentrant public IDisposable Suspend() using _suspendDepth and _dirtyWhileSuspended; flushes pending updates on outermost Dispose().
+- PcShellCommandRouter.cs: Added optional suspendSnapshots callback and wrapped all 5 synchronous WPF dialogs (ExportExperience, PickCover, PickExecutable, ExportLogs, ChooseFolder) in using var _ = SuspendSnapshots().
+- Note: LocalDm.App targets net10.0-windows (WPF); Windows CI executes `dotnet test tests/acceptance/dotnet --filter "FullyQualifiedName~REQ0112"`.

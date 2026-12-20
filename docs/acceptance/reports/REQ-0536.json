@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0536",
+  "claims": [
+    {
+      "statement": "在 PcShellCommandRouter 投影各席位阅读进度（ReadPage/TotalPages/StopPointReady），同步扩展 pc-shell-contract.ts 协议并在 ProductionHost 席位卡展示页码与停读就绪状态；沙盒编译与构建通过，待真机截图验收。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0536/sandbox-check.txt"
+      ],
+      "commit": "4493c0d1af7292d6cac8136d166d3aedb529dfed",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

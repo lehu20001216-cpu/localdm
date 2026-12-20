@@ -42,6 +42,7 @@ type Pending={context:PcContext;command:Command;key?:PcPackageKey;selectionSeque
 const MAX_SAFE_RETRY_ATTEMPTS=3
 const MAX_COVER_DATA_URL_LENGTH = 2_000_000
 const SELECTION_SCOPED_COMMANDS=new Set<Command>(['library.preview','library.intro-review','library.cover'])
+const LONG_DIALOG_COMMANDS=new Set<Command>(['settings.pick-mineru','settings.pick-ocr','settings.export-logs','settings.export-experience','wizard.choose-folder'])
 class HostRejectedError extends Error{
   readonly hostError:string
   constructor(hostError:string){
@@ -288,7 +289,20 @@ export class WebView2Adapter {
   }
   private applyShellState(state:PcShellSnapshot,revision:number){
     if(revision<=this.stateRevision)return
-    this.stateRevision=revision;this.shellState=state
+    this.stateRevision=revision
+    const prev=this.shellState as Record<string,unknown>|null
+    if(prev&&typeof prev==='object'&&typeof state==='object'&&state!==null){
+      const next=state as unknown as Record<string,unknown>
+      const merged:Record<string,unknown>={}
+      for(const key of Object.keys(next)){
+        const prevSlice=prev[key]
+        const nextSlice=next[key]
+        merged[key]=prevSlice!==undefined&&JSON.stringify(prevSlice)===JSON.stringify(nextSlice)?prevSlice:nextSlice
+      }
+      this.shellState=merged as unknown as PcShellSnapshot
+    }else{
+      this.shellState=state
+    }
     this.stateListeners.forEach(listener=>listener())
   }
   listLibrary():Promise<readonly PcLibraryRow[]>{return this.request('library.list',{}) as Promise<readonly PcLibraryRow[]>}
@@ -406,7 +420,7 @@ export class WebView2Adapter {
       this.selection={id:requestId,ready,release,ack:false}
     }
     return new Promise((resolve,reject)=>{
-      const timeout=command==='library.cover'&&(payload as PcCoverInput).action==='pick'?180000:10000
+      const timeout=LONG_DIALOG_COMMANDS.has(command)||(command==='library.cover'&&(payload as PcCoverInput).action==='pick')?180_000:10000
       const timer=setTimeout(()=>this.reject(requestId,'timeout'),timeout)
       this.pending.set(requestId,{context,command,key:targetKey,selectionSequence:isSelectionScoped?sequence:undefined,resolve,reject,timer})
       try{this.transport.send(Object.freeze({version:1,requestId,...context,command,payload}))}

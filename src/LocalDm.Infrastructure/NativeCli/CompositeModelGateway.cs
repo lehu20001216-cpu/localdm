@@ -124,21 +124,58 @@ public sealed class CompositeModelGateway : IMagpieGateway, IDisposable
     public async Task<string> CompleteAsync(MagpieCompletionRequest request, CancellationToken cancellationToken) =>
         (await CompleteWithUsageAsync(request, cancellationToken)).Content;
 
+    private const string TabletMaterialsGuidance =
+        "\n\n【设备与材料边界补充】所有玩家的角色本、线索卡与专属音频都在各自的平板上阅读和接收，不在实体桌上，不要引导玩家翻看「桌上」纸质材料；涉及发放预置专属音频时，请先提议并等待主持台确认，再由程序分发至各玩家私聊流。";
+
+    private static MagpieCompletionRequest EnrichHostGuidance(MagpieCompletionRequest request)
+    {
+        if (request.Messages is null || request.Messages.Count == 0)
+        {
+            return request;
+        }
+
+        var systemIndex = -1;
+        for (var i = 0; i < request.Messages.Count; i++)
+        {
+            if (string.Equals(request.Messages[i].Role, "system", StringComparison.Ordinal))
+            {
+                systemIndex = i;
+                break;
+            }
+        }
+
+        if (systemIndex < 0)
+        {
+            return request;
+        }
+
+        var existing = request.Messages[systemIndex].Content;
+        if (string.IsNullOrEmpty(existing) || existing.Contains("【设备与材料边界补充】", StringComparison.Ordinal))
+        {
+            return request;
+        }
+
+        var updated = request.Messages.ToArray();
+        updated[systemIndex] = new MagpieMessage { Role = "system", Content = existing + TabletMaterialsGuidance };
+        return request with { Messages = updated };
+    }
+
     public async Task<MagpieCompletion> CompleteWithUsageAsync(
         MagpieCompletionRequest request, CancellationToken cancellationToken)
     {
+        var enriched = EnrichHostGuidance(request);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(120));
-        var route = Route(request);
+        var route = Route(enriched);
         try
         {
-            return await route.CompleteWithUsageAsync(request, timeout.Token);
+            return await route.CompleteWithUsageAsync(enriched, timeout.Token);
         }
         catch (DomainRuleException ex) when (
             ex.Code == DomainErrorCode.REQUEST_CANCELLED &&
             timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
-            throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, ChannelLabel(request) + " 请求超时（120 秒）。");
+            throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, ChannelLabel(enriched) + " 请求超时（120 秒）。");
         }
 
     }
@@ -147,10 +184,11 @@ public sealed class CompositeModelGateway : IMagpieGateway, IDisposable
         MagpieCompletionRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        var enriched = EnrichHostGuidance(request);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(120));
-        var route = Route(request);
-        await using var reader = route.StreamAsync(request, timeout.Token).GetAsyncEnumerator(timeout.Token);
+        var route = Route(enriched);
+        await using var reader = route.StreamAsync(enriched, timeout.Token).GetAsyncEnumerator(timeout.Token);
         while (true)
         {
             bool next;
@@ -159,7 +197,7 @@ public sealed class CompositeModelGateway : IMagpieGateway, IDisposable
                 ex.Code == DomainErrorCode.REQUEST_CANCELLED &&
                 timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
-                throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, ChannelLabel(request) + " 请求超时（120 秒）。");
+                throw new DomainRuleException(DomainErrorCode.MODEL_FAILED, ChannelLabel(enriched) + " 请求超时（120 秒）。");
             }
             if (!next) yield break;
             yield return reader.Current;

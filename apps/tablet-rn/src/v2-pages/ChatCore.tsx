@@ -6,10 +6,10 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
-  type TextInput,
 } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { PageErrorBoundary } from '../components/PageErrorBoundary';
@@ -239,6 +239,46 @@ export function ChatCore(p: ChatCoreProps) {
   const [sheetBookmarkedOnly, setSheetBookmarkedOnly] = useState(false);
   const [sheetRound, setSheetRound] = useState<string | null>(null);
   const [sheetPerson, setSheetPerson] = useState<string | null>(null);
+  const [historySearchOpen, setHistorySearchOpen] = useState(false);
+  const [historySearchQuery, setHistorySearchQuery] = useState('');
+  const [historySpeakerFilter, setHistorySpeakerFilter] = useState<string>('all');
+
+  const speakerOptions = useMemo(() => {
+    const names = new Set<string>();
+    let hasHost = false;
+    for (const msg of p.messages) {
+      if (msg.kind === 'host') hasHost = true;
+      else if (msg.kind === 'me') names.add(msg.speakerName?.trim() || '我');
+      else if (msg.kind === 'peer' || msg.kind === 'peer-anonymous') {
+        const label = msg.speakerName?.trim();
+        if (label) names.add(label);
+      }
+    }
+    const items: Array<{ key: string; label: string }> = [{ key: 'all', label: '全部' }];
+    if (hasHost) items.push({ key: 'host', label: '主持人' });
+    for (const label of names) {
+      items.push({ key: `speaker:${label}`, label });
+    }
+    return items;
+  }, [p.messages]);
+
+  const filteredMessages = useMemo(() => {
+    const q = historySearchQuery.trim().toLowerCase();
+    if (!q && historySpeakerFilter === 'all') return p.messages;
+    return p.messages.filter((msg) => {
+      if (historySpeakerFilter === 'host') {
+        if (msg.kind !== 'host') return false;
+      } else if (historySpeakerFilter.startsWith('speaker:')) {
+        const target = historySpeakerFilter.slice('speaker:'.length);
+        const label = msg.kind === 'me'
+          ? (msg.speakerName?.trim() || '我')
+          : (msg.kind === 'peer' || msg.kind === 'peer-anonymous' ? (msg.speakerName?.trim() || '') : '');
+        if (label !== target) return false;
+      }
+      if (!q) return true;
+      return (msg.text || '').toLowerCase().includes(q);
+    });
+  }, [p.messages, historySearchQuery, historySpeakerFilter]);
   const [localTip, setLocalTip] = useState<string | null>(null);
   const localTipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showLocalTip = useCallback((msg: string) => {
@@ -1172,6 +1212,94 @@ export function ChatCore(p: ChatCoreProps) {
             ]}
             {...logAriaProps}
           >
+            {p.messages.length > 0 && (
+              <View style={{ marginBottom: 10, gap: 6 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
+                  <Pressable
+                    testID="chat-filter-toggle"
+                    accessibilityRole="button"
+                    accessibilityLabel={historySearchOpen ? '收起消息筛选' : '搜索与筛选消息'}
+                    onPress={() => {
+                      if (historySearchOpen) {
+                        setHistorySearchQuery('');
+                        setHistorySpeakerFilter('all');
+                      }
+                      setHistorySearchOpen((v) => !v);
+                    }}
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 4,
+                      borderRadius: 999,
+                      borderWidth: 1,
+                      borderColor: historySearchOpen || historySearchQuery || historySpeakerFilter !== 'all' ? c.acc : c.hair,
+                      backgroundColor: historySearchOpen ? c.soft : 'transparent',
+                    }}
+                  >
+                    <Text style={{ fontSize: 12, color: historySearchOpen ? c.acc : c.ink2 }}>
+                      {historySearchOpen ? '收起筛选' : '搜索 / 筛选'}
+                    </Text>
+                  </Pressable>
+                </View>
+                {historySearchOpen && (
+                  <View
+                    testID="chat-filter-bar"
+                    style={{
+                      gap: 8,
+                      padding: 8,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: c.hair,
+                      backgroundColor: c.soft,
+                    }}
+                  >
+                    <TextInput
+                      testID="chat-search-input"
+                      value={historySearchQuery}
+                      onChangeText={setHistorySearchQuery}
+                      placeholder="搜索聊天关键词…"
+                      placeholderTextColor={c.ink3}
+                      accessibilityLabel="搜索聊天关键词"
+                      style={{
+                        minHeight: 34,
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                        borderRadius: 8,
+                        borderWidth: 1,
+                        borderColor: c.hair,
+                        color: c.ink,
+                        fontSize: 13,
+                      }}
+                    />
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                      {speakerOptions.map((opt) => {
+                        const active = historySpeakerFilter === opt.key;
+                        return (
+                          <Pressable
+                            key={opt.key}
+                            testID={`chat-speaker-chip-${opt.key}`}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: active }}
+                            onPress={() => setHistorySpeakerFilter(opt.key)}
+                            style={{
+                              paddingHorizontal: 10,
+                              paddingVertical: 4,
+                              borderRadius: 999,
+                              borderWidth: 1,
+                              borderColor: active ? c.acc : c.hair,
+                              backgroundColor: active ? c.acc : 'transparent',
+                            }}
+                          >
+                            <Text style={{ fontSize: 12, color: active ? c.bg : c.ink2 }}>
+                              {opt.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </ScrollView>
+                  </View>
+                )}
+              </View>
+            )}
             {p.messages.length === 0 ? (
               <View testID="chat-empty-state" style={styles.emptyState}>
                 <Text style={[styles.emptyTitle, { color: c.ink2 }]}>
@@ -1181,9 +1309,14 @@ export function ChatCore(p: ChatCoreProps) {
                   {p.section === 'whisper' ? '在下方输入内容，消息仅你和主持人可见' : '在下方发一句话，或等主持人开场'}
                 </Text>
               </View>
+            ) : filteredMessages.length === 0 ? (
+              <View testID="chat-filter-empty" style={styles.emptyState}>
+                <Text style={[styles.emptyTitle, { color: c.ink2 }]}>没有匹配的聊天记录</Text>
+                <Text style={[styles.emptyHint, { color: c.ink3 }]}>请调整关键词或发言人筛选条件</Text>
+              </View>
             ) : (
-              p.messages.map((msg, idx) => {
-                const prev = idx > 0 ? p.messages[idx - 1] : undefined;
+              filteredMessages.map((msg, idx) => {
+                const prev = idx > 0 ? filteredMessages[idx - 1] : undefined;
                 return (
                   <View
                     key={msg.id}

@@ -1,0 +1,6 @@
+REQ-0538 Sandbox Verification (待真机)
+Commit: 4493c0d1af7292d6cac8136d166d3aedb529dfed
+- apps/pc-ui/src/ProductionShell.tsx: Added in-memory search box and speaker filter chips to HostChatLogPane.
+- apps/tablet-rn/src/v2-pages/ChatCore.tsx: Added in-memory search bar and speaker filter chips to tablet chat timeline.
+- Verified via pnpm pc:typecheck, pnpm pc:lint, pnpm pc:build, pnpm tablet:lint (0 errors), and ChatCore.tsx 0 TS errors.
+- Real-device check needed: Filter chat log by keyword and speaker chip on PC and Tablet and capture screenshots.

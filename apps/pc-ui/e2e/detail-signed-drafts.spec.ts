@@ -178,7 +178,7 @@ async function bootDetailHarness(
 
   await page.addInitScript(({ preview, opts, coverUrl, hashes }) => {
     const epoch = '77777777-7777-4777-8777-777777777777'
-    let revision = 1
+    const revision = 1
     const roleNames = preview.roles.map((r: { name: string }) => r.name)
     const row = {
       key: preview.key,
@@ -340,7 +340,7 @@ function sizeTagForProject(projectName: string): string {
 }
 
 test.describe('详情页与连接平板已签字设计稿验收（请将我深埋）', () => {
-  test.beforeEach(({ }, testInfo) => {
+  test.beforeEach((_fixtures, testInfo) => {
     test.skip(!TARGET_PROJECTS.has(testInfo.project.name), '仅在 desktop-1920x1032 与 desktop-1536x816 采集签字稿双尺寸对照图')
     fs.mkdirSync(COMPARE_OUT_DIR, { recursive: true })
   })
@@ -428,8 +428,8 @@ test.describe('详情页与连接平板已签字设计稿验收（请将我深�
         ),
       )
     })
-    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, `impl-bgm-${tag}.png`) })
     await expect(page.getByTestId('bgm-panel')).toBeVisible()
+    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, `impl-bgm-${tag}.png`) })
   })
 
   test('采集连接平板整屏扫码层：正常态', async ({ page }, testInfo) => {

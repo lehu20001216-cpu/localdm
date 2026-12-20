@@ -1,0 +1,23 @@
+$ node --test tests/acceptance/node/req-0301.test.mjs
+TAP version 13
+# Subtest: REQ-0301 ProductionHost 不再保留穷尽早返回之后的旧主持界面死代码
+ok 1 - REQ-0301 ProductionHost 不再保留穷尽早返回之后的旧主持界面死代码
+  ---
+  duration_ms: 12.202733
+  type: 'test'
+  ...
+# Subtest: REQ-0301 ProductionHost 函数体尾部不存在不可达的旧抽屉回退 JSX
+ok 2 - REQ-0301 ProductionHost 函数体尾部不存在不可达的旧抽屉回退 JSX
+  ---
+  duration_ms: 10.121096
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 126.072109

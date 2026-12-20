@@ -1,0 +1,5 @@
+REQ-0534 Sandbox Verification (待真机)
+Commit: 4493c0d1af7292d6cac8136d166d3aedb529dfed
+- apps/pc-ui/src/styles.css: Updated .fy-pair-nm small color from var(--ink3) to var(--ink2) for higher secondary text contrast.
+- Verified via pnpm pc:build (succeeded).
+- Real-device check needed: Inspect paired secondary labels on PC UI and capture screenshot.

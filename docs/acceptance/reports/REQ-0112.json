@@ -1,0 +1,29 @@
+{
+  "requirement": "REQ-0112",
+  "claims": [
+    {
+      "statement": "在 PcSnapshotCoalescer 新增线程安全可重入的 Suspend() 作用域，并在 PcShellCommandRouter 中以 SuspendSnapshots() 包裹全部 5 个同步 WPF 文件/目录对话框；Windows WPF 验收测试由 CI 自动执行。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0112/dotnet-review.txt"
+      ],
+      "command": "dotnet test tests/acceptance/dotnet --filter \"FullyQualifiedName~REQ0112\"",
+      "expect_exit": 0,
+      "commit": "4493c0d1af7292d6cac8136d166d3aedb529dfed",
+      "environment": "自动测试",
+      "book_source": "无"
+    },
+    {
+      "statement": "在 webview2-adapter.ts 中新增 LONG_DIALOG_COMMANDS 集合，为全部 5 个原生系统弹窗命令统一使用 180000ms 超时；已通过 REQ-0112 Node 自动验收测试。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0112/node-test.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0112.test.mjs",
+      "expect_exit": 0,
+      "commit": "4493c0d1af7292d6cac8136d166d3aedb529dfed",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

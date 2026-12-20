@@ -49,6 +49,8 @@ public sealed class PcSnapshotCoalescer : IDisposable
     private ITimer? _coalesceTimer;
     private bool _timerArmed;
     private bool _dirty = true;
+    private int _suspendDepth;
+    private bool _dirtyWhileSuspended;
     private bool _disposed;
     private long _captureSeq;
     private long _appliedSeq;
@@ -95,6 +97,56 @@ public sealed class PcSnapshotCoalescer : IDisposable
     public long LastEmittedRevision { get { lock (_gate) return _lastEmittedRevision; } }
     public bool IsDirty { get { lock (_gate) return _dirty; } }
 
+    /// <summary>可重入挂起快照采集与推送（如 WPF 同步文件/目录对话框打开期间）；最外层释放时补发挂起期间的脏更新。</summary>
+    public IDisposable Suspend()
+    {
+        lock (_gate)
+        {
+            _suspendDepth++;
+            if (_timerArmed)
+            {
+                _timerArmed = false;
+                _dirtyWhileSuspended = true;
+                _coalesceTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            }
+        }
+
+        return new SuspendScope(this);
+    }
+
+    private void Resume()
+    {
+        bool shouldFlush;
+        lock (_gate)
+        {
+            if (_suspendDepth <= 0) return;
+            _suspendDepth--;
+            shouldFlush = _suspendDepth == 0 && !_disposed && _dirtyWhileSuspended;
+            if (shouldFlush)
+            {
+                _dirtyWhileSuspended = false;
+            }
+        }
+
+        if (shouldFlush)
+        {
+            _dispatchToUi(() => FlushCaptured(force: false));
+        }
+    }
+
+    private sealed class SuspendScope(PcSnapshotCoalescer owner) : IDisposable
+    {
+        private int _released;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0)
+            {
+                owner.Resume();
+            }
+        }
+    }
+
     /// <summary>标记状态已变化；按属性名决定走合批窗口（32ms）还是 0 延迟直通。</summary>
     public void NotifyChange(string? propertyName)
     {
@@ -119,6 +171,11 @@ public sealed class PcSnapshotCoalescer : IDisposable
         {
             if (_disposed) return;
             _dirty = true;
+            if (_suspendDepth > 0)
+            {
+                _dirtyWhileSuspended = true;
+                return;
+            }
             if (_timerArmed)
             {
                 Interlocked.Increment(ref _coalescedCount);
@@ -143,6 +200,11 @@ public sealed class PcSnapshotCoalescer : IDisposable
                 _timerArmed = false;
                 _coalesceTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             }
+            if (_suspendDepth > 0)
+            {
+                _dirtyWhileSuspended = true;
+                return;
+            }
         }
 
         _dispatchToUi(() => FlushCaptured(force: false));
@@ -159,6 +221,11 @@ public sealed class PcSnapshotCoalescer : IDisposable
             {
                 _timerArmed = false;
                 _coalesceTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            }
+            if (_suspendDepth > 0)
+            {
+                _dirtyWhileSuspended = true;
+                return;
             }
         }
 
@@ -187,7 +254,16 @@ public sealed class PcSnapshotCoalescer : IDisposable
 
     private void FlushCaptured(bool force)
     {
-        if (_disposed || !_canEmit()) return;
+        lock (_gate)
+        {
+            if (_disposed || _suspendDepth > 0)
+            {
+                if (_suspendDepth > 0) _dirtyWhileSuspended = true;
+                return;
+            }
+        }
+
+        if (!_canEmit()) return;
 
         var snapshot = _captureSnapshot();
         var epoch = _epochProvider();

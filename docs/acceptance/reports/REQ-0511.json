@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0511",
+  "claims": [
+    {
+      "statement": "未对语音合成链路做盲改，已整理真机音色与语速实测核查清单，待真实 Windows 主机扬声器环境评估。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0511/device-checklist.md"
+      ],
+      "commit": "4493c0d1af7292d6cac8136d166d3aedb529dfed",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}
