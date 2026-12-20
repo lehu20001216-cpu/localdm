@@ -273,6 +273,17 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
 
   const [preflightCopyError, setPreflightCopyError] = useState('')
   const [importActionTip, setImportActionTip] = useState('')
+  const [tracklistOcrDraft, setTracklistOcrDraft] = useState(wizard.bgmReview?.tracklistOcrText ?? '')
+  const [usageOcrDraft, setUsageOcrDraft] = useState(wizard.bgmReview?.usageOcrText ?? '')
+  const [bgmOcrError, setBgmOcrError] = useState('')
+
+  useEffect(() => {
+    setTracklistOcrDraft(wizard.bgmReview?.tracklistOcrText ?? '')
+  }, [wizard.bgmReview?.tracklistOcrText])
+
+  useEffect(() => {
+    setUsageOcrDraft(wizard.bgmReview?.usageOcrText ?? '')
+  }, [wizard.bgmReview?.usageOcrText])
 
   async function finishImport() {
     if (busy) return
@@ -651,6 +662,14 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
                   <p className="v2-wizard-extras-title">角色海报归属</p>
                   {wizard.rolePosters.map((poster, idx) => (
                     <label key={poster.relativePath} className="v2-wizard-extras-row">
+                      <img
+                        src={poster.relativePath}
+                        alt={poster.fileName}
+                        width={40}
+                        height={56}
+                        style={{ objectFit: 'cover', borderRadius: 4, flexShrink: 0 }}
+                        onError={event => { event.currentTarget.style.display = 'none' }}
+                      />
                       <span>{poster.fileName}</span>
                       <select
                         aria-label={`为${poster.fileName}指定角色`}
@@ -675,10 +694,21 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
                     <textarea
                       rows={3}
                       disabled={busy}
-                      defaultValue={wizard.bgmReview.tracklistOcrText ?? ''}
-                      onBlur={event => {
-                        if (event.target.value !== (wizard.bgmReview?.tracklistOcrText ?? '')) {
-                          void edit('bgm-tracklist-ocr', event.target.value, 0)
+                      maxLength={16384}
+                      value={tracklistOcrDraft}
+                      onChange={event => {
+                        const next = event.target.value
+                        setTracklistOcrDraft(next)
+                        setBgmOcrError(next.length > 16384 ? '识别文本超过 16384 字上限，请精简后再保存。' : '')
+                      }}
+                      onBlur={() => {
+                        if (tracklistOcrDraft.length > 16384) {
+                          setBgmOcrError('歌单识别文本超过 16384 字上限，未保存。')
+                          return
+                        }
+                        if (tracklistOcrDraft !== (wizard.bgmReview?.tracklistOcrText ?? '')) {
+                          setBgmOcrError('')
+                          void edit('bgm-tracklist-ocr', tracklistOcrDraft, 0)
                         }
                       }}
                     />
@@ -688,14 +718,28 @@ function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', 
                     <textarea
                       rows={3}
                       disabled={busy}
-                      defaultValue={wizard.bgmReview.usageOcrText ?? ''}
-                      onBlur={event => {
-                        if (event.target.value !== (wizard.bgmReview?.usageOcrText ?? '')) {
-                          void edit('bgm-usage-ocr', event.target.value, 0)
+                      maxLength={16384}
+                      value={usageOcrDraft}
+                      onChange={event => {
+                        const next = event.target.value
+                        setUsageOcrDraft(next)
+                        setBgmOcrError(next.length > 16384 ? '识别文本超过 16384 字上限，请精简后再保存。' : '')
+                      }}
+                      onBlur={() => {
+                        if (usageOcrDraft.length > 16384) {
+                          setBgmOcrError('用法说明文本超过 16384 字上限，未保存。')
+                          return
+                        }
+                        if (usageOcrDraft !== (wizard.bgmReview?.usageOcrText ?? '')) {
+                          setBgmOcrError('')
+                          void edit('bgm-usage-ocr', usageOcrDraft, 0)
                         }
                       }}
                     />
                   </label>
+                  {bgmOcrError && (
+                    <p role="alert" data-testid="wizard-bgm-ocr-error">{bgmOcrError}</p>
+                  )}
                   {wizard.bgmReview.tracks.map(track => (
                     <label key={track.order} className="v2-wizard-extras-row">
                       <span>{track.order}. {track.title}</span>

@@ -1,0 +1,19 @@
+$ node --test tests/acceptance/node/req-0110.test.mjs
+exit_code: 0
+
+TAP version 13
+# Subtest: REQ-0110 checkMineruReadiness 不再发送未注册的 settings.check-mineru 命令
+ok 1 - REQ-0110 checkMineruReadiness 不再发送未注册的 settings.check-mineru 命令
+  ---
+  duration_ms: 1.801901
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 116.048347

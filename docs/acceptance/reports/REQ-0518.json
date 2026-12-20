@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0518",
+  "claims": [
+    {
+      "statement": "在 ProductionLibraryScreen.tsx 中将书脊纵排标题字号下限提升至 12px（Math.max(12, Math.min(30, 112 / chars))）并限制最大高度 74% 配合省略号截断，沙盒无头浏览器 1440x820 截图核对长标题清晰可读且无溢出，待 Windows 端人工核对。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0518/library-spine.png"
+      ],
+      "commit": "f74e89e72b62a9c9952fcf5c2db628c9589ffd17",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

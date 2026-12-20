@@ -1,0 +1,17 @@
+PcLibraryEndpoint.cs 在 library.list 响应信封中补充 quarantinedCount 与 quarantinedPackages（支持默认隔离目录扫描与测试回调注入），并保持 data 数组结构向下兼容。
+Linux 沙盒缺少 Microsoft.WindowsDesktop.App 无法直接运行 net10.0-windows10.0.26100.0 测试宿主，已在 Linux 完成无告警编译，Windows WPF 验收测试由 CI 自动执行。
+
+$ dotnet /usr/lib/dotnet/sdk/10.0.115/dotnet.dll build tests/acceptance/dotnet -p:EnableWindowsTargeting=true -p:SkipPcUiBuild=true -p:SkipPcUiCopy=true -m:1 --no-restore
+exit_code: 0
+
+  LocalDm.Core -> /app/localdm/artifacts/bin/LocalDm.Core/debug/LocalDm.Core.dll
+  LocalDm.Tablet -> /app/localdm/artifacts/bin/LocalDm.Tablet/debug/LocalDm.Tablet.dll
+  LocalDm.Infrastructure -> /app/localdm/artifacts/bin/LocalDm.Infrastructure/debug_net10.0-windows10.0.26100.0/LocalDm.Infrastructure.dll
+  LocalDm.App -> /app/localdm/artifacts/bin/LocalDm.App/debug/LocalDm.dll
+  LocalDm.Acceptance.Tests -> /app/localdm/artifacts/bin/LocalDm.Acceptance.Tests/debug/LocalDm.Acceptance.Tests.dll
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:41.36

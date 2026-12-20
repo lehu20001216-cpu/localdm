@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0302",
+  "claims": [
+    {
+      "statement": "在 ProductionLibraryScreen.tsx 中为 renderCover 内的装饰性 <span className=\"pic\"> 添加 aria-hidden=\"true\"，确保 shelf-book-* 按钮的无障碍名称以可见书名开头且不重复播报封面装饰文字。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0302/node-test.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0302.test.mjs",
+      "expect_exit": 0,
+      "commit": "f74e89e72b62a9c9952fcf5c2db628c9589ffd17",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

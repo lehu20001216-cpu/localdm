@@ -201,6 +201,20 @@ function LobbyCoverCard({
   );
 }
 
+type LobbySortMode = 'default' | 'title' | 'players';
+
+const LOBBY_SORT_LABELS: Record<LobbySortMode, string> = {
+  default: '默认排序',
+  title: '按标题',
+  players: '按人数',
+};
+
+const LOBBY_NEXT_SORT: Record<LobbySortMode, LobbySortMode> = {
+  default: 'title',
+  title: 'players',
+  players: 'default',
+};
+
 /** 第 6 页：大厅选本（对应设计稿 lobby 与 LobbyScreen.tsx）。 */
 export function LobbyView(p: LobbyViewProps) {
   const { c, w, h, s, tall, db, reduced, dark, insets } = useV2();
@@ -208,15 +222,38 @@ export function LobbyView(p: LobbyViewProps) {
   const [localIndex, setLocalIndex] = useState(p.activeIndex ?? 0);
   const [selectedRoleIdx, setSelectedRoleIdx] = useState(-1);
   const [devicesOpen, setDevicesOpen] = useState(false);
+  const [playerFilter, setPlayerFilter] = useState<number | null>(null);
+  const [sortMode, setSortMode] = useState<LobbySortMode>('default');
 
   const modalOpen = devicesOpen || Boolean(p.settingsModal?.visible);
   const locked = Boolean(p.busy || modalOpen);
 
-  const controlled = p.activeIndex !== undefined;
+  const playerCounts = useMemo(() => {
+    const counts = new Set<number>();
+    for (const story of p.stories) {
+      if (story.playerCount > 0) counts.add(story.playerCount);
+    }
+    return [...counts].sort((a, b) => a - b);
+  }, [p.stories]);
+
+  const isFilteredOrSorted = playerFilter !== null || sortMode !== 'default';
+  const visibleStories = useMemo(() => {
+    const base = playerFilter === null
+      ? [...p.stories]
+      : p.stories.filter(story => story.playerCount === playerFilter);
+    if (sortMode === 'title') {
+      base.sort((a, b) => a.title.localeCompare(b.title, 'zh-Hans-CN'));
+    } else if (sortMode === 'players') {
+      base.sort((a, b) => a.playerCount - b.playerCount || a.title.localeCompare(b.title, 'zh-Hans-CN'));
+    }
+    return base;
+  }, [p.stories, playerFilter, sortMode]);
+
+  const controlled = p.activeIndex !== undefined && !isFilteredOrSorted;
   const rawIdx = controlled ? p.activeIndex! : localIndex;
-  const total = p.stories.length;
+  const total = visibleStories.length;
   const safeIdx = total === 0 ? 0 : ((rawIdx % total) + total) % total;
-  const activeStory = p.stories[safeIdx] ?? null;
+  const activeStory = visibleStories[safeIdx] ?? null;
 
   useEffect(() => {
     setSelectedRoleIdx(-1);
@@ -226,7 +263,13 @@ export function LobbyView(p: LobbyViewProps) {
     if (total === 0 || locked || p.selected) return;
     const normalized = ((next % total) + total) % total;
     if (!controlled) setLocalIndex(normalized);
-    p.onChangeIndex?.(normalized);
+    if (isFilteredOrSorted) {
+      const target = visibleStories[normalized];
+      const originalIdx = target ? p.stories.findIndex(st => st.id === target.id) : -1;
+      if (originalIdx >= 0) p.onChangeIndex?.(originalIdx);
+    } else {
+      p.onChangeIndex?.(normalized);
+    }
   };
 
   const dragX = useSharedValue(0);
@@ -434,10 +477,74 @@ export function LobbyView(p: LobbyViewProps) {
               },
             ]}
           >
+          {/* 筛选排序条（纯前端基于现有目录字段） */}
+          {!p.selected && p.stories.length > 1 && (
+            <View testID="lobby-filter-bar" style={[styles.filterBar, { maxWidth: infoW }]}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.filterChips}
+              >
+                <V2Pressable
+                  testID="lobby-filter-all"
+                  {...toggleButtonA11y(playerFilter === null, { disabled: locked })}
+                  disabled={locked}
+                  accessibilityLabel="全部人数"
+                  onPress={() => { setPlayerFilter(null); setLocalIndex(0); }}
+                  style={[
+                    styles.filterChip,
+                    {
+                      backgroundColor: playerFilter === null ? c.acc : c.soft,
+                      borderColor: playerFilter === null ? c.acc : c.hair,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.filterChipText, { color: playerFilter === null ? c.on : c.ink2 }]}>
+                    全部
+                  </Text>
+                </V2Pressable>
+                {playerCounts.map(count => {
+                  const active = playerFilter === count;
+                  return (
+                    <V2Pressable
+                      key={count}
+                      testID={`lobby-filter-${count}`}
+                      {...toggleButtonA11y(active, { disabled: locked })}
+                      disabled={locked}
+                      accessibilityLabel={`仅看 ${count} 人剧本`}
+                      onPress={() => { setPlayerFilter(prev => (prev === count ? null : count)); setLocalIndex(0); }}
+                      style={[
+                        styles.filterChip,
+                        {
+                          backgroundColor: active ? c.acc : c.soft,
+                          borderColor: active ? c.acc : c.hair,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.filterChipText, { color: active ? c.on : c.ink2 }]}>
+                        {chineseNumber(count)}人
+                      </Text>
+                    </V2Pressable>
+                  );
+                })}
+              </ScrollView>
+              <V2Pressable
+                testID="lobby-sort-btn"
+                disabled={locked}
+                accessibilityRole="button"
+                accessibilityLabel={`切换排序方式，当前为${LOBBY_SORT_LABELS[sortMode]}`}
+                onPress={() => { setSortMode(prev => LOBBY_NEXT_SORT[prev]); setLocalIndex(0); }}
+                style={[styles.filterChip, { backgroundColor: c.soft, borderColor: c.hair }]}
+              >
+                <Text style={[styles.filterChipText, { color: c.ink }]}>{LOBBY_SORT_LABELS[sortMode]}</Text>
+              </V2Pressable>
+            </View>
+          )}
+
           {/* 封面轮播 .cf */}
           <GestureDetector gesture={swipe}>
             <View testID="lobby-carousel" style={[styles.carousel, { height: carouselH }]}>
-              {p.stories.map((story, idx) => (
+              {visibleStories.map((story, idx) => (
                 <LobbyCoverCard
                   key={story.id}
                   story={story}
@@ -788,6 +895,31 @@ const styles = StyleSheet.create({
   stage: {
     flex: 1,
     alignItems: 'center',
+  },
+  filterBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    width: '100%',
+    gap: 8,
+    marginBottom: 8,
+    paddingHorizontal: 4,
+  },
+  filterChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    flex: 1,
+  },
+  filterChip: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  filterChipText: {
+    fontSize: 12,
+    fontWeight: '600',
   },
   carousel: {
     width: '100%',

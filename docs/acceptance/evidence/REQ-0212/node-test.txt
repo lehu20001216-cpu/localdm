@@ -1,0 +1,25 @@
+$ node --test tests/acceptance/node/req-0212.test.mjs
+exit_code: 0
+
+TAP version 13
+# Subtest: REQ-0212 两处 BGM OCR textarea 改为受控 value
+ok 1 - REQ-0212 两处 BGM OCR textarea 改为受控 value
+  ---
+  duration_ms: 4.359502
+  type: 'test'
+  ...
+# Subtest: REQ-0212 角色海报归属列表渲染预览图 <img>
+ok 2 - REQ-0212 角色海报归属列表渲染预览图 <img>
+  ---
+  duration_ms: 0.910005
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 117.274371

@@ -1,0 +1,29 @@
+{
+  "requirement": "REQ-0103",
+  "claims": [
+    {
+      "statement": "在 PcIpcGuard.cs 中仅对 library.replace-role-avatar 放宽信封长度上限至 10,200,000 字符（继续保留 10MB dataUrl 限制），并维持其他命令 65536 字符上限与 invalid-envelope 拒绝路径。Linux 沙盒已完成无告警编译，Windows WPF 验收测试由 CI 自动执行。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0103/dotnet-build.txt"
+      ],
+      "command": "dotnet test tests/acceptance/dotnet --filter \"FullyQualifiedName~REQ0103\"",
+      "expect_exit": 0,
+      "commit": "f74e89e72b62a9c9952fcf5c2db628c9589ffd17",
+      "environment": "自动测试",
+      "book_source": "无"
+    },
+    {
+      "statement": "在 ProductionLibraryScreen.tsx 中移除 replaceRoleAvatar 的空 catch 静默吞错，失败时写入 avatarError 状态并通过 role=\"alert\" 可见提示条告知用户。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0103/node-test.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0103.test.mjs",
+      "expect_exit": 0,
+      "commit": "f74e89e72b62a9c9952fcf5c2db628c9589ffd17",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

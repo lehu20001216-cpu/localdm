@@ -1,0 +1,25 @@
+$ node --test tests/acceptance/node/req-0302.test.mjs
+exit_code: 0
+
+TAP version 13
+# Subtest: REQ-0302 shelf-book-* 按钮的 aria-label 以可见书名开头
+ok 1 - REQ-0302 shelf-book-* 按钮的 aria-label 以可见书名开头
+  ---
+  duration_ms: 2.22347
+  type: 'test'
+  ...
+# Subtest: REQ-0302 shelf-book-* 内部的装饰封面 renderCover(row) 不得重复进入无障碍名称
+ok 2 - REQ-0302 shelf-book-* 内部的装饰封面 renderCover(row) 不得重复进入无障碍名称
+  ---
+  duration_ms: 1.205421
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 114.246078

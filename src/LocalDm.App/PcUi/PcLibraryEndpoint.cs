@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -22,6 +23,7 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
 #if DEBUG
     , string? devOrigin = null
 #endif
+    , Func<IReadOnlyList<QuarantinedPackageEntry>>? quarantinedLookup = null
     )
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -147,16 +149,24 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
         IReadOnlyDictionary<string, long>? lastPlayed)
     {
         object? data;
+        IReadOnlyList<QuarantinedPackageEntry>? quarantined = null;
         try
         {
-            data = request.Command switch
+            if (request.Command == PcCommand.LibraryList)
             {
-                PcCommand.LibraryList => BuildLibraryRows(rows, lastPlayed),
-                PcCommand.LibraryPreview when request.Package is { } key => LibraryPreviewProjection.Find(rows, key),
-                PcCommand.LibraryIntroReview when request.Package is { } key => LibraryPreviewProjection.FindIntroReview(rows, key),
-                PcCommand.LibraryPreviewSource when request.SourcePreview is { } src => LibraryPreviewProjection.RenderSourceThumbnail(rows, src.Package, src.FileId, src.PageNumber),
-                _ => null,
-            };
+                data = BuildLibraryRows(rows, lastPlayed);
+                quarantined = ResolveQuarantinedPackages(rows);
+            }
+            else
+            {
+                data = request.Command switch
+                {
+                    PcCommand.LibraryPreview when request.Package is { } key => LibraryPreviewProjection.Find(rows, key),
+                    PcCommand.LibraryIntroReview when request.Package is { } key => LibraryPreviewProjection.FindIntroReview(rows, key),
+                    PcCommand.LibraryPreviewSource when request.SourcePreview is { } src => LibraryPreviewProjection.RenderSourceThumbnail(rows, src.Package, src.FileId, src.PageNumber),
+                    _ => null,
+                };
+            }
         }
         catch (Exception)
         {
@@ -164,7 +174,112 @@ public sealed class PcLibraryEndpoint(Guid epoch, Func<IReadOnlyList<LibraryPack
             return Error(request, "operation-failed");
         }
 
+        if (request.Command == PcCommand.LibraryList && data is PcLibraryRow[] libraryRows)
+        {
+            var quarantinedList = quarantined ?? Array.Empty<QuarantinedPackageEntry>();
+            return JsonSerializer.Serialize(new
+            {
+                version = 1,
+                requestId = request.RequestId,
+                epoch = request.Epoch,
+                revision = request.Revision,
+                ok = true,
+                data = libraryRows,
+                quarantinedCount = quarantinedList.Count,
+                quarantinedPackages = quarantinedList.Select(q => new
+                {
+                    fileName = q.FileName,
+                    reasonCode = q.ReasonCode,
+                    publicReason = q.PublicReason,
+                }).ToArray(),
+            }, Json);
+        }
+
         return SerializeOutcome(request, data);
+    }
+
+    private static readonly string[] CompanionJsonSuffixes =
+    [
+        ".flow.json",
+        ".tablet.json",
+        ".tablet.private.json",
+        ".clue-groups.json",
+        ".stop-points.json",
+    ];
+
+    private static bool IsCompanionJsonFile(string path) =>
+        CompanionJsonSuffixes.Any(suffix => path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+
+    private IReadOnlyList<QuarantinedPackageEntry> ResolveQuarantinedPackages(IReadOnlyList<LibraryPackageRow> rows)
+    {
+        if (quarantinedLookup is not null)
+        {
+            return quarantinedLookup() ?? Array.Empty<QuarantinedPackageEntry>();
+        }
+
+        var packagesDir = rows
+            .Select(r => string.IsNullOrWhiteSpace(r.FilePath) ? null : Path.GetDirectoryName(r.FilePath))
+            .FirstOrDefault(d => !string.IsNullOrWhiteSpace(d));
+
+        if (string.IsNullOrWhiteSpace(packagesDir))
+        {
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!string.IsNullOrWhiteSpace(localAppData))
+            {
+                packagesDir = Path.Combine(localAppData, "LocalDm", "packages");
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(packagesDir) || !Directory.Exists(packagesDir))
+        {
+            return Array.Empty<QuarantinedPackageEntry>();
+        }
+
+        var loadedFileNames = new HashSet<string>(
+            rows.Select(r => Path.GetFileName(r.FilePath)).Where(n => !string.IsNullOrWhiteSpace(n)),
+            StringComparer.OrdinalIgnoreCase);
+
+        var found = new List<QuarantinedPackageEntry>();
+        string[] files;
+        try
+        {
+            files = Directory.GetFiles(packagesDir, "*.json");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [new QuarantinedPackageEntry("packages", "DIRECTORY_UNREADABLE", "剧本包目录暂时无法读取，原文件未改动")];
+        }
+
+        foreach (var file in files)
+        {
+            if (IsCompanionJsonFile(file)) continue;
+            var fileName = Path.GetFileName(file);
+            if (loadedFileNames.Contains(fileName)) continue;
+            try
+            {
+                using var stream = File.OpenRead(file);
+                using var doc = JsonDocument.Parse(stream);
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("packageId", out _))
+                {
+                    found.Add(new QuarantinedPackageEntry(fileName, "CORRUPT_STRUCTURE", "剧本包结构异常或缺少必要字段，已跳过"));
+                }
+            }
+            catch (JsonException)
+            {
+                found.Add(new QuarantinedPackageEntry(fileName, "INVALID_JSON", "剧本包 JSON 格式损坏或截断，已跳过"));
+            }
+            catch (UnauthorizedAccessException)
+            {
+                found.Add(new QuarantinedPackageEntry(fileName, "ACCESS_DENIED", "剧本包文件无读取权限，已跳过"));
+            }
+            catch (IOException)
+            {
+                found.Add(new QuarantinedPackageEntry(fileName, "FILE_LOCKED_OR_IO", "剧本包文件正被占用或读取失败，已跳过"));
+            }
+        }
+
+        return found;
     }
 
     private static string SerializeOutcome(PcRequest request, object? data)
