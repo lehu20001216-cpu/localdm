@@ -265,6 +265,10 @@ try {
                 node scripts/check-app-source.mjs
                 Test-Step 'app 源码与文档机械规则'
             }
+            if (!$Plan -and (Test-Path -LiteralPath 'scripts/acceptance/guard.mjs' -PathType Leaf)) {
+                node scripts/acceptance/guard.mjs --staged
+                Test-Step '验收文件锁定与范围'
+            }
             git diff --cached --check
             exit $LASTEXITCODE
         }
