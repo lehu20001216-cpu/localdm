@@ -9,7 +9,7 @@
       ],
       "command": "node --test tests/acceptance/node/req-0003.test.mjs",
       "expect_exit": 0,
-      "commit": "88d977f3a68649594d9434a98782d9d42989f254",
+      "commit": "7874f2424530d380db2f166ceee2956845b8ee5e",
       "environment": "自动测试",
       "book_source": "无"
     }

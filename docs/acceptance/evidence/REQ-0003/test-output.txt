@@ -2,49 +2,49 @@ TAP version 13
 # Subtest: REQ-0003 认出绕过写法：取反写法 !0
 ok 1 - REQ-0003 认出绕过写法：取反写法 !0
   ---
-  duration_ms: 14.088638
+  duration_ms: 13.560522
   type: 'test'
   ...
 # Subtest: REQ-0003 认出绕过写法：括号包裹
 ok 2 - REQ-0003 认出绕过写法：括号包裹
   ---
-  duration_ms: 1.686108
+  duration_ms: 1.829263
   type: 'test'
   ...
 # Subtest: REQ-0003 认出绕过写法：类型断言
 ok 3 - REQ-0003 认出绕过写法：类型断言
   ---
-  duration_ms: 1.855234
+  duration_ms: 1.715884
   type: 'test'
   ...
 # Subtest: REQ-0003 认出绕过写法：展开对象
 ok 4 - REQ-0003 认出绕过写法：展开对象
   ---
-  duration_ms: 0.983537
+  duration_ms: 1.013919
   type: 'test'
   ...
 # Subtest: REQ-0003 认出绕过写法：先存进常量再传
 ok 5 - REQ-0003 认出绕过写法：先存进常量再传
   ---
-  duration_ms: 1.944209
+  duration_ms: 1.945933
   type: 'test'
   ...
 # Subtest: REQ-0003 认出绕过写法：属性简写
 ok 6 - REQ-0003 认出绕过写法：属性简写
   ---
-  duration_ms: 0.925429
+  duration_ms: 0.91955
   type: 'test'
   ...
 # Subtest: REQ-0003 不误伤：force: false 和非 Playwright 调用
 ok 7 - REQ-0003 不误伤：force: false 和非 Playwright 调用
   ---
-  duration_ms: 1.638666
+  duration_ms: 1.195915
   type: 'test'
   ...
 # Subtest: REQ-0003 原有字面量写法仍然拦下
 ok 8 - REQ-0003 原有字面量写法仍然拦下
   ---
-  duration_ms: 1.261611
+  duration_ms: 1.430047
   type: 'test'
   ...
 1..8
@@ -55,4 +55,4 @@ ok 8 - REQ-0003 原有字面量写法仍然拦下
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 769.429546
+# duration_ms 756.301545
