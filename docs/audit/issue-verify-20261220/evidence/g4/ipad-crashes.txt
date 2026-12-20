@@ -1,0 +1,5 @@
+警告: 未检测到 Apple Mobile Device Service。若要通过 USB 连接 iPad，请先安装 Apple Devices（Microsoft Store）或 iTunes 桌面版。
+正在从 iPad 拉取崩溃日志到 D:\2\dev\dm\artifacts\ipad-crashes\20261220-133143 ...
+警告: 拉取崩溃日志失败（退出码 1）：
+2026-12-20 13:31:47 LAPTOP-7F88MCUH pymobiledevice3.__main__[25092] ERROR Failed to connect to usbmuxd socket. Make sure it's running.
+2026-12-20 13:31:47 LAPTOP-7F88MCUH pymobiledevice3.__main__[25092] INFO Run again with -v for the full traceback (include it when reporting an issue)

@@ -1,0 +1,30 @@
+# GitHub Actions CI 记录摘录（采样时间：2026-12-20）
+
+## 一、`gh run list --workflow=tablet-ipa.yml --limit 10`（实际返回全部 7 条）
+- 50515954240 | 2026-12-19T17:14:38Z | workflow_dispatch | 4cce0c0a | success（ipa job 17:17:21Z~17:33:53Z；js-checks skipped）
+- 50515872312 | 2026-12-19T17:13:48Z | workflow_dispatch | 4cce0c0a | cancelled
+- 50512387430 | 2026-12-19T16:40:18Z | workflow_dispatch | 536f21ea | failure
+- 50511686136 | 2026-12-19T16:33:27Z | workflow_dispatch | 536f21ea | cancelled
+- 50511147606 | 2026-12-19T16:28:18Z | workflow_dispatch | 4115eea1 | cancelled
+- 50507796950 | 2026-12-19T15:56:01Z | workflow_dispatch | d177ee63 | failure
+- 50507545415 | 2026-12-19T15:53:33Z | workflow_dispatch | 3b43c603 | cancelled
+
+统计：success=1，failure=2，cancelled=4（共 7 次；全部手动触发 workflow_dispatch）。
+
+## 二、失败原因分类
+1. run 50512387430（536f21ea）：失败步骤「编译未签名 .app（按 profile 切换 Release / Debug Dev Client）」，Swift 编译错误：
+   `apps/tablet-rn/modules/localdm-pencil-kit/ios/LocalDmBoardCanvasModule.swift:106:16: error: value of optional type 'PKInk.InkType?' (aka 'Optional<PKInkingTool.InkType>') must be unwrapped to a value of type 'PKInk.InkType'`
+   该问题已在后续提交 `4cce0c0a` 修复（`fix(tablet-ios): 安全解包 PKInk.InkType(rawValue:) ?? .pen 修复 IPA Swift 编译错误`），并紧接着在 run 50515954240 编绿。
+2. run 50507796950（d177ee63）：失败步骤「编译未签名 .app（按 profile 切换 Release / Debug Dev Client）」，exit code 65。由于当时工作流直接 `xcodebuild ... | tail -40` 截断了前面的报错行，CI 日志里仅剩 `** BUILD FAILED **`，无具体 error 行。随后 `4115eea1`/`536f21ea` 补上了保留 `build/xcodebuild.log` 并 `grep error:` 及失败日志上传。
+
+## 三、全仓库 `gh run list --limit 10`（2026-12-19 ~ 12-20）
+- 50535228421 | 2026-12-19T20:21:19Z | 按改动检查 | 4cce0c0a | failure
+- 50515954240 | 2026-12-19T17:14:38Z | tablet-ipa | 4cce0c0a | success
+- 50515872312 | 2026-12-19T17:13:48Z | tablet-ipa | 4cce0c0a | cancelled
+- 50515872253 | 2026-12-19T17:13:48Z | 按改动检查 | 4cce0c0a | failure
+- 50512387430 | 2026-12-19T16:40:18Z | tablet-ipa | 536f21ea | failure
+- 50511686141 | 2026-12-19T16:33:27Z | 按改动检查 | 536f21ea | failure
+- 50511686136 | 2026-12-19T16:33:27Z | tablet-ipa | 536f21ea | cancelled
+- 50511147606 | 2026-12-19T16:28:18Z | tablet-ipa | 4115eea1 | cancelled
+- 50511147327 | 2026-12-19T16:28:18Z | 按改动检查 | 4115eea1 | failure
+- 50509229333 | 2026-12-19T16:09:55Z | Blind Review Override Audit | 0cce2718 | success

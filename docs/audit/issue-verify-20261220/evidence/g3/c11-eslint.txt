@@ -1,0 +1,15 @@
+
+D:\2\dev\dm\apps\pc-ui\e2e\detail-signed-drafts.spec.ts
+  181:9   error  'revision' is never reassigned. Use 'const' instead                                                                  prefer-const
+  343:20  error  Unexpected empty object pattern                                                                                      no-empty-pattern
+  431:11  error  screenshot() requires a preceding geometric bounding-box, visibility, or overflow assertion in the same test/helper  local-e2e/no-unasserted-screenshot
+
+D:\2\dev\dm\apps\pc-ui\src\ProductionShell.tsx
+  8511:27  error  Generic <div> element must not use aria-label without an explicit ARIA role  local-a11y/no-prohibited-aria-label
+
+✖ 4 problems (4 errors, 0 warnings)
+  1 error and 0 warnings potentially fixable with the `--fix` option.
+
+undefined
+D:\2\dev\dm\apps\pc-ui:
+[ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL] Command failed with exit code 1: eslint src/ProductionShell.tsx e2e/detail-signed-drafts.spec.ts

@@ -1,0 +1,7 @@
+E3 平板 ESLint 规则分类统计（来源：pnpm run tablet:lint）
+退出码：0（0 errors, 102 warnings）
+
+  70  @typescript-eslint/no-unused-vars
+  32  react-hooks/exhaustive-deps
+
+TOTAL: 102

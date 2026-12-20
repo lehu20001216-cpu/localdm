@@ -1,0 +1,19 @@
+# C11 PC 前端 eslint 实跑结果（2026-12-20）
+命令：pnpm --filter localdm-pc-ui exec eslint src/ProductionShell.tsx e2e/detail-signed-drafts.spec.ts
+退出码：1
+
+D:\2\dev\dm\apps\pc-ui\e2e\detail-signed-drafts.spec.ts
+  181:9   error  'revision' is never reassigned. Use 'const' instead                                                                  prefer-const
+  343:20  error  Unexpected empty object pattern                                                                                      no-empty-pattern
+  431:11  error  screenshot() requires a preceding geometric bounding-box, visibility, or overflow assertion in the same test/helper  local-e2e/no-unasserted-screenshot
+
+D:\2\dev\dm\apps\pc-ui\src\ProductionShell.tsx
+  8511:27  error  Generic <div> element must not use aria-label without an explicit ARIA role  local-a11y/no-prohibited-aria-label
+
+✖ 4 problems (4 errors, 0 warnings)
+  1 error and 0 warnings potentially fixable with the `--fix` option.
+
+# E3 平板端 lint 实跑结果（2026-12-20）
+命令：pnpm run tablet:lint
+退出码：0
+汇总：✖ 102 problems (0 errors, 102 warnings)
