@@ -1,9 +1,41 @@
-import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { createContext, useContext, useState, useSyncExternalStore } from 'react';
+import { Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle } from 'react-native';
 import { Icon, IconButton, V2Pressable } from '../../../v2/primitives';
 import { SONG, mix, useV2 } from '../../../v2/theme';
 import { formatElapsedTime } from '../host/timer';
 import type { MinigameThemeMode } from '../types';
+
+export interface MinigameElapsedStore {
+  getSnapshot: () => number;
+  subscribe: (listener: () => void) => () => void;
+}
+
+export const MinigameElapsedContext = createContext<MinigameElapsedStore | null>(null);
+
+const noopSubscribe = () => () => {};
+
+export const MinigameElapsedText = React.memo(function MinigameElapsedText({
+  fallbackElapsedMs,
+  testID,
+  style,
+}: {
+  fallbackElapsedMs: number;
+  testID?: string;
+  style?: StyleProp<TextStyle>;
+}) {
+  const store = useContext(MinigameElapsedContext);
+  const subscribedMs = useSyncExternalStore(
+    store ? store.subscribe : noopSubscribe,
+    store ? store.getSnapshot : () => fallbackElapsedMs,
+    store ? store.getSnapshot : () => fallbackElapsedMs,
+  );
+  const effectiveElapsedMs = store ? subscribedMs : fallbackElapsedMs;
+  return (
+    <Text testID={testID} style={style}>
+      {formatElapsedTime(effectiveElapsedMs)}
+    </Text>
+  );
+});
 
 export interface GameShellHeaderProps {
   title: string;
@@ -63,9 +95,11 @@ export function GameShellHeader({
       </Text>
 
       <View style={styles.right}>
-        <Text testID="minigame-header-timer" style={[styles.timerText, { color: paused ? c.acc : c.ink3 }]}>
-          {formatElapsedTime(elapsedMs)}
-        </Text>
+        <MinigameElapsedText
+          testID="minigame-header-timer"
+          fallbackElapsedMs={elapsedMs}
+          style={[styles.timerText, { color: paused ? c.acc : c.ink3 }]}
+        />
 
         <IconButton
           testID="minigame-header-more-btn"

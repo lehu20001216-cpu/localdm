@@ -40,6 +40,7 @@ import { useAndroidBack } from '../components/androidSystemUi';
 import { exportRolePdf, shareRolePdfFile, verifyRolePdfAccess, type RolePdfExportErrorCode } from '../data/rolePdfExport';
 import { GlassModal } from '../components/GlassModal';
 import { PageErrorBoundary } from '../components/PageErrorBoundary';
+import { WebDialogActivityProvider } from '../components/WebDialogContainer';
 import { isNativePencilKitAvailable } from '../data/nativeBridge';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
@@ -148,6 +149,7 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
   const wallpaperUri = shellControls.settings.wallpaperUri ?? null;
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [mentionToast, setMentionToast] = useState<string | null>(null);
+  const [stageDialogCount, setStageDialogCount] = useState(0);
   const mentionToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [countdownNowMs, setCountdownNowMs] = useState(() => Date.now());
   const [countdownWarnText, setCountdownWarnText] = useState<string | null>(null);
@@ -724,8 +726,9 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
         }} />
     </V2Screen>
   );
+  const stageDialogOpen = stageDialogCount > 0;
   const backdropDimmed = (devicesOpen && app.isAdmin) || app.phaseSheetOpen || app.roleSheetOpen;
-  const showShellAdminNotice = adminNotice && !backdropDimmed && !app.readingSheetOpen;
+  const showShellAdminNotice = adminNotice && !backdropDimmed && !app.readingSheetOpen && !stageDialogOpen;
   // 第二版查看器在页面内而非独立 Modal，不能连同舞台一起禁用触控。
   const wallBlurred = app.cardViewerOpen && !cardsFrame && !chatFrame;
   // 详情已有独立遮罩；底层只需一次性降亮，不插值整屏 blur。
@@ -751,6 +754,7 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
         pointerEvents={wallBlurred ? 'none' : 'box-none'}
       >
       {/* 主内容舞台 */}
+      <WebDialogActivityProvider onActiveCountChange={setStageDialogCount}>
       <Animated.View testID="section-content" style={[styles.stage, bodyAnimStyle]}>
         <View style={[StyleSheet.absoluteFill, stageBackFilterStyle]}>
           {app.readerAuthorizationPending && activeSection !== 'talk' && activeSection !== 'whisper' ? (
@@ -802,6 +806,7 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
           )}
         </View>
       </Animated.View>
+      </WebDialogActivityProvider>
 
       {showShellAdminNotice && !chatFrame ? (
         <View
@@ -815,11 +820,12 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
         </View>
       ) : null}
 
-      {(() => {
+      {!stageDialogOpen ? (() => {
         const frameTopBarBottom = 64 + Math.max(0, insets.top - 12);
         const topBarBottom = Math.max(topPad + 46, frameTopBarBottom);
         const whisperSubBarExtra = activeSection === 'whisper' && (!app.online || justReconnected) ? 36 : 0;
-        const bannerBaseTop = topBarBottom + 8 + whisperSubBarExtra;
+        const adminNoticeExtra = showShellAdminNotice ? 64 : 0;
+        const bannerBaseTop = topBarBottom + 8 + whisperSubBarExtra + adminNoticeExtra;
         const countdownVisible = Boolean(activeCountdown && countdownRemainingSec !== null);
         const countdownWarnTop = bannerBaseTop + (countdownVisible ? 42 : 0);
         const mentionToastTop = countdownWarnTop + (countdownWarnText ? 42 : 0);
@@ -909,7 +915,7 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
             ) : null}
           </>
         );
-      })()}
+      })() : null}
 
       {/* 左上：座位 + 环节 */}
       {!chatFrame && !cardsFrame && !readingFrame && !boardFrame && !timelineFrame && <Animated.View

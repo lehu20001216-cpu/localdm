@@ -10,12 +10,15 @@ import {
   View,
   type ViewStyle,
 } from 'react-native';
-import { useAndroidBack } from '../../../../../components/androidSystemUi';
-import { V2_LAYERS } from '../../../../../v2/layers';
 import { safeDispatch, safeTimeout } from '../../../host/safeDispatch';
 import { safeHaptics } from '../../../host/safeHaptics';
 import { formatElapsedTime } from '../../../host/timer';
 import { GameShellHeader } from '../../../shared/GameShellHeader';
+import {
+  MinigameHelpModal,
+  MinigamePauseOverlay,
+  useMinigameOverlays,
+} from '../../../shared/MinigameOverlays';
 import { getMinigamePalette } from '../../../shared/palette';
 import type { GameProps } from '../../../types';
 import {
@@ -39,7 +42,7 @@ import {
   type SpiderState,
   type SuitMode,
 } from '../core';
-import { computeSpiderLayout, SPIDER_BOARD_MARGIN } from './layout';
+import { computeSpiderLayout } from './layout';
 import { SUIT_LABELS, SuitSvg } from './SuitSvg';
 
 const SUIT_MODES: readonly { mode: SuitMode; label: string }[] = [
@@ -108,14 +111,28 @@ export function SpiderGame({
   const [activeHint, setActiveHint] = useState<SpiderHint | null>(null);
   const [dragSession, setDragSession] = useState<DragSession | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [manualPaused, setManualPaused] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
+
+  const isPlaying = state.status === 'playing';
+  const isWon = state.status === 'won';
+  const {
+    manualPaused,
+    setManualPaused,
+    isEffectivePaused,
+    helpOpen,
+    handleTogglePause,
+    openHelp,
+    closeHelp,
+  } = useMinigameOverlays({
+    paused,
+    canPause: isPlaying,
+    onSetTimerPaused,
+  });
 
   const stateRef = useRef(state);
   stateRef.current = state;
-  const pausedRef = useRef(paused || manualPaused);
-  pausedRef.current = paused || manualPaused;
+  const pausedRef = useRef(isEffectivePaused);
+  pausedRef.current = isEffectivePaused;
 
   const noticeTimerRef = useRef<(() => void) | null>(null);
   const dragOriginRef = useRef<{ fromCol: number; cardIndex: number; startedAt: number } | null>(null);
@@ -145,21 +162,8 @@ export function SpiderGame({
     [clearNoticeTimer, onReportFatalError],
   );
 
-  const isPlaying = state.status === 'playing';
-  const isWon = state.status === 'won';
-  const isEffectivePaused = paused || manualPaused;
   const dealCheck = useMemo(() => canDeal(state), [state]);
   const remainingDeals = Math.floor(state.stock.length / DEAL_SIZE);
-
-  useEffect(() => {
-    const shouldPauseTimer = state.status !== 'playing' || manualPaused;
-    onSetTimerPaused?.(shouldPauseTimer);
-  }, [state.status, manualPaused, onSetTimerPaused]);
-
-  useAndroidBack(V2_LAYERS.minigameBanner, helpOpen, () => {
-    setHelpOpen(false);
-    return true;
-  });
 
   const layout = useMemo(
     () =>
@@ -245,7 +249,7 @@ export function SpiderGame({
         .catch(() => {});
       safeHaptics('selection');
     },
-    [clearNoticeTimer, onReportFatalError, onResetSavedState, onResetTimer, onSaveState, onSetTimerPaused],
+    [clearNoticeTimer, onReportFatalError, onResetSavedState, onResetTimer, onSaveState, onSetTimerPaused, setManualPaused],
   );
 
   const handleDeal = useCallback(() => {
@@ -384,12 +388,6 @@ export function SpiderGame({
     }
   }, [startFreshOrReplay]);
 
-  const handleTogglePause = useCallback(() => {
-    if (stateRef.current.status !== 'playing') return;
-    setManualPaused((prev) => !prev);
-    safeHaptics('selection');
-  }, []);
-
   const findNearestLegalDropCol = useCallback((fromCol: number, cardIndex: number, dx: number): number | null => {
     const step = layoutRef.current.cardWidth + layoutRef.current.columnGap;
     if (step <= 0) return null;
@@ -490,7 +488,7 @@ export function SpiderGame({
         requireResetConfirm={isPlaying && state.moves > 0}
         canPause={isPlaying}
         onTogglePause={handleTogglePause}
-        onOpenHelp={() => setHelpOpen(true)}
+        onOpenHelp={openHelp}
         onExitToLobby={onExitToLobby}
         onResetGame={() => startFreshOrReplay({ type: 'NEW_GAME', suitMode: stateRef.current.suitMode })}
         onReturnToMain={onReturnToMain}
@@ -691,7 +689,7 @@ export function SpiderGame({
               }}
               style={[styles.smallBtn, { backgroundColor: palette.danger }]}
             >
-              <Text style={[styles.smallBtnText, { color: '#FFFFFF' }]}>确认</Text>
+              <Text style={[styles.smallBtnText, { color: palette.onDanger }]}>确认</Text>
             </Pressable>
             <Pressable
               testID="spider-confirm-no"
@@ -726,7 +724,7 @@ export function SpiderGame({
             onPress={() => startFreshOrReplay({ type: 'NEW_GAME', suitMode: stateRef.current.suitMode })}
             style={[styles.smallBtn, { backgroundColor: palette.success }]}
           >
-            <Text style={[styles.smallBtnText, { color: '#FFFFFF' }]}>再来一局</Text>
+            <Text style={[styles.smallBtnText, { color: palette.onSuccess }]}>再来一局</Text>
           </Pressable>
         </View>
       ) : null}
@@ -744,17 +742,26 @@ export function SpiderGame({
         </View>
       ) : null}
 
-      {/* 10 列牌桌区域（支持点空白取消选中、长列压缩与纵向滚动） */}
+      {/* 10 列牌桌区域（支持点空白取消选中、长列压缩、纵向滚动与窄屏横向滚动兜底） */}
       <View style={[styles.tableArea, { backgroundColor: palette.spiderFeltBg }]}>
         <ScrollView
           testID="spider-table-scroll"
+          nestedScrollEnabled
           scrollEnabled={layout.needsVerticalScroll && dragSession === null}
           showsVerticalScrollIndicator={layout.needsVerticalScroll}
           contentContainerStyle={[
             styles.tableScrollContent,
-            { padding: SPIDER_BOARD_MARGIN },
+            { padding: layout.boardMargin },
           ]}
         >
+          <ScrollView
+            testID="spider-table-scroll-horizontal"
+            horizontal
+            nestedScrollEnabled
+            scrollEnabled={layout.needsHorizontalScroll && dragSession === null}
+            showsHorizontalScrollIndicator={layout.needsHorizontalScroll}
+            contentContainerStyle={styles.tableHorizontalContent}
+          >
           <View
             {...panResponder.panHandlers}
             style={[
@@ -762,6 +769,7 @@ export function SpiderGame({
               webBoardStyle,
               {
                 gap: layout.columnGap,
+                minWidth: layout.totalBoardWidth,
                 minHeight: Math.max(layout.availableTableHeight, layout.maxColumnHeight + 16),
               },
             ]}
@@ -950,69 +958,33 @@ export function SpiderGame({
               );
             })}
           </View>
+          </ScrollView>
         </ScrollView>
 
-        {isEffectivePaused && isPlaying ? (
-          <View
-            testID="spider-pause-overlay"
-            style={[styles.pauseOverlay, { backgroundColor: palette.scrim }]}
-          >
-            <View
-              style={[
-                styles.modalCard,
-                { backgroundColor: palette.surface, borderColor: palette.cardBorder },
-              ]}
-            >
-              <Text style={[styles.modalTitle, { color: palette.ink }]}>游戏已暂停</Text>
-              <Text style={[styles.modalBody, { color: palette.inkMuted }]}>
-                计时已暂停，牌桌已遮挡。随时点击继续返回本局。
-              </Text>
-              {manualPaused ? (
-                <Pressable
-                  testID="spider-resume-btn"
-                  accessibilityRole="button"
-                  onPress={handleTogglePause}
-                  style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
-                >
-                  <Text style={[styles.primaryBtnText, { color: palette.onAccent }]}>继续游戏</Text>
-                </Pressable>
-              ) : null}
-            </View>
-          </View>
-        ) : null}
+        <MinigamePauseOverlay
+          visible={isEffectivePaused && isPlaying}
+          manualPaused={manualPaused}
+          palette={palette}
+          testIDPrefix="spider"
+          body="计时已暂停，牌桌已遮挡。随时点击继续返回本局。"
+          onResume={handleTogglePause}
+        />
       </View>
 
-      {helpOpen ? (
-        <View
-          testID="spider-help-modal"
-          style={[styles.helpBackdrop, { backgroundColor: palette.scrim }]}
-        >
-          <View
-            style={[
-              styles.modalCard,
-              styles.helpCard,
-              { backgroundColor: palette.surface, borderColor: palette.cardBorder },
-            ]}
-          >
-            <Text style={[styles.modalTitle, { color: palette.ink }]}>蜘蛛纸牌玩法说明</Text>
-            <Text style={[styles.modalBody, { color: palette.inkMuted }]}>
-              • 移动规则：仅同花色且点数连续递减的一组明牌可整体移动；可落在大 1 点的任意花色牌上，或移入空列。{'\n'}
-              • 自动收组：同一列底部拼成同花色 K 到 A 的完整 13 张序列将自动收走并翻开下方暗牌，收满 8 组即获胜。{'\n'}
-              • 发牌限制：每次发牌向 10 列各发 1 张（共 5 次）；存在空列时不能发牌，需先填满空列。{'\n'}
-              • 智能点选与拖拽：点选合法牌组时，若只有 1 个落点会直接移动；若有多个落点会高亮所有候选列供选择，点空白处取消。也可拖动牌组落入目标列（牌列较长开启滚动时，长按 0.2 秒即可起手拖拽）。{'\n'}
-              • 撤销与重玩：支持最多 80 步撤销（含发牌、收组与翻牌还原），并可「重玩本局」复现同一副牌序。
-            </Text>
-            <Pressable
-              testID="spider-help-close-btn"
-              accessibilityRole="button"
-              onPress={() => setHelpOpen(false)}
-              style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
-            >
-              <Text style={[styles.primaryBtnText, { color: palette.onAccent }]}>知道了</Text>
-            </Pressable>
-          </View>
-        </View>
-      ) : null}
+      <MinigameHelpModal
+        visible={helpOpen}
+        palette={palette}
+        testIDPrefix="spider"
+        title="蜘蛛纸牌玩法说明"
+        body={
+          '• 移动规则：仅同花色且点数连续递减的一组明牌可整体移动；可落在大 1 点的任意花色牌上，或移入空列。\n' +
+          '• 自动收组：同一列底部拼成同花色 K 到 A 的完整 13 张序列将自动收走并翻开下方暗牌，收满 8 组即获胜。\n' +
+          '• 发牌限制：每次发牌向 10 列各发 1 张（共 5 次）；存在空列时不能发牌，需先填满空列。\n' +
+          '• 智能点选与拖拽：点选合法牌组时，若只有 1 个落点会直接移动；若有多个落点会高亮所有候选列供选择，点空白处取消。也可拖动牌组落入目标列（牌列较长开启滚动时，长按 0.2 秒即可起手拖拽）。\n' +
+          '• 撤销与重玩：支持最多 80 步撤销（含发牌、收组与翻牌还原），并可「重玩本局」复现同一副牌序。'
+        }
+        onClose={closeHelp}
+      />
     </View>
   );
 }
@@ -1130,6 +1102,10 @@ const styles = StyleSheet.create({
   tableScrollContent: {
     flexGrow: 1,
   },
+  tableHorizontalContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+  },
   columnsRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -1169,55 +1145,5 @@ const styles = StyleSheet.create({
     borderRadius: 5,
     borderWidth: 1.5,
     margin: 2,
-  },
-  pauseOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  helpBackdrop: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  modalCard: {
-    width: '100%',
-    maxWidth: 420,
-    borderRadius: 18,
-    borderWidth: 1,
-    padding: 20,
-    gap: 12,
-  },
-  helpCard: {
-    maxWidth: 520,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-  },
-  modalBody: {
-    fontSize: 13,
-    lineHeight: 22,
-  },
-  primaryBtn: {
-    minHeight: 40,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-  },
-  primaryBtnText: {
-    fontSize: 14,
-    fontWeight: '700',
   },
 });
