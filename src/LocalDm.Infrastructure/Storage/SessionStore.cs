@@ -145,6 +145,14 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 "blocks_json",
                 "ALTER TABLE private_messages ADD COLUMN blocks_json TEXT NULL;",
                 cancellationToken).ConfigureAwait(false);
+            await using (var genTableCmd = connection.CreateCommand())
+            {
+                genTableCmd.CommandText =
+                    "CREATE TABLE IF NOT EXISTS shared_board_generations (" +
+                    "session_id TEXT PRIMARY KEY, " +
+                    "generation INTEGER NOT NULL);";
+                await genTableCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
 
             await using var wal = connection.CreateCommand();
             wal.CommandText = "PRAGMA journal_mode=WAL;";
@@ -497,7 +505,7 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
             // 逐票记录与阅读进度也按 session_id 隔离；同本重开会复用 session_id，必须在同一事务全部清空。
             foreach (var table in new[]
             {
-                "shared_board_events", "role_reading_progress", "private_asset_dispatches", "phase_cue_playback", "secret_submissions", "tablet_vote_ballots",
+                "shared_board_generations", "shared_board_events", "role_reading_progress", "private_asset_dispatches", "phase_cue_playback", "secret_submissions", "tablet_vote_ballots",
                 "checkpoint_progress", "public_messages", "private_messages", "dm_conversations",
                 "events", "operation_receipts", "epistemic_ledger", "sessions",
             })
@@ -2777,6 +2785,18 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
                 await insertCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
+            await using (var genCmd = connection.CreateCommand())
+            {
+                genCmd.Transaction = transaction;
+                genCmd.CommandText =
+                    "INSERT INTO shared_board_generations (session_id, generation) " +
+                    "VALUES ($session, $generation) " +
+                    "ON CONFLICT(session_id) DO UPDATE SET generation = MAX(generation, excluded.generation);";
+                genCmd.Parameters.AddWithValue("$session", write.SessionId);
+                genCmd.Parameters.AddWithValue("$generation", write.Generation);
+                await genCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             return new SharedBoardAppendResult(new SharedBoardEventRecord
             {
@@ -2795,6 +2815,54 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         {
             _writeLock.Release();
         }
+    }
+
+    public int LoadContentGeneration(string sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId) || !File.Exists(_databasePath))
+        {
+            return 0;
+        }
+
+        using var connection = new SqliteConnection(_readWriteConnectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            "CREATE TABLE IF NOT EXISTS shared_board_generations (" +
+            "session_id TEXT PRIMARY KEY, generation INTEGER NOT NULL); " +
+            "SELECT generation FROM shared_board_generations WHERE session_id = $session LIMIT 1;";
+        command.Parameters.AddWithValue("$session", sessionId);
+        var result = command.ExecuteScalar();
+        return result is null || result == DBNull.Value
+            ? 0
+            : Convert.ToInt32(result, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    public void SaveContentGeneration(string sessionId, int generation)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return;
+        }
+
+        var directory = Path.GetDirectoryName(_databasePath);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        using var connection = new SqliteConnection(_readWriteConnectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            "CREATE TABLE IF NOT EXISTS shared_board_generations (" +
+            "session_id TEXT PRIMARY KEY, generation INTEGER NOT NULL); " +
+            "INSERT INTO shared_board_generations (session_id, generation) " +
+            "VALUES ($session, $generation) " +
+            "ON CONFLICT(session_id) DO UPDATE SET generation = excluded.generation;";
+        command.Parameters.AddWithValue("$session", sessionId);
+        command.Parameters.AddWithValue("$generation", generation);
+        command.ExecuteNonQuery();
     }
 
     private static SharedBoardEventRecord ReadSharedBoardEvent(SqliteDataReader reader)

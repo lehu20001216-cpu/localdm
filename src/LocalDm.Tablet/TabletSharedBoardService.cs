@@ -45,6 +45,25 @@ public sealed class InMemorySharedBoardStore : ISharedBoardStore
 {
     private readonly object _gate = new();
     private readonly Dictionary<(string SessionId, int Generation), List<SharedBoardEventRecord>> _events = new();
+    private readonly Dictionary<string, int> _generations = new(StringComparer.Ordinal);
+
+    public int LoadContentGeneration(string sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId)) return 0;
+        lock (_gate)
+        {
+            return _generations.GetValueOrDefault(sessionId, 0);
+        }
+    }
+
+    public void SaveContentGeneration(string sessionId, int generation)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId)) return;
+        lock (_gate)
+        {
+            _generations[sessionId] = generation;
+        }
+    }
 
     public Task<IReadOnlyList<SharedBoardEventRecord>> ReadSharedBoardEventsAsync(
         string sessionId,
@@ -122,6 +141,7 @@ public sealed class TabletSharedBoardService(
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly ConcurrentDictionary<(string SessionId, int Generation), SemaphoreSlim> _scopeLocks = new();
+    private readonly ConcurrentDictionary<(string SessionId, int Generation), BoardIndex> _indexCache = new();
     private readonly object _presenceGate = new();
     private readonly Dictionary<(string SessionId, int Generation), Dictionary<string, PresenceSlot>> _presence = new();
 
@@ -161,7 +181,7 @@ public sealed class TabletSharedBoardService(
             return new TabletSharedBoardReadResult(401, "NO_SESSION_KEY", "请先从电脑上的二维码或网址重新打开本页。", string.Empty, 0, null, [], 0, []);
         }
         var identity = capturedIdentity ?? state.CaptureCurrentTaskIdentity(deviceKey);
-        if (!state.IsTaskIdentityCurrent(identity, deviceKey))
+        if (string.IsNullOrEmpty(identity.RoleId) || !state.IsTaskIdentityCurrent(identity, deviceKey))
         {
             return new TabletSharedBoardReadResult(409, "STALE_SESSION", "对局或角色已变化，请重新同步。", identity.SessionId, identity.Generation, identity.RoleId, [], 0, []);
         }
@@ -223,8 +243,7 @@ public sealed class TabletSharedBoardService(
                 return new TabletSharedBoardWriteResult(409, "STALE_SESSION", "座位已被接管或对局已变化，请重新认领后再试。", null, false, 0);
             }
 
-            var existingEvents = await store.ReadSharedBoardEventsAsync(identity.SessionId, identity.Generation, 0, cancellationToken);
-            var index = BuildIndex(existingEvents);
+            var index = await GetOrUpdateIndexAsync(scopeKey, cancellationToken).ConfigureAwait(false);
 
             // Idempotent replay: return previously committed event immediately.
             if (index.ByClientOpId.TryGetValue(normalizedOpId, out var existingOp))
@@ -257,6 +276,7 @@ public sealed class TabletSharedBoardService(
             };
 
             var appendResult = await store.AppendSharedBoardEventAsync(write, cancellationToken);
+            ApplyEvent(index, appendResult.Event);
             if (!appendResult.Deduplicated)
             {
                 events.PublishSharedBoardEvent(appendResult.Event);
@@ -513,6 +533,10 @@ public sealed class TabletSharedBoardService(
                 {
                     return new PayloadValidation(false, 404, "ELEMENT_NOT_FOUND", "找不到要修改的元素。");
                 }
+                if (!string.Equals(meta.AuthorRoleId, authorRoleId, StringComparison.Ordinal))
+                {
+                    return new PayloadValidation(false, 403, "FORBIDDEN_NOT_AUTHOR", "只能修改自己创建的内容。");
+                }
                 node["elementId"] = elId;
                 return new PayloadValidation(true, 200, "OK", "OK", node.ToJsonString(CompactJson));
             }
@@ -733,153 +757,189 @@ public sealed class TabletSharedBoardService(
         return result;
     }
 
-    private static BoardIndex BuildIndex(IReadOnlyList<SharedBoardEventRecord> history)
+    private async Task<BoardIndex> GetOrUpdateIndexAsync(
+        (string SessionId, int Generation) scopeKey,
+        CancellationToken cancellationToken)
     {
-        var index = new BoardIndex();
+        if (!_indexCache.TryGetValue(scopeKey, out var index))
+        {
+            var initialEvents = await store.ReadSharedBoardEventsAsync(scopeKey.SessionId, scopeKey.Generation, 0, cancellationToken).ConfigureAwait(false);
+            index = new BoardIndex();
+            ApplyEvents(index, initialEvents);
+            _indexCache[scopeKey] = index;
+            foreach (var key in _indexCache.Keys)
+            {
+                if (string.Equals(key.SessionId, scopeKey.SessionId, StringComparison.Ordinal) && key.Generation < scopeKey.Generation)
+                {
+                    _indexCache.TryRemove(key, out _);
+                }
+            }
+            return index;
+        }
+
+        if (index.LatestSeq > 0)
+        {
+            var deltaEvents = await store.ReadSharedBoardEventsAsync(scopeKey.SessionId, scopeKey.Generation, index.LatestSeq, cancellationToken).ConfigureAwait(false);
+            ApplyEvents(index, deltaEvents);
+        }
+
+        return index;
+    }
+
+    private static void ApplyEvents(BoardIndex index, IReadOnlyList<SharedBoardEventRecord> history)
+    {
         foreach (var evt in history)
         {
-            index.LatestSeq = Math.Max(index.LatestSeq, evt.Seq);
-            index.ByClientOpId[evt.ClientOpId] = evt;
-            JsonObject? payload = null;
-            try
-            {
-                payload = JsonNode.Parse(evt.PayloadJson) as JsonObject;
-            }
-            catch
-            {
-                continue;
-            }
-            if (payload is null) continue;
-
-            switch (evt.Kind)
-            {
-                case SharedBoardEventKinds.AddStroke:
-                    if (payload["stroke"] is JsonObject sObj)
-                    {
-                        var id = ReadOptionalTrimmedString(sObj["id"]);
-                        if (!string.IsNullOrEmpty(id) && !index.Strokes.ContainsKey(id))
-                        {
-                            index.Strokes[id] = new StrokeMeta
-                            {
-                                Id = id,
-                                AuthorRoleId = evt.AuthorRoleId,
-                                BoundElementId = ReadOptionalTrimmedString(sObj["boundElementId"]),
-                                Deleted = false,
-                            };
-                        }
-                    }
-                    break;
-
-                case SharedBoardEventKinds.DeleteStroke:
-                    foreach (var sid in ReadStringListSafe(payload, "strokeIds", "strokeId"))
-                    {
-                        if (index.Strokes.TryGetValue(sid, out var s)) s.Deleted = true;
-                    }
-                    break;
-
-                case SharedBoardEventKinds.RestoreStroke:
-                    foreach (var sid in ReadStringListSafe(payload, "strokeIds", "strokeId"))
-                    {
-                        if (index.Strokes.TryGetValue(sid, out var s)) s.Deleted = false;
-                    }
-                    break;
-
-                case SharedBoardEventKinds.AddElement:
-                    if (payload["element"] is JsonObject eObj)
-                    {
-                        var id = ReadOptionalTrimmedString(eObj["id"]);
-                        if (!string.IsNullOrEmpty(id) && !index.Elements.ContainsKey(id))
-                        {
-                            index.Elements[id] = new ElementMeta
-                            {
-                                Id = id,
-                                AuthorRoleId = evt.AuthorRoleId,
-                                Deleted = false,
-                            };
-                        }
-                    }
-                    break;
-
-                case SharedBoardEventKinds.DeleteElement:
-                {
-                    var elId = ReadOptionalTrimmedString(payload["elementId"]);
-                    if (!string.IsNullOrEmpty(elId) && index.Elements.TryGetValue(elId, out var e))
-                    {
-                        e.Deleted = true;
-                    }
-                    foreach (var sid in ReadStringListSafe(payload, "deletedStrokeIds", null))
-                    {
-                        if (index.Strokes.TryGetValue(sid, out var s)) s.Deleted = true;
-                    }
-                    // Foreign strokes bound to this element stay alive and become unbound.
-                    if (!string.IsNullOrEmpty(elId))
-                    {
-                        foreach (var s in index.Strokes.Values)
-                        {
-                            if (!s.Deleted && string.Equals(s.BoundElementId, elId, StringComparison.Ordinal))
-                            {
-                                s.BoundElementId = null;
-                            }
-                        }
-                    }
-                    break;
-                }
-
-                case SharedBoardEventKinds.RestoreElement:
-                {
-                    var elId = ReadOptionalTrimmedString(payload["elementId"]);
-                    if (!string.IsNullOrEmpty(elId) && index.Elements.TryGetValue(elId, out var e))
-                    {
-                        e.Deleted = false;
-                    }
-                    foreach (var sid in ReadStringListSafe(payload, "restoredStrokeIds", null))
-                    {
-                        if (index.Strokes.TryGetValue(sid, out var s))
-                        {
-                            s.Deleted = false;
-                            if (!string.IsNullOrEmpty(elId)) s.BoundElementId = elId;
-                        }
-                    }
-                    break;
-                }
-
-                case SharedBoardEventKinds.ClearMine:
-                {
-                    var removedElIds = ReadStringListSafe(payload, "removedElementIds", null);
-                    var removedElSet = new HashSet<string>(removedElIds, StringComparer.Ordinal);
-                    foreach (var elId in removedElIds)
-                    {
-                        if (index.Elements.TryGetValue(elId, out var e)) e.Deleted = true;
-                    }
-                    foreach (var sid in ReadStringListSafe(payload, "removedStrokeIds", null))
-                    {
-                        if (index.Strokes.TryGetValue(sid, out var s)) s.Deleted = true;
-                    }
-                    if (removedElSet.Count > 0)
-                    {
-                        foreach (var s in index.Strokes.Values)
-                        {
-                            if (!s.Deleted && s.BoundElementId is not null && removedElSet.Contains(s.BoundElementId))
-                            {
-                                s.BoundElementId = null;
-                            }
-                        }
-                    }
-                    break;
-                }
-
-                case SharedBoardEventKinds.RestoreMine:
-                    foreach (var elId in ReadStringListSafe(payload, "restoredElementIds", null))
-                    {
-                        if (index.Elements.TryGetValue(elId, out var e)) e.Deleted = false;
-                    }
-                    foreach (var sid in ReadStringListSafe(payload, "restoredStrokeIds", null))
-                    {
-                        if (index.Strokes.TryGetValue(sid, out var s)) s.Deleted = false;
-                    }
-                    break;
-            }
+            ApplyEvent(index, evt);
         }
-        return index;
+    }
+
+    private static void ApplyEvent(BoardIndex index, SharedBoardEventRecord evt)
+    {
+        index.LatestSeq = Math.Max(index.LatestSeq, evt.Seq);
+        if (!index.ByClientOpId.TryAdd(evt.ClientOpId, evt))
+        {
+            return;
+        }
+
+        JsonObject? payload;
+        try
+        {
+            payload = JsonNode.Parse(evt.PayloadJson) as JsonObject;
+        }
+        catch
+        {
+            return;
+        }
+        if (payload is null) return;
+
+        switch (evt.Kind)
+        {
+            case SharedBoardEventKinds.AddStroke:
+                if (payload["stroke"] is JsonObject sObj)
+                {
+                    var id = ReadOptionalTrimmedString(sObj["id"]);
+                    if (!string.IsNullOrEmpty(id) && !index.Strokes.ContainsKey(id))
+                    {
+                        index.Strokes[id] = new StrokeMeta
+                        {
+                            Id = id,
+                            AuthorRoleId = evt.AuthorRoleId,
+                            BoundElementId = ReadOptionalTrimmedString(sObj["boundElementId"]),
+                            Deleted = false,
+                        };
+                    }
+                }
+                break;
+
+            case SharedBoardEventKinds.DeleteStroke:
+                foreach (var sid in ReadStringListSafe(payload, "strokeIds", "strokeId"))
+                {
+                    if (index.Strokes.TryGetValue(sid, out var s)) s.Deleted = true;
+                }
+                break;
+
+            case SharedBoardEventKinds.RestoreStroke:
+                foreach (var sid in ReadStringListSafe(payload, "strokeIds", "strokeId"))
+                {
+                    if (index.Strokes.TryGetValue(sid, out var s)) s.Deleted = false;
+                }
+                break;
+
+            case SharedBoardEventKinds.AddElement:
+                if (payload["element"] is JsonObject eObj)
+                {
+                    var id = ReadOptionalTrimmedString(eObj["id"]);
+                    if (!string.IsNullOrEmpty(id) && !index.Elements.ContainsKey(id))
+                    {
+                        index.Elements[id] = new ElementMeta
+                        {
+                            Id = id,
+                            AuthorRoleId = evt.AuthorRoleId,
+                            Deleted = false,
+                        };
+                    }
+                }
+                break;
+
+            case SharedBoardEventKinds.DeleteElement:
+            {
+                var elId = ReadOptionalTrimmedString(payload["elementId"]);
+                if (!string.IsNullOrEmpty(elId) && index.Elements.TryGetValue(elId, out var e))
+                {
+                    e.Deleted = true;
+                }
+                foreach (var sid in ReadStringListSafe(payload, "deletedStrokeIds", null))
+                {
+                    if (index.Strokes.TryGetValue(sid, out var s)) s.Deleted = true;
+                }
+                // Foreign strokes bound to this element stay alive and become unbound.
+                if (!string.IsNullOrEmpty(elId))
+                {
+                    foreach (var s in index.Strokes.Values)
+                    {
+                        if (!s.Deleted && string.Equals(s.BoundElementId, elId, StringComparison.Ordinal))
+                        {
+                            s.BoundElementId = null;
+                        }
+                    }
+                }
+                break;
+            }
+
+            case SharedBoardEventKinds.RestoreElement:
+            {
+                var elId = ReadOptionalTrimmedString(payload["elementId"]);
+                if (!string.IsNullOrEmpty(elId) && index.Elements.TryGetValue(elId, out var e))
+                {
+                    e.Deleted = false;
+                }
+                foreach (var sid in ReadStringListSafe(payload, "restoredStrokeIds", null))
+                {
+                    if (index.Strokes.TryGetValue(sid, out var s))
+                    {
+                        s.Deleted = false;
+                        if (!string.IsNullOrEmpty(elId)) s.BoundElementId = elId;
+                    }
+                }
+                break;
+            }
+
+            case SharedBoardEventKinds.ClearMine:
+            {
+                var removedElIds = ReadStringListSafe(payload, "removedElementIds", null);
+                var removedElSet = new HashSet<string>(removedElIds, StringComparer.Ordinal);
+                foreach (var elId in removedElIds)
+                {
+                    if (index.Elements.TryGetValue(elId, out var e)) e.Deleted = true;
+                }
+                foreach (var sid in ReadStringListSafe(payload, "removedStrokeIds", null))
+                {
+                    if (index.Strokes.TryGetValue(sid, out var s)) s.Deleted = true;
+                }
+                if (removedElSet.Count > 0)
+                {
+                    foreach (var s in index.Strokes.Values)
+                    {
+                        if (!s.Deleted && s.BoundElementId is not null && removedElSet.Contains(s.BoundElementId))
+                        {
+                            s.BoundElementId = null;
+                        }
+                    }
+                }
+                break;
+            }
+
+            case SharedBoardEventKinds.RestoreMine:
+                foreach (var elId in ReadStringListSafe(payload, "restoredElementIds", null))
+                {
+                    if (index.Elements.TryGetValue(elId, out var e)) e.Deleted = false;
+                }
+                foreach (var sid in ReadStringListSafe(payload, "restoredStrokeIds", null))
+                {
+                    if (index.Strokes.TryGetValue(sid, out var s)) s.Deleted = false;
+                }
+                break;
+        }
     }
 }
