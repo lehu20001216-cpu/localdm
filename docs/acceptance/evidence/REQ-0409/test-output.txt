@@ -2,7 +2,7 @@ TAP version 13
 # Subtest: REQ-0409 TimelineScreen.tsx 中所有 <Image> 均有 alt 或 accessibilityLabel
 ok 1 - REQ-0409 TimelineScreen.tsx 中所有 <Image> 均有 alt 或 accessibilityLabel
   ---
-  duration_ms: 14.341037
+  duration_ms: 16.977201
   type: 'test'
   ...
 1..1
@@ -13,4 +13,4 @@ ok 1 - REQ-0409 TimelineScreen.tsx 中所有 <Image> 均有 alt 或 accessibilit
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 875.005321
+# duration_ms 815.246693
