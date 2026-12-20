@@ -72,6 +72,8 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
           PYTHONUTF8: '1'
           PYTHONIOENCODING: 'utf-8'
+          SkipPcUiBuild: 'true'
+          SkipPcUiCopy: 'true'
         run: node scripts/acceptance/fail-to-pass.mjs --base "$BASE" --head "$HEAD"
       - name: 变异测试（只测改动行）
         shell: bash
@@ -80,4 +82,6 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
           PYTHONUTF8: '1'
           PYTHONIOENCODING: 'utf-8'
+          SkipPcUiBuild: 'true'
+          SkipPcUiCopy: 'true'
         run: node scripts/acceptance/mutate.mjs --base "$BASE" --head "$HEAD"
