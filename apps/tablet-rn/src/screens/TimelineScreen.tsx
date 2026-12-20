@@ -2858,7 +2858,7 @@ function TimelineScreenContent({
                                                   uri: cardThumbSource.uri,
                                                   headers: cardThumbSource.headers,
                                                 }}
-                                                accessibilityLabel={liveCard?.displayName ?? ev.sourceLabel ?? '线索卡图片'}
+                                                alt="线索卡图片"
                                                 style={styles.clueCardThumb}
                                                 contentFit="cover"
                                               />
