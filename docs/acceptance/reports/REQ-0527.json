@@ -1,0 +1,16 @@
+{
+  "requirement": "REQ-0527",
+  "claims": [
+    {
+      "statement": "在 MiniGameHost.tsx 覆层容器补齐 bottom/left/right 安全区内边距；在 spider/ui/layout.ts 针对宽度小于 640 的窄分屏收紧边距、列间距与最小牌宽下限（34pt）并计算横向滚动标记；在 SpiderGame.tsx 牌桌内补充嵌套横向 ScrollView 兜底。沙盒 Expo Web 480x834 与 375x812 视口截图及类型检查、单测均通过，真机分屏与 Home 条安全区表现待真机实测。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0527/spider-narrow-480.png",
+        "docs/acceptance/evidence/REQ-0527/spider-narrow-375.png"
+      ],
+      "commit": "fd479deaea36df757c3d13529d2fd2d85a5ca049",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

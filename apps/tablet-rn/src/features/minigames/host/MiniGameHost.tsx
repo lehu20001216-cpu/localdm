@@ -16,6 +16,7 @@ import { V2_LAYERS } from '../../../v2/layers';
 import { SONG, useV2 } from '../../../v2/theme';
 import { MiniGameLobby } from '../lobby/MiniGameLobby';
 import { getGameById } from '../registry';
+import { MinigameElapsedContext, type MinigameElapsedStore } from '../shared/GameShellHeader';
 import { getMinigamePalette } from '../shared/palette';
 import type { GameId, HostEvent, NavTarget } from '../types';
 import {
@@ -62,9 +63,28 @@ export function MiniGameHost() {
   const [externalGameError, setExternalGameError] = useState<Error | null>(null);
   const [appPaused, setAppPaused] = useState(false);
   const [gamePaused, setGamePaused] = useState(false);
-  const [displayElapsedMs, setDisplayElapsedMs] = useState(0);
 
   const timerRef = useRef<MinigameTimer>(new MinigameTimer(0));
+  const elapsedMsRef = useRef(0);
+  const elapsedListenersRef = useRef<Set<() => void>>(new Set());
+  const elapsedStoreRef = useRef<MinigameElapsedStore | null>(null);
+  if (!elapsedStoreRef.current) {
+    elapsedStoreRef.current = {
+      getSnapshot: () => elapsedMsRef.current,
+      subscribe: (listener: () => void) => {
+        elapsedListenersRef.current.add(listener);
+        return () => {
+          elapsedListenersRef.current.delete(listener);
+        };
+      },
+    };
+  }
+  const emitElapsedMs = useCallback((nextMs: number) => {
+    if (elapsedMsRef.current === nextMs) return;
+    elapsedMsRef.current = nextMs;
+    elapsedListenersRef.current.forEach((listener) => listener());
+  }, []);
+
   const activeGameIdRef = useRef<GameId | null>(activeGameId);
   activeGameIdRef.current = activeGameId;
   const appPausedRef = useRef(appPaused);
@@ -72,6 +92,7 @@ export function MiniGameHost() {
   const effectivePaused = appPaused || gamePaused;
   const effectivePausedRef = useRef(effectivePaused);
   effectivePausedRef.current = effectivePaused;
+  const hasCountdownAlertRef = useRef(false);
 
   const handleSetTimerPaused = useCallback((paused: boolean) => {
     const nextPaused = paused || appPausedRef.current;
@@ -81,14 +102,14 @@ export function MiniGameHost() {
 
   const handleResetTimer = useCallback(() => {
     timerRef.current.reset(0, !effectivePausedRef.current);
-    setDisplayElapsedMs(0);
-  }, []);
+    emitElapsedMs(0);
+  }, [emitElapsedMs]);
 
   const flushAndPause = useCallback(() => {
     timerRef.current.pause();
-    setDisplayElapsedMs(timerRef.current.getElapsedMs());
+    emitElapsedMs(timerRef.current.getElapsedMs());
     void minigameStorage.flush();
-  }, []);
+  }, [emitElapsedMs]);
 
   const handleClose = useCallback(() => {
     flushAndPause();
@@ -107,6 +128,29 @@ export function MiniGameHost() {
   }, []);
 
   const bridge = useMinigameBridge(isOpen, handleClose, handleIncomingEvent);
+  const roomIdRef = useRef(bridge.roomId);
+  roomIdRef.current = bridge.roomId;
+
+  const handleSaveGameState = useCallback((nextState: unknown) => {
+    const gameId = activeGameIdRef.current;
+    if (!gameId) return;
+    minigameStorage.scheduleSave(
+      roomIdRef.current,
+      gameId,
+      nextState,
+      timerRef.current.getElapsedMs(),
+    );
+  }, []);
+
+  const handleResetGameSave = useCallback(async () => {
+    const gameId = activeGameIdRef.current;
+    if (!gameId) return;
+    await minigameStorage.deleteGameSave(roomIdRef.current, gameId);
+  }, []);
+
+  const handleReportFatalError = useCallback((err: Error) => {
+    setExternalGameError(err);
+  }, []);
 
   // 关闭覆层时重置提醒队列与暂停态，避免打开时覆写 bridge 刚派发的进行中选角/断线常驻条
   useEffect(() => {
@@ -182,11 +226,11 @@ export function MiniGameHost() {
     if (!isOpen) return;
     if (effectivePaused) {
       timerRef.current.pause();
-      setDisplayElapsedMs(timerRef.current.getElapsedMs());
+      emitElapsedMs(timerRef.current.getElapsedMs());
     } else if (activeGameIdRef.current) {
       timerRef.current.resume();
     }
-  }, [isOpen, effectivePaused]);
+  }, [isOpen, effectivePaused, emitElapsedMs]);
 
   // 加载当前游戏存档并初始化计时器
   useEffect(() => {
@@ -203,7 +247,7 @@ export function MiniGameHost() {
     setGamePaused(false);
     setLoadedSave({ gameId: activeGameId, roomId: bridge.roomId, state: null, ready: false });
     timer.reset(0, false);
-    setDisplayElapsedMs(0);
+    emitElapsedMs(0);
 
     void minigameStorage
       .loadGameSave(bridge.roomId, activeGameId, reg.validateState)
@@ -211,7 +255,7 @@ export function MiniGameHost() {
         if (cancelled) return;
         const initialMs = envelope?.elapsedMs ?? 0;
         timer.reset(initialMs, !effectivePausedRef.current);
-        setDisplayElapsedMs(initialMs);
+        emitElapsedMs(initialMs);
         setLoadedSave({
           gameId: activeGameId,
           roomId: bridge.roomId,
@@ -225,21 +269,23 @@ export function MiniGameHost() {
       timer.pause();
       void minigameStorage.flush(activeGameId);
     };
-  }, [isOpen, activeGameId, bridge.roomId, gameInstanceKey]);
+  }, [isOpen, activeGameId, bridge.roomId, gameInstanceKey, emitElapsedMs]);
 
-  // 仅在覆层打开时以 1 秒节拍刷新计时显示与横幅超时（关闭后零定时器残留）
+  // 仅在覆层打开时以 1 秒节拍通知计时订阅者与推进横幅超时（不在顶层刷新游戏树，关闭后零定时器残留）
   useEffect(() => {
     if (!isOpen) return;
     const id = setInterval(() => {
       const now = Date.now();
-      setNowTick(now);
+      if (hasCountdownAlertRef.current) {
+        setNowTick(now);
+      }
       setAlertState((prev) => tickAlertQueue(prev, now));
       if (activeGameIdRef.current) {
-        setDisplayElapsedMs(timerRef.current.getElapsedMs(now));
+        emitElapsedMs(timerRef.current.getElapsedMs(now));
       }
     }, 1000);
     return () => clearInterval(id);
-  }, [isOpen]);
+  }, [isOpen, emitElapsedMs]);
 
   // 覆层关闭时不渲染任何游戏组件或常驻视图
   if (!isOpen) return null;
@@ -247,6 +293,7 @@ export function MiniGameHost() {
   const p = getMinigamePalette(bridge.theme);
   const activeReg = activeGameId ? getGameById(activeGameId) : null;
   const persistentAlert = getActivePersistentAlert(alertState);
+  hasCountdownAlertRef.current = persistentAlert?.type === 'ballotOpened';
   const banner = alertState.banner;
   const serverNowMs = bridge.serverNow();
   // 引用 nowTick 保证倒计时每秒更新
@@ -263,21 +310,6 @@ export function MiniGameHost() {
   const handleNavigateTarget = (target: NavTarget) => {
     flushAndPause();
     bridge.onNavigate(target);
-  };
-
-  const handleSaveGameState = (nextState: unknown) => {
-    if (!activeGameId) return;
-    minigameStorage.scheduleSave(
-      bridge.roomId,
-      activeGameId,
-      nextState,
-      timerRef.current.getElapsedMs(),
-    );
-  };
-
-  const handleResetGameSave = async () => {
-    if (!activeGameId) return;
-    await minigameStorage.deleteGameSave(bridge.roomId, activeGameId);
   };
 
   const handleBoundaryResetGame = async () => {
@@ -304,7 +336,13 @@ export function MiniGameHost() {
       style={[
         StyleSheet.absoluteFill,
         styles.overlay,
-        { backgroundColor: p.bg, zIndex: V2_LAYERS.minigameHost },
+        {
+          backgroundColor: p.bg,
+          zIndex: V2_LAYERS.minigameHost,
+          paddingBottom: insets.bottom,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        },
       ]}
     >
       {/* 顶部栏（仅列表页显示，进入游戏后由 GameShellHeader 承担顶栏，避免双顶栏） */}
@@ -382,7 +420,7 @@ export function MiniGameHost() {
                       color:
                         persistentAlert.tone === 'urgent'
                           ? ballotUrgent
-                            ? '#FFFFFF'
+                            ? p.onDanger
                             : p.dangerInk
                           : p.warningInk,
                     },
@@ -403,14 +441,14 @@ export function MiniGameHost() {
                     style={[
                       styles.alertActionBtn,
                       {
-                        backgroundColor: ballotUrgent ? '#FFFFFF' : p.danger,
+                        backgroundColor: ballotUrgent ? p.onDanger : p.danger,
                       },
                     ]}
                   >
                     <Text
                       style={[
                         styles.alertActionText,
-                        { color: ballotUrgent ? p.danger : '#FFFFFF' },
+                        { color: ballotUrgent ? p.danger : p.onDanger },
                       ]}
                     >
                       {persistentAlert.actionLabel}
@@ -426,13 +464,13 @@ export function MiniGameHost() {
                     }
                     style={[
                       styles.alertDismissBtn,
-                      { borderColor: ballotUrgent ? '#FFFFFF' : p.danger },
+                      { borderColor: ballotUrgent ? p.onDanger : p.danger },
                     ]}
                   >
                     <Text
                       style={[
                         styles.alertDismissText,
-                        { color: ballotUrgent ? '#FFFFFF' : p.dangerInk },
+                        { color: ballotUrgent ? p.onDanger : p.dangerInk },
                       ]}
                     >
                       稍后
@@ -505,26 +543,28 @@ export function MiniGameHost() {
               {loadedSave.ready &&
               loadedSave.gameId === activeGameId &&
               loadedSave.roomId === bridge.roomId ? (
-                <activeReg.Component
-                  theme={bridge.theme}
-                  roomId={bridge.roomId}
-                  paused={appPaused}
-                  elapsedMs={displayElapsedMs}
-                  initialState={loadedSave.state}
-                  onSaveState={handleSaveGameState}
-                  onResetSavedState={handleResetGameSave}
-                  onResetTimer={handleResetTimer}
-                  onSetTimerPaused={handleSetTimerPaused}
-                  onExitToLobby={handleBackToLobby}
-                  onReturnToMain={handleClose}
-                  onReportFatalError={(err) => setExternalGameError(err)}
-                  onSimulateHostEvent={
-                    activeGameId === 'devDummy' ? handleIncomingEvent : undefined
-                  }
-                  onWriteRawCorruptedSave={
-                    activeGameId === 'devDummy' ? handleWriteCorruptedSave : undefined
-                  }
-                />
+                <MinigameElapsedContext.Provider value={elapsedStoreRef.current}>
+                  <activeReg.Component
+                    theme={bridge.theme}
+                    roomId={bridge.roomId}
+                    paused={appPaused}
+                    elapsedMs={elapsedMsRef.current}
+                    initialState={loadedSave.state}
+                    onSaveState={handleSaveGameState}
+                    onResetSavedState={handleResetGameSave}
+                    onResetTimer={handleResetTimer}
+                    onSetTimerPaused={handleSetTimerPaused}
+                    onExitToLobby={handleBackToLobby}
+                    onReturnToMain={handleClose}
+                    onReportFatalError={handleReportFatalError}
+                    onSimulateHostEvent={
+                      activeGameId === 'devDummy' ? handleIncomingEvent : undefined
+                    }
+                    onWriteRawCorruptedSave={
+                      activeGameId === 'devDummy' ? handleWriteCorruptedSave : undefined
+                    }
+                  />
+                </MinigameElapsedContext.Provider>
               ) : (
                 <View style={styles.loadingWrap}>
                   <Text style={[styles.loadingText, { color: p.inkMuted }]}>正在恢复残局…</Text>

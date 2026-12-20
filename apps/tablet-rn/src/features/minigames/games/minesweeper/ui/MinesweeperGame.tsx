@@ -9,12 +9,15 @@ import {
   View,
   type ViewStyle,
 } from 'react-native';
-import { useAndroidBack } from '../../../../../components/androidSystemUi';
-import { V2_LAYERS } from '../../../../../v2/layers';
 import { safeDispatch, safeTimeout } from '../../../host/safeDispatch';
 import { safeHaptics } from '../../../host/safeHaptics';
 import { formatElapsedTime } from '../../../host/timer';
-import { GameShellHeader } from '../../../shared/GameShellHeader';
+import { GameShellHeader, MinigameElapsedText } from '../../../shared/GameShellHeader';
+import {
+  MinigameHelpModal,
+  MinigamePauseOverlay,
+  useMinigameOverlays,
+} from '../../../shared/MinigameOverlays';
 import { getMinigamePalette, type MinigamePalette } from '../../../shared/palette';
 import type { GameProps } from '../../../types';
 import {
@@ -224,8 +227,6 @@ export function MinesweeperGame({
     () => initialState ?? createInitialMinesweeperState('easy'),
   );
   const [inputMode, setInputMode] = useState<InputMode>('dig');
-  const [manualPaused, setManualPaused] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
   const [pendingDifficulty, setPendingDifficulty] = useState<MinesweeperDifficulty | null>(null);
 
   const stateRef = useRef(state);
@@ -237,20 +238,20 @@ export function MinesweeperGame({
 
   const isPlaying = state.status === 'playing';
   const isFinished = state.status === 'won' || state.status === 'lost';
-  const isEffectivePaused = paused || manualPaused;
-  const remainingMines = useMemo(() => getRemainingMines(state), [state]);
-
-  // 首击前、手动暂停或终局后自动暂停宿主计时器；进行中且未暂停时继续计时
-  useEffect(() => {
-    const shouldPauseTimer = state.status !== 'playing' || manualPaused;
-    onSetTimerPaused?.(shouldPauseTimer);
-  }, [state.status, manualPaused, onSetTimerPaused]);
-
-  // 玩法说明弹窗注册高层级 Android 返回键（59 > 宿主 58）
-  useAndroidBack(V2_LAYERS.minigameBanner, helpOpen, () => {
-    setHelpOpen(false);
-    return true;
+  const {
+    manualPaused,
+    setManualPaused,
+    isEffectivePaused,
+    helpOpen,
+    handleTogglePause,
+    openHelp,
+    closeHelp,
+  } = useMinigameOverlays({
+    paused,
+    canPause: isPlaying,
+    onSetTimerPaused,
   });
+  const remainingMines = useMemo(() => getRemainingMines(state), [state]);
 
   // Web 端屏蔽盘面长按右键菜单，防止 350ms 长按插旗弹出系统菜单
   useEffect(() => {
@@ -363,7 +364,7 @@ export function MinesweeperGame({
         .catch(() => {});
       safeHaptics('selection');
     },
-    [onReportFatalError, onResetSavedState, onResetTimer, onSaveState, onSetTimerPaused],
+    [onReportFatalError, onResetSavedState, onResetTimer, onSaveState, onSetTimerPaused, setManualPaused],
   );
 
   const handleResetGame = useCallback(() => {
@@ -384,12 +385,6 @@ export function MinesweeperGame({
     },
     [startFreshGame],
   );
-
-  const handleTogglePause = useCallback(() => {
-    if (stateRef.current.status !== 'playing') return;
-    setManualPaused((prev) => !prev);
-    safeHaptics('selection');
-  }, []);
 
   const webBoardStyle =
     Platform.OS === 'web'
@@ -433,9 +428,11 @@ export function MinesweeperGame({
         </View>
         <View style={[styles.hudCard, { backgroundColor: palette.surfaceElevated, borderColor: palette.cardBorder }]}>
           <Text style={[styles.hudLabel, { color: palette.inkSubtle }]}>用时</Text>
-          <Text testID="minesweeper-elapsed-time" style={[styles.hudValue, { color: palette.ink }]}>
-            {formatElapsedTime(elapsedMs)}
-          </Text>
+          <MinigameElapsedText
+            fallbackElapsedMs={elapsedMs}
+            testID="minesweeper-elapsed-time"
+            style={[styles.hudValue, { color: palette.ink }]}
+          />
         </View>
       </View>
 
@@ -588,7 +585,7 @@ export function MinesweeperGame({
         requireResetConfirm={isPlaying}
         canPause={isPlaying}
         onTogglePause={handleTogglePause}
-        onOpenHelp={() => setHelpOpen(true)}
+        onOpenHelp={openHelp}
         onExitToLobby={onExitToLobby}
         onResetGame={handleResetGame}
         onReturnToMain={onReturnToMain}
@@ -626,7 +623,14 @@ export function MinesweeperGame({
               { backgroundColor: state.status === 'won' ? palette.success : palette.danger },
             ]}
           >
-            <Text style={[styles.smallBtnText, { color: '#FFFFFF' }]}>再来一局</Text>
+            <Text
+              style={[
+                styles.smallBtnText,
+                { color: state.status === 'won' ? palette.onSuccess : palette.onDanger },
+              ]}
+            >
+              再来一局
+            </Text>
           </Pressable>
         </View>
       ) : null}
@@ -715,71 +719,34 @@ export function MinesweeperGame({
           </ScrollView>
 
           {/* 暂停遮罩（防止暂停看盘） */}
-          {isEffectivePaused && isPlaying ? (
-            <View
-              testID="minesweeper-pause-overlay"
-              style={[styles.pauseOverlay, { backgroundColor: palette.scrim }]}
-            >
-              <View
-                style={[
-                  styles.modalCard,
-                  { backgroundColor: palette.surface, borderColor: palette.cardBorder },
-                ]}
-              >
-                <Text style={[styles.modalTitle, { color: palette.ink }]}>游戏已暂停</Text>
-                <Text style={[styles.modalBody, { color: palette.inkMuted }]}>
-                  计时已暂停，盘面已自动隐藏。随时点击继续返回本局。
-                </Text>
-                {manualPaused ? (
-                  <Pressable
-                    testID="minesweeper-resume-btn"
-                    accessibilityRole="button"
-                    onPress={handleTogglePause}
-                    style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
-                  >
-                    <Text style={[styles.primaryBtnText, { color: palette.onAccent }]}>继续游戏</Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            </View>
-          ) : null}
+          <MinigamePauseOverlay
+            visible={isEffectivePaused && isPlaying}
+            manualPaused={manualPaused}
+            palette={palette}
+            testIDPrefix="minesweeper"
+            body="计时已暂停，盘面已自动隐藏。随时点击继续返回本局。"
+            onResume={handleTogglePause}
+          />
         </View>
 
         {controlsPanel}
       </View>
 
       {/* 玩法说明弹窗 */}
-      {helpOpen ? (
-        <View
-          testID="minesweeper-help-modal"
-          style={[styles.helpBackdrop, { backgroundColor: palette.scrim }]}
-        >
-          <View
-            style={[
-              styles.modalCard,
-              styles.helpCard,
-              { backgroundColor: palette.surface, borderColor: palette.cardBorder },
-            ]}
-          >
-            <Text style={[styles.modalTitle, { color: palette.ink }]}>扫雷玩法说明</Text>
-            <Text style={[styles.modalBody, { color: palette.inkMuted }]}>
-              • 首次点击安全：开局第一下必不为雷，且周围 8 格均无雷，放心起手。{'\n'}
-              • 挖雷 / 插旗：切换操作模式轻点，或在任意未翻开格子上长按 0.35 秒直接插旗 / 取消旗。{'\n'}
-              • 数字速开（Chord）：点击已翻开的数字格，当周围旗数等于该数字时，自动翻开周围其余安全格；若误标旗则会触发踩雷。{'\n'}
-              • 三档规格：简单 9×9（10 雷）、中等 12×12（22 雷）、困难 16×12（34 雷，竖屏自动转置为 12×16 方便单屏查看，旋转不改变局面）。{'\n'}
-              • 胜利条件：翻开所有非雷格即自动标完剩余地雷并判胜。
-            </Text>
-            <Pressable
-              testID="minesweeper-help-close-btn"
-              accessibilityRole="button"
-              onPress={() => setHelpOpen(false)}
-              style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
-            >
-              <Text style={[styles.primaryBtnText, { color: palette.onAccent }]}>知道了</Text>
-            </Pressable>
-          </View>
-        </View>
-      ) : null}
+      <MinigameHelpModal
+        visible={helpOpen}
+        palette={palette}
+        testIDPrefix="minesweeper"
+        title="扫雷玩法说明"
+        body={
+          '• 首次点击安全：开局第一下必不为雷，且周围 8 格均无雷，放心起手。\n' +
+          '• 挖雷 / 插旗：切换操作模式轻点，或在任意未翻开格子上长按 0.35 秒直接插旗 / 取消旗。\n' +
+          '• 数字速开（Chord）：点击已翻开的数字格，当周围旗数等于该数字时，自动翻开周围其余安全格；若误标旗则会触发踩雷。\n' +
+          '• 三档规格：简单 9×9（10 雷）、中等 12×12（22 雷）、困难 16×12（34 雷，竖屏自动转置为 12×16 方便单屏查看，旋转不改变局面）。\n' +
+          '• 胜利条件：翻开所有非雷格即自动标完剩余地雷并判胜。'
+        }
+        onClose={closeHelp}
+      />
     </View>
   );
 }
@@ -948,49 +915,6 @@ const styles = StyleSheet.create({
   },
   smallBtnText: {
     fontSize: 12,
-    fontWeight: '700',
-  },
-  pauseOverlay: {
-    ...StyleSheet.absoluteFill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  helpBackdrop: {
-    ...StyleSheet.absoluteFill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-    zIndex: V2_LAYERS.minigameBanner,
-  },
-  modalCard: {
-    width: '100%',
-    maxWidth: 360,
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 20,
-    gap: 12,
-  },
-  helpCard: {
-    maxWidth: 460,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-  },
-  modalBody: {
-    fontSize: 13,
-    lineHeight: 21,
-  },
-  primaryBtn: {
-    minHeight: 42,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-  },
-  primaryBtnText: {
-    fontSize: 14,
     fontWeight: '700',
   },
 });

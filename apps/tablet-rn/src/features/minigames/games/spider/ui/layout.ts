@@ -25,6 +25,9 @@ export interface SpiderLayout {
   cardWidth: number;
   cardHeight: number;
   columnGap: number;
+  boardMargin: number;
+  totalBoardWidth: number;
+  needsHorizontalScroll: boolean;
   availableTableHeight: number;
   columnMetrics: readonly SpiderColumnMetrics[];
   maxColumnHeight: number;
@@ -92,13 +95,18 @@ export function computeSpiderLayout(input: SpiderLayoutInput): SpiderLayout {
   const safeW = Number.isFinite(input.viewportWidth) && input.viewportWidth > 0 ? input.viewportWidth : 1024;
   const safeH = Number.isFinite(input.viewportHeight) && input.viewportHeight > 0 ? input.viewportHeight : 768;
 
-  const columnGap = safeW >= 900 ? 8 : 5;
-  const usableWidth = Math.max(320, safeW - SPIDER_BOARD_MARGIN * 2);
+  const isNarrow = safeW < 640;
+  const boardMargin = isNarrow ? 8 : SPIDER_BOARD_MARGIN;
+  const columnGap = safeW >= 900 ? 8 : isNarrow ? 3 : 5;
+  const usableWidth = Math.max(240, safeW - boardMargin * 2);
   const rawCardWidth = Math.floor((usableWidth - columnGap * (COLUMN_COUNT - 1)) / COLUMN_COUNT);
-  const cardWidth = Math.max(46, Math.min(104, rawCardWidth));
+  const minCardWidth = isNarrow ? 34 : 46;
+  const cardWidth = Math.max(minCardWidth, Math.min(104, rawCardWidth));
   const cardHeight = Math.round(cardWidth * 1.38);
+  const totalBoardWidth = cardWidth * COLUMN_COUNT + columnGap * (COLUMN_COUNT - 1);
+  const needsHorizontalScroll = totalBoardWidth > usableWidth;
 
-  const availableTableHeight = Math.max(220, safeH - HEADER_AND_TOOLBAR_HEIGHT - SPIDER_BOARD_MARGIN * 2);
+  const availableTableHeight = Math.max(220, safeH - HEADER_AND_TOOLBAR_HEIGHT - boardMargin * 2);
 
   const columnMetrics: SpiderColumnMetrics[] = [];
   let maxColumnHeight = cardHeight;
@@ -130,6 +138,9 @@ export function computeSpiderLayout(input: SpiderLayoutInput): SpiderLayout {
     cardWidth,
     cardHeight,
     columnGap,
+    boardMargin,
+    totalBoardWidth,
+    needsHorizontalScroll,
     availableTableHeight,
     columnMetrics,
     maxColumnHeight,

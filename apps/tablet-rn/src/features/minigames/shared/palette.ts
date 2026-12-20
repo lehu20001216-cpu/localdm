@@ -13,12 +13,14 @@ export interface MinigamePalette {
   accentSoft: string;
   onAccent: string;
   danger: string;
+  onDanger: string;
   dangerBg: string;
   dangerInk: string;
   warning: string;
   warningBg: string;
   warningInk: string;
   success: string;
+  onSuccess: string;
   successBg: string;
   infoBg: string;
   infoBorder: string;
@@ -91,12 +93,14 @@ export const MINIGAME_PALETTE: Readonly<Record<MinigameThemeMode, MinigamePalett
     accentSoft: 'rgba(124, 90, 28, 0.14)',
     onAccent: '#faf8f3',
     danger: '#a63621',
+    onDanger: '#FFFFFF',
     dangerBg: '#f4e3dd',
     dangerInk: '#7c2414',
     warning: '#8c5a14',
     warningBg: '#f3e8d2',
     warningInk: '#633e0b',
     success: '#2c6045',
+    onSuccess: '#FFFFFF',
     successBg: '#e0ebe4',
     infoBg: '#e4dfd4',
     infoBorder: '#c8c2b6',
@@ -163,12 +167,14 @@ export const MINIGAME_PALETTE: Readonly<Record<MinigameThemeMode, MinigamePalett
     accentSoft: 'rgba(237, 209, 154, 0.16)',
     onAccent: '#131816',
     danger: '#f0a08c',
+    onDanger: '#131816',
     dangerBg: '#3b211c',
     dangerInk: '#fae0d9',
     warning: '#e6b86a',
     warningBg: '#362a16',
     warningInk: '#f8e6c4',
     success: '#6ec496',
+    onSuccess: '#131816',
     successBg: '#163124',
     infoBg: '#18201d',
     infoBorder: '#3c4a44',
