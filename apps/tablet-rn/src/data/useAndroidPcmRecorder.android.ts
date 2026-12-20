@@ -35,14 +35,24 @@ export function useAndroidPcmRecorder(): PcmRecorder {
         const myEpoch = ++prepareEpoch;
         uri = null;
         recording = false;
+        if (!stream || typeof stream.start !== 'function') {
+          throw new Error('安卓音频流模块不可用，请检查录音组件');
+        }
         try {
-          await stream.start();
+          try {
+            await stream.start();
+          } catch (startError) {
+            const detail = startError instanceof Error ? startError.message : String(startError);
+            throw new Error(`安卓音频采集启动失败：${detail}`);
+          }
           if (myEpoch !== prepareEpoch) {
             safeStopStream();
             return;
           }
           if (!validPcmFormat(stream.sampleRate, stream.channels, 'int16')) {
-            throw new Error('设备未提供 16 kHz 单声道 PCM');
+            throw new Error(
+              `设备未提供 16 kHz 单声道 PCM（实际：${String(stream.sampleRate)}Hz / ${String(stream.channels)} 声道）`,
+            );
           }
           const result = await stream.startFileRecordingAsync({ format: 'pcm' });
           if (myEpoch !== prepareEpoch) {
@@ -80,14 +90,17 @@ export function useAndroidPcmRecorder(): PcmRecorder {
             const result = await stream.stopFileRecordingAsync();
             const finalUri = result?.uri || null;
             uri = finalUri;
-            if (!finalUri ||
-                !validPcmFormat(result.sampleRate, result.channels, result.encoding) ||
-                !Number.isSafeInteger(result.size) ||
-                result.size <= 0 ||
-                result.size % 2 !== 0) {
+            if (!finalUri || !Number.isSafeInteger(result.size) || result.size <= 0 || result.size % 2 !== 0) {
               safeDeleteFile(finalUri);
               if (previousUri && previousUri !== finalUri) safeDeleteFile(previousUri);
               uri = null;
+            } else if (!validPcmFormat(result.sampleRate, result.channels, result.encoding)) {
+              safeDeleteFile(finalUri);
+              if (previousUri && previousUri !== finalUri) safeDeleteFile(previousUri);
+              uri = null;
+              throw new Error(
+                `安卓录音格式不兼容（${String(result.sampleRate)}Hz / ${String(result.channels)} 声道 / ${String(result.encoding)}）`,
+              );
             }
           }
         } catch (error) {

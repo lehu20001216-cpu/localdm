@@ -175,9 +175,11 @@ export interface ChatCoreProps {
   onSend: () => void;
   onOfflineSend?: () => void;
   voiceState: 'idle' | 'recording' | 'transcribing';
+  voiceIntent?: 'transcribe' | 'direct';
   voiceSeconds?: number;
   canUndoVoice?: boolean;
   onMicPress: () => void;
+  onDirectVoicePress?: () => void;
   onUndoVoice?: () => void;
   /** 公聊点「+」出更多菜单（附卡/要提示）；私聊输入栏直接给「附卡」图标 */
   allowHints?: boolean;
@@ -910,7 +912,7 @@ export function ChatCore(p: ChatCoreProps) {
           })}
 
           {p.voiceState === 'recording' ? (
-            <View style={styles.recordingWave} accessibilityLabel="正在听">
+            <View style={styles.recordingWave} accessibilityLabel={p.voiceIntent === 'direct' ? '正在录直发语音' : '正在听'}>
               <WaveBars seed={5} count={tall ? 44 : 60} height={40} running />
               {typeof p.voiceSeconds === 'number' && (
                 <Text style={{ fontFamily: FONT.sans, fontSize: 14, color: c.acc, marginLeft: 8 }}>{p.voiceSeconds}s</Text>
@@ -975,40 +977,73 @@ export function ChatCore(p: ChatCoreProps) {
 
           {p.voiceState === 'recording' ? (
             <View style={[styles.micPulseRing, { boxShadow: `0 0 0 8px ${mix(c.acc, 0.18)}` }]}>
-              <ExtraIconButton testID="talk-mic-btn" icon="stop" accent size={48} iconSize={19} label="结束录音" onPress={p.onMicPress} />
-            </View>
-          ) : hasContentToSend ? (
-            <>
               <ExtraIconButton
                 testID="talk-mic-btn"
-                icon="mic"
-                label="语音输入"
-                disabled={p.voiceState === 'transcribing'}
-                onPress={p.onMicPress}
-              />
-              <ExtraIconButton
-                testID="talk-send-btn"
-                icon="send"
+                icon="stop"
                 accent
                 size={48}
-                label="发送"
-                disabled={p.sendLocked || p.voiceState === 'transcribing'}
-                accessibilityState={{ disabled: !p.online || p.sendLocked || p.voiceState === 'transcribing' }}
-                style={{ marginLeft: 4 }}
-                onPress={submit}
+                iconSize={19}
+                label={p.voiceIntent === 'direct' ? '发送直发语音' : '结束录音'}
+                onPress={p.voiceIntent === 'direct' && p.onDirectVoicePress ? p.onDirectVoicePress : p.onMicPress}
               />
-            </>
+            </View>
           ) : (
-            <ExtraIconButton
-              testID="talk-mic-btn"
-              icon="mic"
-              accent
-              size={48}
-              label="语音输入"
-              disabled={p.voiceState === 'transcribing'}
-              style={{ marginLeft: 4 }}
-              onPress={p.onMicPress}
-            />
+            <>
+              {p.onDirectVoicePress && (
+                <V2Pressable
+                  testID="talk-direct-voice-btn"
+                  feedback="scale"
+                  accessibilityRole="button"
+                  accessibilityLabel="直发语音"
+                  accessibilityState={{ disabled: p.voiceState === 'transcribing' || p.sendLocked || !p.online }}
+                  disabled={p.voiceState === 'transcribing' || p.sendLocked || !p.online}
+                  onPress={p.onDirectVoicePress}
+                  style={[
+                    styles.directVoiceBtn,
+                    {
+                      borderColor: c.controlBorder,
+                      backgroundColor: mix(c.acc, 0.1),
+                      opacity: p.voiceState === 'transcribing' || p.sendLocked || !p.online ? 0.45 : 1,
+                    },
+                  ]}
+                >
+                  <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 15, color: c.acc }}>直发语音</Text>
+                </V2Pressable>
+              )}
+              {hasContentToSend ? (
+                <>
+                  <ExtraIconButton
+                    testID="talk-mic-btn"
+                    icon="mic"
+                    label="语音输入"
+                    disabled={p.voiceState === 'transcribing'}
+                    onPress={p.onMicPress}
+                  />
+                  <ExtraIconButton
+                    testID="talk-send-btn"
+                    icon="send"
+                    accent
+                    size={48}
+                    label="发送"
+                    disabled={p.sendLocked || p.voiceState === 'transcribing'}
+                    accessibilityState={{ disabled: !p.online || p.sendLocked || p.voiceState === 'transcribing' }}
+                    style={{ marginLeft: 4 }}
+                    onPress={submit}
+                  />
+                </>
+              ) : (
+                <ExtraIconButton
+                  testID="talk-mic-btn"
+                  icon="mic"
+                  accent
+                  size={48}
+                  label="语音输入"
+                  disabled={p.voiceState === 'transcribing'}
+                  style={{ marginLeft: 4 }}
+                  onPress={p.onMicPress}
+                />
+              )}
+            </>
           )}
         </Capsule>
         </View>
@@ -2309,5 +2344,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 10,
     paddingHorizontal: 36,
+  },
+  directVoiceBtn: {
+    height: 40,
+    paddingHorizontal: 12,
+    borderRadius: 20,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 4,
   },
 });
