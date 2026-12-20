@@ -54,6 +54,7 @@ export interface CardActionBarProps {
   onToggleSeen: () => void;
   seenTestID?: string;
   onAskHost: () => void;
+  onAskHostWhisper?: () => void;
   onShareToRole: (role: Role) => Promise<{ ok: boolean; message: string }>;
   onToggleRelated: () => void;
 }
@@ -90,6 +91,7 @@ export function CardActionBar({
   onToggleSeen,
   seenTestID = 'viewer-seen-btn',
   onAskHost,
+  onAskHostWhisper,
   onShareToRole,
   onToggleRelated,
 }: CardActionBarProps) {
@@ -389,6 +391,27 @@ export function CardActionBar({
             >
               <Text style={[styles.capText, { color: v2.ink, fontFamily: FONT.serif }]}>
                 问主持人
+              </Text>
+            </ActionPressable>
+
+            <ActionPressable
+              testID="card-action-ask-host-whisper"
+              accessibilityRole="button"
+              accessibilityLabel={isRecalled ? '已收回，无法私聊问主持人' : '私聊问主持人'}
+              accessibilityState={{ disabled: isRecalled }}
+              disabled={isRecalled}
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+              onPress={() => {
+                playSfx('tap');
+                setShareOpen(false);
+                setMoreOpen(false);
+                if (onAskHostWhisper) onAskHostWhisper();
+                else app.askHostWithCard?.(card.cardId, 'whisper');
+              }}
+              style={[styles.capTextBtn, isRecalled && styles.disabledBtn]}
+            >
+              <Text style={[styles.capText, { color: v2.ink, fontFamily: FONT.serif }]}>
+                私聊问
               </Text>
             </ActionPressable>
 

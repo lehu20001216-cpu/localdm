@@ -21,11 +21,33 @@ public static partial class TabletWebHost
             var key = TabletSessions.KeyFor(context);
             var identity = await CaptureAuthoritativeTaskIdentityAsync(
                 source, state, key, invokeWithAuthoritativeSessionAsync, context.RequestAborted);
-            var result = await service.ReadAsync(key, identity, context.RequestAborted);
+            long? afterSeq = long.TryParse(
+                    context.Request.Query["afterSeq"],
+                    System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out var parsedAfterSeq) && parsedAfterSeq > 0
+                ? parsedAfterSeq
+                : null;
+
+            var tail = await service.TryGetTailAsync(key, identity, context.RequestAborted);
+            if (tail is not null)
+            {
+                var tailEtag = ComputeShortTag(
+                    "wh",
+                    $"{identity.SessionId}|{identity.Generation}|{identity.RoleId}|{tail.Count}|{tail.LastSequence}|{afterSeq ?? 0}");
+                if (TryReturnNotModified(context, tailEtag))
+                {
+                    return Results.StatusCode(StatusCodes.Status304NotModified);
+                }
+            }
+
+            var result = await service.ReadAsync(key, identity, afterSeq, context.RequestAborted);
             if (result.Ok)
             {
-                var lastSeq = result.Messages.Count > 0 ? result.Messages[^1].Sequence : -1L;
-                var etag = ComputeShortTag("wh", $"{identity.SessionId}|{identity.Generation}|{identity.RoleId}|{result.Messages.Count}|{lastSeq}");
+                var lastSeq = result.Messages.Count > 0 ? result.Messages[^1].Sequence : (afterSeq ?? -1L);
+                var etag = tail is not null
+                    ? ComputeShortTag("wh", $"{identity.SessionId}|{identity.Generation}|{identity.RoleId}|{tail.Count}|{tail.LastSequence}|{afterSeq ?? 0}")
+                    : ComputeShortTag("wh", $"{identity.SessionId}|{identity.Generation}|{identity.RoleId}|{result.Messages.Count}|{lastSeq}|{afterSeq ?? 0}");
                 if (TryReturnNotModified(context, etag))
                 {
                     return Results.StatusCode(StatusCodes.Status304NotModified);
@@ -39,6 +61,7 @@ public static partial class TabletWebHost
                 sessionId = identity.SessionId,
                 generation = identity.Generation,
                 roleId = identity.RoleId,
+                afterSeq = afterSeq ?? 0L,
                 messages = result.Messages.Select(ToWireMessage),
             }, statusCode: result.HttpStatus, options: UiJson);
         });

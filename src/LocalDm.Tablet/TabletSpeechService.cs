@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using LocalDm.Core.Tablet;
 
@@ -43,6 +44,13 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
 
     private readonly Dictionary<string, DateTimeOffset> _last = new(StringComparer.Ordinal);
     private readonly object _gate = new();
+    private readonly ConcurrentQueue<QueuedSpeechWork> _speechQueue = new();
+    private readonly SemaphoreSlim _speechQueueGate = new(1, 1);
+
+    private sealed record QueuedSpeechWork(
+        Func<Task<TabletSpeechAck>> Submit,
+        TaskCompletionSource Completion,
+        CancellationToken CancellationToken);
 
     public bool HostBusy => speech.IsBusy;
     public bool HostSpeaking => speech.IsSpeaking;
@@ -112,11 +120,6 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
         }
 
         var needsReply = speech.NeedsHostReply(trimmed);
-        if (needsReply && speech.IsBusy)
-        {
-            return Busy();
-        }
-
         var minInterval = needsReply ? MinInterval : ChatMinInterval;
         var speakerName = useAllSpeaker ? TabletSpeechIdentity.All : role.DisplayName;
         bool IsCurrentSession(string? liveSessionId) => state.IsTaskIdentityCurrent(
@@ -125,6 +128,16 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
             liveSessionId,
             requireLiveSession: source is IAuthoritativeSessionSource,
             requiresAdmin: useAllSpeaker);
+
+        if (needsReply && (speech.IsBusy || !_speechQueue.IsEmpty))
+        {
+            return EnqueueWithRateLimit(
+                sessionKey,
+                minInterval,
+                "发得太快了，请稍等一下。",
+                () => speech.SubmitAsync(speakerName, trimmed, attachment.Cards, IsCurrentSession, audio),
+                "已排队等待主持人回应");
+        }
 
         return await ExecuteWithRateLimitAsync(
             sessionKey,
@@ -160,16 +173,21 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
             return validationFailure;
         }
 
-        if (speech.IsBusy)
-        {
-            return Busy();
-        }
-
         bool IsCurrentSession(string? liveSessionId) => state.IsTaskIdentityCurrent(
             identity,
             sessionKey,
             liveSessionId,
             requireLiveSession: source is IAuthoritativeSessionSource);
+
+        if (speech.IsBusy || !_speechQueue.IsEmpty)
+        {
+            return EnqueueWithRateLimit(
+                sessionKey,
+                MinInterval,
+                "操作太快了，请稍等一下。",
+                () => speech.RequestHintAsync(role.DisplayName, IsCurrentSession, topicLabel),
+                "已排队请求提示");
+        }
 
         return await ExecuteWithRateLimitAsync(
             sessionKey,
@@ -290,16 +308,19 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
             return new TabletSayResult(TabletSayCode.NotReplayable, 404, "NOT_REPLAYABLE", "找不到可重播的主持消息。", Task.CompletedTask);
         }
 
-        if (speech.IsBusy)
-        {
-            return Busy();
-        }
-
         bool IsCurrentSession(string? liveSessionId) => state.IsTaskIdentityCurrent(
             identity,
             sessionKey,
             liveSessionId,
             requireLiveSession: source is IAuthoritativeSessionSource);
+
+        if (speech.IsBusy || !_speechQueue.IsEmpty)
+        {
+            var queuedReplay = EnqueueWork(
+                () => speech.ReplayAsync(trimmedId, IsCurrentSession),
+                cancellationToken);
+            return new TabletSayResult(TabletSayCode.Accepted, 200, "OK", "已排队等待重播", queuedReplay);
+        }
 
         var ack = await speech.ReplayAsync(trimmedId, IsCurrentSession).WaitAsync(cancellationToken);
         return ack.Outcome switch
@@ -370,6 +391,89 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
 
         failure = null;
         return true;
+    }
+
+    private TabletSayResult EnqueueWithRateLimit(
+        string sessionKey,
+        TimeSpan minInterval,
+        string tooFastMessage,
+        Func<Task<TabletSpeechAck>> action,
+        string acceptedMessage,
+        CancellationToken cancellationToken = default)
+    {
+        var now = time.GetUtcNow();
+        lock (_gate)
+        {
+            if (_last.TryGetValue(sessionKey, out var prev) && now - prev < minInterval)
+            {
+                return new TabletSayResult(TabletSayCode.TooFast, 429, "TOO_FAST", tooFastMessage, Task.CompletedTask);
+            }
+
+            _last[sessionKey] = now;
+        }
+
+        var completion = EnqueueWork(action, cancellationToken);
+        return new TabletSayResult(TabletSayCode.Accepted, 202, "ACCEPTED", acceptedMessage, completion);
+    }
+
+    private Task EnqueueWork(Func<Task<TabletSpeechAck>> action, CancellationToken cancellationToken)
+    {
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _speechQueue.Enqueue(new QueuedSpeechWork(action, tcs, cancellationToken));
+        _ = DrainSpeechQueueAsync();
+        return tcs.Task;
+    }
+
+    private async Task DrainSpeechQueueAsync()
+    {
+        await _speechQueueGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            while (_speechQueue.TryDequeue(out var work))
+            {
+                if (work.CancellationToken.IsCancellationRequested)
+                {
+                    work.Completion.TrySetCanceled(work.CancellationToken);
+                    continue;
+                }
+
+                try
+                {
+                    var waitAttempts = 0;
+                    while (speech.IsBusy && waitAttempts < 300)
+                    {
+                        work.CancellationToken.ThrowIfCancellationRequested();
+                        await Task.Delay(50, work.CancellationToken).ConfigureAwait(false);
+                        waitAttempts++;
+                    }
+
+                    var ack = await work.Submit().ConfigureAwait(false);
+                    if (ack.Completion is not null)
+                    {
+                        await ack.Completion.WaitAsync(work.CancellationToken).ConfigureAwait(false);
+                    }
+
+                    work.Completion.TrySetResult();
+                }
+                catch (OperationCanceledException ex)
+                {
+                    work.Completion.TrySetCanceled(ex.CancellationToken);
+                }
+                catch (Exception)
+                {
+                    // 单条队列语音异常隔离，避免阻塞后续排队发言。
+                    work.Completion.TrySetResult();
+                }
+            }
+        }
+        finally
+        {
+            _speechQueueGate.Release();
+            if (!_speechQueue.IsEmpty)
+            {
+                _ = DrainSpeechQueueAsync();
+            }
+        }
     }
 
     private async Task<TabletSayResult> ExecuteWithRateLimitAsync(

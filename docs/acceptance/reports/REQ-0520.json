@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0520",
+  "claims": [
+    {
+      "statement": "ClueCard 新增 phaseId/phaseTitle 字段解析，ChatCore 的线索附带面板按阶段分组展示，并在公聊流程分隔条下方展示当阶段已开放线索芯片支持一键直达。云端沙盒仅完成静态编译与代码核对，真机视觉与交互待实测。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0520/check-summary.txt"
+      ],
+      "commit": "a6f5891e6660d276d4b385b56bde06d9bab8a7d6",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

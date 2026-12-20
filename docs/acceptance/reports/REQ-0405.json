@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0405",
+  "claims": [
+    {
+      "statement": "TalkScreen 与 WhisperScreen 的 renderChat 改为必填并彻底清理 if (renderChat) 早返回后的旧版 V1 死代码，Shell.tsx 保持对两者的 renderChat 传参；验收测试通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0405/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0405.test.mjs",
+      "expect_exit": 0,
+      "commit": "a6f5891e6660d276d4b385b56bde06d9bab8a7d6",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

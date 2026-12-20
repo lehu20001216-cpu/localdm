@@ -93,10 +93,16 @@ function ScopedQuestions({
     // 页面解绑和状态切换都能立即撤销轮询、提交后的只读核对。写入不挂这个信号。
     const poll = new AbortController();
     mountedRead.current = poll.signal;
-    let timer: ReturnType<typeof setInterval> | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const BASE_POLL_MS = 2000;
+    const MAX_POLL_MS = 30000;
+    let delayMs = BASE_POLL_MS;
     const abort = () => {
       poll.abort();
-      if (timer !== null) clearInterval(timer);
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
       mountedRead.current = null;
     };
     readSignal?.addEventListener('abort', abort, { once: true });
@@ -105,20 +111,27 @@ function ScopedQuestions({
       if (poll.signal.aborted || reading || batch.current) return;
       const epoch = readEpoch.current;
       reading = true;
+      let shouldContinue = !demoMode;
       try {
         const result = await api.readSubmissions(poll.signal);
         if (poll.signal.aborted || epoch !== readEpoch.current) return;
         const next = result.body;
-        if (result.status !== 200 || !next) return;
+        if (result.status !== 200 || !next) {
+          delayMs = Math.min(MAX_POLL_MS, delayMs * 2);
+          return;
+        }
         if (
           next.sessionId !== sessionId ||
           next.generation !== generation ||
           next.phaseId !== phaseId ||
           next.revision !== revision
-        )
+        ) {
+          delayMs = Math.min(MAX_POLL_MS, delayMs * 2);
           return;
+        }
+        delayMs = BASE_POLL_MS;
         // 同一冻结包、席位、环节和修订号没有题目就不会凭空新增；切换后立即重新读取。
-        if (!next.items.length && timer !== null) clearInterval(timer);
+        if (!next.items.length) shouldContinue = false;
         setSnapshot(next);
         setDrafts((previous) => {
           const updated = { ...previous };
@@ -139,14 +152,21 @@ function ScopedQuestions({
           return updated;
         });
       } catch {
-        // 轮询失败时保留上一次服务器状态，下一轮再同步。
+        // 轮询失败时保留上一次服务器状态，按指数退避拉长间隔再同步。
+        delayMs = Math.min(MAX_POLL_MS, delayMs * 2);
       } finally {
         reading = false;
+        if (shouldContinue && !poll.signal.aborted && epoch === readEpoch.current) {
+          if (timer !== null) clearTimeout(timer);
+          timer = setTimeout(() => {
+            timer = null;
+            void refresh();
+          }, delayMs);
+        }
       }
     };
 
     void refresh();
-    if (!demoMode) timer = setInterval(() => void refresh(), 2000);
     return () => {
       readSignal?.removeEventListener('abort', abort);
       abort();

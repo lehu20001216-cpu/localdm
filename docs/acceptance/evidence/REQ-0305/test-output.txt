@@ -1,0 +1,22 @@
+TAP version 13
+# Subtest: REQ-0305 ChatCore 不再把公聊提示写死为必须 @主持人
+ok 1 - REQ-0305 ChatCore 不再把公聊提示写死为必须 @主持人
+  ---
+  duration_ms: 2.879573
+  type: 'test'
+  ...
+# Subtest: REQ-0305 TabletSpeechService 遇并发发言不再直接拒绝为 Busy，而是具备真实排队机制
+ok 2 - REQ-0305 TabletSpeechService 遇并发发言不再直接拒绝为 Busy，而是具备真实排队机制
+  ---
+  duration_ms: 2.365
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 107.792341

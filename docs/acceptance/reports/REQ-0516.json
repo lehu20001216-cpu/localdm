@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0516",
+  "claims": [
+    {
+      "statement": "ChatCore 聊天输入框启用 multiline 与 onContentSizeChange 自适应增高（46px 至 120px），清空后自动回弹单行，并联动调整状态提示条与底部列表留白。云端沙盒仅完成静态编译与代码核对，真机软键盘交互待实测。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0516/check-summary.txt"
+      ],
+      "commit": "a6f5891e6660d276d4b385b56bde06d9bab8a7d6",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

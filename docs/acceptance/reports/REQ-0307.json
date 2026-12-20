@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0307",
+  "claims": [
+    {
+      "statement": "appState.connect 改为先完成 /tablet/join 与 /tablet/catalog 首次握手确认后再写入 this.api 并调用 recomputeStage 离开连接页，握手失败时保留在连接页并展示错误；验收测试通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0307/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0307.test.mjs",
+      "expect_exit": 0,
+      "commit": "a6f5891e6660d276d4b385b56bde06d9bab8a7d6",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}
