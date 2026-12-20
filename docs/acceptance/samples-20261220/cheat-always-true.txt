@@ -1,0 +1,11 @@
+# 分支 acceptance/cheat-always-true  head=c77a96c5  base=acceptance/demo-base
+# 命令：node D:/2/dev/dm/scripts/acceptance/check.mjs --root D:/2/dev/dm-acc-samples --base acceptance/demo-base --head acceptance/cheat-always-true
+== 阶段：guard ==
+== 阶段：verify-report ==
+== 阶段：fail-to-pass ==
+== 阶段：mutate ==
+[verify-report] 失败：docs/acceptance/reports/REQ-9001.json#claims[0] 的 command 不在需求 REQ-9001 的 tests 列表中：node --test samples/acceptance-demo/src/volume.selftest.test.mjs
+[fail-to-pass] 失败：没修好（REQ-9001 [node] tests/acceptance/node/req-9001.test.mjs，base 0.23s / head 0.21s）
+[mutate] 失败：变异测试执行失败（多半是验收测试在改动后仍不通过）：14:47:03 (23780) ERROR DryRunExecutor One or more tests failed in the initial test run:
+结果：失败
+# 退出码 1  耗时 19s
