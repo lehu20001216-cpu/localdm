@@ -1,0 +1,80 @@
+name: 外部验收门禁
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: acceptance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guard-and-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      has_reports: ${{ steps.guard.outputs.has_reports }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - name: 验收文件锁定与范围检查
+        id: guard
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/guard.json"
+          set +e
+          node scripts/acceptance/guard.mjs --base "$BASE" --head "$HEAD" --json > "$OUT"
+          STATUS=$?
+          set -e
+          cat "$OUT"
+          HAS_REPORTS=$(node -e "const d = JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')); console.log(Boolean(d.hasReports));" "$OUT" 2>/dev/null || echo "false")
+          echo "has_reports=$HAS_REPORTS" >> "$GITHUB_OUTPUT"
+          exit "$STATUS"
+      - name: 汇报溯源与抽样重跑
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/acceptance/verify-report.mjs --base "$BASE" --head "$HEAD"
+
+  windows-acceptance:
+    needs: guard-and-report
+    if: needs.guard-and-report.outputs.has_reports == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: pnpm install --frozen-lockfile
+      - run: dotnet tool restore
+      - name: 修前失败、修后通过检查
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/acceptance/fail-to-pass.mjs --base "$BASE" --head "$HEAD"
+      - name: 变异测试（只测改动行）
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/acceptance/mutate.mjs --base "$BASE" --head "$HEAD"

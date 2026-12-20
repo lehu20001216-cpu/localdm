@@ -1,0 +1,271 @@
+#!/usr/bin/env node
+// 变异测试（只测改动行）：TS/JS 用 StrykerJS，C# 用 Stryker.NET。
+// 限时 --budget-sec（默认 300 秒）；超时先缩到汇报点名的文件重跑一次，仍超时则警告但不拦合并。
+
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
+import {
+  addedLines,
+  changedFiles,
+  emitResult,
+  linkedReports,
+  matches,
+  normalizePath,
+  parseArgs,
+  readFileAtRef,
+  tryLoadRequirements,
+} from './lib.mjs'
+
+const JS_EXTS = new Set(['.js', '.mjs', '.ts', '.tsx'])
+const CS_EXTS = new Set(['.cs'])
+
+function isTestFile(file) {
+  const norm = normalizePath(file)
+  return (
+    norm.startsWith('tests/') ||
+    /\.(test|spec)\.[cm]?[jt]sx?$/i.test(norm) ||
+    /Tests\.cs$/i.test(norm)
+  )
+}
+
+function findNearestCsproj(root, file) {
+  let dir = path.dirname(path.join(root, file))
+  const absRoot = path.resolve(root)
+  while (dir.startsWith(absRoot)) {
+    const entries = fs.existsSync(dir) ? fs.readdirSync(dir) : []
+    const proj = entries.find(e => e.endsWith('.csproj'))
+    if (proj) return normalizePath(path.relative(absRoot, path.join(dir, proj)))
+    const parent = path.dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  return null
+}
+
+function extractMentionedFiles(reports, candidateFiles) {
+  const corpus = reports
+    .flatMap(r => (Array.isArray(r.claims) ? r.claims : []))
+    .map(c => `${c.statement || ''}\n${(c.evidence || []).join('\n')}`)
+    .join('\n')
+  return candidateFiles.filter(f => {
+    const norm = normalizePath(f)
+    const base = path.posix.basename(norm)
+    return corpus.includes(norm) || corpus.includes(base)
+  })
+}
+
+function defaultRunStryker({ kind, entries, testCmd, root, timeoutMs }) {
+  const started = Date.now()
+  if (kind === 'js') {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'localdm-stryker-'))
+    const configPath = path.join(tmpDir, 'stryker.config.json')
+    const reportPath = path.join(tmpDir, 'mutation-report.json')
+    const mutate = entries.flatMap(e => e.ranges.map(r => `${e.file}:${r.start}-${r.end}`))
+    const config = {
+      testRunner: 'command',
+      commandRunner: { command: testCmd },
+      mutate,
+      reporters: ['json'],
+      jsonReporter: { fileName: reportPath },
+      tempDirName: path.join(tmpDir, 'stryker-tmp'),
+      concurrency: 1,
+    }
+    fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf8')
+    try {
+      const bin = path.join(root, 'node_modules', '.bin', process.platform === 'win32' ? 'stryker.cmd' : 'stryker')
+      const cmd = fs.existsSync(bin) ? bin : 'stryker'
+      const r = spawnSync(cmd, ['run', configPath], {
+        cwd: root,
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        shell: process.platform === 'win32',
+      })
+      const elapsedSec = (Date.now() - started) / 1000
+      if (r.error && r.error.code === 'ETIMEDOUT') {
+        return { timedOut: true, survived: [], elapsedSec, output: r.stderr || '' }
+      }
+      const survived = []
+      if (fs.existsSync(reportPath)) {
+        const rep = JSON.parse(fs.readFileSync(reportPath, 'utf8'))
+        for (const [fileName, fileObj] of Object.entries(rep.files || {})) {
+          for (const mut of fileObj.mutants || []) {
+            if (mut.status === 'Survived') {
+              const line = mut.location?.start?.line ?? '?'
+              survived.push({ file: normalizePath(fileName), line, detail: `${mut.mutatorName}: ${mut.replacement}` })
+            }
+          }
+        }
+      }
+      return {
+        timedOut: false,
+        ok: (r.status ?? 1) === 0 && survived.length === 0,
+        survived,
+        elapsedSec,
+        output: `${r.stdout || ''}\n${r.stderr || ''}`,
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  }
+
+  // kind === 'cs'
+  const byProj = new Map()
+  for (const e of entries) {
+    const csproj = findNearestCsproj(root, e.file)
+    if (!csproj) continue
+    if (!byProj.has(csproj)) byProj.set(csproj, [])
+    byProj.get(csproj).push(e)
+  }
+  const survived = []
+  let totalElapsed = 0
+  for (const [csproj, projEntries] of byProj.entries()) {
+    const mutateExpr = projEntries
+      .flatMap(e => e.ranges.map(r => `${e.file}{${r.start}..${r.end}}`))
+      .join(',')
+    const remainingMs = Math.max(1000, timeoutMs - totalElapsed * 1000)
+    const r = spawnSync('dotnet', [
+      'dotnet-stryker',
+      '--project', csproj,
+      '--test-project', 'tests/acceptance/dotnet/LocalDm.AcceptanceTests.csproj',
+      '--mutate', mutateExpr,
+      '--reporter', 'json',
+    ], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: remainingMs,
+      shell: false,
+    })
+    totalElapsed = (Date.now() - started) / 1000
+    if (r.error && r.error.code === 'ETIMEDOUT') {
+      return { timedOut: true, survived: [], elapsedSec: totalElapsed, output: r.stderr || '' }
+    }
+    if ((r.status ?? 1) !== 0) {
+      return {
+        timedOut: false,
+        ok: false,
+        survived,
+        elapsedSec: totalElapsed,
+        output: `${r.stdout || ''}\n${r.stderr || ''}`,
+      }
+    }
+  }
+  return { timedOut: false, ok: survived.length === 0, survived, elapsedSec: totalElapsed, output: '' }
+}
+
+export async function runMutate({
+  base,
+  head,
+  root,
+  budgetSec = 300,
+  runStryker = defaultRunStryker,
+  getAddedLines = addedLines,
+  getChangedFiles = changedFiles,
+  loadReqs = (r, ref) => tryLoadRequirements(r, ref),
+  readReport = (ref, p, r) => readFileAtRef(ref, p, r),
+}) {
+  if (!base || !head) {
+    throw new Error('mutate.mjs 需要 --base <ref> 与 --head <ref>')
+  }
+
+  const files = getChangedFiles(base, head, root)
+  const reportPaths = linkedReports(files)
+  if (reportPaths.length === 0) {
+    return { ok: true, lines: ['没有可变异的改动行'], warnings: [], data: { entries: [] } }
+  }
+
+  const reqDoc = loadReqs(root, base) || loadReqs(root, head) || loadReqs(root, 'WORKTREE')
+  if (!reqDoc) {
+    return { ok: false, lines: ['失败：缺少 docs/acceptance/requirements.yaml'], warnings: [], data: { entries: [] } }
+  }
+
+  const parsedReports = []
+  const allowedGlobs = []
+  const nodeTestTargets = []
+  for (const rp of reportPaths) {
+    const raw = readReport(head, rp, root)
+    if (!raw) continue
+    const parsed = JSON.parse(raw)
+    parsedReports.push(parsed)
+    const req = reqDoc.byId.get(String(parsed?.requirement || '').trim())
+    if (!req) continue
+    for (const g of req.allowed_paths || []) allowedGlobs.push(g)
+    for (const t of req.tests || []) {
+      if (t.runner === 'node') nodeTestTargets.push(`node --test ${t.target}`)
+    }
+  }
+
+  const entries = []
+  for (const f of files) {
+    if (isTestFile(f)) continue
+    if (allowedGlobs.length > 0 && !matches(f, allowedGlobs)) continue
+    const ext = path.posix.extname(normalizePath(f)).toLowerCase()
+    if (!JS_EXTS.has(ext) && !CS_EXTS.has(ext)) continue
+    const ranges = getAddedLines(base, head, f, root)
+    if (ranges.length === 0) continue
+    entries.push({ file: normalizePath(f), kind: JS_EXTS.has(ext) ? 'js' : 'cs', ranges })
+  }
+
+  if (entries.length === 0) {
+    return { ok: true, lines: ['没有可变异的改动行'], warnings: [], data: { entries: [] } }
+  }
+
+  const testCmd = nodeTestTargets.join(' && ') || 'node --test'
+  const runBatch = (batchEntries, timeoutSec) => {
+    const results = []
+    for (const kind of ['js', 'cs']) {
+      const sub = batchEntries.filter(e => e.kind === kind)
+      if (sub.length === 0) continue
+      results.push(runStryker({ kind, entries: sub, testCmd, root, timeoutMs: timeoutSec * 1000 }))
+    }
+    return results
+  }
+
+  let totalSec = 0
+  let batchResults = runBatch(entries, budgetSec)
+  totalSec += batchResults.reduce((s, r) => s + (r.elapsedSec || 0), 0)
+
+  if (batchResults.some(r => r.timedOut)) {
+    const mentioned = extractMentionedFiles(parsedReports, entries.map(e => e.file))
+    const narrowed = entries.filter(e => mentioned.includes(e.file))
+    const retryEntries = narrowed.length > 0 ? narrowed : entries
+    batchResults = runBatch(retryEntries, budgetSec)
+    totalSec += batchResults.reduce((s, r) => s + (r.elapsedSec || 0), 0)
+
+    if (batchResults.some(r => r.timedOut)) {
+      const warning = `警告：变异测试超时，耗时 ${Math.round(totalSec)}s，不拦合并`
+      return { ok: true, lines: [], warnings: [warning], data: { timedOut: true, elapsedSec: totalSec } }
+    }
+  }
+
+  const lines = []
+  let ok = true
+  for (const r of batchResults) {
+    if (Array.isArray(r.survived) && r.survived.length > 0) {
+      ok = false
+      for (const s of r.survived) {
+        lines.push(`失败：存活变异 ${s.file}:${s.line} ${s.detail}`)
+      }
+    } else if (r.ok === false) {
+      ok = false
+      lines.push(`失败：变异测试执行失败：${String(r.output || '').trim().split(/\r?\n/)[0] || '未知错误'}`)
+    }
+  }
+  if (ok) lines.push(`变异测试通过（耗时 ${Math.round(totalSec)}s）`)
+  return { ok, lines, warnings: [], data: { timedOut: false, elapsedSec: totalSec } }
+}
+
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
+if (isMain) {
+  try {
+    const opts = parseArgs()
+    const res = await runMutate(opts)
+    process.exit(emitResult({ ...res, json: opts.json }))
+  } catch (err) {
+    console.error(`失败：${err.message}`)
+    console.log('结果：失败')
+    process.exit(1)
+  }
+}
