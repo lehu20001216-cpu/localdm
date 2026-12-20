@@ -55,6 +55,7 @@ export interface CardActionBarProps {
   seenTestID?: string;
   onAskHost: () => void;
   onAskHostWhisper?: () => void;
+  onAttachToTalkDraft?: () => void;
   onShareToRole: (role: Role) => Promise<{ ok: boolean; message: string }>;
   onToggleRelated: () => void;
 }
@@ -92,6 +93,7 @@ export function CardActionBar({
   seenTestID = 'viewer-seen-btn',
   onAskHost,
   onAskHostWhisper,
+  onAttachToTalkDraft,
   onShareToRole,
   onToggleRelated,
 }: CardActionBarProps) {
@@ -412,6 +414,35 @@ export function CardActionBar({
             >
               <Text style={[styles.capText, { color: v2.ink, fontFamily: FONT.serif }]}>
                 私聊问
+              </Text>
+            </ActionPressable>
+
+            <ActionPressable
+              testID="card-action-attach-talk-draft"
+              accessibilityRole="button"
+              accessibilityLabel={isRecalled ? '已收回，无法附到群聊草稿' : '附到群聊草稿'}
+              accessibilityState={{ disabled: isRecalled }}
+              disabled={isRecalled}
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+              onPress={() => {
+                playSfx('tap');
+                setShareOpen(false);
+                setMoreOpen(false);
+                if (onAttachToTalkDraft) {
+                  onAttachToTalkDraft();
+                } else {
+                  app.prefillComposer?.({
+                    target: 'talk',
+                    cardId: card.cardId,
+                    mentionHost: false,
+                  });
+                  app.select?.('talk');
+                }
+              }}
+              style={[styles.capTextBtn, isRecalled && styles.disabledBtn]}
+            >
+              <Text style={[styles.capText, { color: v2.ink, fontFamily: FONT.serif }]}>
+                附到群聊草稿
               </Text>
             </ActionPressable>
 

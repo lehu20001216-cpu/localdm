@@ -1,7 +1,12 @@
 import { captureTaskIdentity, isTaskIdentityCurrent, type TaskIdentitySource } from './taskIdentity';
 import type { InkStroke } from './readerNotes';
 
-export type PdfPage = { base64: string; contentType: string; strokes?: readonly InkStroke[] };
+export type PdfPage = {
+  base64: string;
+  contentType: string;
+  strokes?: readonly InkStroke[];
+  notes?: readonly string[];
+};
 type ExportResult = { ok: boolean; message: string; cancelled?: boolean; uri?: string };
 
 export interface RolePdfProgress {
@@ -147,27 +152,46 @@ export async function runRolePdfExport(app: PdfExportSource, ops: PdfExportOpera
       }
     }
 
-    const pages: PdfPage[] = [];
-    for (let n = 1; n <= outputCount; n++) {
-      if (!current()) return stale;
-      if (stopped()) return cancelled;
-      const response = await api.get(`/tablet/role/export/${n}?${query}`, 30000);
-      if (!current() || response.status === 409) return stale;
-      if (stopped()) return cancelled;
-      const contentType = response.headers.get('content-type') ?? '';
-      if (response.status !== 200 || !contentType.startsWith('image/')) {
-        return { ok: false, message: `读取第 ${n} 页原稿失败（状态 ${response.status}）` };
+    const pages = new Array<PdfPage>(outputCount);
+    let nextPage = 1;
+    let completedCount = 0;
+    let failure: ExportResult | null = null;
+    const worker = async (): Promise<void> => {
+      while (!failure) {
+        const n = nextPage++;
+        if (n > outputCount) return;
+        if (!current()) { failure = stale; return; }
+        if (stopped()) { failure = cancelled; return; }
+        const response = await api.get(`/tablet/role/export/${n}?${query}`, 30000);
+        if (failure) return;
+        if (!current() || response.status === 409) { failure = stale; return; }
+        if (stopped()) { failure = cancelled; return; }
+        const contentType = response.headers.get('content-type') ?? '';
+        if (response.status !== 200 || !contentType.startsWith('image/')) {
+          failure = { ok: false, message: `读取第 ${n} 页原稿失败（状态 ${response.status}）` };
+          return;
+        }
+        const buffer = await response.arrayBuffer();
+        if (failure) return;
+        if (stopped()) { failure = cancelled; return; }
+        if (!current()) { failure = stale; return; }
+        if (buffer.byteLength === 0) {
+          failure = { ok: false, message: `第 ${n} 页原稿为空` };
+          return;
+        }
+        const source: PdfPage = { base64: ops.encode(buffer), contentType };
+        const annotated = ops.annotate ? await ops.annotate(n, source) : source;
+        if (failure) return;
+        if (!current()) { failure = stale; return; }
+        if (stopped()) { failure = cancelled; return; }
+        pages[n - 1] = annotated;
+        completedCount += 1;
+        ops.onProgress?.({ page: completedCount, total: outputCount });
       }
-      const buffer = await response.arrayBuffer();
-      if (stopped()) return cancelled;
-      if (!current()) return stale;
-      if (buffer.byteLength === 0) return { ok: false, message: `第 ${n} 页原稿为空` };
-      const source = { base64: ops.encode(buffer), contentType };
-      pages.push(ops.annotate ? await ops.annotate(n, source) : source);
-      if (!current()) return stale;
-      if (stopped()) return cancelled;
-      ops.onProgress?.({ page: n, total: outputCount });
-    }
+    };
+    const workerCount = outputCount <= 3 ? 1 : Math.min(3, outputCount);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    if (failure) return failure;
 
     // 本地轮询可能尚未观察到换局，生成及发布之前都向服务器复核同一份完整身份。
     if (!await verify() || !current()) return stale;

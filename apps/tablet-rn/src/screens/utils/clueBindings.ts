@@ -42,10 +42,11 @@ export function orderCards(
     });
   }
   const ordered: ClueCard[] = [];
+  const bySourceOrder = (a: ClueCard, b: ClueCard) => a.sourceOrder - b.sourceOrder;
   for (const key of groupKeys) {
     const list = groups.get(key)!;
-    const normal = list.filter((c) => !c.displayName.includes('秘密'));
-    const secret = list.filter((c) => c.displayName.includes('秘密'));
+    const normal = list.filter((c) => !c.displayName.includes('秘密')).sort(bySourceOrder);
+    const secret = list.filter((c) => c.displayName.includes('秘密')).sort(bySourceOrder);
     ordered.push(...normal, ...secret);
   }
   return ordered;

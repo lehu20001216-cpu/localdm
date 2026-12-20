@@ -74,6 +74,7 @@ public static class TabletQueries
                     BackHash = backAsset?.ContentHash,
                     BackWidth = backAsset?.PixelWidth,
                     BackHeight = backAsset?.PixelHeight,
+                    RecipientRoleId = card.RecipientRoleId,
                 };
             })
             .ToArray();
@@ -283,6 +284,7 @@ public sealed record TabletCatalogItem
     public bool Inspected { get; init; }
     public DateTimeOffset? InspectedAt { get; init; }
     public string? InspectedText { get; init; }
+    public string? RecipientRoleId { get; init; }
 }
 
 public enum TabletCardSide
