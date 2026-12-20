@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0512",
+  "claims": [
+    {
+      "statement": "在不盲改安卓底层 PCM 协议的前提下，对 useAndroidPcmRecorder.android.ts 与 useVoiceRecorderController.ts 补齐权限被永久拒绝、音频流不可用、stream.start 异常及采样率/声道不匹配时的可读错误回显与状态清理；沙盒单测与类型检查通过，完整真机录音表现与 adb logcat 待安卓真机实测。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0512/verification.txt"
+      ],
+      "commit": "c7767aaddddc7960e5d35a10449324fe05df7582",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

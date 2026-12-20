@@ -395,7 +395,8 @@ private actor LegacyOnDeviceSpeechCoordinator {
         taskBox.cancel()
         box.resume(returning: nil)
       }
-      DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 12.0, execute: timeoutWork)
+      let timeoutSeconds: TimeInterval = 45.0
+      DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeoutSeconds, execute: timeoutWork)
 
       let task = recognizer.recognitionTask(with: request) { result, error in
         if error != nil {

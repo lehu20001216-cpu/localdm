@@ -1,0 +1,23 @@
+REQ-0106 Verification Summary (b07-tablet-voice-audio)
+======================================================
+Fix Commit: c7767aaddddc7960e5d35a10449324fe05df7582
+
+Changes:
+1. src/LocalDm.Tablet/TabletWebHost.AudioEndpoint.cs
+   - Replaced hardcoded maximumBytes = 16000 * 2 * 60 with:
+     maxAudioDurationSeconds = 180
+     wavHeaderAllowanceBytes = 4096
+     maximumBytes = 16000 * 2 * maxAudioDurationSeconds + wavHeaderAllowanceBytes (5,764,096 bytes)
+   - Preserves 413 RequestEntityTooLarge on ContentLength and streaming read loop for oversized payloads, and preserves ReadWav format validation.
+2. apps/tablet-rn/src/data/useVoiceRecorderController.ts
+   - Raised VOICE_MAX_DURATION_SECONDS from 60 to 180; added optional maxDraftLength config while preserving default VOICE_DRAFT_MAX_LENGTH = 300 for existing unit tests.
+3. apps/tablet-rn/modules/localdm-apple-speech/ios/LocalDmAppleSpeechModule.swift
+   - Raised legacy on-device SFSpeechURLRecognitionRequest timeout from 12.0s to 45.0s.
+
+Verification Results:
+- Baseline (main): REQ0106_SixtySecondWavWithHeader_IsNotRejectedWith413 FAILED (1,920,044-byte 60s WAV returned 413 RequestEntityTooLarge).
+- Fix (c7767aad): REQ0106_SixtySecondWavWithHeader_IsNotRejectedWith413 PASSED (total: 1, failed: 0, succeeded: 1).
+- Regression C# tests: PlayerRecordingAudioTests (6/6 passed), TabletRecordingGateTests (10/10 passed).
+- Tablet Jest tests: 12 suites / 82 tests passed (ios + android projects).
+- TypeScript tsc --noEmit: 0 errors.
+- ESLint on modified TS/TSX files: 0 errors.
