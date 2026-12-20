@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0208",
+  "claims": [
+    {
+      "statement": "在 ScriptImportService.ExtractAsync 内创建单次导入作用域的 ConcurrentDictionary 文件路径 SHA-256 缓存，供 ManifestHashFor、ExtractOneAsync 与 ImportInventoryBuilder.Build/BuildAsync/BuildSyncCore 共享复用，避免同一源文件重复读盘算哈希。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0208/test-output.txt"
+      ],
+      "command": "dotnet test tests/acceptance/dotnet --filter \"FullyQualifiedName~REQ0208\"",
+      "expect_exit": 0,
+      "commit": "583e47218cdc5568c97031a413a4eb680bc54155",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

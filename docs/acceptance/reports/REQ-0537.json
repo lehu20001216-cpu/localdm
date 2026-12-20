@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0537",
+  "claims": [
+    {
+      "statement": "在 AudioMixerHost 新增 LinearFadeSampleProvider（50ms 线性淡入、100ms 线性淡出），并在 TtsService 的 BGM 停歌与切歌路径中触发旧轨淡出后异步回收句柄（服务销毁时立即释放），未新增音效面板 UI。云端沙盒仅完成编译与逻辑核对，真实 PC 音频听感尚未实测。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0537/fadeout-check.txt"
+      ],
+      "commit": "583e47218cdc5568c97031a413a4eb680bc54155",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

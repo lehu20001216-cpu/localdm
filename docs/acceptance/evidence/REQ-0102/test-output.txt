@@ -1,0 +1,15 @@
+REQ-0102 验收核对与编译验证记录
+Commit: 583e47218cdc5568c97031a413a4eb680bc54155
+目标文件: src/LocalDm.App/ViewModels/TabletJoinViewModel.cs
+
+1. 改动核对:
+   - 新增 _enrichmentGate 锁对象与 _enrichmentCts 取消令牌源，在 ScheduleBackgroundAiEnrichment 中通过 ReplaceEnrichmentCts 取消旧任务。
+   - 在 SetPackageAsync、RefreshIfActivePackageAsync、StopCoreAsync、DisposeAsync 中同步取消并释放 _enrichmentCts。
+   - 提取可注入测试缝 internal Func<..., CancellationToken, Task<PackageTabletContent>> BackgroundAiEnricher，默认委托 PackageTabletContent.CreateAsync；ScheduleBackgroundAiEnrichment 仅调用该委托。
+   - 异步增强完成后在 lock (_enrichmentGate) 内依次检查 !ct.IsCancellationRequested && !_disposed && ReferenceEquals(_content.Snapshot.Inner, initialContent)，满足后再执行 _content.ReplaceContentInPlace(enriched, CurrentSeatState)。
+
+2. 编译与断言核对:
+   - dotnet build LocalDm.slnx -p:EnableWindowsTargeting=true -p:SkipPcUiBuild=true -p:SkipPcUiCopy=true -m:1 -> 0 Warning(s), 0 Error(s)
+   - dotnet build tests/acceptance/dotnet -p:EnableWindowsTargeting=true -p:SkipPcUiBuild=true -p:SkipPcUiCopy=true -m:1 -> 0 Warning(s), 0 Error(s)
+   - 静态断言镜像校验（对齐 Req0102BackgroundAiRaceTests.cs）: PASS
+   - 注: tests/acceptance/dotnet 为 Windows WPF TFM，完整 dotnet test 执行由 Windows 验收 CI 任务（fail-to-pass + mutate）自动验证。

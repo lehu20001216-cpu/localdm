@@ -1,0 +1,18 @@
+REQ-0209 验收核对与编译验证记录
+Commit: 583e47218cdc5568c97031a413a4eb680bc54155
+目标文件:
+  - src/LocalDm.App/PcUi/PcLibraryEndpoint.cs
+  - src/LocalDm.Infrastructure/Import/PublicIntroService.cs
+  - src/LocalDm.App/PcUi/PcWebViewWindow.cs
+  - src/LocalDm.App/PcUi/PcDevWebSocketBridge.cs
+
+1. 改动核对:
+   - PcLibraryEndpoint 新增 public Task<string?> HandleAsync(string? sender, string? topDocument, long revision, string? json, CancellationToken cancellationToken = default)，在调用线程完成 _guard.TryAccept 与目录/状态快照捕获，再将 LibraryList/LibraryPreview/LibraryIntroReview/LibraryPreviewSource 卸载到后台线程池执行；保留同步 Handle 兼容既有调用方。
+   - PcWebViewWindow.WebMessageReceived 与 PcDevWebSocketBridge.HandleClientAsync 均改为调用 HandleAsync 并异步等待结果，不阻塞 WPF UI Dispatcher。
+   - PublicIntroService.RenderSourceThumbnailJpegBytes 引入按 (FullPath, Length, LastWriteTimeUtcTicks) 键控的有界流式 SHA-256 校验缓存（VerifySourceFileHash），不再先 File.ReadAllBytes 再同步 SHA256.HashData，PDF 页直接走 RenderPdfPages 无需整文件读入内存。
+
+2. 编译与断言核对:
+   - dotnet build LocalDm.slnx -p:EnableWindowsTargeting=true -p:SkipPcUiBuild=true -p:SkipPcUiCopy=true -m:1 -> 0 Warning(s), 0 Error(s)
+   - dotnet build tests/acceptance/dotnet -p:EnableWindowsTargeting=true -p:SkipPcUiBuild=true -p:SkipPcUiCopy=true -m:1 -> 0 Warning(s), 0 Error(s)
+   - 静态断言镜像校验（对齐 Req0209LibraryAsyncPreviewTests.cs）: PASS
+   - 注: tests/acceptance/dotnet 为 Windows WPF TFM，完整 dotnet test 执行由 Windows 验收 CI 任务（fail-to-pass + mutate）自动验证。

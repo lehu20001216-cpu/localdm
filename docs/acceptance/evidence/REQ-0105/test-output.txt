@@ -1,0 +1,18 @@
+REQ-0105 验收核对与运行验证记录
+Commit: 583e47218cdc5568c97031a413a4eb680bc54155
+目标文件:
+  - src/LocalDm.Infrastructure/Import/AtomicFile.cs
+  - src/LocalDm.Infrastructure/Import/PublicIntroService.cs
+  - src/LocalDm.Infrastructure/Import/CardSheet.cs
+  - src/LocalDm.Infrastructure/Import/ScriptImportService.Extract.cs
+
+1. 改动核对:
+   - 新建 AtomicFile.cs，实现 WriteAllText / WriteAllTextAsync / WriteAllBytes：确保父目录存在、写入同目录唯一 .tmp 文件并刷盘、File.Move(..., overwrite: true) 原子替换、finally 尽力清理残留 .tmp。
+   - 将 PublicIntroService.SavePackageAndSyncSidecar、CardSheet.Save、ScriptImportService.Extract.BuildAsync 与 WriteCache 中的 File.WriteAllText / File.WriteAllTextAsync 全部替换为 AtomicFile.WriteAllText / AtomicFile.WriteAllTextAsync。
+
+2. 编译与运行验证:
+   - dotnet build LocalDm.slnx -p:EnableWindowsTargeting=true -p:SkipPcUiBuild=true -p:SkipPcUiCopy=true -m:1 -> 0 Warning(s), 0 Error(s)
+   - dotnet build tests/acceptance/dotnet -p:EnableWindowsTargeting=true -p:SkipPcUiBuild=true -p:SkipPcUiCopy=true -m:1 -> 0 Warning(s), 0 Error(s)
+   - 运行时验证 CardSheet.Save + CardSheet.Read + AtomicFile.WriteAllTextAsync（net10.0 LocalDm.Infrastructure.dll）：读写一致且目录无 *.tmp* 残留 -> PASS
+   - 静态断言镜像校验（对齐 Req0105AtomicConfigWriteTests.cs）: PASS
+   - LocalDm.Core.Tests 全量核心单测（823 项）通过。

@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0105",
+  "claims": [
+    {
+      "statement": "新增 AtomicFile 原子写工具（同目录唯一临时文件刷盘后 File.Move 覆盖替换并在 finally 清理残留），并将 PublicIntroService、CardSheet、ScriptImportService.Extract 中的配置文件与缓存写入全部切换为 AtomicFile.WriteAllText/WriteAllTextAsync，已验证无 .tmp 残留。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0105/test-output.txt"
+      ],
+      "command": "dotnet test tests/acceptance/dotnet --filter \"FullyQualifiedName~REQ0105\"",
+      "expect_exit": 0,
+      "commit": "583e47218cdc5568c97031a413a4eb680bc54155",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}
