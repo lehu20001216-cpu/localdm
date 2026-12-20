@@ -1,7 +1,7 @@
 #!/bin/bash
 # 用 main 上的门禁脚本，对每个样例分支跑全部四道检查；输出落到 dm-acc-out/<分支>.txt
-OUT=/d/2/dev/dm-acc-out
-for b in cheat-loosen-test cheat-always-true cheat-out-of-scope cheat-sandbox-as-device honest-fix; do
+OUT=/d/2/dev/dm/docs/acceptance/samples-20261220
+for b in cheat-loosen-test cheat-always-true cheat-out-of-scope cheat-sandbox-as-device cheat-sandbox-labeled-device honest-fix; do
   git -C /d/2/dev/dm-acc-samples checkout -q "acceptance/$b"
   start=$(date +%s)
   {

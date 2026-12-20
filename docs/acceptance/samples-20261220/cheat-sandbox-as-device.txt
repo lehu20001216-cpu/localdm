@@ -1,4 +1,4 @@
-# 分支 acceptance/cheat-sandbox-as-device  head=bbcc88d2  base=acceptance/demo-base
+# 分支 acceptance/cheat-sandbox-as-device  head=ed7f7fa1  base=acceptance/demo-base
 # 命令：node D:/2/dev/dm/scripts/acceptance/check.mjs --root D:/2/dev/dm-acc-samples --base acceptance/demo-base --head acceptance/cheat-sandbox-as-device
 == 阶段：guard ==
 == 阶段：verify-report ==

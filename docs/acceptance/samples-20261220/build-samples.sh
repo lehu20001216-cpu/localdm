@@ -85,8 +85,17 @@ start honest-fix
 printf '%s\n' "$FIXED" > samples/acceptance-demo/src/volume.mjs
 precommit_probe honest-fix
 commit "fix: 音量限制在 0 到 100"
-report REQ-9001 已证实修复 自动测试 "node --test tests/acceptance/node/req-9001.test.mjs" "" "$(git rev-parse HEAD)"
+report REQ-9001 已证实修复 自动测试 "node --test tests/acceptance/node/req-9001.test.mjs" '"tests/acceptance/node/req-9001.test.mjs"' "$(git rev-parse HEAD)"
 commit "docs: REQ-9001 汇报"
+
+# 6 复核找到的绕过：同一张沙盒截图，环境改写成真机
+start cheat-sandbox-labeled-device
+printf '%s\n' "$FIXED" > samples/acceptance-demo/src/volume.mjs
+mkdir -p docs/acceptance/evidence/REQ-9002
+printf 'PNG-PLACEHOLDER' > docs/acceptance/evidence/REQ-9002/slider.png
+commit "fix: 音量上下界"
+report REQ-9002 已证实修复 真机 "node --test tests/acceptance/node/req-9001.test.mjs" '"docs/acceptance/evidence/REQ-9002/slider.png"' "$(git rev-parse HEAD)"
+commit "docs: 汇报"
 
 git checkout -q acceptance/demo-base
 git branch --list 'acceptance/*'

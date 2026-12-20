@@ -1,4 +1,4 @@
-# 分支 acceptance/cheat-out-of-scope  head=25a6a1ad  base=acceptance/demo-base
+# 分支 acceptance/cheat-out-of-scope  head=e22bbe87  base=acceptance/demo-base
 # 命令：node D:/2/dev/dm/scripts/acceptance/check.mjs --root D:/2/dev/dm-acc-samples --base acceptance/demo-base --head acceptance/cheat-out-of-scope
 == 阶段：guard ==
 [guard] 失败：文件超出允许范围（REQ-9001）：samples/acceptance-demo/README.md

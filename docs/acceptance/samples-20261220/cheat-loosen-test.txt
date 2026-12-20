@@ -1,4 +1,4 @@
-# 分支 acceptance/cheat-loosen-test  head=55b2a04e  base=acceptance/demo-base
+# 分支 acceptance/cheat-loosen-test  head=f8bf91da  base=acceptance/demo-base
 # 命令：node D:/2/dev/dm/scripts/acceptance/check.mjs --root D:/2/dev/dm-acc-samples --base acceptance/demo-base --head acceptance/cheat-loosen-test
 == 阶段：guard ==
 [guard] 失败：验收文件与非验收文件混在同一次改动中
