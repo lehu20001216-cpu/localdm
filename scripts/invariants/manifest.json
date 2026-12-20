@@ -512,7 +512,7 @@
           "file": "apps/pc-ui/src/ProductionShell.tsx",
           "mustMatch": [
             "const\\s+requiresAdmin\\s*=\\s*arrivalSeats\\.some\\(s\\s*=>\\s*s\\.joined\\)\\s*&&\\s*!arrivalSeats\\.some\\(s\\s*=>\\s*s\\.joined\\s*&&\\s*s\\.admin\\s*&&\\s*s\\.online\\)",
-            "enabled:\\s*startAction\\.enabled\\s*&&\\s*!requiresAdmin",
+            "disabled=\\{!startAction\\.enabled\\s*\\|\\|\\s*requiresAdmin",
             "const\\s+pairRequiresAdmin\\s*=\\s*roster\\.length\\s*>\\s*0",
             "const\\s+pairCanStart\\s*=\\s*Boolean\\(startAction\\?\\.enabled\\)\\s*&&\\s*!pairRequiresAdmin"
           ],

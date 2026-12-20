@@ -270,7 +270,6 @@ jest.mock('../src/theme/designAnimation', () => ({
   designTransition: () => null,
 }));
 jest.mock('../src/theme/cssMotion', () => {
-  const React = require('react');
   const RN = require('react-native');
   return {
     MotionView: RN.View,

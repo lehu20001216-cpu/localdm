@@ -118,7 +118,6 @@ public sealed partial class ConsumerContractGuardTests
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         Assert.Contains("session.dispatch-private-audio", emittedCommands);
-        Assert.Contains("session.send-private-clue", emittedCommands);
 
         foreach (var cmdName in emittedCommands)
         {

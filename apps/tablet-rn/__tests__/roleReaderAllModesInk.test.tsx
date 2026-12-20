@@ -30,7 +30,6 @@ const mockFullscreenTapHandlers: Array<any> = [];
 let mockFullscreenGestures: { pinch: any; pan: any; taps: any[] };
 
 jest.mock('react-native-gesture-handler', () => {
-  const React = require('react');
   const chain = (kind: string) => {
     const handlers: Record<string, (...args: any[]) => unknown> = {};
     const proxy: any = new Proxy(handlers, {
@@ -387,7 +386,7 @@ describe('角色本全模式手写批注与笔记联动', () => {
     mockFullscreenTapHandlers.length = 0;
   });
 
-  test('R5 角色本单页 -> 全屏放大：不调用 LocalDmImageViewer，可直接落笔并打开笔记和草稿且笔迹同步', withDom(async (container, root, DomMouseEvent) => {
+  test('R5 角色本单页 -> 全屏放大：不调用 LocalDmImageViewer，可直接落笔并打开笔记和草稿且笔迹同步', withDom(async (container, root, _DomMouseEvent) => {
     mockHasNativeImageViewer = true;
     mockApp = createReaderApp({ page: 2, openedPages: 3 });
 

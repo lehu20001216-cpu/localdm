@@ -102,7 +102,6 @@ jest.mock('react-native-gesture-handler', () => {
   };
 });
 jest.mock('react-native-reanimated', () => {
-  const React = require('react');
   const { View, Text, ScrollView, Image } = require('react-native');
   return {
     __esModule: true,

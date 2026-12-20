@@ -48,7 +48,7 @@ jest.mock('../src/data/AppStateContext', () => {
       React.useEffect(() => {
         if (!mockApp?.subscribe) return undefined;
         return mockApp.subscribe(() => setTick((n: number) => n + 1));
-      }, [mockApp]);
+      }, []);
       return mockApp;
     },
   };
@@ -147,7 +147,9 @@ jest.mock('../src/components/NightFilterImage', () => {
   const React = require('react');
   return {
     NightFilterImage: ({ source, onDisplay }: { source: { uri?: string }; onDisplay?: () => void }) => {
-      React.useEffect(() => { if (source?.uri) onDisplay?.(); }, [source?.uri]);
+      const onDisplayRef = React.useRef(onDisplay);
+      onDisplayRef.current = onDisplay;
+      React.useEffect(() => { if (source?.uri) onDisplayRef.current?.(); }, [source?.uri]);
       return React.createElement('div', { 'data-testid': 'night-image', 'data-uri': source?.uri ?? '' });
     },
   };
@@ -238,7 +240,6 @@ jest.mock('../src/theme/designAnimation', () => ({
   designTransition: () => null,
 }));
 jest.mock('../src/theme/cssMotion', () => {
-  const React = require('react');
   const { View, Text, Pressable } = require('react-native');
   return {
     MotionView: View,
@@ -365,14 +366,15 @@ jest.mock('react-native', () => {
       React.useImperativeHandle(ref, () => ({
         measureInWindow: (cb: (x: number, y: number, w: number, h: number) => void) => cb(24, 180, 220, 148),
       }));
+      const onLayout = props.onLayout;
       React.useEffect(() => {
-        if (!laidOutRef.current && typeof props.onLayout === 'function') {
+        if (!laidOutRef.current && typeof onLayout === 'function') {
           laidOutRef.current = true;
-          props.onLayout({
+          onLayout({
             nativeEvent: { layout: { x: 0, y: 0, width: mockWindow.width, height: mockWindow.height } },
           });
         }
-      }, [props.onLayout]);
+      }, [onLayout]);
       return React.createElement(
         'div',
         {

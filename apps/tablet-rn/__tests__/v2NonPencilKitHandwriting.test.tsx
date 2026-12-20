@@ -5,7 +5,7 @@ import { ReaderNotes } from '../src/data/readerNotes';
 import { ReaderPort, type ReaderBinding } from '../src/screens/ReaderPort';
 import { ReaderScreen } from '../src/screens/ReaderScreen';
 import { V2Provider } from '../src/v2/theme';
-import { ReaderView, type ReaderViewProps } from '../src/v2-pages/ReaderView';
+import { type ReaderViewProps } from '../src/v2-pages/ReaderView';
 
 const { createRoot } = require('react-dom/client');
 

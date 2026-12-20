@@ -120,7 +120,7 @@ jest.mock('react-native-reanimated', () => {
 });
 jest.mock('react-native', () => {
   const React = require('react');
-  const mk = (tag: string) => ({ children, testID, onPress, disabled, accessibilityLabel, ...rest }: any) =>
+  const mk = (tag: string) => ({ children, testID, onPress, disabled, accessibilityLabel, ..._rest }: any) =>
     React.createElement(
       tag,
       {
