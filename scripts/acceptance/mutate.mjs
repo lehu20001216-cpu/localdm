@@ -231,9 +231,12 @@ export async function runMutate({
   }
 
   const parsedReports = []
-  const allowedGlobs = []
+  const jsAllowedGlobs = []
+  const csAllowedGlobs = []
   const nodeTestTargets = []
   const dotnetTestFilters = []
+  const seenNode = new Set()
+  const seenDotnet = new Set()
   for (const rp of reportPaths) {
     const raw = readReport(head, rp, root)
     if (!raw) continue
@@ -241,22 +244,41 @@ export async function runMutate({
     parsedReports.push(parsed)
     const req = reqDoc.byId.get(String(parsed?.requirement || '').trim())
     if (!req) continue
-    for (const g of req.allowed_paths || []) allowedGlobs.push(g)
-    for (const t of req.tests || []) {
-      if (t.runner === 'node') nodeTestTargets.push(`node --test ${t.target}`)
-      if (t.runner === 'dotnet' && t.target) dotnetTestFilters.push(t.target)
+    if (req.verify === 'screenshot' || req.verify === 'device') continue
+    const tests = Array.isArray(req.tests) ? req.tests : []
+    const hasNode = tests.some(t => t.runner === 'node')
+    const hasDotnet = tests.some(t => t.runner === 'dotnet' && t.target)
+    for (const g of req.allowed_paths || []) {
+      if (hasNode) jsAllowedGlobs.push(g)
+      if (hasDotnet) csAllowedGlobs.push(g)
+    }
+    for (const t of tests) {
+      if (t.runner === 'node') {
+        const cmd = `node --test ${t.target}`
+        if (!seenNode.has(cmd)) {
+          seenNode.add(cmd)
+          nodeTestTargets.push(cmd)
+        }
+      }
+      if (t.runner === 'dotnet' && t.target && !seenDotnet.has(t.target)) {
+        seenDotnet.add(t.target)
+        dotnetTestFilters.push(t.target)
+      }
     }
   }
 
   const entries = []
   for (const f of files) {
     if (isTestFile(f)) continue
-    if (allowedGlobs.length > 0 && !matches(f, allowedGlobs)) continue
     const ext = path.posix.extname(normalizePath(f)).toLowerCase()
-    if (!JS_EXTS.has(ext) && !CS_EXTS.has(ext)) continue
+    const isJs = JS_EXTS.has(ext)
+    const isCs = CS_EXTS.has(ext)
+    if (!isJs && !isCs) continue
+    const globs = isJs ? jsAllowedGlobs : csAllowedGlobs
+    if (globs.length === 0 || !matches(f, globs)) continue
     const ranges = getAddedLines(base, head, f, root)
     if (ranges.length === 0) continue
-    entries.push({ file: normalizePath(f), kind: JS_EXTS.has(ext) ? 'js' : 'cs', ranges })
+    entries.push({ file: normalizePath(f), kind: isJs ? 'js' : 'cs', ranges })
   }
 
   if (entries.length === 0) {
@@ -307,9 +329,10 @@ export async function runMutate({
       }
     } else if (r.ok === false) {
       ok = false
-      // Stryker 先跑一遍原样测试，测试本身不过就无法变异；给出那一行而不是第一行日志
+      // Stryker 先跑一遍原样测试，测试本身不过就无法变异；优先提取关键错误行
       const plain = String(r.output || '').replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/).filter(l => l.trim())
-      const tail = plain.slice(-6).join(' | ') || '未知错误'
+      const errLines = plain.filter(l => /ERROR|Error:|Exception|failed|SyntaxError/i.test(l))
+      const tail = (errLines.length > 0 ? errLines.slice(-6) : plain.slice(-6)).join(' | ') || '未知错误'
       lines.push(`失败：变异测试执行失败（多半是验收测试在改动后仍不通过）：${tail}`)
     }
   }
