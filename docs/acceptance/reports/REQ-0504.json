@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0504",
+  "claims": [
+    {
+      "statement": "在 route.ts 增加 inGameLatched 标记并在 appState.ts 按角色缓存键锁存已进入 inGame 状态，仅在切换角色/局次或显式重启下载时复位，避免局内已进入后又闪回 downloading 过渡页。云端沙盒仅完成静态编译与单测，真机断网重连待实测。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0504/check-summary.txt"
+      ],
+      "commit": "9ade4e737f9246dcd5e9450d75d24e9ab469060c",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

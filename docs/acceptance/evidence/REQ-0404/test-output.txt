@@ -1,0 +1,29 @@
+$ node --test tests/acceptance/node/req-0404.test.mjs
+TAP version 13
+# Subtest: REQ-0404 ReaderScreen 的 renderFrame 属性为必填
+ok 1 - REQ-0404 ReaderScreen 的 renderFrame 属性为必填
+  ---
+  duration_ms: 139.585963
+  type: 'test'
+  ...
+# Subtest: REQ-0404 ReaderScreen 不再保留 if (renderFrame) 早返回后的旧版 v1 分支
+ok 2 - REQ-0404 ReaderScreen 不再保留 if (renderFrame) 早返回后的旧版 v1 分支
+  ---
+  duration_ms: 89.787319
+  type: 'test'
+  ...
+# Subtest: REQ-0404 Shell.tsx 每个 ReaderScreen 都传入 renderFrame
+ok 3 - REQ-0404 Shell.tsx 每个 ReaderScreen 都传入 renderFrame
+  ---
+  duration_ms: 49.235972
+  type: 'test'
+  ...
+1..3
+# tests 3
+# suites 0
+# pass 3
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 978.814932

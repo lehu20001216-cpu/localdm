@@ -1,0 +1,1 @@
+已修改 apps/tablet-rn/src/components/CardActionBar.tsx 与 apps/tablet-rn/src/v2/ClueZoom.tsx：大图操作栏新增 card-action-attach-talk-draft（「附到群聊草稿」）。已附 Expo Web ClueZoom 截图（attachBtnVisible=true，无裁切）。待真机验证。

@@ -1,0 +1,17 @@
+$ node --test tests/acceptance/node/req-0407.test.mjs
+TAP version 13
+# Subtest: REQ-0407 CardsScreen.tsx 不再从 CardStage 导入或重导出
+ok 1 - REQ-0407 CardsScreen.tsx 不再从 CardStage 导入或重导出
+  ---
+  duration_ms: 3.603043
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 721.238367

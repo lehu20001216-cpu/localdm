@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0104",
+  "claims": [
+    {
+      "statement": "在 TabletQueries.cs 的 TabletCatalogItem 与 BuildCatalog 中透传 RecipientRoleId，在 models.ts 的 ClueCard 模型与 parseClueCard 中解析可选 recipientRoleId 字段，并在 CardsScreen、ClueCard 与 ClueZoom 中为定向线索展示通用「专属」标记；Node 验收测试与 Core 跨平台测试均已通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0104/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0104.test.mjs",
+      "expect_exit": 0,
+      "commit": "9ade4e737f9246dcd5e9450d75d24e9ab469060c",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

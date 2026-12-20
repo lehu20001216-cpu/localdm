@@ -1,0 +1,23 @@
+$ node --test tests/acceptance/node/req-0308.test.mjs
+TAP version 13
+# Subtest: REQ-0308 jump-stage-unseal-btn 必须使用 onLongPress 而不是 onPress 触发整阶段拆封
+ok 1 - REQ-0308 jump-stage-unseal-btn 必须使用 onLongPress 而不是 onPress 触发整阶段拆封
+  ---
+  duration_ms: 2.620573
+  type: 'test'
+  ...
+# Subtest: REQ-0308 reader-stage-unseal-btn 必须使用 onLongPress 而不是 onPress 触发整阶段拆封
+ok 2 - REQ-0308 reader-stage-unseal-btn 必须使用 onLongPress 而不是 onPress 触发整阶段拆封
+  ---
+  duration_ms: 1.065135
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 123.765655

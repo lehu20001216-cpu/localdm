@@ -1,0 +1,1 @@
+已修改 apps/tablet-rn/src/screens/ReaderScreen.tsx：fs-sealed-stage 增加 fs-sealed-backdrop-close 与常显 fs-sealed-close-btn。TypeScript src/ 零错误，ESLint 零错误。待真机验证。
