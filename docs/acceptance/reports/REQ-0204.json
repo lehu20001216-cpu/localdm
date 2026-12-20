@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0204",
+  "claims": [
+    {
+      "statement": "从 TabletSpikeState 中移除零调用的废弃方法 RestoreReadingProgressAsync，同时严格保留仍在使用的公开方法 CanReadCard；已通过 REQ0204 自动验收测试。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0204/test-output.txt"
+      ],
+      "command": "dotnet test tests/acceptance/dotnet --filter \"FullyQualifiedName~REQ0204\"",
+      "expect_exit": 0,
+      "commit": "699286e005faf91bb4fd24cf5abc4a3e07cf9091",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

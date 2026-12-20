@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0111",
+  "claims": [
+    {
+      "statement": "在 ChatBlockSanitizer.ValidateCard 中移除静态 metadata?.RequiresGrant == true 短路条件，仅以运行时 context.Content.RequiresCardGrant(card.CardId) 作为发卡授权判断权威；已通过 REQ0111 自动验收测试。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0111/test-output.txt"
+      ],
+      "command": "dotnet test tests/acceptance/dotnet --filter \"FullyQualifiedName~REQ0111\"",
+      "expect_exit": 0,
+      "commit": "699286e005faf91bb4fd24cf5abc4a3e07cf9091",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}
