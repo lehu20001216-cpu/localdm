@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0524",
+  "claims": [
+    {
+      "statement": "已为 BoardScreen、SharedBoardCanvas、TimelineScreen 的交互按钮、菜单项、套索/裁剪操作及输入框补齐无障碍角色与标签，并在时间线提供固定「+ 时间」等单指点击入口。沙盒已完成 a11y 单测、Web 构建与 768×1024 截图复核；真机单指可达性与辅助触控待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0524/sandbox-verify.log",
+        "docs/acceptance/evidence/REQ-0524/board-personal-day-768x1024.png",
+        "docs/acceptance/evidence/REQ-0524/timeline-portrait-day-768x1024.png"
+      ],
+      "commit": "325ba4ea91e8ac9617b88bc03095283e900c37bc",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

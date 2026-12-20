@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0510",
+  "claims": [
+    {
+      "statement": "已在 LocalDmImageViewerModule 为图片解码任务引入 decodeTaskTokens UUID 令牌校验以消除并发竞态下的任务表误删，并将图片下载解码与夜间滤镜处理迁出 @MainActor 至 Task.detached(priority: .userInitiated) 后台执行。沙盒已完成代码检查；真机 iOS 翻页流畅度与零卡顿表现待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0510/sandbox-verify.log"
+      ],
+      "commit": "325ba4ea91e8ac9617b88bc03095283e900c37bc",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

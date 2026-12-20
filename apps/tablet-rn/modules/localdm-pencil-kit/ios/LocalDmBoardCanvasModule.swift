@@ -571,12 +571,12 @@ final class LocalDmBoardCanvasManager {
   }
 }
 
-// MARK: - Subtle Dot Grid View (Moves & Scales With PencilKit Canvas)
+// MARK: - Viewport-Sized Tiled Dot Grid View (Constant Memory Across Zoom)
 
 private final class LocalDmDotGridView: UIView {
-  var spacing: CGFloat = 28 {
-    didSet { setNeedsDisplay() }
-  }
+  var baseSpacing: CGFloat = 28
+  private var gridOffset: CGPoint = .zero
+  private var gridZoomScale: CGFloat = 1.0
   var dotColor: UIColor = UIColor(red: 0.96, green: 0.93, blue: 0.88, alpha: 0.14) {
     didSet { setNeedsDisplay() }
   }
@@ -593,20 +593,34 @@ private final class LocalDmDotGridView: UIView {
     fatalError("init(coder:) has not been implemented")
   }
 
+  func updateViewport(offset: CGPoint, zoomScale: CGFloat) {
+    let clampedScale = max(0.25, zoomScale)
+    if abs(gridOffset.x - offset.x) > 0.25 || abs(gridOffset.y - offset.y) > 0.25 || abs(gridZoomScale - clampedScale) > 0.002 {
+      gridOffset = offset
+      gridZoomScale = clampedScale
+      setNeedsDisplay()
+    }
+  }
+
   override func draw(_ rect: CGRect) {
-    guard let ctx = UIGraphicsGetCurrentContext(), spacing >= 8 else { return }
+    guard let ctx = UIGraphicsGetCurrentContext() else { return }
+    let step = max(10, baseSpacing * gridZoomScale)
     ctx.setFillColor(dotColor.cgColor)
-    let startX = floor(rect.minX / spacing) * spacing + spacing * 0.5
-    let startY = floor(rect.minY / spacing) * spacing + spacing * 0.5
+    let modX = gridOffset.x.truncatingRemainder(dividingBy: step)
+    let modY = gridOffset.y.truncatingRemainder(dividingBy: step)
+    var startX = -modX + step * 0.5
+    if startX > 0 { startX -= step }
+    var startY = -modY + step * 0.5
+    if startY > 0 { startY -= step }
     let radius: CGFloat = 1.25
     var y = startY
-    while y <= rect.maxY + spacing {
+    while y <= rect.maxY + step {
       var x = startX
-      while x <= rect.maxX + spacing {
+      while x <= rect.maxX + step {
         ctx.fillEllipse(in: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2))
-        x += spacing
+        x += step
       }
-      y += spacing
+      y += step
     }
   }
 }
@@ -630,6 +644,7 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
   var nextAllowFingerDrawing = false
   var nextShowToolPicker = false
   var nextReadOnly = false
+  var nextFixedLocalCanvas = false
   var nextElementsJson = "[]"
   var nextReadOnlyStrokesJson = ""
 
@@ -639,6 +654,9 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
   private let elementLayer = UIView()
   private let readOnlyCanvasView = PKCanvasView()
   let canvasView = LocalDmBoardPKCanvasView()
+  private let hScrollIndicator = UIView()
+  private let vScrollIndicator = UIView()
+  private var hideScrollbarsWorkItem: DispatchWorkItem?
   private var elementViews: [String: LocalDmBoardElementView] = [:]
   private var isApplyingProgrammaticDrawing = false
   private var lastReadOnlyStrokesJson = ""
@@ -657,6 +675,7 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
     canvasView.minimumZoomScale = 0.5
     canvasView.maximumZoomScale = 3.0
     canvasView.drawingPolicy = .pencilOnly
+    canvasView.tool = PKInkingTool(.pen, color: UIColor(red: 0.96, green: 0.93, blue: 0.88, alpha: 1.0), width: 3.5)
     canvasView.delegate = self
 
     readOnlyCanvasView.backgroundColor = .clear
@@ -674,12 +693,20 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
     elementLayer.bounds = CGRect(origin: .zero, size: contentSize)
     elementLayer.layer.position = .zero
 
-    dotGridView.frame = CGRect(origin: .zero, size: contentSize)
     canvasView.insertSubview(readOnlyCanvasView, at: 0)
     canvasView.insertSubview(elementLayer, at: 0)
-    canvasView.insertSubview(dotGridView, at: 0)
-    syncContentLayers()
+    addSubview(dotGridView)
     addSubview(canvasView)
+
+    for bar in [hScrollIndicator, vScrollIndicator] {
+      bar.backgroundColor = UIColor(red: 0.96, green: 0.93, blue: 0.88, alpha: 0.52)
+      bar.layer.cornerRadius = 2.5
+      bar.isUserInteractionEnabled = false
+      bar.alpha = 0
+      addSubview(bar)
+    }
+
+    syncContentLayers()
 
     let blankLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleBlankLongPress(_:)))
     blankLongPress.minimumPressDuration = 0.5
@@ -712,13 +739,25 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
   }
 
   deinit {
+    hideScrollbarsWorkItem?.cancel()
     LocalDmBoardCanvasManager.shared.unregister(instanceId: currentInstanceId)
+  }
+
+  public override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window != nil {
+      LocalDmBoardCanvasManager.shared.setToolPickerVisible(nextShowToolPicker && !nextReadOnly, for: self)
+    }
   }
 
   public override func layoutSubviews() {
     super.layoutSubviews()
+    dotGridView.frame = bounds
     canvasView.frame = bounds
-    if !didCenterInitialViewport && bounds.width > 10 && bounds.height > 10 {
+    if nextFixedLocalCanvas {
+      canvasView.contentSize = bounds.size
+      canvasView.contentOffset = .zero
+    } else if !didCenterInitialViewport && bounds.width > 10 && bounds.height > 10 {
       didCenterInitialViewport = true
       let startX = max(0, (contentSize.width - bounds.width) * 0.5)
       let startY = max(0, (contentSize.height - bounds.height) * 0.5)
@@ -727,16 +766,28 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
     syncContentLayers()
   }
 
-  /// Keep dotGridView, readOnlyCanvasView and elementLayer aligned with PKCanvasView's zoomScale (0.5–3.0) and content origin.
+  /// Keep viewport-sized dotGridView, readOnlyCanvasView and elementLayer aligned with PKCanvasView's zoomScale and content origin.
   private func syncContentLayers() {
+    if nextFixedLocalCanvas {
+      dotGridView.isHidden = true
+      hScrollIndicator.isHidden = true
+      vScrollIndicator.isHidden = true
+      readOnlyCanvasView.isHidden = true
+      elementLayer.isHidden = true
+      return
+    }
+
+    dotGridView.isHidden = false
+    hScrollIndicator.isHidden = false
+    vScrollIndicator.isHidden = false
+    readOnlyCanvasView.isHidden = false
+    elementLayer.isHidden = false
+
     let scale = max(canvasView.minimumZoomScale, min(canvasView.maximumZoomScale, canvasView.zoomScale))
     let scaledSize = CGSize(width: contentSize.width * scale, height: contentSize.height * scale)
 
-    dotGridView.frame = CGRect(origin: .zero, size: scaledSize)
-    let nextSpacing = max(10, 28 * scale)
-    if abs(dotGridView.spacing - nextSpacing) > 0.25 {
-      dotGridView.spacing = nextSpacing
-    }
+    dotGridView.frame = bounds
+    dotGridView.updateViewport(offset: canvasView.contentOffset, zoomScale: scale)
 
     readOnlyCanvasView.frame = CGRect(origin: .zero, size: scaledSize)
     if abs(readOnlyCanvasView.zoomScale - scale) > 0.0001 {
@@ -746,6 +797,77 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
 
     elementLayer.transform = CGAffineTransform(scaleX: scale, y: scale)
     elementLayer.layer.position = .zero
+  }
+
+  private func computeContentBounds() -> CGRect {
+    let scale = max(0.1, canvasView.zoomScale)
+    let visibleRect = CGRect(
+      x: canvasView.contentOffset.x / scale,
+      y: canvasView.contentOffset.y / scale,
+      width: max(1, bounds.width / scale),
+      height: max(1, bounds.height / scale)
+    )
+    var unionRect = visibleRect
+    if !canvasView.drawing.bounds.isEmpty {
+      unionRect = unionRect.union(canvasView.drawing.bounds)
+    }
+    if !readOnlyCanvasView.drawing.bounds.isEmpty {
+      unionRect = unionRect.union(readOnlyCanvasView.drawing.bounds)
+    }
+    for el in elementViews.values where !el.isHidden {
+      unionRect = unionRect.union(el.frame)
+    }
+    return unionRect
+  }
+
+  private func updateScrollIndicators(reveal: Bool) {
+    guard !nextFixedLocalCanvas, bounds.width > 40, bounds.height > 40 else {
+      hScrollIndicator.alpha = 0
+      vScrollIndicator.alpha = 0
+      return
+    }
+    let scale = max(0.1, canvasView.zoomScale)
+    let visibleRect = CGRect(
+      x: canvasView.contentOffset.x / scale,
+      y: canvasView.contentOffset.y / scale,
+      width: max(1, bounds.width / scale),
+      height: max(1, bounds.height / scale)
+    )
+    let unionRect = computeContentBounds()
+    let inset: CGFloat = 16
+    let minThumb: CGFloat = 36
+
+    let trackW = max(minThumb, bounds.width - inset * 2 - 12)
+    let hRatio = min(1, max(0, visibleRect.width / max(visibleRect.width, unionRect.width)))
+    let thumbW = max(minThumb, trackW * hRatio)
+    let hRange = max(0, unionRect.width - visibleRect.width)
+    let hProgress = hRange > 1 ? min(1, max(0, (visibleRect.minX - unionRect.minX) / hRange)) : 0
+    let thumbX = inset + (trackW - thumbW) * hProgress
+    hScrollIndicator.frame = CGRect(x: thumbX, y: bounds.height - 10, width: thumbW, height: 5)
+
+    let trackH = max(minThumb, bounds.height - inset * 2 - 12)
+    let vRatio = min(1, max(0, visibleRect.height / max(visibleRect.height, unionRect.height)))
+    let thumbH = max(minThumb, trackH * vRatio)
+    let vRange = max(0, unionRect.height - visibleRect.height)
+    let vProgress = vRange > 1 ? min(1, max(0, (visibleRect.minY - unionRect.minY) / vRange)) : 0
+    let thumbY = inset + (trackH - thumbH) * vProgress
+    vScrollIndicator.frame = CGRect(x: bounds.width - 10, y: thumbY, width: 5, height: thumbH)
+
+    if reveal {
+      hideScrollbarsWorkItem?.cancel()
+      UIView.animate(withDuration: 0.14) {
+        self.hScrollIndicator.alpha = 1
+        self.vScrollIndicator.alpha = 1
+      }
+      let workItem = DispatchWorkItem { [weak self] in
+        UIView.animate(withDuration: 0.28) {
+          self?.hScrollIndicator.alpha = 0
+          self?.vScrollIndicator.alpha = 0
+        }
+      }
+      hideScrollbarsWorkItem = workItem
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: workItem)
+    }
   }
 
   @objc private func handleBlankTap(_ recognizer: UITapGestureRecognizer) {
@@ -783,6 +905,21 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
       LocalDmBoardCanvasManager.shared.unregister(instanceId: currentInstanceId)
       currentInstanceId = nextInstanceId
       LocalDmBoardCanvasManager.shared.register(self, instanceId: currentInstanceId)
+    }
+    if nextFixedLocalCanvas {
+      backgroundColor = .clear
+      canvasView.minimumZoomScale = 1.0
+      canvasView.maximumZoomScale = 1.0
+      canvasView.zoomScale = 1.0
+      canvasView.isScrollEnabled = false
+      canvasView.contentSize = bounds.size
+      canvasView.contentOffset = .zero
+    } else {
+      backgroundColor = UIColor(red: 0.086, green: 0.114, blue: 0.102, alpha: 1.0)
+      canvasView.minimumZoomScale = 0.5
+      canvasView.maximumZoomScale = 3.0
+      canvasView.isScrollEnabled = true
+      canvasView.contentSize = contentSize
     }
     canvasView.drawingPolicy = nextAllowFingerDrawing ? .anyInput : .pencilOnly
     canvasView.isUserInteractionEnabled = !nextReadOnly
@@ -862,22 +999,31 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
   }
 
   private func emitViewportChanged() {
+    let contentBounds = computeContentBounds()
     onViewportChanged([
       "offsetX": Double(canvasView.contentOffset.x),
       "offsetY": Double(canvasView.contentOffset.y),
       "zoomScale": Double(canvasView.zoomScale),
+      "viewportWidth": Double(bounds.width),
+      "viewportHeight": Double(bounds.height),
+      "contentMinX": Double(contentBounds.minX),
+      "contentMinY": Double(contentBounds.minY),
+      "contentWidth": Double(contentBounds.width),
+      "contentHeight": Double(contentBounds.height),
     ])
   }
 
   public func scrollViewDidScroll(_ scrollView: UIScrollView) {
     guard scrollView === canvasView else { return }
     syncContentLayers()
+    updateScrollIndicators(reveal: true)
     emitViewportChanged()
   }
 
   public func scrollViewDidZoom(_ scrollView: UIScrollView) {
     guard scrollView === canvasView else { return }
     syncContentLayers()
+    updateScrollIndicators(reveal: true)
     emitViewportChanged()
   }
 
@@ -994,6 +1140,7 @@ public class LocalDmBoardCanvasModule: Module {
       Prop("allowFingerDrawing") { (view: LocalDmBoardCanvasView, v: Bool?) in view.nextAllowFingerDrawing = v ?? false }
       Prop("showToolPicker") { (view: LocalDmBoardCanvasView, v: Bool?) in view.nextShowToolPicker = v ?? false }
       Prop("readOnly") { (view: LocalDmBoardCanvasView, v: Bool?) in view.nextReadOnly = v ?? false }
+      Prop("fixedLocalCanvas") { (view: LocalDmBoardCanvasView, v: Bool?) in view.nextFixedLocalCanvas = v ?? false }
       Prop("elementsJson") { (view: LocalDmBoardCanvasView, v: String?) in view.nextElementsJson = v ?? "[]" }
       Prop("readOnlyStrokesJson") { (view: LocalDmBoardCanvasView, v: String?) in view.nextReadOnlyStrokesJson = v ?? "" }
 

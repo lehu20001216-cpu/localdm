@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0514",
+  "claims": [
+    {
+      "statement": "已在 PersonalBoardPanel 与 BoardScreen 放大选色点热区（32×32/34×34 包裹与 hitSlop）并统一工具按钮 minHeight 为 36，补充 radiogroup/radio 无障碍语义。沙盒已完成 typecheck、eslint、154 条 Jest 用例及 Web 768×1024 日间主题截图目视复核；真机触控手感待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0514/sandbox-verify.log",
+        "docs/acceptance/evidence/REQ-0514/board-personal-day-768x1024.png",
+        "docs/acceptance/evidence/REQ-0514/board-shared-pen-day-768x1024.png"
+      ],
+      "commit": "325ba4ea91e8ac9617b88bc03095283e900c37bc",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

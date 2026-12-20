@@ -216,6 +216,7 @@ export function TimelineActiveCellCanvas({
         <NativeView
           style={StyleSheet.absoluteFill}
           instanceId={instanceId}
+          fixedLocalCanvas={true}
           allowFingerDrawing={allowFingerDrawing}
           showToolPicker={false}
           elementsJson="[]"

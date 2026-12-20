@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0501",
+  "claims": [
+    {
+      "statement": "已将个人黑板 allowFingerDrawing 明确保持为 false，在 BoardScreen 切换我的/共享时控制 showToolPicker，在 LocalDmBoardCanvasView 初始化默认 PKInkingTool 并在 didMoveToWindow 重新挂接工具栏，同时更新 docs/android-parity.md 说明。沙盒已完成 typecheck、eslint 与 154 条 Jest 用例验证；Apple Pencil 书写与手指拖动分离及 PKToolPicker 弹出需真机 iPad 最终复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0501/sandbox-verify.log"
+      ],
+      "commit": "325ba4ea91e8ac9617b88bc03095283e900c37bc",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+b10-tablet-board-timeline-ios-ui 沙盒验证摘要
+1. pnpm --dir apps/tablet-rn run typecheck -> PASS (0 errors)
+2. pnpm --dir apps/tablet-rn exec eslint --max-warnings 0 <touched ts/tsx> -> PASS (0 errors, 0 warnings)
+3. node scripts/check-app-source.mjs -> PASS
+4. node scripts/check-doc-links.mjs -> PASS
+5. pnpm --dir apps/tablet-rn test -- --runInBand (8 targeted test files, 16 suites ios+android, 154 tests) -> PASS
+6. pnpm --dir apps/tablet-rn run build:web -> PASS (dist-web exported)
+7. Headless Chrome 768x1024 portrait + Day theme screenshots captured & visually inspected -> PASS

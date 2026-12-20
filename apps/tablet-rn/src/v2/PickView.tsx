@@ -112,8 +112,9 @@ export function PickView(p: PickViewProps) {
   const ownerReserve = showTakenOwner && !tall ? Math.min(300, Math.max(180, Math.round(w * 0.28))) : 0;
   const rightReserve = seated && !tall ? 430 : 150 + ownerReserve;
   const rowWidth = Math.max(120, w - claimRight - rightReserve);
-  const fadeStop = Math.max(0, Math.min(1, 1 - 60 / rowWidth));
+  const fadeStop = Math.max(0, Math.min(1, 1 - (tall ? 44 : 60) / rowWidth));
   const ownerMaxW = tall ? Math.min(340, Math.max(180, w - 94)) : Math.max(160, ownerReserve - 20);
+  const rolesOverflow = p.roles.length * (faceSize + (tall ? 12 : 20)) + (tall ? 96 : 108) > rowWidth;
 
   return (
     <View style={StyleSheet.absoluteFill}>
@@ -163,7 +164,7 @@ export function PickView(p: PickViewProps) {
         <FadeMask style={{ position: 'absolute', left: 0, width: rowWidth, bottom: (tall ? 60 : 44) + db }}
           fades={[{ axis: 'x', stops: [[0, 1], [fadeStop, 1], [1, 0]] }]}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}
-          contentContainerStyle={{ gap: tall ? 12 : 20, paddingHorizontal: 54, paddingTop: 8, alignItems: 'center' }}>
+          contentContainerStyle={{ gap: tall ? 12 : 20, paddingLeft: tall ? 32 : 54, paddingRight: tall ? 64 : 54, paddingTop: 8, alignItems: 'center' }}>
           {p.roles.map((r, i) => {
             const on = r.id === role?.id;
             const note = r.state === 'takeover' ? '可接管' : '';
@@ -182,6 +183,23 @@ export function PickView(p: PickViewProps) {
           })}
         </ScrollView>
         </FadeMask>
+        {rolesOverflow && (
+          <View
+            testID="pick-roles-scroll-hint"
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              left: Math.max(24, rowWidth - 68),
+              bottom: (tall ? 154 : 144) + db,
+              paddingHorizontal: 8,
+              paddingVertical: 2,
+              borderRadius: 999,
+              backgroundColor: c.soft,
+            }}
+          >
+            <Text style={{ fontFamily: SONG, fontSize: 12, color: c.ink2 }}>左滑更多</Text>
+          </View>
+        )}
 
         <View pointerEvents="box-none" style={{ position: 'absolute', right: claimRight, bottom: (tall ? 52 : 34) + db, flexDirection: 'row', alignItems: 'center', gap: 26 }}>
           {seated ? <>
