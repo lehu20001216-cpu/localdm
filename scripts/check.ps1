@@ -261,6 +261,10 @@ try {
             }
         }
         if ($Quick) {
+            if (!$Plan -and ($allStaged -match '^(apps/|scripts/|CLAUDE\.md$|docs/|\.chatgpt-review\.json$|\.githooks/)')) {
+                node scripts/check-app-source.mjs
+                Test-Step 'app 源码与文档机械规则'
+            }
             git diff --cached --check
             exit $LASTEXITCODE
         }
@@ -518,9 +522,9 @@ try {
                 pnpm --dir $repoRoot install --frozen-lockfile --prefer-offline
                 Test-Step 'pc-ui pnpm install'
             }
-            npm run tokens:check
+            pnpm run tokens:check
             Test-Step 'pc-ui tokens:check'
-            npm run check
+            pnpm run check
             Test-Step 'pc-ui check'
         }
         finally { Pop-Location; $pcUiLock.ReleaseMutex(); $pcUiLock.Dispose() }

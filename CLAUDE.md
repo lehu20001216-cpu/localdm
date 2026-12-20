@@ -46,7 +46,7 @@
 | UI text has no ✓ → ← › | `scripts/check-app-source.mjs` (full check + CI) |
 | Repo files are LF (tests and shebang scripts parse `\n`) & `.githooks/*` executable (`100755`) | `.gitattributes` `* text=auto eol=lf`; `scripts/check-app-source.mjs` checks `#!` LF and `git ls-files --stage -- .githooks` mode `100755` |
 | Theme contrast & non-dangling CSS custom properties | `apps/pc-ui/src/design-literal-guard.test.ts` |
-| Widescreen layout, dark scrollbars, reduced-motion overlays & real-data invariants | `apps/pc-ui/src/widescreen-layout-guard.test.ts` + `npm --prefix apps/pc-ui run build && npm --prefix apps/pc-ui run test:widescreen` (global overrides in `apps/pc-ui/src/styles/global-widescreen.css`) |
+| Widescreen layout, dark scrollbars, reduced-motion overlays & real-data invariants | `apps/pc-ui/src/widescreen-layout-guard.test.ts` + `pnpm --filter localdm-pc-ui run build && pnpm --filter localdm-pc-ui run test:widescreen` (global overrides in `apps/pc-ui/src/styles/global-widescreen.css`) |
 | Local paths in tracked docs exist (docs headed `> 历史快照` are skipped) | `scripts/check-doc-links.mjs` (`check.ps1` when a `.md` is staged, and `-Full`) |
 | Dependency change ships its lock file | `scripts/check.ps1` staged check |
 | Fresh worktree builds .NET | `scripts/check.ps1` restores unrestored projects |
