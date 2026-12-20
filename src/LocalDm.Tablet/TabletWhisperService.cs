@@ -32,9 +32,39 @@ public sealed class TabletWhisperService(
 {
     public const int MaxLength = 300;
 
+    public Task<TabletWhisperResult> ReadAsync(
+        string? deviceKey,
+        TabletTaskIdentity? capturedIdentity,
+        CancellationToken cancellationToken) =>
+        ReadAsync(deviceKey, capturedIdentity, afterSeq: null, cancellationToken);
+
+    public async Task<PrivateMessageTail?> TryGetTailAsync(
+        string? deviceKey,
+        TabletTaskIdentity? capturedIdentity,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(deviceKey)) return null;
+        var identity = capturedIdentity ?? state.CaptureCurrentTaskIdentity(deviceKey);
+        if (identity.RoleId is null || !state.Roles.Any(role => string.Equals(role.RoleId, identity.RoleId, StringComparison.Ordinal)))
+            return null;
+        if (!state.IsTaskIdentityCurrent(identity, deviceKey)) return null;
+
+        try
+        {
+            var tail = await whisper.TryGetTailAsync(identity.SessionId, identity.RoleId, cancellationToken);
+            if (!state.IsTaskIdentityCurrent(identity, deviceKey)) return null;
+            return tail;
+        }
+        catch (DomainRuleException)
+        {
+            return null;
+        }
+    }
+
     public async Task<TabletWhisperResult> ReadAsync(
         string? deviceKey,
         TabletTaskIdentity? capturedIdentity,
+        long? afterSeq,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(deviceKey))
@@ -46,7 +76,9 @@ public sealed class TabletWhisperService(
 
         try
         {
-            var messages = await whisper.ReadAsync(identity.SessionId, identity.RoleId, cancellationToken);
+            var messages = afterSeq is > 0
+                ? await whisper.ReadAfterAsync(identity.SessionId, identity.RoleId, afterSeq.Value, cancellationToken)
+                : await whisper.ReadAsync(identity.SessionId, identity.RoleId, cancellationToken);
             if (!state.IsTaskIdentityCurrent(identity, deviceKey))
             {
                 return Stale();

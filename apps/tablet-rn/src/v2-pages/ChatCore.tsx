@@ -31,7 +31,7 @@ import {
 import type { ClueCard } from '../data/models';
 import { APP_MOTION } from '../theme/appMotion';
 import { FONT } from '../theme/fonts';
-import { clueMentions, extractClueFacets, matchesClue, matchesClueFacets, resolveClueGroupLabel } from '../utils/clueIndex';
+import { clueMentions, extractClueFacets, groupPath, matchesClue, matchesClueFacets, resolveClueGroupLabel } from '../utils/clueIndex';
 import { ClueFace, ClueThumb, faceRatio, faceSide, type CardNode, type ClueImage, type V2Clue } from '../v2/ClueCard';
 import { ClueZoom, type Box, type ClueZoomCardActions } from '../v2/ClueZoom';
 import { FadeMask } from '../v2/FadeMask';
@@ -486,6 +486,22 @@ export function ChatCore(p: ChatCoreProps) {
     setSheetPerson(null);
   }, []);
 
+  const groupedSheetCards = useMemo(() => {
+    const groups = new Map<string, V2Clue[]>();
+    for (const card of filteredSheetCards) {
+      const indexCard = clueIndexById.get(card.id);
+      const phaseLabel =
+        indexCard?.phaseTitle?.trim() ||
+        groupPath(card.group).round ||
+        p.groupName(card.group) ||
+        '其他线索';
+      const bucket = groups.get(phaseLabel);
+      if (bucket) bucket.push(card);
+      else groups.set(phaseLabel, [card]);
+    }
+    return Array.from(groups.entries()).map(([phase, cards]) => ({ phase, cards }));
+  }, [filteredSheetCards, clueIndexById, p]);
+
   const commitSheet = useCallback(() => {
     if (p.availableCards.length === 0 || sheetDraftIds.length === 0) return;
     p.onAttachCardsChange(sheetDraftIds.slice(0, MAX_ATTACHED));
@@ -591,6 +607,14 @@ export function ChatCore(p: ChatCoreProps) {
     };
   }, [h, sheetTopReserve, sheetBaseHeight, db, keyboardInset]);
 
+  const [inputHeight, setInputHeight] = useState(46);
+  useEffect(() => {
+    if (p.draft.length === 0) {
+      setInputHeight(46);
+    }
+  }, [p.draft]);
+  const composerHeight = Math.max(64, Math.min(138, inputHeight + 18));
+
   const placeholderText = p.placeholderOverride
     ? p.placeholderOverride
     : p.voiceState === 'transcribing'
@@ -599,9 +623,7 @@ export function ChatCore(p: ChatCoreProps) {
         ? '离线，草稿已保留，联网后请手动发送'
         : p.section === 'whisper'
           ? '只对主持人说'
-          : p.hostMentionOnly
-            ? '聊点什么，@主持人 才会回应'
-            : '对大家说';
+          : '对大家说';
 
   const hasContentToSend = p.draft.trim().length > 0;
   const submit = () => {
@@ -629,7 +651,8 @@ export function ChatCore(p: ChatCoreProps) {
 
   const statusBarVisible = p.hostBusy || p.playback !== 'idle' || showAdvanceBar;
   const staggerBackLatest = readingHistory && statusBarVisible && chatW < 620;
-  const backLatestBottom = staggerBackLatest ? 138 : 78;
+  const nbBottom = composerHeight + 14;
+  const backLatestBottom = staggerBackLatest ? composerHeight + 74 : nbBottom;
 
   const { announce: announceChat, LiveRegion: chatLiveRegion } = useLiveAnnouncement({
     mode: 'status',
@@ -715,7 +738,7 @@ export function ChatCore(p: ChatCoreProps) {
 
         {/* 状态与推进控制浮条 .nb */}
         {statusBarVisible && (
-          <View testID="chat-nb-wrap" pointerEvents="box-none" style={[styles.nbWrap, { bottom: 78 }]}>
+          <View testID="chat-nb-wrap" pointerEvents="box-none" style={[styles.nbWrap, { bottom: nbBottom }]}>
             <Rise from={22} duration={APP_MOTION.ringEnter.duration}>
               <Capsule
                 radius={26}
@@ -795,7 +818,7 @@ export function ChatCore(p: ChatCoreProps) {
               {
                 left: Math.max(16, chatLeft - 25),
                 maxWidth: w - Math.max(16, chatLeft - 25) - 16,
-                bottom: 74,
+                bottom: composerHeight + 10,
                 backgroundColor: c.pop,
                 boxShadow: `${SHADOW.toast}, 0 0 0 1px ${c.hair}`,
               },
@@ -842,7 +865,7 @@ export function ChatCore(p: ChatCoreProps) {
               styles.plusMenu,
               {
                 right: Math.max(20, chatLeft + 50),
-                bottom: 74,
+                bottom: composerHeight + 10,
                 backgroundColor: mix(c.pop, 0.94),
                 boxShadow: `${SHADOW.toast}, 0 0 0 0.5px ${c.hair}`,
               },
@@ -917,16 +940,23 @@ export function ChatCore(p: ChatCoreProps) {
               )}
             </View>
           ) : (
-            <View style={styles.ipInputWrap}>
+            <View style={[styles.ipInputWrap, { minHeight: 46, maxHeight: 120 }]}>
               <V2TextInput
                 ref={inputRef}
                 testID="chat-text-input"
                 accessibilityLabel="输入"
+                multiline
                 maxLength={300}
                 editable={!p.inputLocked && p.voiceState !== 'transcribing'}
                 value={p.draft}
                 selection={controlledSel}
                 onChangeText={handleTextChange}
+                onContentSizeChange={e => {
+                  const nextH = Math.ceil(e.nativeEvent.contentSize.height);
+                  if (Number.isFinite(nextH) && nextH > 0) {
+                    setInputHeight(Math.max(46, Math.min(120, nextH)));
+                  }
+                }}
                 onSelectionChange={e => setCursorPos(e.nativeEvent.selection.start)}
                 onCompositionStart={() => {
                   composingRef.current = true;
@@ -934,12 +964,14 @@ export function ChatCore(p: ChatCoreProps) {
                 onCompositionEnd={() => {
                   composingRef.current = false;
                 }}
+                scrollEnabled={inputHeight >= 120}
+                textAlignVertical="center"
                 focusRingRadius={22}
                 placeholder={placeholderText}
                 placeholderTextColor={c.ink3}
                 returnKeyType="send"
                 onSubmitEditing={submit}
-                style={[styles.ipInput, { color: c.ink }]}
+                style={[styles.ipInput, { color: c.ink, height: inputHeight }]}
               />
             </View>
           )}
@@ -1101,6 +1133,7 @@ export function ChatCore(p: ChatCoreProps) {
               styles.chatContent,
               adminBannerVisible && styles.chatContentAdminBanner,
               p.messages.length === 0 && styles.chatContentEmpty,
+              { paddingBottom: (statusBarVisible ? 88 : 24) + Math.max(0, composerHeight - 64) },
             ]}
             {...logAriaProps}
           >
@@ -1310,40 +1343,55 @@ export function ChatCore(p: ChatCoreProps) {
               ) : (
                 <ScrollView
                   testID="clue-picker-card-strip"
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={[styles.sheetRow, { paddingHorizontal: sheetPadX }]}
+                  showsVerticalScrollIndicator={false}
+                  contentContainerStyle={[styles.sheetGroupedBody, { paddingHorizontal: sheetPadX }]}
                   style={styles.sheetBody}
                 >
-                  {filteredSheetCards.map(card => {
-                    const picked = sheetDraftIds.includes(card.id);
-                    const limitReached = !picked && sheetDraftIds.length >= MAX_ATTACHED;
-                    const cardH = card.ratio > 1 ? 164 : 230;
-                    return (
-                        <View
-                          key={card.id}
-                          style={[
-                            { transform: [{ translateY: picked ? -20 : 0 }] },
-                            picked && {
-                              borderRadius: 10,
-                              boxShadow: `0 0 0 4px ${c.acc}`,
-                            },
-                            limitReached && { opacity: 0.45 },
-                          ]}
-                        >
-                          <ClueThumb
-                            clue={card}
-                            height={cardH}
-                            radius={10}
-                            ring={false}
-                            shadow={!picked}
-                            image={p.clueImage}
-                            groupName={p.groupName(card.group)}
-                            onOpen={() => toggleSheetCard(card.id)}
-                          />
-                        </View>
-                    );
-                  })}
+                  {groupedSheetCards.map(group => (
+                    <View key={group.phase} testID={`clue-picker-phase-group-${group.phase}`} style={styles.sheetPhaseGroup}>
+                      <Text
+                        testID="clue-picker-phase-header"
+                        style={[styles.sheetPhaseHeader, { color: c.ink2 }]}
+                      >
+                        {`${group.phase}（${group.cards.length}）`}
+                      </Text>
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.sheetPhaseRow}
+                      >
+                        {group.cards.map(card => {
+                          const picked = sheetDraftIds.includes(card.id);
+                          const limitReached = !picked && sheetDraftIds.length >= MAX_ATTACHED;
+                          const cardH = card.ratio > 1 ? 150 : 204;
+                          return (
+                            <View
+                              key={card.id}
+                              style={[
+                                { transform: [{ translateY: picked ? -14 : 0 }] },
+                                picked && {
+                                  borderRadius: 10,
+                                  boxShadow: `0 0 0 4px ${c.acc}`,
+                                },
+                                limitReached && { opacity: 0.45 },
+                              ]}
+                            >
+                              <ClueThumb
+                                clue={card}
+                                height={cardH}
+                                radius={10}
+                                ring={false}
+                                shadow={!picked}
+                                image={p.clueImage}
+                                groupName={p.groupName(card.group)}
+                                onOpen={() => toggleSheetCard(card.id)}
+                              />
+                            </View>
+                          );
+                        })}
+                      </ScrollView>
+                    </View>
+                  ))}
                 </ScrollView>
               )}
             </Rise>
@@ -1513,13 +1561,53 @@ const MessageItem = React.memo(function MessageItem({
 
   if (msg.kind === 'flow') {
     const lineColor = msg.latest ? mix(c.acc, 0.45) : c.hair;
+    const flowText = msg.text.trim();
+    const phaseClues = (clueIndexCards ?? [])
+      .filter(card => {
+        if (!card.isAvailable || !flowText) return false;
+        const pTitle = card.phaseTitle?.trim();
+        if (pTitle && (flowText.includes(pTitle) || pTitle.includes(flowText))) return true;
+        const round = groupPath(card.groupName).round;
+        if (round && flowText.includes(round)) return true;
+        const gLabel = card.groupDisplayName?.trim() || resolveClueGroupLabel(card.groupName);
+        return Boolean(gLabel && flowText.includes(gLabel));
+      })
+      .sort((a, b) => a.sourceOrder - b.sourceOrder);
     return (
-      <View style={[styles.flowRow, { paddingHorizontal: tall ? 80 : 180 }]}>
-        <View style={[styles.flowLine, { backgroundColor: lineColor }]} />
-        <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 16, color: msg.latest ? c.acc : c.ink2 }}>
-          {msg.text}
-        </Text>
-        <View style={[styles.flowLine, { backgroundColor: lineColor }]} />
+      <View style={styles.flowWrap}>
+        <View style={[styles.flowRow, { paddingHorizontal: tall ? 80 : 180 }]}>
+          <View style={[styles.flowLine, { backgroundColor: lineColor }]} />
+          <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 16, color: msg.latest ? c.acc : c.ink2 }}>
+            {msg.text}
+          </Text>
+          <View style={[styles.flowLine, { backgroundColor: lineColor }]} />
+        </View>
+        {phaseClues.length > 0 && (
+          <View testID={`flow-phase-clues-${msg.id}`} style={styles.flowClueList}>
+            {phaseClues.map(card => {
+              const groupLabel = card.groupDisplayName?.trim() || resolveClueGroupLabel(card.groupName);
+              const label = card.displayName?.trim() || `${groupLabel} #${card.sourceOrder}`;
+              return (
+                <V2Pressable
+                  key={card.cardId}
+                  testID={`flow-phase-clue-${card.cardId}`}
+                  feedback="soft"
+                  accessibilityRole="link"
+                  accessibilityLabel={`${label}，查看线索`}
+                  onPress={() => onOpenSingleClueId(card.cardId)}
+                  style={[
+                    styles.flowClueChip,
+                    { borderColor: mix(c.acc, 0.4), backgroundColor: mix(c.acc, 0.08) },
+                  ]}
+                >
+                  <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 14, color: c.acc }}>
+                    {label}
+                  </Text>
+                </V2Pressable>
+              );
+            })}
+          </View>
+        )}
       </View>
     );
   }
@@ -2174,25 +2262,30 @@ const styles = StyleSheet.create({
     zIndex: V2_LAYERS.composer,
   },
   ipCap: {
-    height: 64,
+    minHeight: 64,
     paddingHorizontal: 8,
+    paddingVertical: 8,
     gap: 4,
     width: '100%',
   },
   ipInputWrap: {
     flex: 1,
     minWidth: 0,
-    height: 46,
+    minHeight: 46,
+    maxHeight: 120,
     justifyContent: 'center',
     position: 'relative',
     zIndex: 1,
   },
   ipInput: {
     width: '100%',
-    height: 46,
+    minHeight: 46,
+    maxHeight: 120,
     fontSize: 19,
+    lineHeight: 26,
     fontFamily: FONT.sans,
     paddingHorizontal: 8,
+    paddingVertical: 8,
   },
   recordingWave: {
     flex: 1,
@@ -2303,6 +2396,41 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 48,
     gap: 16,
+  },
+  sheetGroupedBody: {
+    gap: 18,
+    paddingTop: 12,
+    paddingBottom: 24,
+  },
+  sheetPhaseGroup: {
+    gap: 10,
+  },
+  sheetPhaseHeader: {
+    fontFamily: SONG,
+    fontWeight: '600',
+    fontSize: 15,
+  },
+  sheetPhaseRow: {
+    alignItems: 'center',
+    gap: 14,
+    paddingTop: 16,
+    paddingBottom: 4,
+  },
+  flowWrap: {
+    gap: 8,
+  },
+  flowClueList: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 24,
+  },
+  flowClueChip: {
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
   },
   sheetEmpty: {
     alignItems: 'center',

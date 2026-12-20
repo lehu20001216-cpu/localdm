@@ -12,6 +12,8 @@ public sealed record TabletShareCardMessages(
     PrivateMessage TargetMessage,
     PrivateMessage? SenderMessage = null);
 
+public sealed record PrivateMessageTail(int Count, long LastSequence);
+
 public delegate Task<TabletShareCardMessages?> ConditionalShareCardWrite(
     Func<bool> isCurrent,
     ConditionalPrivateMessageCommit commitIfCurrent);
@@ -24,6 +26,29 @@ public interface ITabletWhisper
         string sessionId,
         string roleId,
         CancellationToken cancellationToken);
+
+    /// <summary>按游标读取 sequence 大于 afterSeq 的新增私聊消息，默认回退到全量过滤以兼容未重写实现。</summary>
+    async Task<IReadOnlyList<PrivateMessage>> ReadAfterAsync(
+        string sessionId,
+        string roleId,
+        long afterSeq,
+        CancellationToken cancellationToken)
+    {
+        var all = await ReadAsync(sessionId, roleId, cancellationToken).ConfigureAwait(false);
+        if (afterSeq <= 0 || all.Count == 0)
+        {
+            return all;
+        }
+
+        return all.Where(m => m.Sequence > afterSeq).ToList();
+    }
+
+    /// <summary>查询私聊轻量尾部元数据（条数与末条序号），供 304 判定避免全量读盘；未实现时返回 null。</summary>
+    Task<PrivateMessageTail?> TryGetTailAsync(
+        string sessionId,
+        string roleId,
+        CancellationToken cancellationToken) =>
+        Task.FromResult<PrivateMessageTail?>(null);
 
     Task<PrivateMessage?> ReplyAsync(
         string sessionId,

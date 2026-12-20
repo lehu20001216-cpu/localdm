@@ -3,7 +3,7 @@ import { PanResponder, Platform, Pressable, StyleSheet, Text, View, type LayoutC
 import type { NotebookCropRect } from '../data/readerNotes';
 import { SONG, mix, useV2 } from '../v2/theme';
 
-export type ReaderCaptureAction = 'copy' | 'paste-mine' | 'paste-shared' | 'ask-host' | 'note';
+export type ReaderCaptureAction = 'copy' | 'paste-mine' | 'paste-shared' | 'ask-host' | 'ask-host-whisper' | 'note';
 
 export interface ReaderCaptureOverlayProps {
   visible: boolean;
@@ -27,6 +27,7 @@ const ACTIONS: ReadonlyArray<{ id: ReaderCaptureAction; label: string; accent?: 
   { id: 'paste-mine', label: '贴到我的', accent: true },
   { id: 'paste-shared', label: '贴到共享' },
   { id: 'ask-host', label: '问主持人' },
+  { id: 'ask-host-whisper', label: '私聊问' },
   { id: 'note', label: '记笔记' },
 ];
 

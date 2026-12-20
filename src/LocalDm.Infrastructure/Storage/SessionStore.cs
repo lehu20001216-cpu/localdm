@@ -1342,19 +1342,32 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         }
     }
 
-    public async Task<IReadOnlyList<PrivateMessage>> ReadPrivateMessagesAsync(
+    public Task<IReadOnlyList<PrivateMessage>> ReadPrivateMessagesAsync(
         string sessionId,
         string roleId,
+        CancellationToken cancellationToken) =>
+        ReadPrivateMessagesAfterAsync(sessionId, roleId, afterSeq: 0, cancellationToken);
+
+    public async Task<IReadOnlyList<PrivateMessage>> ReadPrivateMessagesAfterAsync(
+        string sessionId,
+        string roleId,
+        long afterSeq,
         CancellationToken cancellationToken)
     {
         await InitializeAsync(cancellationToken).ConfigureAwait(false);
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText =
-            "SELECT sequence, role, content, created_at, blocks_json FROM private_messages " +
-            "WHERE session_id = $session AND role_id = $role ORDER BY sequence";
+        command.CommandText = afterSeq > 0
+            ? "SELECT sequence, role, content, created_at, blocks_json FROM private_messages " +
+              "WHERE session_id = $session AND role_id = $role AND sequence > $afterSeq ORDER BY sequence"
+            : "SELECT sequence, role, content, created_at, blocks_json FROM private_messages " +
+              "WHERE session_id = $session AND role_id = $role ORDER BY sequence";
         command.Parameters.AddWithValue("$session", sessionId);
         command.Parameters.AddWithValue("$role", roleId);
+        if (afterSeq > 0)
+        {
+            command.Parameters.AddWithValue("$afterSeq", afterSeq);
+        }
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         var messages = new List<PrivateMessage>();
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -1380,6 +1393,28 @@ public sealed class SessionStore : ISessionStore, IPublicMessageFeed, IPublicMes
         }
 
         return messages;
+    }
+
+    public async Task<(int Count, long LastSequence)> GetPrivateMessageTailAsync(
+        string sessionId,
+        string roleId,
+        CancellationToken cancellationToken)
+    {
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT COUNT(1), COALESCE(MAX(sequence), -1) FROM private_messages " +
+            "WHERE session_id = $session AND role_id = $role";
+        command.Parameters.AddWithValue("$session", sessionId);
+        command.Parameters.AddWithValue("$role", roleId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return (reader.GetInt32(0), reader.GetInt64(1));
+        }
+
+        return (0, -1L);
     }
 
     private static async Task InsertPrivateMessageAsync(

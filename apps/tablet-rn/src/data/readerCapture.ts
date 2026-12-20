@@ -162,6 +162,16 @@ export async function executeReaderCaptureAction(
       },
     });
     app.select('talk');
+  } else if (action === 'ask-host-whisper') {
+    app.prefillComposer({
+      target: 'whisper',
+      mentionHost: false,
+      quote: {
+        speakerName: '',
+        text: `${captured.sourceLabel} 截取片段`,
+      },
+    });
+    app.select('whisper');
   } else if (action === 'note') {
     // 走 personalBoard.pasteSticker：既写入同一份 NotebookEntry，又能被个人黑板统一撤销栈撤回。
     if (app.personalBoard?.pasteSticker) {

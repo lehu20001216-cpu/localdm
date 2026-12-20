@@ -24,6 +24,8 @@ export interface ClueCard {
   groupName: string;
   groupDisplayName?: string | null;
   groupSortOrder?: number | null;
+  phaseId?: string | null;
+  phaseTitle?: string | null;
   sourceOrder: number;
   isAvailable: boolean;
   notReadyReason?: string | null;
@@ -565,6 +567,8 @@ export function parseClueCard(j: Record<string, unknown>): ClueCard {
     groupSortOrder: typeof j.groupSortOrder === 'number' && Number.isFinite(j.groupSortOrder)
       ? Math.trunc(j.groupSortOrder)
       : null,
+    phaseId: typeof j.phaseId === 'string' && j.phaseId.trim().length > 0 ? j.phaseId.trim() : null,
+    phaseTitle: typeof j.phaseTitle === 'string' && j.phaseTitle.trim().length > 0 ? j.phaseTitle.trim() : null,
     sourceOrder: typeof j.sourceOrder === 'number' ? Math.trunc(j.sourceOrder) : 0,
     isAvailable: j.isAvailable === true,
     notReadyReason: typeof j.notReadyReason === 'string' ? j.notReadyReason : null,
