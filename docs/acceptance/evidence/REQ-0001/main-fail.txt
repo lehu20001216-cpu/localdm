@@ -1,0 +1,47 @@
+正在从以下位置运行测试 <本机路径>\bin\LocalDm.Acceptance.Tests\debug\LocalDm.Acceptance.Tests.dll (net10.0|x64)
+失败 LocalDm.Acceptance.Tests.Req0001WizardEditGuardTests.REQ0001_ContractWizardEdits_AreAcceptedByGuard(operation: "bgm-track-audio") (2ms)
+  从 <本机路径>\bin\LocalDm.Acceptance.Tests\debug\LocalDm.Acceptance.Tests.dll (net10.0|x64)
+  通信守卫丢弃了前端契约允许的向导编辑：bgm-track-audio
+    在 LocalDm.Acceptance.Tests.Req0001WizardEditGuardTests.REQ0001_ContractWizardEdits_AreAcceptedByGuard(String operation) 位于 <本机路径>\tests\acceptance\dotnet\Req0001WizardEditGuardTests.cs:33
+    在 System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+    在 System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)
+失败 LocalDm.Acceptance.Tests.Req0001WizardEditGuardTests.REQ0001_ContractWizardEdits_AreAcceptedByGuard(operation: "role-poster") (0ms)
+  从 <本机路径>\bin\LocalDm.Acceptance.Tests\debug\LocalDm.Acceptance.Tests.dll (net10.0|x64)
+  通信守卫丢弃了前端契约允许的向导编辑：role-poster
+    在 LocalDm.Acceptance.Tests.Req0001WizardEditGuardTests.REQ0001_ContractWizardEdits_AreAcceptedByGuard(String operation) 位于 <本机路径>\tests\acceptance\dotnet\Req0001WizardEditGuardTests.cs:33
+    在 InvokeStub_Req0001WizardEditGuardTests.REQ0001_ContractWizardEdits_AreAcceptedByGuard(Object, Span`1)
+    在 System.Reflection.MethodBaseInvoker.InvokeWithOneArg(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+失败 LocalDm.Acceptance.Tests.Req0001WizardEditGuardTests.REQ0001_ContractWizardEdits_AreAcceptedByGuard(operation: "bgm-tracklist-ocr") (0ms)
+  从 <本机路径>\bin\LocalDm.Acceptance.Tests\debug\LocalDm.Acceptance.Tests.dll (net10.0|x64)
+  通信守卫丢弃了前端契约允许的向导编辑：bgm-tracklist-ocr
+    在 LocalDm.Acceptance.Tests.Req0001WizardEditGuardTests.REQ0001_ContractWizardEdits_AreAcceptedByGuard(String operation) 位于 <本机路径>\tests\acceptance\dotnet\Req0001WizardEditGuardTests.cs:33
+    在 InvokeStub_Req0001WizardEditGuardTests.REQ0001_ContractWizardEdits_AreAcceptedByGuard(Object, Span`1)
+    在 System.Reflection.MethodBaseInvoker.InvokeWithOneArg(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+失败 LocalDm.Acceptance.Tests.Req0001WizardEditGuardTests.REQ0001_ContractWizardEdits_AreAcceptedByGuard(operation: "bgm-usage-ocr") (0ms)
+  从 <本机路径>\bin\LocalDm.Acceptance.Tests\debug\LocalDm.Acceptance.Tests.dll (net10.0|x64)
+  通信守卫丢弃了前端契约允许的向导编辑：bgm-usage-ocr
+    在 LocalDm.Acceptance.Tests.Req0001WizardEditGuardTests.REQ0001_ContractWizardEdits_AreAcceptedByGuard(String operation) 位于 <本机路径>\tests\acceptance\dotnet\Req0001WizardEditGuardTests.cs:33
+    在 InvokeStub_Req0001WizardEditGuardTests.REQ0001_ContractWizardEdits_AreAcceptedByGuard(Object, Span`1)
+    在 System.Reflection.MethodBaseInvoker.InvokeWithOneArg(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+失败 LocalDm.Acceptance.Tests.Req0001WizardEditGuardTests.REQ0001_OcrText_UpToRouterLimit_IsAccepted(operation: "bgm-usage-ocr") (1ms)
+  从 <本机路径>\bin\LocalDm.Acceptance.Tests\debug\LocalDm.Acceptance.Tests.dll (net10.0|x64)
+  16384 字的识别文本应放行（与宿主路由上限一致）
+    在 LocalDm.Acceptance.Tests.Req0001WizardEditGuardTests.REQ0001_OcrText_UpToRouterLimit_IsAccepted(String operation) 位于 <本机路径>\tests\acceptance\dotnet\Req0001WizardEditGuardTests.cs:44
+    在 System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+    在 System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)
+失败 LocalDm.Acceptance.Tests.Req0001WizardEditGuardTests.REQ0001_OcrText_UpToRouterLimit_IsAccepted(operation: "bgm-tracklist-ocr") (0ms)
+  从 <本机路径>\bin\LocalDm.Acceptance.Tests\debug\LocalDm.Acceptance.Tests.dll (net10.0|x64)
+  16384 字的识别文本应放行（与宿主路由上限一致）
+    在 LocalDm.Acceptance.Tests.Req0001WizardEditGuardTests.REQ0001_OcrText_UpToRouterLimit_IsAccepted(String operation) 位于 <本机路径>\tests\acceptance\dotnet\Req0001WizardEditGuardTests.cs:44
+    在 InvokeStub_Req0001WizardEditGuardTests.REQ0001_OcrText_UpToRouterLimit_IsAccepted(Object, Span`1)
+    在 System.Reflection.MethodBaseInvoker.InvokeWithOneArg(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+<本机路径>\bin\LocalDm.Acceptance.Tests\debug\LocalDm.Acceptance.Tests.dll (net10.0|x64) 失败并出现 6 个错误 (968ms)
+退出代码: 2
+
+测试运行摘要: 失败!
+  总计: 7
+  失败: 6
+  成功: 1
+  已跳过: 0
+  持续时间: 2s 794ms
+已完成测试运行，但显示非成功退出代码: 2 (请参阅: https://aka.ms/testingplatform/exitcodes)

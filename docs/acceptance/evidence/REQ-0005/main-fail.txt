@@ -1,0 +1,33 @@
+✖ REQ-0005 docs/INVARIANTS.md 与 manifest.json 一一对应 (151.8071ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 282.4079
+
+✖ failing tests:
+
+test at tests\acceptance\node\req-0005.test.mjs:9:1
+✖ REQ-0005 docs/INVARIANTS.md 与 manifest.json 一一对应 (151.8071ms)
+  AssertionError [ERR_ASSERTION]: mutate.py --check 失败：
+
+  [SYNC FAIL] docs/INVARIANTS.md IDs missing from manifest.json: A6, P4
+
+
+  1 !== 0
+
+      at TestContext.<anonymous> (file:///<本机路径>/tests/acceptance/node/req-0005.test.mjs:12:10)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
