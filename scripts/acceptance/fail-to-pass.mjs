@@ -34,7 +34,7 @@ export function isZeroHit(runner, output) {
 function defaultSpawnRunner(runner, target, cwd) {
   const started = Date.now()
   if (runner === 'node') {
-    const r = spawnSync('node', ['--test', target], { cwd, encoding: 'utf8', shell: false })
+    const r = spawnSync('node', ['--test', '--test-reporter=tap', target], { cwd, encoding: 'utf8', shell: false })
     return {
       status: r.status ?? 1,
       output: `${r.stdout || ''}\n${r.stderr || ''}`,

@@ -13,6 +13,7 @@ export const ACCEPTANCE_GLOBS = Object.freeze([
   'docs/acceptance/requirements.yaml',
   'scripts/acceptance/**',
   '.github/workflows/acceptance.yml',
+  '.github/workflows/acceptance-guard.yml',
 ])
 
 export const REQUIREMENTS_PATH = 'docs/acceptance/requirements.yaml'
