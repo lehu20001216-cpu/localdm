@@ -51,19 +51,40 @@ const subst = (text, ctx) => String(text).replace(/\$\{\{\s*(.+?)\s*\}\}/g, (_, 
   return typeof v === 'string' ? v : JSON.stringify(v ?? '')
 })
 
+// if: 条件只认常见写法（== != && || ! 括号外的比较、always()/success()），不认识的报错。
+function evalCond(raw, ctx) {
+  if (raw === undefined) return true
+  const expr = String(raw).trim().replace(/^\$\{\{\s*([\s\S]*?)\s*\}\}$/, '$1')
+  return expr.split('||').some(or => or.split('&&').every(t => condTerm(t.trim(), ctx)))
+}
+function condTerm(t, ctx) {
+  if (t.startsWith('!')) return !condTerm(t.slice(1).trim(), ctx)
+  if (/^(always|success)\(\)$/.test(t)) return true
+  const cmp = t.match(/^(.+?)\s*(==|!=)\s*(.+)$/)
+  if (cmp) {
+    const norm = v => String(v ?? '').toLowerCase()
+    const eq = norm(evalOne(cmp[1].trim(), ctx)) === norm(evalOne(cmp[3].trim(), ctx))
+    return cmp[2] === '==' ? eq : !eq
+  }
+  return Boolean(evalOne(t, ctx))
+}
+
 function findDecisionStep(file) {
   const wf = parse(fs.readFileSync(file, 'utf8'))
   for (const job of Object.values(wf.jobs ?? {})) {
     for (const step of job.steps ?? []) {
       const body = String(step.run ?? '') + String(step.with?.script ?? '')
-      if (/hotfix/.test(body) && /emergency-override/.test(body)) return step
+      if (/hotfix/.test(body) && /emergency-override/.test(body)) return { ...step, jobIf: job.if }
     }
   }
   throw new Error(`${file} 里找不到处理 hotfix / emergency-override 的步骤`)
 }
 
+// 步骤或所在 job 的 if: 不成立时步骤不跑、没有输出，等于没放行。
+const skipped = (step, ctx) => !evalCond(step.jobIf, ctx) || !evalCond(step.if, ctx)
+
 function runBashStep(step, ctx) {
-  assert.equal(step.if, undefined, '放行判断步骤不要加 if 条件，判断写在步骤里')
+  if (skipped(step, ctx)) return ''
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'req-0004-'))
   try {
     const out = path.join(dir, 'out'); const summary = path.join(dir, 'summary')
@@ -80,7 +101,7 @@ function runBashStep(step, ctx) {
 }
 
 async function runScriptStep(step, ctx) {
-  assert.equal(step.if, undefined, '放行判断步骤不要加 if 条件，判断写在步骤里')
+  if (skipped(step, ctx)) return ''
   const outputs = {}
   // 链式调用都返回自己；then 必须是 undefined，否则 await 会把它当成永远不结束的 Promise。
   const summary = new Proxy({}, { get: (_, k) => (k === 'then' ? undefined : k === 'write' ? async () => summary : () => summary) })

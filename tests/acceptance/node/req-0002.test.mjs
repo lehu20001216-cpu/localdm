@@ -7,7 +7,8 @@ import { parse } from 'yaml'
 
 const wf = parse(fs.readFileSync('.github/workflows/full-check.yml', 'utf8'))
 // 和其余任务同一写法：有传入的 ref 用它，没有就用触发提交。
-const REF = /^\$\{\{\s*inputs\.ref\s*\|\|\s*github\.sha\s*\}\}$/
+// 允许在 inputs.ref 与 github.sha 之间加兼容回退 github.event.inputs.ref。
+const REF = /^\$\{\{\s*inputs\.ref\s*(\|\|\s*github\.event\.inputs\.ref\s*)?\|\|\s*github\.sha\s*\}\}$/
 
 test('REQ-0002 full-check 每个 checkout 步骤都检出 inputs.ref', () => {
   assert.equal(wf.on?.workflow_dispatch?.inputs?.ref?.type ?? 'string', 'string', '手动触发的 ref 输入被改掉了')

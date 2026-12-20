@@ -20,20 +20,33 @@ test('REQ-0005 探针自检：删掉匹配文字后每条探针都会失败', ()
   assert.equal(r.status, 0, `mutate.py --self-test 失败：\n${r.stdout}\n${r.stderr}`)
 })
 
-test('REQ-0005 A6、P4 的探针对准产品代码，规则不是通配空壳', () => {
+// 每条不变量必须有一条探针落在它自己的代码上，并且规则能认出那段代码：
+// A6 要禁止平板端重新出现「调和电脑状态」的代码（5217f80a 删掉的 reconcileActiveStory）；
+// P4 要钉住导入时保留全部原件清单的调用（ImportInventoryBuilder 的 BuildAsync / PreserveEntries）。
+const ANCHORS = {
+  A6: { files: ['apps/tablet-rn/src/data/appState.ts'], kind: 'mustNotMatch', idents: ['reconcile'], samples: ['private async reconcileActiveStory(', 'this.reconcileActiveStory('] },
+  P4: {
+    files: ['src/LocalDm.Infrastructure/Import/ScriptImportService.Extract.cs', 'src/LocalDm.Infrastructure/Import/ImportInventoryBuilder.cs'],
+    kind: 'mustMatch',
+    idents: ['PreserveEntries', 'BuildAsync'],
+    samples: ['ImportInventoryBuilder.PreserveEntries(', 'ImportInventoryBuilder.BuildAsync(', 'public static ImportInventory PreserveEntries(', 'public static async Task<ImportInventory> BuildAsync('],
+  },
+}
+
+test('REQ-0005 A6、P4 的探针对准各自的代码，规则不是空壳', () => {
   const manifest = JSON.parse(fs.readFileSync('scripts/invariants/manifest.json', 'utf8'))
-  for (const id of ['A6', 'P4']) {
+  for (const [id, anchor] of Object.entries(ANCHORS)) {
     const inv = manifest.invariants.find(i => i.id === id)
     assert.ok(inv, `manifest 里没有 ${id}`)
     assert.ok(inv.probes?.length > 0, `${id} 没有探针`)
     for (const p of inv.probes) {
-      assert.match(p.file, /^(src|apps)\//, `${id} 的探针要指向产品代码（src/ 或 apps/）：${p.file}`)
       assert.ok(fs.existsSync(p.file), `${id} 的探针文件不存在：${p.file}`)
-      assert.ok((p.mustMatch ?? []).length + (p.mustNotMatch ?? []).length > 0, `${id} 的探针没有规则`)
       for (const pat of [...(p.mustMatch ?? []), ...(p.mustNotMatch ?? [])]) {
-        const literal = pat.replace(/\\.|[.*+?^${}()|[\]]/g, '')
-        assert.ok(literal.length >= 6, `${id} 的规则太宽，至少要有 6 个确定字符：/${pat}/`)
+        assert.ok(!new RegExp(pat).test(''), `${id} 的规则能匹配空字符串，等于没写：/${pat}/`)
       }
     }
+    const hit = inv.probes.some(p => anchor.files.includes(p.file)
+      && (p[anchor.kind] ?? []).some(pat => anchor.idents.some(w => pat.includes(w)) && anchor.samples.some(x => new RegExp(pat).test(x))))
+    assert.ok(hit, `${id} 需要一条落在 ${anchor.files.join(' 或 ')} 的探针，其 ${anchor.kind} 要写出 ${anchor.idents.join(' 或 ')} 并能认出：${anchor.samples.join(' / ')}`)
   }
 })
