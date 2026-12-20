@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0004",
+  "claims": [
+    {
+      "statement": "在 .github/workflows/blind-review-bundle.yml 与 .github/workflows/blind-review-override.yml 的放行判断步骤中校验触发者为仓库所有者（大小写不敏感），非所有者按无标签处理；验收测试通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0004/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0004.test.mjs",
+      "expect_exit": 0,
+      "commit": "88d977f3a68649594d9434a98782d9d42989f254",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}
