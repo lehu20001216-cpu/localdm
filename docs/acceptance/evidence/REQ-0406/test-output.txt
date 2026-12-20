@@ -1,0 +1,22 @@
+TAP version 13
+# Subtest: REQ-0406 App.tsx 不再顶层静态导入 parityShowcase / parityDeepLink
+ok 1 - REQ-0406 App.tsx 不再顶层静态导入 parityShowcase / parityDeepLink
+  ---
+  duration_ms: 2.264116
+  type: 'test'
+  ...
+# Subtest: REQ-0406 若保留动态 import() 加载对照演示模块，必须位于 __DEV__ 守卫内
+ok 2 - REQ-0406 若保留动态 import() 加载对照演示模块，必须位于 __DEV__ 守卫内
+  ---
+  duration_ms: 2.665835
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 777.987289

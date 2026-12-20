@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0406",
+  "claims": [
+    {
+      "statement": "移除 apps/tablet-rn/App.tsx 对 ./src/data/parityShowcase 与 ./src/data/parityDeepLink 的顶层静态导入，改为仅在 if (__DEV__) 守卫内动态 import() 并处理卸载取消，验收测试通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0406/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0406.test.mjs",
+      "expect_exit": 0,
+      "commit": "618c0eb51cbe6334e4cf715d099578bd915daff9",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

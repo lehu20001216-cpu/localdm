@@ -1,0 +1,18 @@
+{
+  "requirement": "REQ-0311",
+  "claims": [
+    {
+      "statement": "已清零 REQ-0311 allowed_paths 范围内（apps/tablet-rn/App.tsx、apps/tablet-rn/src/**、apps/tablet-rn/e2e/**）全部 78 条 ESLint 警告（0 error、0 warning）。因 apps/tablet-rn/__tests__/** 不在 REQ-0311 的 allowed_paths 中且 requirements.yaml 锁定不可改，未修改该目录下 6 个测试文件的 10 条既有警告，故整包 req-0311.test.mjs 仍以退出码 1 结束，待放开 allowed_paths 或在主干单独清理测试文件后即可全清。",
+      "status": "未完成",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0311/eslint-allowed-paths.txt",
+        "docs/acceptance/evidence/REQ-0311/test-output.txt"
+      ],
+      "command": "node --test tests/acceptance/node/req-0311.test.mjs",
+      "expect_exit": 1,
+      "commit": "618c0eb51cbe6334e4cf715d099578bd915daff9",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}
