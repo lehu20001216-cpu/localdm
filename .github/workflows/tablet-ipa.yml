@@ -22,8 +22,6 @@ on:
         options:
           - macos-latest
           - macos-15
-          - macos-26-intel
-          - macos-15-intel
       skip_checks:
         description: '跳过并行的 JS 检查（仅在同 SHA 已本机或 CI 验绿、用于快速重编或排错时开启）'
         required: false

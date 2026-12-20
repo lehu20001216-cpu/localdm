@@ -48,6 +48,7 @@ public sealed class BuriedHandbookScriptAccessTests
     [Theory]
     [InlineData("step-1.2", 5)]   // 非真相页，本来就在
     [InlineData("step-2.1", 13)]  // 非真相页，本来就在
+    [InlineData("step-2.3", 14)]  // 讯问问题从第 13 页续到下一环节开头的第 14 页
     [InlineData("step-2.4", 14)]
     [InlineData("step-3.2", 15)]
     [InlineData("step-3.4", 16)]

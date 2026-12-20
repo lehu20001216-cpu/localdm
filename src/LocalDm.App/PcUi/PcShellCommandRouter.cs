@@ -1054,7 +1054,12 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
     private bool Save(PcSettingsInput? input)
     {
         var setup = shell.Setup;
-        if (input is null || setup.Busy || shell.Host.IsBusy || !ModelCatalog.TryResolveSelection(input.ModelId, null, out _) ||
+        if (setup.Busy || shell.Host.IsBusy)
+        {
+            LocalDm.Core.Diagnostics.RunLog.Write("Settings", "主持台正忙，设置未保存。");
+            return false;
+        }
+        if (input is null || !ModelCatalog.TryResolveSelection(input.ModelId, null, out _) ||
             input.ContextTokens is < ToolSettings.MinContextWindowTokens or > ToolSettings.MaxContextWindowTokens ||
             !setup.AvailableVoices.Any(v => v.Name == input.VoiceId)) return false;
         DictationMode? parsedDictationMode = null;
@@ -1077,7 +1082,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 setup.AvailableMicrophones.Contains(device, StringComparer.Ordinal)
                 ? device : SetupViewModel.DefaultMicrophoneOption;
         }
-        return Run(setup.SaveCommand);
+        var saved = Run(setup.SaveCommand);
+        LocalDm.Core.Diagnostics.RunLog.Write("Settings", saved ? $"已保存 ModelId={setup.ModelId}" : "设置未保存。");
+        return saved;
     }
 
     private bool SavePreferences(PcSettingsInput? input)

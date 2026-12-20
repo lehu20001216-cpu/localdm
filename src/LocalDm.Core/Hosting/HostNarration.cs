@@ -583,7 +583,8 @@ public static class HostNarration
             // 揭晓环节不放：按下揭晓前不给真相，按下后下面整段注入。
             if (string.IsNullOrEmpty(privateRoleId) && !truthUnlocked && !currentPhase.IsRevealPhase)
             {
-                AppendCurrentStepHandbookScript(builder, package, index, currentPhase, includedSegmentIds);
+                var followingPhase = currentPhaseIndex + 1 < package.Phases.Count ? package.Phases[currentPhaseIndex + 1] : null;
+                AppendCurrentStepHandbookScript(builder, package, index, currentPhase, followingPhase, includedSegmentIds);
             }
         }
 
@@ -835,12 +836,27 @@ public static class HostNarration
         ScriptPackage package,
         ScriptPackageIndex index,
         ScriptPhase phase,
+        ScriptPhase? nextPhase,
         HashSet<string> includedSegmentIds)
     {
         var pages = CurrentStepHandbookPages(package, phase.SourceRef);
         if (pages.Count == 0)
         {
             return;
+        }
+
+        // 手册各环节连排，本环节常续到下一环节开头那页（如讯问问题跨页）；下一环节是揭晓时不延伸，免得提前放出真相。
+        if (nextPhase is { IsRevealPhase: false })
+        {
+            foreach (var next in CurrentStepHandbookPages(package, nextPhase.SourceRef).GroupBy(p => p.FileId))
+            {
+                var ownLast = pages.Where(p => p.FileId == next.Key).Select(p => p.Page).DefaultIfEmpty(0).Max();
+                var nextStart = next.Min(p => p.Page);
+                for (var page = ownLast + 1; ownLast > 0 && page <= nextStart; page++)
+                {
+                    pages.Add((next.Key, page));
+                }
+            }
         }
 
         var spanById = package.Spans.ToDictionary(span => span.SpanId, StringComparer.Ordinal);
