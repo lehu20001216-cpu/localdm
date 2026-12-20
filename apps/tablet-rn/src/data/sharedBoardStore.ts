@@ -312,6 +312,8 @@ export class SharedBoardStore {
   private _hasUnread = false;
   private _viewing = false;
   private _flushing = false;
+  private _persisting = false;
+  private _persistQueued: { storageKey: string; serialized: string } | null = null;
   private _lastError: string | null = null;
   private _revision = 0;
   private readonly listeners = new Set<() => void>();
@@ -494,16 +496,24 @@ export class SharedBoardStore {
       const parsed = JSON.parse(raw) as Partial<PersistedSharedBoardSnapshot>;
       if (parsed.scopeKey !== scopeKey) return;
       if (Array.isArray(parsed.committedEvents)) {
-        this.committedEvents = parsed.committedEvents
+        const restoredEvents = parsed.committedEvents
           .map((e) => parseWireSharedBoardEvent(e))
-          .filter((e): e is SharedBoardEvent => e !== null)
-          .sort((a, b) => a.seq - b.seq);
+          .filter((e): e is SharedBoardEvent => e !== null);
+        const mergedBySeq = new Map<number, SharedBoardEvent>();
+        const seenOpIds = new Set<string>();
+        for (const evt of [...restoredEvents, ...this.committedEvents]) {
+          if (!mergedBySeq.has(evt.seq) && !seenOpIds.has(evt.clientOpId)) {
+            mergedBySeq.set(evt.seq, evt);
+            seenOpIds.add(evt.clientOpId);
+          }
+        }
+        this.committedEvents = Array.from(mergedBySeq.values()).sort((a, b) => a.seq - b.seq);
       }
       this.lastSeq = 0;
       this.advanceContiguousLastSeq();
       if (Array.isArray(parsed.pendingOps)) {
         const committedOpIds = new Set(this.committedEvents.map((e) => e.clientOpId));
-        this.pendingOps = parsed.pendingOps.filter(
+        const restoredPending = parsed.pendingOps.filter(
           (op): op is SharedBoardPendingOp =>
             isRecord(op) &&
             typeof op.clientOpId === 'string' &&
@@ -512,6 +522,13 @@ export class SharedBoardStore {
             isRecord(op.payload) &&
             !committedOpIds.has(op.clientOpId),
         );
+        const pendingById = new Map<string, SharedBoardPendingOp>();
+        for (const op of [...restoredPending, ...this.pendingOps]) {
+          if (!committedOpIds.has(op.clientOpId) && !pendingById.has(op.clientOpId)) {
+            pendingById.set(op.clientOpId, op);
+          }
+        }
+        this.pendingOps = Array.from(pendingById.values());
       }
     } catch {
       // Ignore corrupt local snapshot; server sync will heal.
@@ -528,10 +545,31 @@ export class SharedBoardStore {
       committedEvents: this.committedEvents,
       pendingOps: this.pendingOps,
     };
+    let serialized: string;
     try {
-      void setPref(this.snapshotStorageKey(key), JSON.stringify(snap));
+      serialized = JSON.stringify(snap);
     } catch {
-      // Ignore storage quota issues.
+      return;
+    }
+    this._persistQueued = { storageKey: this.snapshotStorageKey(key), serialized };
+    if (this._persisting) return;
+    void this.drainPersistQueue();
+  }
+
+  private async drainPersistQueue(): Promise<void> {
+    this._persisting = true;
+    try {
+      while (this._persistQueued) {
+        const next = this._persistQueued;
+        this._persistQueued = null;
+        try {
+          await setPref(next.storageKey, next.serialized);
+        } catch {
+          // Ignore storage quota issues.
+        }
+      }
+    } finally {
+      this._persisting = false;
     }
   }
 
@@ -1666,12 +1704,17 @@ export class SharedBoardStore {
       return { sent: 0, remaining: this.pendingOps.length };
     }
     const capturedScopeKey = this.scopeKey;
+    const capturedEpoch = this.bindEpoch;
     const scope = this.scope;
     this._flushing = true;
     let sent = 0;
     let detectedGap = false;
     try {
-      while (this.pendingOps.length > 0 && this.scopeKey === capturedScopeKey) {
+      while (
+        this.pendingOps.length > 0 &&
+        this.scopeKey === capturedScopeKey &&
+        this.bindEpoch === capturedEpoch
+      ) {
         const op = this.pendingOps[0];
         if (!op) break;
         let res: { status: number; body: Record<string, unknown> | null };
@@ -1688,7 +1731,7 @@ export class SharedBoardStore {
           // Offline / transient network error: keep in queue for retry.
           break;
         }
-        if (this.scopeKey !== capturedScopeKey) break;
+        if (this.scopeKey !== capturedScopeKey || this.bindEpoch !== capturedEpoch) break;
 
         if (res.status >= 200 && res.status < 300 && res.body) {
           const committed = parseWireSharedBoardEvent(res.body.event);
@@ -1747,6 +1790,12 @@ export class SharedBoardStore {
       }
     } finally {
       this._flushing = false;
+    }
+    if (this.scopeKey !== capturedScopeKey || this.bindEpoch !== capturedEpoch) {
+      if (this.transport && this.scopeKey && this.pendingOps.length > 0) {
+        void this.flushPendingOps();
+      }
+      return { sent, remaining: this.pendingOps.length };
     }
     if (detectedGap && this.scopeKey === capturedScopeKey) {
       await this.syncFromServer();
