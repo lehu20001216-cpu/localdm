@@ -13,7 +13,6 @@ import {
   type ViewStyle,
 } from 'react-native';
 import Animated, {
-  Easing,
   Extrapolation,
   interpolate,
   type SharedValue,
@@ -34,11 +33,11 @@ import { resolveImageSource } from '../data/fakeAssets';
 import type { ClueCard } from '../data/models';
 import { cardThumbImageSource, isCardFaceVisible } from '../data/pageImages';
 import { safeWithDelay, useAppReducedMotion } from '../theme/motion';
-import { FONT, MOTION } from '../theme/tokens';
+import { FONT } from '../theme/tokens';
 import { useTheme } from '../theme/ThemeContext';
 import { playSfx } from '../utils/sfx';
 import { SPACE, COLORS, alpha as designAlpha } from '../theme/design';
-import { EASE, timing } from '../theme/designEasing';
+import { timing } from '../theme/designEasing';
 import { APP_MOTION } from '../theme/appMotion';
 import { APP_COLORS } from '../theme/appColors';
 
@@ -52,8 +51,6 @@ export interface ChatFanGalleryOverlayProps {
   title?: string;
   onClose: () => void;
 }
-
-const EASE_GALLERY_FLIP = EASE.flip3d;
 
 function GalleryCard({
   card,

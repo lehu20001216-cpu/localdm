@@ -1005,14 +1005,12 @@ export function applyParitySceneQuery(
           const t0 = performance.now();
           const dur = 580;
           const stepUp = (now: number) => {
-            const p = Math.min(1, (now - t0) / dur) * 0.5;
             app.notify();
             if (now - t0 < dur) {
               requestAnimationFrame(stepUp);
             } else {
               const r0 = performance.now();
               const stepDown = (rNow: number) => {
-                const rp = 0.5 * Math.max(0, 1 - (rNow - r0) / 220);
                 app.notify();
                 if (rNow - r0 < 220) requestAnimationFrame(stepDown);
                 else {
@@ -1104,7 +1102,6 @@ export function applyParitySceneQuery(
             const dur = 1100;
             const step = (now: number) => {
               const t = Math.min(1, (now - t0) / dur);
-              const e = 1 - Math.pow(1 - t, 3);
               app.notify();
               if (t < 1) requestAnimationFrame(step);
             };
@@ -1236,14 +1233,12 @@ export function applyParitySceneQuery(
           const t0 = performance.now();
           const dur = 600;
           const stepUp = (now: number) => {
-            const p = Math.min(1, (now - t0) / dur) * 0.52;
             app.notify();
             if (now - t0 < dur) {
               requestAnimationFrame(stepUp);
             } else {
               const r0 = performance.now();
               const stepDown = (rNow: number) => {
-                const rp = 0.52 * Math.max(0, 1 - (rNow - r0) / 240);
                 app.notify();
                 if (rNow - r0 < 240) requestAnimationFrame(stepDown);
                 else {

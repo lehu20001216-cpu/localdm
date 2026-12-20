@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0530",
+  "claims": [
+    {
+      "statement": "在 live-house.css 为主持历史消息容器补充顶部安全留白与 scroll-padding-top，避免滚动时被顶栏遮挡；沙盒构建通过，待真机截图验收。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0530/sandbox-check.txt"
+      ],
+      "commit": "4493c0d1af7292d6cac8136d166d3aedb529dfed",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

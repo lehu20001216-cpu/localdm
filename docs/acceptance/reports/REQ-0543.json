@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0543",
+  "claims": [
+    {
+      "statement": "在 live-house.css 为宽屏（min-width: 1101px）主持台席位列表解除 max-height 与 overflow 限制，消除席位区内部纵向滚动条；沙盒构建通过，待真机截图验收。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0543/sandbox-check.txt"
+      ],
+      "commit": "4493c0d1af7292d6cac8136d166d3aedb529dfed",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

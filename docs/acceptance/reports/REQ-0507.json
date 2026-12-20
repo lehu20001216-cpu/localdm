@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0507",
+  "claims": [
+    {
+      "statement": "在 ProductionShell 朗读旁白分句节点支持点击与键盘（Enter/Space）定位跳读并派发 host.seek-sentence；沙盒类型检查、Lint 与构建通过，待真机截图验收。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0507/sandbox-check.txt"
+      ],
+      "commit": "4493c0d1af7292d6cac8136d166d3aedb529dfed",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

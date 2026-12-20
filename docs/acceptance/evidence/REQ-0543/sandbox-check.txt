@@ -1,0 +1,5 @@
+REQ-0543 Sandbox Verification (待真机)
+Commit: 4493c0d1af7292d6cac8136d166d3aedb529dfed
+- apps/pc-ui/src/styles/live-house.css: Added @media (min-width: 1101px) rule removing max-height cap and overflow clipping on #dm-v2 .sc.on[data-live-scene="host"] > aside.ans .seats.
+- Verified via pnpm pc:build (succeeded).
+- Real-device check needed: Open widescreen (>= 1101px) live host view with full seat roster and capture screenshot showing no inner vertical scrollbar.

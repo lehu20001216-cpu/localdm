@@ -1,0 +1,5 @@
+REQ-0539 Sandbox Verification (待真机)
+Commit: 4493c0d1af7292d6cac8136d166d3aedb529dfed
+- apps/pc-ui/src/ProductionShell.tsx: Added non-input-scoped keyboard shortcuts (M toggle BGM mute, P toggle BGM play, L toggle chat log, S stop reading, T start 5-min countdown, ? toggle shortcut help) and a shortcut legend dialog.
+- Verified via pnpm pc:typecheck, pnpm pc:lint, pnpm pc:build (all passed).
+- Real-device check needed: Press ? in live host stage to open shortcut legend dialog and test M/P/L/S/T shortcuts, capturing screenshot.

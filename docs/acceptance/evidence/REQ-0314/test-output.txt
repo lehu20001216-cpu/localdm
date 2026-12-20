@@ -1,0 +1,22 @@
+TAP version 13
+# Subtest: REQ-0314 playwright.config.ts 包含窄分屏视口项目（宽度 < 768）
+ok 1 - REQ-0314 playwright.config.ts 包含窄分屏视口项目（宽度 < 768）
+  ---
+  duration_ms: 1.597131
+  type: 'test'
+  ...
+# Subtest: REQ-0314 tablet-web.spec.ts 覆盖超过 4 个用例并包含黑板、时间线和小游戏路由
+ok 2 - REQ-0314 tablet-web.spec.ts 覆盖超过 4 个用例并包含黑板、时间线和小游戏路由
+  ---
+  duration_ms: 0.554129
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 109.113134

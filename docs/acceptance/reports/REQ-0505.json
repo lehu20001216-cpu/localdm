@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0505",
+  "claims": [
+    {
+      "statement": "在 CompositeModelGateway 补充平板材料边界与私密音频先提议后确认的系统提示约束，并在 ProductionHost 增加私密音频分发前确认提示条；沙盒编译与静态检查通过，待真机联调确认。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0505/sandbox-check.txt"
+      ],
+      "commit": "4493c0d1af7292d6cac8136d166d3aedb529dfed",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

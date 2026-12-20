@@ -12,7 +12,6 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import Animated, {
-  Easing,
   Extrapolation,
   interpolate,
   useAnimatedStyle,
@@ -30,14 +29,12 @@ import { resolveImageSource } from '../data/fakeAssets';
 import type { ClueCard } from '../data/models';
 import { cardThumbImageSource, isCardFaceVisible } from '../data/pageImages';
 import { useAppReducedMotion } from '../theme/motion';
-import { FONT, MOTION } from '../theme/tokens';
+import { FONT } from '../theme/tokens';
 import { useTheme } from '../theme/ThemeContext';
 import { playSfx } from '../utils/sfx';
 import { resolveClueGroupLabel } from '../utils/clueIndex';
-import { SPACE, alpha as designAlpha } from '../theme/design';
-import { EASE, timing } from '../theme/designEasing';
-import { APP_MOTION } from '../theme/appMotion';
-import { APP_COLORS } from '../theme/appColors';
+import { SPACE } from '../theme/design';
+import { timing } from '../theme/designEasing';
 import { designAnimation } from '../theme/designAnimation';
 import { MotionView } from '../theme/cssMotion';
 
@@ -52,8 +49,6 @@ export interface ClueFlyGhost {
 }
 
 export const MAX_ATTACHED_CARDS = 3;
-
-const EASE_POP = EASE.overshoot2;
 
 /**
  * 输入栏左侧「引用线索」圆形按钮。

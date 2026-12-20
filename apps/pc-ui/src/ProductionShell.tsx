@@ -12,7 +12,7 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import { createPortal } from 'react-dom'
 import type { CSSProperties, KeyboardEvent, MouseEvent, MutableRefObject, PointerEvent, ReactNode, RefObject } from 'react'
 import {
-  ArrowLeft, ArrowRight, Check, ChevronDown, Copy, Lightbulb, ListChecks, Lock,
+  ArrowLeft, ArrowRight, Check, Copy, Lightbulb, ListChecks, Lock,
   Mic, Pause, Play, RotateCcw, SkipForward, SlidersHorizontal, Square, Unlock, Volume2, VolumeX, X
 } from 'lucide-react'
 import { durationMs, ease as designEase } from './styles/designSpec.generated'
@@ -34,7 +34,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from './components/primitives/dropdown-menu'
-import { Sheet as PrimitiveSheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from './components/primitives/sheet'
+import { Sheet as PrimitiveSheet, SheetContent, SheetTitle } from './components/primitives/sheet'
 import { TooltipProvider } from './components/primitives/tooltip'
 import { OverlayRootProvider } from './components/primitives/overlay-root'
 import { ProductionBoot } from './ProductionBoot'
@@ -43,7 +43,6 @@ import { NARRATION_SIZE_OPTIONS, useNarrationSize, type NarrationSizeKey } from 
 import { groupPhases } from './phase-groups'
 import { displayHostModel, HostModelMark } from './HostModelMark'
 import { BackdropControl, HostBackdrop, publicHostBackdropHash } from './HostBackdrop'
-import { getVerticalTitleDensity, splitVerticalTitleTokens } from './shelf-layout'
 import { ProductionWizardP2 } from './ProductionWizardP2'
 import { ProductionLibrary } from './ProductionLibraryScreen'
 import { isEmptyCommand } from './pc-shell-contract'
@@ -1542,16 +1541,6 @@ function parsePrivateAudioProgress(text: string): PrivateAudioProgressCue[] {
   }, [])
 }
 
-function StageMaterials({ released }: { released: readonly string[] }) {
-  if (!released.length) return null
-  return (
-    <div className="mat-block">
-      <h5><span>本环材料</span></h5>
-      {released.map((material, index) => <div key={`r-${index}`} className="mat"><span>{material}</span><span className="st sent">已公开</span></div>)}
-    </div>
-  )
-}
-
 function PrivateSubmissionCodes({ codes, reducedMotion }: { codes: { roleIndex: number; code: string }[]; reducedMotion: boolean }) {
   const totalDigits = codes.reduce((total, item) => total + item.code.length, 0)
   const codeKey = codes.map(item => `${item.roleIndex}:${item.code}`).join('|')
@@ -2025,200 +2014,6 @@ function PrivateAudioSection({
   )
 }
 
-function PrivateClueSection({
-  session,
-  run,
-}: {
-  session: PcShellSnapshot['session']
-  run: Run
-}) {
-  const roleIds = session.roleIds ?? []
-  const cards = session.privateClueCards ?? []
-  const receipts = session.privateClueReceipts ?? []
-  const [selectedCardId, setSelectedCardId] = useState('')
-  const [badFace, setBadFace] = useState<string>()
-  const [selectedRoleId, setSelectedRoleId] = useState('')
-  const [sending, setSending] = useState(false)
-  const [hoverRole, setHoverRole] = useState('')
-  const drag = useRef<{ token: string; card: string; session: string | null; revision: number } | null>(null)
-  const dragType = 'application/x-localdm-clue'
-
-  const effectiveCardId = cards.some(c => c.cardId === selectedCardId) ? selectedCardId : (cards[0]?.cardId ?? '')
-  const activeCard = cards.find(c => c.cardId === effectiveCardId)
-  const lockedRoleId = activeCard?.recipientRoleId ?? ''
-  const effectiveRoleId = lockedRoleId || (roleIds.includes(selectedRoleId) ? selectedRoleId : (roleIds[0] ?? ''))
-  const canSend = (session.state === 'Playing' || session.state === 'Paused' || session.state === 'Revealed')
-    && !!effectiveCardId && !!effectiveRoleId && !sending
-
-  if (cards.length === 0 && receipts.length === 0) return null
-
-  function clearDrag() {
-    drag.current = null
-    setHoverRole('')
-  }
-  function eligible(roleId: string) {
-    return canSend && roleIds.includes(roleId) && (!lockedRoleId || lockedRoleId === roleId)
-  }
-  function canDrop(roleId: string) {
-    const source = drag.current
-    return source && source.session === session.sessionId && source.revision === session.revision
-      && source.card === effectiveCardId && eligible(roleId)
-  }
-
-  async function submit(roleId = effectiveRoleId) {
-    if (!eligible(roleId)) return
-    setSending(true)
-    try {
-      await run({ command: 'session.send-private-clue', payload: { roleId, cardId: effectiveCardId } })
-    } finally {
-      setSending(false)
-    }
-  }
-
-  return (
-    <section className="house-dispatch" aria-label="私发线索卡" data-testid="private-clue-section">
-      <h5><span>私发线索卡</span>{receipts.length > 0 && <span>已发 {receipts.length} 条</span>}</h5>
-      {receipts.length > 0 && (
-        <div className="dispatch-receipts" role="list" aria-label="已私发记录" data-testid="private-clue-receipts">
-          {receipts.map((item, index) => (
-            <div key={`${item.phaseId}-${item.roleId}-${item.cardId}-${index}`} className="mat" role="listitem">
-              <span>{item.roleId} · {item.label}</span>
-              <span className="st sent">已私发</span>
-            </div>
-          ))}
-        </div>
-      )}
-      {cards.length > 0 && roleIds.length > 0 && (
-        <div className="dispatch-controls">
-          {/* 仅在明确打开私发弹层且主机授予独立请求地址时，读取当前卡；专属卡只列锁定的去向。 */}
-          <div
-            className="dispatch-stack" role="img"
-            aria-label={`拖动已选线索至接收席位：${activeCard?.label}`}
-            title="拖到下方席位直接私发，或选择目标后点私发"
-            draggable={canSend && eligible(effectiveRoleId)}
-            onDragStart={event => {
-              if (!eligible(effectiveRoleId)) { event.preventDefault(); return }
-              // 系统拖板只写一次性标记；卡号、去向与内容都留在当前组件。
-              const token = crypto.getRandomValues(new Uint32Array(2)).join('-')
-              drag.current = { token, card: effectiveCardId, session: session.sessionId, revision: session.revision }
-              event.dataTransfer.effectAllowed = 'copy'
-              event.dataTransfer.setData(dragType, token)
-            }}
-            onDragEnd={clearDrag}
-          >
-            {!lockedRoleId && activeCard?.imageUrl && /^\/card-image\/[a-f0-9]{64}$/.test(activeCard.imageUrl) && badFace !== activeCard.imageUrl &&
-              <img className="dispatch-thumb" draggable={false} alt="" src={activeCard.imageUrl} onError={() => setBadFace(activeCard.imageUrl)} />}
-            <span className="dispatch-cover">
-              <small>{activeCard?.groupName}</small>
-              <strong>{activeCard?.label}</strong>
-            </span>
-          </div>
-          <select
-            aria-label="选择私发线索卡"
-            value={effectiveCardId}
-            onChange={e => { clearDrag(); setSelectedCardId(e.target.value) }}
-          >
-            {cards.map(card => (
-              <option key={card.cardId} value={card.cardId}>
-                {card.label.includes(card.groupName) ? card.label : `${card.label}（${card.groupName}）`}{card.recipientRoleId ? ` · 专属:${card.recipientRoleId}` : ''}
-              </option>
-            ))}
-          </select>
-          {lockedRoleId && <p className="dispatch-bound">仅可私发给{lockedRoleId}</p>}
-          <div className="dispatch-targets" role="group" aria-label="拖至席位直接私发，点按只选中">
-            {roleIds.map(role => (
-              <button
-                type="button" key={role} aria-label={`私发目标：${role}`}
-                aria-pressed={role === effectiveRoleId}
-                disabled={!eligible(role)}
-                data-over={hoverRole === role || undefined}
-                onClick={() => setSelectedRoleId(role)}
-                onDragOver={event => {
-                  if (!canDrop(role)) return
-                  event.preventDefault()
-                  event.dataTransfer.dropEffect = 'copy'
-                  setHoverRole(role)
-                }}
-                onDragLeave={() => setHoverRole('')}
-                onDrop={event => {
-                  event.preventDefault()
-                  const allowed = canDrop(role) && drag.current?.token === event.dataTransfer.getData(dragType)
-                  clearDrag()
-                  if (allowed) { setSelectedRoleId(role); void submit(role) }
-                }}
-              >{role}</button>
-            ))}
-          </div>
-          <div className="dispatch-destination">
-            <select
-              aria-label="选择私发目标角色"
-              value={effectiveRoleId}
-              disabled={!!lockedRoleId}
-              onChange={e => setSelectedRoleId(e.target.value)}
-            >
-              {roleIds.map(role => (
-                <option key={role} value={role}>{role}</option>
-              ))}
-            </select>
-            <Button
-              size="sm"
-              variant="outline"
-              data-testid="ctrl-send-private-clue"
-              disabled={!eligible(effectiveRoleId)}
-              onClick={() => void submit()}
-            >
-              {sending ? '私发中…' : '私发线索'}
-            </Button>
-          </div>
-        </div>
-      )}
-    </section>
-  )
-}
-
-function InspectorSection({
-  id,
-  title,
-  meta,
-  action,
-  defaultOpen = true,
-  testId,
-  children,
-}: {
-  id: string
-  title: string
-  meta?: ReactNode
-  action?: ReactNode
-  defaultOpen?: boolean
-  testId?: string
-  children: ReactNode
-}) {
-  const [open, setOpen] = useState(defaultOpen)
-  return (
-    <section className={'fy-inspector-sec' + (open ? ' is-open' : '')} data-testid={testId ?? `inspector-sec-${id}`}>
-      <div className="fy-inspector-hd">
-        <button
-          type="button"
-          className="fy-inspector-toggle"
-          aria-expanded={open}
-          aria-controls={`inspector-body-${id}`}
-          onClick={() => setOpen(v => !v)}
-        >
-          <ChevronDown size={13} className="fy-inspector-chevron" aria-hidden="true" />
-          <span className="fy-inspector-title">{title}</span>
-          {meta !== undefined && meta !== '' && <span className="fy-inspector-meta">{meta}</span>}
-        </button>
-        {action && <div className="fy-inspector-hd-act">{action}</div>}
-      </div>
-      {open && (
-        <div id={`inspector-body-${id}`} className="fy-inspector-body">
-          {children}
-        </div>
-      )}
-    </section>
-  )
-}
-
 function BgmChannelStrip({
   stage = false,
   host,
@@ -2578,254 +2373,6 @@ function BgmChannelStrip({
   )
 }
 
-const StageControlBody = memo(function StageControlBody({
-  state, run, bgmRun, revealAction, completeAction, privateAudioAction, phaseAudioAction,
-  joinedRoles, totalSeats, unjoinedCount, reducedMotion, emergencyDmUnlocked = false, onOpenQr
-}: {
-  state: PcShellSnapshot
-  run: Run
-  bgmRun?: Run
-  revealAction?: PcAction
-  completeAction?: PcAction
-  privateAudioAction?: PcAction
-  phaseAudioAction?: PcAction
-  joinedRoles: readonly string[]
-  totalSeats: number
-  unjoinedCount: number
-  reducedMotion: boolean
-  emergencyDmUnlocked?: boolean
-  onOpenQr?: () => void
-}) {
-  const session = state.session
-  const host = state.host
-  const tablet = state.tablet
-  const submissionProgress = session.submissionProgress ?? []
-  const seats = tablet?.seats ?? []
-  const portraits = seatImages(seats)
-  // 服务器按相同座次返回两份名册。显示名可重复，序列不同步时不猜身份。
-  const occupied = seats.map((seat, index) => ({ seat, portrait: portraits[index] })).filter(row => row.seat.joined)
-  const aligned = occupied.length === joinedRoles.length && occupied.every(({ seat }, index) => seat.name === joinedRoles[index])
-  const hasLongSeatName = joinedRoles.some(name => name.length > 4)
-  const activeSpeakerRole = state.host.messages.find(message => message.author !== 'DM' && message.speechState === 'Speaking')?.author
-    ?? null
-  const hasBgmSection = (host.bgmTracks?.length ?? 0) > 0 || Boolean(host.currentBgmName) || Boolean(host.canToggleBgmMute)
-  const hasMaterialsOrActions = session.releasedMaterials.length > 0
-    || Boolean(revealAction)
-    || Boolean(completeAction)
-    || Boolean(phaseAudioAction)
-  const bgmMeta = host.bgmMuted ? '已静音' : host.bgmPaused ? '已暂停' : '播放中'
-  const materialsAllDone = session.releasedMaterials.length > 0
-    && !revealAction
-    && !completeAction
-    && !phaseAudioAction
-  const materialsMeta = session.releasedMaterials.length > 0
-    ? `${session.releasedMaterials.length} 已公开`
-      : undefined
-  const tabletMeta = tablet
-    ? (totalSeats > 0 ? `${joinedRoles.length} / ${totalSeats}` : (tablet.running ? '已开启' : '未开启'))
-    : undefined
-
-  return (
-    <div className="fy-inspector" data-testid="stage-inspector">
-      {!session.statusIsSuccess && session.status && (
-        <p role="alert" className="error-text" style={{ fontSize: 'var(--fs-13)' }}>{session.status}</p>
-      )}
-      {tablet?.error && <p role="alert" className="error-text" style={{ fontSize: 'var(--fs-13)' }}>{tablet.error}</p>}
-
-      {tablet && (
-        <InspectorSection
-          id="tablet-seats"
-          title="平板"
-          meta={tabletMeta}
-          action={tablet.running && tablet.qrCodeDataUrl && onOpenQr ? (
-            <button type="button" className="hd-ic" aria-label="平板扫码" title="平板扫码接入" onClick={onOpenQr}>
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <rect x="3" y="3" width="7" height="7" rx="1" />
-                <rect x="14" y="3" width="7" height="7" rx="1" />
-                <rect x="3" y="14" width="7" height="7" rx="1" />
-                <path d="M14 14h3v3h-3zM20 14v3M14 20h6" />
-              </svg>
-            </button>
-          ) : undefined}
-        >
-          {joinedRoles.length > 0 || unjoinedCount > 0 ? (
-            <div className={'fy-seats' + (hasLongSeatName ? ' is-long-seats' : '')}>
-              {joinedRoles.map((r, i) => {
-                const { seat, portrait } = aligned ? occupied[i] : { seat: undefined, portrait: undefined }
-                return (
-                  <span key={i} className={'fy-seat' + (activeSpeakerRole === r ? ' talk' : '')} data-testid={`ctrl-seat-${i + 1}`}>
-                    <span className="house-face" aria-hidden="true">
-                      {Array.from(r)[0]}
-                      {portrait && <img key={portrait} src={portrait} alt="" onError={e => { e.currentTarget.hidden = true }} />}
-                    </span>
-                    <span>{r}</span>
-                    {(seat?.admin || seat?.online === false) &&
-                      <small>{[seat.admin && '管理员', !seat.online && '离线'].filter(Boolean).join(' · ')}</small>}
-                  </span>
-                )
-              })}
-              {Array.from({ length: unjoinedCount }, (_, i) => (
-                <span key={`off-${i}`} className="fy-seat off">
-                  <span className="house-face" aria-hidden="true" />
-                  空位
-                </span>
-              ))}
-            </div>
-          ) : (
-            <p className="muted">{tablet.summary || (tablet.running ? '等待玩家平板接入' : '连接服务未开启')}</p>
-          )}
-          {tablet.running && hasExclusiveCardsToGrant(tablet) && ((tablet.devices?.length ?? 0) > 0 || (tablet.adminCount ?? 0) > 0) && (
-            <div className="fy-inspector-sub">
-              <h5><span>专属卡授权</span><span>{(tablet.devices ?? []).filter(device => device.online).length} 台在线</span></h5>
-              <TabletGrants state={state} run={run} />
-            </div>
-          )}
-        </InspectorSection>
-      )}
-
-      {hasBgmSection && (
-        <InspectorSection id="bgm" title="背景音乐" meta={bgmMeta}>
-          <BgmChannelStrip host={host} run={bgmRun ?? run} />
-        </InspectorSection>
-      )}
-
-      {hasMaterialsOrActions && (
-        <InspectorSection
-          key={materialsAllDone ? 'materials-done' : 'materials-active'}
-          id="materials"
-          title="本环材料"
-          meta={materialsMeta}
-          defaultOpen={!materialsAllDone}
-        >
-          {phaseAudioAction && <ActionButton action={phaseAudioAction} run={run} variant="outline" testId="ctrl-phase-audio" />}
-          {revealAction && <HoldActionButton action={revealAction} run={run} variant="default" className="fy-reveal-cta" />}
-          {completeAction && <HoldActionButton action={completeAction} run={run} variant="default" testId="end-cta" />}
-          {session.releasedMaterials.length > 0 && (
-            materialsAllDone ? (
-              session.releasedMaterials.map((m, i) => (
-                <div key={`r-${i}`} className="fy-clue">
-                  <span>{m}</span>
-                  <em>已公开</em>
-                </div>
-              ))
-            ) : (
-              <details className="fy-released-details">
-                <summary><ChevronDown size={13} className="fy-inspector-chevron" aria-hidden="true" />已公开材料</summary>
-                {session.releasedMaterials.map((m, i) => (
-                  <div key={`r-${i}`} className="fy-clue">
-                    <span>{m}</span>
-                    <em>已公开</em>
-                  </div>
-                ))}
-              </details>
-            )
-          )}
-        </InspectorSection>
-      )}
-
-      {submissionProgress.length > 0 && (
-        <InspectorSection id="submissions" title="私密提交" meta={`本环 ${submissionProgress.length} 项`}>
-          <SubmissionProgressSection submissionProgress={submissionProgress} state={state} reducedMotion={reducedMotion} run={run} showHeading={false} />
-        </InspectorSection>
-      )}
-
-      {session.privateAudio && (
-        <InspectorSection id="private-audio" title="私密音频">
-          <PrivateAudioSection privateAudio={session.privateAudio} privateAudioAction={privateAudioAction} run={run} />
-        </InspectorSection>
-      )}
-      {emergencyDmUnlocked && <PrivateClueSection session={session} run={run} />}
-
-      {(session.guidance || session.conditions.length > 0) && (
-        <InspectorSection id="guidance" title="指引">
-          {session.guidance && (
-            <p data-testid="guidance" className="guide-p">
-              {session.guidance}
-            </p>
-          )}
-          {session.conditions.length > 0 && (
-            <div style={{ display: 'grid', gap: 4, marginTop: session.guidance ? 6 : 0 }}>
-              {session.conditions.map((c, i) => (
-                <div key={i} className="guide-p">· {c}</div>
-              ))}
-            </div>
-          )}
-        </InspectorSection>
-      )}
-    </div>
-  )
-})
-
-const NarrowStageControlDrawer = memo(function NarrowStageControlDrawer({
-  state, run, bgmRun, revealAction, completeAction, privateAudioAction, phaseAudioAction,
-  reducedMotion, emergencyDmUnlocked = false, onClose
-}: {
-  state: PcShellSnapshot
-  run: Run
-  bgmRun?: Run
-  revealAction?: PcAction
-  completeAction?: PcAction
-  privateAudioAction?: PcAction
-  phaseAudioAction?: PcAction
-  reducedMotion: boolean
-  emergencyDmUnlocked?: boolean
-  onClose: () => void
-}) {
-  const tablet = state.tablet
-  const session = state.session
-  const host = state.host
-  const submissionProgress = session.submissionProgress ?? []
-  const hasBgmSection = (host.bgmTracks?.length ?? 0) > 0 || Boolean(host.currentBgmName) || Boolean(host.canToggleBgmMute)
-
-  return (
-    <>
-      <h5>
-        <span>场控抽屉</span>
-        <button type="button" className="dr-close press" aria-label="收起" onClick={onClose}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-            <line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" />
-          </svg>
-        </button>
-      </h5>
-          {!session.statusIsSuccess && session.status && (
-            <p role="alert" className="error-text" style={{ fontSize: 'var(--fs-13)' }}>{session.status}</p>
-          )}
-          {hasBgmSection && (
-            <InspectorSection id="narrow-bgm" title="背景音乐" meta={host.bgmMuted ? '已静音' : host.bgmPaused ? '已暂停' : (host.currentBgmName || '')}>
-              <BgmChannelStrip host={host} run={bgmRun ?? run} />
-            </InspectorSection>
-          )}
-          <StageMaterials released={session.releasedMaterials} />
-          <SubmissionProgressSection submissionProgress={submissionProgress} state={state} reducedMotion={reducedMotion} run={run} />
-          {session.privateAudio && (
-            <PrivateAudioSection privateAudio={session.privateAudio} privateAudioAction={privateAudioAction} run={run} />
-          )}
-          {emergencyDmUnlocked && <PrivateClueSection session={session} run={run} />}
-          {tablet?.running && hasExclusiveCardsToGrant(tablet) && (tablet.devices?.length ?? 0) > 0 && (
-            <div>
-              <h5><span>专属卡授权</span></h5>
-              <TabletGrants state={state} run={run} compact />
-            </div>
-          )}
-          {revealAction && <HoldActionButton action={revealAction} run={run} variant="default" className="fy-reveal-cta" />}
-          {completeAction && <HoldActionButton action={completeAction} run={run} variant="default" testId="end-cta" />}
-          {phaseAudioAction && <ActionButton action={phaseAudioAction} run={run} variant="outline" testId="ctrl-phase-audio" />}
-          {session.guidance && (
-            <div data-testid="guidance" style={{ fontSize: 'var(--fs-14)', lineHeight: 1.55, color: 'var(--ink2)' }}>
-              {session.guidance}
-            </div>
-          )}
-          {session.conditions.length > 0 && (
-            <div style={{ display: 'grid', gap: 4 }}>
-              {session.conditions.map((c, i) => (
-                <div key={i} style={{ fontSize: 'var(--fs-13)', color: 'var(--ink2)' }}>· {c}</div>
-              ))}
-            </div>
-          )}
-    </>
-  )
-})
-
 const COUNTDOWN_PRESET_MINUTES = [5, 10, 15] as const
 const HOST_SPEECH_SPEEDS = [0.8, 1, 1.25, 1.5] as const
 
@@ -3064,56 +2611,6 @@ const CueControlBar = memo(function CueControlBar({
   )
 })
 
-const HostCountdownHero = memo(function HostCountdownHero({
-  phaseNumber,
-  phaseTitle,
-  countdownRemaining,
-  countdownEnded,
-  countdownPaused,
-  countdownWarn,
-  countdownFrac,
-  sessionPaused,
-  onlineTablets,
-  run,
-}: {
-  phaseNumber?: number
-  phaseTitle: string
-  countdownRemaining: number | null
-  countdownEnded: boolean
-  countdownPaused: boolean
-  countdownWarn: boolean
-  countdownFrac: number
-  sessionPaused: boolean
-  onlineTablets: number
-  run: Run
-}) {
-  return (
-    <header className={'p3-countdown-hero' + (countdownWarn ? ' is-warn' : '') + (countdownEnded ? ' is-done' : '') + (countdownPaused ? ' is-paused' : '')}>
-      <div className="p3-ring-box">
-        <svg className="p3-ring-svg" viewBox="0 0 254 254" aria-hidden="true">
-          <circle className="p3-ring-track" cx="127" cy="127" r="116" />
-          <circle className="p3-ring-progress" cx="127" cy="127" r="116" style={{ strokeDasharray: 2 * Math.PI * 116, strokeDashoffset: 2 * Math.PI * 116 * (1 - countdownFrac) }} />
-        </svg>
-        <div className="p3-ring-inner" data-testid="countdown-ring">
-          <div className="fy-chapter-k" data-testid="phase-kick">{phaseNumber ? `第${toCnNum(phaseNumber)}环` : '阅本倒计时'}</div>
-          <h1 data-testid="countdown-title">{phaseTitle}</h1>
-          <div className="p3-countdown-time" data-testid="countdown-timer">{countdownRemaining === null ? '00:00' : `${String(Math.floor(countdownRemaining / 60)).padStart(2, '0')}:${String(countdownRemaining % 60).padStart(2, '0')}`}</div>
-          {countdownPaused && !countdownEnded && <div className="p3-countdown-badge" data-testid="countdown-paused-badge">已暂停</div>}
-          {!countdownPaused && !countdownEnded && countdownWarn && <div className="p3-countdown-badge is-warn">不足五分钟</div>}
-          <div className="p3-countdown-ended" data-testid="countdown-timeup">阅读时间到</div>
-        </div>
-      </div>
-      <RoundCountdownControls
-        countdownPaused={countdownPaused}
-        countdownEnded={countdownEnded}
-        sessionPaused={sessionPaused}
-        onlineTablets={onlineTablets}
-        run={run}
-      />
-    </header>
-  )
-})
-
 const HostChatLogItem = memo(function HostChatLogItem({
   message,
   sessionLabel,
@@ -3201,6 +2698,41 @@ const HostChatLogPane = memo(function HostChatLogPane({
   const prevFirstIdRef = useRef<string | undefined>(messages[0]?.id)
   const prevLastIdRef = useRef<string | undefined>(messages[messages.length - 1]?.id)
   const prevScrollHeightRef = useRef(0)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [speakerFilter, setSpeakerFilter] = useState<string>('all')
+
+  const speakerOptions = useMemo(() => {
+    const names = new Set<string>()
+    let hasHost = false
+    for (const m of messages) {
+      if (isEventAuthor(m.author) || m.author === '流程已调整') continue
+      if (isHostAuthor(m.author)) hasHost = true
+      else {
+        const who = (m.author === '主持人' ? '玩家' : m.author).trim()
+        if (who) names.add(who)
+      }
+    }
+    const list: Array<{ key: string; label: string }> = [{ key: 'all', label: '全部' }]
+    if (hasHost) list.push({ key: 'host', label: '主持人' })
+    for (const who of names) list.push({ key: `speaker:${who}`, label: who })
+    return list
+  }, [messages])
+
+  const filteredMessages = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    if (!q && speakerFilter === 'all') return messages
+    return messages.filter(m => {
+      if (speakerFilter === 'host') {
+        if (!isHostAuthor(m.author)) return false
+      } else if (speakerFilter.startsWith('speaker:')) {
+        const target = speakerFilter.slice('speaker:'.length)
+        const who = (m.author === '主持人' ? '玩家' : m.author).trim()
+        if (isHostAuthor(m.author) || who !== target) return false
+      }
+      if (!q) return true
+      return (m.text || '').toLowerCase().includes(q)
+    })
+  }, [messages, searchQuery, speakerFilter])
 
   const firstMessageId = messages[0]?.id
   const lastMessageId = messages[messages.length - 1]?.id
@@ -3329,6 +2861,57 @@ const HostChatLogPane = memo(function HostChatLogPane({
             )}
           </span>
         </div>
+        {messages.length > 0 && (
+          <div
+            className="log-filter-bar"
+            data-testid="log-filter-bar"
+            style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 14px', borderBottom: '1px solid var(--hair)' }}
+          >
+            <input
+              type="search"
+              data-testid="log-search-input"
+              aria-label="搜索对话关键词"
+              placeholder="搜索对话关键词…"
+              value={searchQuery}
+              onChange={event => setSearchQuery(event.target.value)}
+              style={{
+                width: '100%',
+                minHeight: 30,
+                padding: '4px 10px',
+                borderRadius: 8,
+                border: '1px solid var(--hair)',
+                background: 'var(--soft)',
+                color: 'var(--ink)',
+                fontSize: 12,
+              }}
+            />
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} role="group" aria-label="按发言人筛选">
+              {speakerOptions.map(opt => {
+                const active = speakerFilter === opt.key
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    data-testid={`log-speaker-chip-${opt.key}`}
+                    aria-pressed={active}
+                    onClick={() => setSpeakerFilter(opt.key)}
+                    style={{
+                      padding: '2px 8px',
+                      borderRadius: 999,
+                      border: '1px solid ' + (active ? 'var(--acc)' : 'var(--hair)'),
+                      background: active ? 'var(--acc)' : 'transparent',
+                      color: active ? 'var(--bg)' : 'var(--ink2)',
+                      fontSize: 11,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
         <ScrollArea className="fy-log-scroll" viewportRef={logScrollRef} viewportTestId="history-scroll">
           <div>
             {hasEarlierMessages && (
@@ -3345,8 +2928,12 @@ const HostChatLogPane = memo(function HostChatLogPane({
               <div className="fy-log-empty" role="status" data-testid="log-empty">
                 <p>本局还没有对话记录</p>
               </div>
+            ) : filteredMessages.length === 0 ? (
+              <div className="fy-log-empty" role="status" data-testid="log-filter-empty">
+                <p>没有匹配的对话记录</p>
+              </div>
             ) : (
-              messages.map(m => (
+              filteredMessages.map(m => (
                 <HostChatLogItem
                   key={m.id}
                   message={m}
@@ -5075,9 +4662,164 @@ const HostComposerDock = memo(function HostComposerDock({
   )
 })
 
+const HostCountdownDock = memo(function HostCountdownDock({
+  countdownSnapshot,
+  countdownStatusText,
+  phaseTitle,
+  countdownSubdued,
+  sessionPaused,
+  onlineTablets,
+  run,
+}: {
+  countdownSnapshot: PcCountdownState | null
+  countdownStatusText: string
+  phaseTitle: string
+  countdownSubdued: boolean
+  sessionPaused: boolean
+  onlineTablets: number
+  run: (action: PcActionRequest) => Promise<boolean>
+}) {
+  const transitionKey = countdownSnapshot
+    ? countdownSnapshot.status === 'Running'
+      ? `${countdownSnapshot.version}:${countdownSnapshot.status}:${countdownSnapshot.totalSeconds}:${countdownSnapshot.targetUtc ?? ''}`
+      : `${countdownSnapshot.version}:${countdownSnapshot.status}:${countdownSnapshot.totalSeconds}:${countdownSnapshot.remainingSeconds}`
+    : null
+  const isRunningWithTarget = Boolean(
+    countdownSnapshot && countdownSnapshot.status === 'Running' && countdownSnapshot.targetUtc,
+  )
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  useEffect(() => {
+    if (!isRunningWithTarget || !transitionKey) return
+    setNowMs(Date.now())
+    const id = window.setInterval(() => setNowMs(Date.now()), 500)
+    return () => window.clearInterval(id)
+  }, [transitionKey, isRunningWithTarget])
+
+  const structuredRemaining = useMemo(() => {
+    if (!countdownSnapshot) return null
+    if (countdownSnapshot.status === 'Expired') return 0
+    if (countdownSnapshot.status === 'Paused') return Math.max(0, countdownSnapshot.remainingSeconds)
+    if (countdownSnapshot.status === 'Running' && countdownSnapshot.targetUtc) {
+      const targetMs = Date.parse(countdownSnapshot.targetUtc)
+      if (Number.isFinite(targetMs)) {
+        return Math.max(0, Math.ceil((targetMs - nowMs) / 1000))
+      }
+    }
+    return Math.max(0, countdownSnapshot.remainingSeconds)
+  }, [countdownSnapshot, nowMs])
+
+  const legacyRemaining = parseCountdownSeconds(countdownStatusText)
+  const remaining = countdownSnapshot ? structuredRemaining : legacyRemaining
+  const paused = countdownSnapshot?.status === 'Paused'
+  const ended = countdownSnapshot
+    ? (countdownSnapshot.status === 'Expired' || structuredRemaining === 0)
+    : ((legacyRemaining === null && /倒计时结束/.test(countdownStatusText)) || legacyRemaining === 0)
+  const active = countdownSnapshot !== null || legacyRemaining !== null || ended
+  const warn = ended || (remaining !== null && remaining <= 300)
+
+  const [announcement, setAnnouncement] = useState('')
+  const announceRef = useRef<{
+    active: boolean
+    paused: boolean
+    ended: boolean
+    remaining: number | null
+    announced5m: boolean
+    announced1m: boolean
+  }>({
+    active,
+    paused,
+    ended,
+    remaining,
+    announced5m: remaining !== null && remaining <= 300,
+    announced1m: remaining !== null && remaining <= 60,
+  })
+  useEffect(() => {
+    const prev = announceRef.current
+    let nextMessage: string | null = null
+    let announced5m = prev.announced5m
+    let announced1m = prev.announced1m
+
+    if (!active) {
+      if (prev.active) nextMessage = '倒计时已取消'
+      announced5m = false
+      announced1m = false
+    } else {
+      if (remaining !== null && remaining > 300) announced5m = false
+      if (remaining !== null && remaining > 60) announced1m = false
+
+      if (ended && !prev.ended) {
+        nextMessage = '阅读时间到'
+        announced5m = true
+        announced1m = true
+      } else if ((!prev.active || prev.ended) && !ended) {
+        if (paused) {
+          nextMessage = '倒计时已暂停'
+        } else if (remaining !== null && remaining > 0) {
+          const mins = Math.floor(remaining / 60)
+          const secs = remaining % 60
+          const durationText = secs === 0 && mins > 0 ? `${mins} 分钟` : formatPhaseClock(remaining)
+          nextMessage = `倒计时已开始，剩余 ${durationText}`
+        } else {
+          nextMessage = '倒计时已开始'
+        }
+        announced5m = remaining !== null && remaining <= 300
+        announced1m = remaining !== null && remaining <= 60
+      } else if (paused && !prev.paused && !ended) {
+        nextMessage = '倒计时已暂停'
+      } else if (!paused && prev.paused && !ended) {
+        nextMessage = '倒计时已继续'
+      } else if (!paused && !ended && remaining !== null) {
+        if (remaining <= 60 && remaining > 0 && !announced1m && (prev.remaining === null || prev.remaining > 60)) {
+          nextMessage = '倒计时剩余 1 分钟'
+          announced1m = true
+        } else if (remaining <= 300 && remaining > 60 && !announced5m && (prev.remaining === null || prev.remaining > 300)) {
+          nextMessage = '倒计时剩余 5 分钟'
+          announced5m = true
+        }
+      }
+    }
+
+    announceRef.current = { active, paused, ended, remaining, announced5m, announced1m }
+    if (nextMessage !== null) setAnnouncement(nextMessage)
+  }, [active, paused, ended, remaining])
+
+  return (
+    <>
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="countdown-announcer">
+        {announcement}
+      </span>
+      {active && (
+        <div
+          className={'cdn cdn-docked' + (countdownSubdued ? ' is-subdued' : '') + (warn ? ' is-warn' : '') + (ended ? ' is-ended' : '') + (paused ? ' is-paused' : '')}
+          data-testid="countdown-ring"
+          data-subdued={countdownSubdued ? 'true' : undefined}
+        >
+          <div className="cdn-docked-meta">
+            <span className="cdn-docked-dot" aria-hidden="true" />
+            <p data-testid="countdown-title">{phaseTitle}</p>
+            {paused && !ended && <span className="cdn-docked-tag" data-testid="countdown-paused-badge">已暂停</span>}
+            {!paused && !ended && warn && <span className="cdn-docked-tag is-warn">不足五分钟</span>}
+          </div>
+          <b className={ended ? 'num up' : 'num'} data-testid={ended ? 'countdown-timeup' : 'countdown-timer'}>
+            {ended ? '阅读时间到' : formatPhaseClock(remaining ?? 0)}
+          </b>
+          <RoundCountdownControls
+            countdownPaused={paused}
+            countdownEnded={ended}
+            sessionPaused={sessionPaused}
+            onlineTablets={onlineTablets}
+            run={run}
+            compact
+          />
+        </div>
+      )}
+    </>
+  )
+})
+
 function ProductionHost({
   state, run, logOpen, onCloseLog, logTriggerRef, narrowDrawer, showEdgeHandle, stageControlOpen, setStageControlOpen,
-  model, effort, modelPicker, spaceHeldRef, pendingStopRef, onOpenQr, reducedMotion, enteredFromEmpty = false, pauseRevealing = false, qrOpen = false,
+  model, effort, modelPicker, spaceHeldRef, pendingStopRef, onOpenQr, reducedMotion, enteredFromEmpty = false,
   narrationSize, onNarrationSizeChange, truthConsole, setTruthConsole,
 }: {
   state: PcShellSnapshot
@@ -5104,7 +4846,7 @@ function ProductionHost({
   truthConsole: boolean
   setTruthConsole: (next: boolean) => void
 }) {
-  const [isDictating, setIsDictating] = useState(false)
+  const [, setIsDictating] = useState(false)
 
   // 设计稿 #p4s1 把「发出去的语音指令」画成 .script 里的 `p.plr.out-msg`（who=语音指令），`.now` 仍是主持人旁白。
   const [sentEcho, setSentEcho] = useState<{ text: string; voiceDisplay: boolean } | null>(null)
@@ -5112,10 +4854,8 @@ function ProductionHost({
   const [leavingCorrection, setLeavingCorrection] = useState<string | null>(null)
   const [exitingEmptyReady, setExitingEmptyReady] = useState(false)
   const prepReady = state.session.hasSession && (!enteredFromEmpty || exitingEmptyReady)
-  const [launchDraw, setLaunchDraw] = useState(false)
   const previousCorrectionRef = useRef(state.host.pendingCorrection)
   const correctionLeaveTimerRef = useRef<number | null>(null)
-  const previousSessionStateRef = useRef(state.session.state)
   const [edgePulse, setEdgePulse] = useState(false)
   const edgePulseShownRef = useRef(false)
   const edgePulseStartRef = useRef<number | null>(null)
@@ -5150,91 +4890,32 @@ function ProductionHost({
   const host = state.host
   const tablet = state.tablet
   const isPaused = session.state === 'Paused'
-  const pauseRestoring = pauseRevealing
   const currentPhase = session.phases.find(p => p.isCurrent) ?? session.phases[0]
   const prepared = !session.hasSession || session.state === 'Prepared'
   const showLaunch = prepared || (session.hasSession && session.state !== 'Prepared' && currentPhase?.number === 1 && !session.sessionClockRunning && session.label === '0:00' && !host.countdownStatus && (!host.countdown || host.countdown.status === 'Idle'))
   const countdownStatusText = (host.countdownStatus ?? '').trim()
   const countdownSnapshot: PcCountdownState | null = host.countdown && host.countdown.status !== 'Idle' ? host.countdown : null
-  const countdownTransitionKey = countdownSnapshot
-    ? countdownSnapshot.status === 'Running'
-      ? `${countdownSnapshot.version}:${countdownSnapshot.status}:${countdownSnapshot.totalSeconds}:${countdownSnapshot.targetUtc ?? ''}`
-      : `${countdownSnapshot.version}:${countdownSnapshot.status}:${countdownSnapshot.totalSeconds}:${countdownSnapshot.remainingSeconds}`
-    : null
-  const countdownIsRunningWithTarget = Boolean(
-    countdownSnapshot && countdownSnapshot.status === 'Running' && countdownSnapshot.targetUtc,
-  )
-  const [countdownNowMs, setCountdownNowMs] = useState(() => Date.now())
-  useEffect(() => {
-    if (!countdownIsRunningWithTarget || !countdownTransitionKey) return
-    setCountdownNowMs(Date.now())
-    const id = window.setInterval(() => setCountdownNowMs(Date.now()), 500)
-    return () => window.clearInterval(id)
-  }, [countdownTransitionKey, countdownIsRunningWithTarget])
-  const structuredRemaining = useMemo(() => {
-    if (!countdownSnapshot) return null
-    if (countdownSnapshot.status === 'Expired') return 0
-    if (countdownSnapshot.status === 'Paused') return Math.max(0, countdownSnapshot.remainingSeconds)
-    if (countdownSnapshot.status === 'Running' && countdownSnapshot.targetUtc) {
-      const targetMs = Date.parse(countdownSnapshot.targetUtc)
-      if (Number.isFinite(targetMs)) {
-        return Math.max(0, Math.ceil((targetMs - countdownNowMs) / 1000))
-      }
-    }
-    return Math.max(0, countdownSnapshot.remainingSeconds)
-  }, [countdownSnapshot, countdownNowMs])
   const legacyCountdownRemaining = parseCountdownSeconds(countdownStatusText)
-  const countdownRemaining = countdownSnapshot ? structuredRemaining : legacyCountdownRemaining
-  const countdownPaused = countdownSnapshot?.status === 'Paused'
   const countdownEnded = countdownSnapshot
-    ? (countdownSnapshot.status === 'Expired' || structuredRemaining === 0)
+    ? (countdownSnapshot.status === 'Expired' || countdownSnapshot.remainingSeconds <= 0)
     : ((legacyCountdownRemaining === null && /倒计时结束/.test(countdownStatusText)) || legacyCountdownRemaining === 0)
   const hasCountdown = countdownSnapshot !== null || legacyCountdownRemaining !== null || countdownEnded
-  const countdownWarn = countdownEnded || (countdownRemaining !== null && countdownRemaining <= 300)
   const onlineTabletCount = useMemo(
     () => (tablet?.devices ?? []).filter(d => d.online).length || (tablet?.seats ?? []).filter(s => s.online).length,
     [tablet?.devices, tablet?.seats],
   )
-  const [countdownTotalSec, setCountdownTotalSec] = useState<number | null>(() =>
-    countdownSnapshot
-      ? Math.max(60, countdownSnapshot.totalSeconds)
-      : countdownRemaining !== null && countdownRemaining > 0
-        ? Math.max(60, Math.ceil(countdownRemaining / 60) * 60)
-        : null
-  )
-  useLayoutEffect(() => {
-    if (countdownSnapshot) {
-      setCountdownTotalSec(Math.max(1, countdownSnapshot.totalSeconds))
-      return
-    }
-    if (countdownRemaining === null) {
-      if (!countdownEnded) setCountdownTotalSec(null)
-      return
-    }
-    if (countdownRemaining > 0) {
-      const bucket = Math.max(60, Math.ceil(countdownRemaining / 60) * 60)
-      setCountdownTotalSec(prev => (prev === null || bucket > prev ? bucket : prev))
-    }
-  }, [countdownSnapshot, countdownRemaining, countdownEnded])
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [dismissedPrivateAudioKey, setDismissedPrivateAudioKey] = useState<string | null>(null)
+  const privateAudioProposalKey = session.privateAudio ? `${session.sessionId ?? ''}:${session.phaseTitle}:${session.privateAudio}` : null
   useEffect(() => {
     if (!enteredFromEmpty) return
     const raf = window.requestAnimationFrame(() => setExitingEmptyReady(true))
     return () => window.cancelAnimationFrame(raf)
   }, [enteredFromEmpty])
-  useEffect(() => {
-    const prev = previousSessionStateRef.current
-    previousSessionStateRef.current = session.state
-    if (prev === 'Prepared' && session.state !== 'Prepared') {
-      setLaunchDraw(true)
-    } else if (session.state === 'Prepared') {
-      setLaunchDraw(false)
-    }
-  }, [session.state])
   const correctionText = host.pendingCorrection ?? leavingCorrection
   const correctionRoute = correctionText ? parseCorrectionRoute(correctionText) : null
   const revealText = session.revealedText?.trim() ? session.revealedText : null
   const revealActive = Boolean(revealText)
-  const revealMode = revealActive || session.actions.some(action => action.command === 'session.reveal')
   const revealLines = revealText ? revealText.split(/\r?\n+/).filter(Boolean) : []
   const revealLineCount = revealLines.length
   const revealKick = currentPhase ? `终 · 第${toCnNum(currentPhase.number)}环` : '终章'
@@ -5355,23 +5036,8 @@ function ProductionHost({
     roleId: String(i), name, joined: joinedRoles.includes(name), image: null, device: null, online:false, admin:false, holding:false,
   }))
   const requiresAdmin = arrivalSeats.some(s => s.joined) && !arrivalSeats.some(s => s.joined && s.admin && s.online)
-  const unjoinedCount = Math.max(0, totalSeats - joinedRoles.length)
   const hasControls = hasStageControlContent(state)
-  const showInlineDrawer = !showLaunch && !narrowDrawer && hasControls
-  const showSheetControls = stageControlOpen && hasControls && narrowDrawer && !showEdgeHandle
   const statusText = host.status.trim()
-  const effectiveCountdownTotal = countdownTotalSec ?? (countdownRemaining !== null && countdownRemaining > 0 ? Math.max(60, Math.ceil(countdownRemaining / 60) * 60) : null)
-  const countdownFrac = countdownEnded
-    ? 1
-    : (countdownRemaining !== null && effectiveCountdownTotal
-      ? Math.min(1, Math.max(0, (effectiveCountdownTotal - countdownRemaining) / effectiveCountdownTotal))
-      : 0)
-  const hostStatusText = [
-    ...(statusText && statusText !== '就绪' ? [statusText] : []),
-    ...(countdownStatusText && countdownStatusText !== statusText ? [countdownStatusText] : []),
-  ].join(' · ')
-  const showHostStatus = hostStatusText.length > 0
-  const hostStatusWarn = showHostStatus && isHostStatusWarning(statusText)
   const toastSourceText = statusText && statusText !== '就绪' ? statusText : ''
   const [hostToast, setHostToast] = useState<{ text: string; warn: boolean } | null>(() =>
     toastSourceText ? { text: toastSourceText, warn: isHostStatusWarning(toastSourceText) } : null
@@ -5379,82 +5045,48 @@ function ProductionHost({
   const [hostToastFading, setHostToastFading] = useState(false)
   const [floatPills, setFloatPills] = useState<HostFloatPillsState | null>(null)
   const { isPending, fireLocked } = usePendingActions()
-  const [countdownAnnouncement, setCountdownAnnouncement] = useState('')
-  const countdownAnnounceRef = useRef<{
-    hasCountdown: boolean
-    paused: boolean
-    ended: boolean
-    remaining: number | null
-    announced5m: boolean
-    announced1m: boolean
-  }>({
-    hasCountdown,
-    paused: countdownPaused,
-    ended: countdownEnded,
-    remaining: countdownRemaining,
-    announced5m: countdownRemaining !== null && countdownRemaining <= 300,
-    announced1m: countdownRemaining !== null && countdownRemaining <= 60,
-  })
+
   useEffect(() => {
-    const prev = countdownAnnounceRef.current
-    let nextMessage: string | null = null
-    let announced5m = prev.announced5m
-    let announced1m = prev.announced1m
-
-    if (!hasCountdown) {
-      if (prev.hasCountdown) {
-        nextMessage = '倒计时已取消'
+    if (showLaunch) return
+    const isEditable = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false
+      if (target.isContentEditable) return true
+      const tag = target.tagName
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+    }
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return
+      if (isEditable(event.target) || isEditable(document.activeElement)) return
+      const hasOpenDialog = Boolean(document.querySelector('[role="dialog"]'))
+      if (event.key === '?' || (event.key === '/' && event.shiftKey)) {
+        if (hasOpenDialog && !shortcutsOpen) return
+        event.preventDefault()
+        setShortcutsOpen(prev => !prev)
+        return
       }
-      announced5m = false
-      announced1m = false
-    } else {
-      if (countdownRemaining !== null && countdownRemaining > 300) announced5m = false
-      if (countdownRemaining !== null && countdownRemaining > 60) announced1m = false
-
-      if (countdownEnded && !prev.ended) {
-        nextMessage = '阅读时间到'
-        announced5m = true
-        announced1m = true
-      } else if ((!prev.hasCountdown || prev.ended) && !countdownEnded) {
-        if (countdownPaused) {
-          nextMessage = '倒计时已暂停'
-        } else if (countdownRemaining !== null && countdownRemaining > 0) {
-          const mins = Math.floor(countdownRemaining / 60)
-          const secs = countdownRemaining % 60
-          const durationText = secs === 0 && mins > 0 ? `${mins} 分钟` : formatPhaseClock(countdownRemaining)
-          nextMessage = `倒计时已开始，剩余 ${durationText}`
-        } else {
-          nextMessage = '倒计时已开始'
-        }
-        announced5m = countdownRemaining !== null && countdownRemaining <= 300
-        announced1m = countdownRemaining !== null && countdownRemaining <= 60
-      } else if (countdownPaused && !prev.paused && !countdownEnded) {
-        nextMessage = '倒计时已暂停'
-      } else if (!countdownPaused && prev.paused && !countdownEnded) {
-        nextMessage = '倒计时已继续'
-      } else if (!countdownPaused && !countdownEnded && countdownRemaining !== null) {
-        if (countdownRemaining <= 60 && countdownRemaining > 0 && !announced1m && (prev.remaining === null || prev.remaining > 60)) {
-          nextMessage = '倒计时剩余 1 分钟'
-          announced1m = true
-        } else if (countdownRemaining <= 300 && countdownRemaining > 60 && !announced5m && (prev.remaining === null || prev.remaining > 300)) {
-          nextMessage = '倒计时剩余 5 分钟'
-          announced5m = true
-        }
+      if (hasOpenDialog) return
+      const key = event.key.toLowerCase()
+      if (key === 'm') {
+        event.preventDefault()
+        void run({ command: 'host.toggle-bgm', payload: {} })
+      } else if (key === 'p') {
+        event.preventDefault()
+        void run({ command: 'host.toggle-bgm-play', payload: {} })
+      } else if (key === 'l') {
+        event.preventDefault()
+        if (logOpen) onCloseLog()
+        else logTriggerRef?.current?.click()
+      } else if (key === 's' && (host.isSpeaking || host.speechPaused)) {
+        event.preventDefault()
+        void run({ command: 'voice.stop-reading', payload: {} })
+      } else if (key === 't' && !hasCountdown) {
+        event.preventDefault()
+        void run({ command: 'host.countdown-start', payload: { minutes: 5 } })
       }
     }
-
-    countdownAnnounceRef.current = {
-      hasCountdown,
-      paused: countdownPaused,
-      ended: countdownEnded,
-      remaining: countdownRemaining,
-      announced5m,
-      announced1m,
-    }
-    if (nextMessage !== null) {
-      setCountdownAnnouncement(nextMessage)
-    }
-  }, [hasCountdown, countdownPaused, countdownEnded, countdownRemaining])
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [showLaunch, shortcutsOpen, run, logOpen, onCloseLog, logTriggerRef, host.isSpeaking, host.speechPaused, hasCountdown])
 
   const [adminSeatKey, setAdminSeatKey] = useState<string | null>(null)
   const [adminAnchorRect, setAdminAnchorRect] = useState<DOMRect | null>(null)
@@ -5696,16 +5328,14 @@ function ProductionHost({
     }
   }, [toastSourceText, session.sessionId])
 
-  const hostPanelLayout = (session.submissionProgress?.length ?? 0) > 0
-      ? ' has-private-progress'
-      : session.privateAudio ? ' has-private-audio' : ''
-  const narrowDrawerClasses = showEdgeHandle ? ` is-narrow-drawer${stageControlOpen ? ' drawer-open' : ''}` : ''
+  const hostStatusText = statusText
+  const showHostStatus = Boolean(toastSourceText)
+  const hostStatusWarn = isHostStatusWarning(hostStatusText)
   const chatWidthClass = state.setup.chatWidth === 'Full'
     ? ' is-width-full'
     : state.setup.chatWidth === 'Wide'
       ? ' is-width-wide'
       : ''
-  const activeNarrationOption = NARRATION_SIZE_OPTIONS.find(opt => opt.value === narrationSize) ?? NARRATION_SIZE_OPTIONS[1]
 
   const handleLoadEarlierMessages = useCallback(() => {
     void run({ command: 'host.load-earlier-messages', payload: {} })
@@ -5720,12 +5350,6 @@ function ProductionHost({
     setStageControlOpen(false)
   }, [setStageControlOpen])
 
-  const runControlAction = useCallback(async (request: PcActionRequest) => {
-    const accepted = await run(request)
-    if (accepted && showEdgeHandle) setStageControlOpen(false)
-    return accepted
-  }, [run, showEdgeHandle, setStageControlOpen])
-
   const [emergencyDmUnlocked, setEmergencyDmUnlocked] = useState(false)
   const [side, setSide] = useState<'指引'|'私发线索'|'推理进度'|'已公开的线索'|'私密音频'|'私密提交'|'专属卡授权'|'应急主持'|null>(null)
   const lockEmergencyDm = useCallback(() => {
@@ -5739,23 +5363,6 @@ function ProductionHost({
     if (session.state === 'Prepared') lockEmergencyDm()
   }, [session.state, lockEmergencyDm])
 
-  const stageControlBody = (
-    <StageControlBody
-      state={state}
-      run={runControlAction}
-      bgmRun={run}
-      revealAction={revealAction}
-      privateAudioAction={privateAudioAction}
-      phaseAudioAction={phaseAudioAction}
-      completeAction={revealMode ? undefined : completeAction}
-      joinedRoles={joinedRoles}
-      totalSeats={totalSeats}
-      unjoinedCount={unjoinedCount}
-      reducedMotion={reducedMotion}
-      emergencyDmUnlocked={emergencyDmUnlocked}
-      onOpenQr={onOpenQr}
-    />
-  )
   useEffect(() => {
     if (side && side !== '私发线索') setAdminSeatKey(null)
   }, [side])
@@ -5999,11 +5606,10 @@ function ProductionHost({
       </section>
     )
   }
-  if (!showLaunch) {
-    const seats = arrivalSeats
-    const portraits = liveSeatPortraits
-    const receipts = liveSeatReceipts
-    const released = session.releasedMaterials
+  const seats = arrivalSeats
+  const portraits = liveSeatPortraits
+  const receipts = liveSeatReceipts
+  const released = session.releasedMaterials
     const approved = new Map((session.releasedMaterialImages ?? [])
       .filter(row => row.imageUrl && !unavailable.has(row.imageUrl) && /^\/public-card-image\/[a-f0-9]{64}$/.test(row.imageUrl))
       .map(row => [row.materialId, row.imageUrl]))
@@ -6284,6 +5890,11 @@ function ProductionHost({
                   </div>
                   <span>{name}</span>
                   {isOffline && <small className="seat-off-tag">离线</small>}
+                  {!isOffline && seat && 'readPage' in seat && seat.readPage != null && seat.totalPages != null && seat.totalPages > 0 && (
+                    <small className="seat-off-tag" data-testid={`seat-read-progress-${k + 1}`}>
+                      {seat.readPage}/{seat.totalPages}页{seat.stopPointReady ? ' · 就绪' : ''}
+                    </small>
+                  )}
                   {!isOffline && statusLabel && <span className="sr-only">{statusLabel}</span>}
                 </button>
               )
@@ -6302,13 +5913,24 @@ function ProductionHost({
               <span>应急主持已锁定</span>
             </button>
           )}
-          {!!released.length && <button className="tab" type="button" aria-label={`看已公开的 ${released.length} 项线索`} title={`已公开 ${released.length} 项线索`} onClick={() => open('已公开的线索')}>
-            {released.slice(-9).map((label,k) => {
-              const url = approved.get(label)
-              return url ? <img src={url} alt="" key={k} draggable={false} onError={()=>failed(url)} style={{'--k': k} as CSSProperties}/>
-              : <span key={k} className="card-name">{label}</span>
-            })}
-          </button>}
+          {!!released.length && (
+            <div className="released-clues-block" data-testid="released-clues-section">
+              <div
+                className="released-clues-hd"
+                data-testid="released-clues-heading"
+                style={{ fontSize: 'var(--fs-12)', fontWeight: 600, color: 'var(--ink2)', margin: '8px 0 6px' }}
+              >
+                已公开线索（{released.length}）
+              </div>
+              <button className="tab" type="button" aria-label={`看已公开的 ${released.length} 项线索`} title={`已公开 ${released.length} 项线索`} onClick={() => open('已公开的线索')}>
+                {released.slice(-9).map((label,k) => {
+                  const url = approved.get(label)
+                  return url ? <img src={url} alt="" key={k} draggable={false} onError={()=>failed(url)} style={{'--k': k} as CSSProperties}/>
+                  : <span key={k} className="card-name">{label}</span>
+                })}
+              </button>
+            </div>
+          )}
           {narrowDrawer && stageControlOpen && <div className="ex">
             <p className="gd2">{session.guidance || '本环暂无指引'}</p>
             {session.conditions.map((condition,k)=><p key={k} className="gd2">{condition}</p>)}
@@ -6350,32 +5972,45 @@ function ProductionHost({
         </div> : <>
         <h1 className="sr-only">{session.title || '主持'}{session.phaseTitle ? ` · ${session.phaseTitle}` : ''}</h1>
         <HostBackdrop state={state} stage/>
-        <span className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="countdown-announcer">
-          {countdownAnnouncement}
-        </span>
-        {showCountdown && (
+        <HostCountdownDock
+          countdownSnapshot={countdownSnapshot}
+          countdownStatusText={countdownStatusText}
+          phaseTitle={session.phaseTitle || currentPhase?.title || '阅读剧本'}
+          countdownSubdued={countdownSubdued}
+          sessionPaused={isPaused}
+          onlineTablets={onlineTabletCount}
+          run={run}
+        />
+        {privateAudioAction?.enabled && privateAudioProposalKey && dismissedPrivateAudioKey !== privateAudioProposalKey && (
           <div
-            className={'cdn cdn-docked' + (countdownSubdued ? ' is-subdued' : '') + (countdownWarn ? ' is-warn' : '') + (countdownEnded ? ' is-ended' : '') + (countdownPaused ? ' is-paused' : '')}
-            data-testid="countdown-ring"
-            data-subdued={countdownSubdued ? 'true' : undefined}
+            className="fy-correction-banner"
+            role="region"
+            aria-label="专属音频分发确认"
+            data-testid="private-audio-proposal-banner"
+            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 14px', borderRadius: 12, border: '1px solid var(--hair)', background: 'var(--soft)' }}
           >
-            <div className="cdn-docked-meta">
-              <span className="cdn-docked-dot" aria-hidden="true" />
-              <p data-testid="countdown-title">{session.phaseTitle || currentPhase?.title || '阅读剧本'}</p>
-              {countdownPaused && !countdownEnded && <span className="cdn-docked-tag" data-testid="countdown-paused-badge">已暂停</span>}
-              {!countdownPaused && !countdownEnded && countdownWarn && <span className="cdn-docked-tag is-warn">不足五分钟</span>}
-            </div>
-            <b className={countdownEnded ? 'num up' : 'num'} data-testid={countdownEnded ? 'countdown-timeup' : 'countdown-timer'}>
-              {countdownEnded ? '阅读时间到' : formatPhaseClock(countdownRemaining ?? 0)}
-            </b>
-            <RoundCountdownControls
-              countdownPaused={countdownPaused}
-              countdownEnded={countdownEnded}
-              sessionPaused={isPaused}
-              onlineTablets={onlineTabletCount}
-              run={run}
-              compact
-            />
+            <span style={{ fontSize: 'var(--fs-13)', color: 'var(--ink)' }}>
+              主持提议：本幕有专属音频待分发至各玩家平板私聊（{session.privateAudio || privateAudioAction.label}）
+            </span>
+            <span style={{ display: 'inline-flex', gap: 8, flexShrink: 0 }}>
+              <button
+                type="button"
+                className="tx"
+                data-testid="private-audio-proposal-dismiss"
+                onClick={() => setDismissedPrivateAudioKey(privateAudioProposalKey)}
+              >
+                暂不分发
+              </button>
+              <button
+                type="button"
+                className="cta press"
+                data-testid="private-audio-proposal-confirm"
+                disabled={isPending('session.dispatch-private-audio')}
+                onClick={() => void fireLocked('session.dispatch-private-audio', () => run({ command: 'session.dispatch-private-audio', payload: {} }))}
+              >
+                确认分发至私聊
+              </button>
+            </span>
           </div>
         )}
         <HostSubtitleStage stage seats={seats} revealMode={false} {...subtitleStageProps} />
@@ -6502,278 +6137,23 @@ function ProductionHost({
             <img src={zoom} alt="" className="public-material-view"/>
           </DialogContent>
         </Dialog>}
+        {shortcutsOpen && (
+          <Dialog open onOpenChange={setShortcutsOpen}>
+            <DialogContent aria-describedby={undefined} data-testid="shortcuts-cheatsheet-dialog">
+              <DialogTitle>主持台快捷键速查</DialogTitle>
+              <dl style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '8px 16px', margin: '12px 0 0', fontSize: 13 }}>
+                <dt><kbd>?</kbd></dt><dd style={{ margin: 0 }}>打开 / 关闭此快捷键速查表</dd>
+                <dt><kbd>M</kbd></dt><dd style={{ margin: 0 }}>背景音乐静音 / 取消静音</dd>
+                <dt><kbd>P</kbd></dt><dd style={{ margin: 0 }}>背景音乐播放 / 暂停</dd>
+                <dt><kbd>S</kbd></dt><dd style={{ margin: 0 }}>停止当前主持人朗读</dd>
+                <dt><kbd>T</kbd></dt><dd style={{ margin: 0 }}>空闲时快速开启 5 分钟倒计时</dd>
+                <dt><kbd>L</kbd></dt><dd style={{ margin: 0 }}>打开 / 关闭本局记录抽屉</dd>
+              </dl>
+            </DialogContent>
+          </Dialog>
+        )}
       </section>
     )
-  }
-
-  return (
-    <div
-      className={'fy-host dg dg-local dg-host' + (isDictating ? ' is-dictating' : '') + (logOpen ? ' has-log is-logged' : '') + (showInlineDrawer ? ' has-drawer' : '') + hostPanelLayout + narrowDrawerClasses + chatWidthClass + (showLaunch ? ' is-prepared' : '') + (session.hasSession && session.state !== 'Prepared' ? ' is-session-running' : '') + (hasCountdown ? ' has-countdown' : '') + (countdownWarn ? ' is-countdown-warn' : '') + (countdownEnded ? ' is-countdown-done' : '') + (host.bgmMuted ? ' is-bgm-muted' : '') + (revealMode ? ' is-reveal' : '') + (revealLit ? ' is-lit lit' : '') + (revealTitleFormed ? ' t1' : '') + (revealBeamOpen ? ' t2' : '') + (revealRecapVisible ? ' t3' : '') + (isPaused || pauseRestoring ? ' is-paused' : '') + (pauseRestoring ? ' resumed is-resuming' : '')}
-      data-live-scene={showLaunch ? undefined : 'host'}
-      data-size={narrationSize}
-      style={{ '--narration-fs': activeNarrationOption.cssVar } as CSSProperties}
-    >
-      <div className="main-wrap">
-      <div className="fy-host-main">
-        {!prepared && (
-          <HostChatLogPane
-            open={logOpen}
-            messages={host.messages}
-            sessionLabel={session.label}
-            sessionClock={session}
-            hasEarlierMessages={!!host.hasEarlierMessages}
-            isLoadingEarlierMessages={!!host.isLoadingEarlierMessages}
-            isHostSpeaking={host.isSpeaking}
-            logLineIndex={logLineIndex}
-            onLoadEarlier={handleLoadEarlierMessages}
-            onReplay={handleReplayMessage}
-            onCloseLog={onCloseLog}
-            triggerRef={logTriggerRef}
-          />
-        )}
-
-        {showInlineDrawer && (
-          <aside className="fy-drawer fy-glass ctrl" aria-label="场控面板" data-testid="host-ctrl">
-            {stageControlBody}
-          </aside>
-        )}
-
-        <div className="fy-stage-wrap">
-          {!showLaunch && !revealActive && <HostBackdrop state={state} />}
-          {showLaunch ? (
-            qrOpen ? null : (
-            <div className="fy-stage-scroll p3-ready-state" data-testid="chat-scroll">
-              <div className={'p3-veil veil' + (prepReady ? ' is-ready' : '')} aria-hidden="true" />
-              <section
-                className={'p3-empty-state empty-box' + (prepReady ? ' is-leaving' : '')}
-                aria-label={session.hasSession ? undefined : '尚未选择剧本'}
-                aria-hidden={session.hasSession || undefined}
-              >
-                <div className="p3-empty-icon" aria-hidden="true" />
-                <h2 data-testid="empty-title">还没选剧本</h2>
-                <Button variant="outline" data-testid="empty-cta" tabIndex={session.hasSession ? -1 : undefined} onClick={() => void run({ command: 'nav.library', payload: {} })}>去剧本库</Button>
-              </section>
-              <div className={'p3-ready-layout' + (prepReady ? ' ready' : '')} aria-hidden={!session.hasSession || undefined}>
-                  <div className="p3-start-book slide-book" role="img" aria-label={`${session.title || '当前剧本'}封面`}>
-                    <span className="p3-start-book-title" data-testid="slide-book-title" data-title-density={getVerticalTitleDensity(session.title || '未命名剧本')}>
-                      {splitVerticalTitleTokens(session.title || '未命名剧本').map((part, idx) =>
-                        part.atomic ? <span key={idx} className="bt-token">{part.text}</span> : part.text
-                      )}
-                    </span>
-                    <span className="p3-start-book-meta">{totalSeats || '—'} 人 · {session.phases.length} 环</span>
-                  </div>
-                  <section className={'fy-ready-card fy-glass p3-ready-card prep' + (arrivalSeats.length && arrivalSeats.every(s=>s.joined) ? ' all-seated' : '')} aria-label="开局准备" data-testid="prep-panel">
-                    <div className="p3-ready-head">
-                      <div>
-                        <div className="p3-ready-kick" data-testid="prep-kick">准备开局</div>
-                        <h1 className="p3-ready-title" data-testid="prep-title">{session.title || '准备开始这一局'}</h1>
-                      </div>
-                      <span className="p3-ready-meta" data-testid="prep-meta">{totalSeats || '—'} 人 · {session.phases.length} 环</span>
-                    </div>
-                    {prepared && ((Boolean(session.status) && !session.status.startsWith('已装载')) || session.conditions.length > 0) && (
-                      <div className="p3-ready-status">
-                        {session.status && !session.status.startsWith('已装载') && <Status tone={session.statusIsSuccess ? 'success' : 'warning'}>{session.status}</Status>}
-                        {session.conditions.map((condition, index) => <span key={index}>{session.status && !session.status.startsWith('已装载') ? ` · ${condition}` : condition}</span>)}
-                      </div>
-                    )}
-                    <div className="p3-table-wrap">
-                      <div className="p3-table-head">
-                        <span>圆桌入座</span>
-                        <span className="p3-table-head-right">
-                          <span>{tablet?.running ? '已连接设备' : '平板服务未开启'}</span>
-                          {tablet?.running && tablet.qrCodeDataUrl && onOpenQr && (
-                            <button type="button" className="hd-ic" aria-label="平板扫码" title="平板扫码接入" onClick={onOpenQr}>
-                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                <rect x="3" y="3" width="7" height="7" rx="1" />
-                                <rect x="14" y="3" width="7" height="7" rx="1" />
-                                <rect x="3" y="14" width="7" height="7" rx="1" />
-                                <path d="M14 14h3v3h-3zM20 14v3M14 20h6" />
-                              </svg>
-                            </button>
-                          )}
-                        </span>
-                      </div>
-                      <SeatArc key={session.sessionId} seats={arrivalSeats} active={prepReady && prepared} reducedMotion={reducedMotion}
-                        onAdmin={(seat, desired) => {
-                          const devices = tablet?.devices ?? []
-                          const matches = devices.filter(d => (desired ? d.online : (d.online || d.admin)) && (seat.deviceId
-                            ? d.id === seat.deviceId
-                            : d.roleName === seat.name && d.label === seat.device))
-                          if (matches.length !== 1) return false
-                          return run({ command: 'tablet.edit', payload: {
-                            operation: 'device-admin', row: devices.indexOf(matches[0]), column: 0, desired,
-                          } })
-                        }} />
-                    </div>
-                    <div className="p3-ready-foot">
-                      <span role="status" data-testid="prep-hint">{requiresAdmin ? '先点一个座位，选一位管理员' :
-                        (tablet?.running ? toCnNum(arrivalSeats.filter(s=>s.joined).length) + '人已入座' : '等待平板接入') + '，空位可开局后再入座'}</span>
-                      {prepared && startAction
-                        ? <ActionButton action={{...startAction, enabled:startAction.enabled && !requiresAdmin}} run={run} variant="default" size="lg" testId="prep-start" />
-                        : session.hasSession ? <span className="p3-started-label">已开局</span> : <span>等待开局操作</span>}
-                    </div>
-                  </section>
-                </div>
-              {showHostStatus && (
-                <p
-                  data-testid="host-status"
-                  role={hostStatusWarn ? 'alert' : 'status'}
-                  className={'fy-host-status' + (hostStatusWarn ? ' is-warn' : '')}
-                >
-                  {hostStatusText}
-                </p>
-              )}
-            </div>
-            )
-          ) : (
-            <>
-              {hasCountdown && (
-                <HostCountdownHero
-                  phaseNumber={currentPhase?.number}
-                  phaseTitle={session.phaseTitle || currentPhase?.title || '阅读剧本'}
-                  countdownRemaining={countdownRemaining}
-                  countdownEnded={countdownEnded}
-                  countdownPaused={countdownPaused}
-                  countdownWarn={countdownWarn}
-                  countdownFrac={countdownFrac}
-                  sessionPaused={isPaused}
-                  onlineTablets={onlineTabletCount}
-                  run={run}
-                />
-              )}
-              <CueControlBar host={host} run={run} />
-              {hostToast && (
-                <div
-                  data-testid="host-toast"
-                  role={hostToast.warn ? 'alert' : 'status'}
-                  className={'fy-host-toast glass' + (hostToast.warn ? ' is-warn' : '') + (hostToastFading ? ' is-fading' : '')}
-                >
-                  <span>{hostToast.text}</span>
-                  {hostToast.warn && (
-                    <button
-                      type="button"
-                      className="fy-host-toast-close"
-                      aria-label="关闭警告提示"
-                      onClick={() => {
-                        setHostToast(null)
-                        setHostToastFading(false)
-                      }}
-                    >
-                      <X size={13} aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-              )}
-
-
-              {revealMode && (
-                <>
-                  <div className="night" aria-hidden="true" />
-                  <section
-                    className="fy-truth-reveal"
-                    data-testid="truth-reveal"
-                    data-lit={String(revealLit)}
-                    data-title-formed={String(revealTitleFormed)}
-                    data-beam-open={String(revealBeamOpen)}
-                    aria-label="真相揭秘"
-                    tabIndex={revealLit ? 0 : -1}
-                    aria-hidden={!revealLit}
-                  >
-                    <div className="phase fy-truth-phase">
-                      <div className={'kick fy-truth-kick' + (revealTitleFormed ? ' is-on' : '')} data-testid={revealActive ? 'phase-kick' : undefined}>{revealKick}</div>
-                      <h2 className={'ptitle disp fy-truth-title' + (revealTitleFormed ? ' is-formed' : '')} data-testid={revealActive ? 'phase-title' : undefined}>{session.phaseTitle || '真相'}</h2>
-                    </div>
-                    <div className={'slit fy-truth-slit' + (revealBeamOpen ? ' is-open' : '')} aria-hidden="true" />
-                    <div className="truth serif fy-truth-body">
-                      {revealLines.map((line, index) => {
-                        const visible = index < revealVisibleLines
-                        return <p key={index} data-testid={`truth-line-${index + 1}`} data-page-number={index + 1} className={visible ? 'on' : undefined} aria-hidden={!visible}><span className="sr-only">第 {index + 1} 页 / 共 {revealLineCount} 页：</span>{line}</p>
-                      })}
-                    </div>
-                  </section>
-                </>
-              )}
-
-              {renderCorrectionBanner(false)}
-
-              <HostSubtitleStage revealMode={revealMode} {...subtitleStageProps} />
-
-              <HostComposerDock {...composerDockProps} />
-            </>
-          )}
-        </div>
-
-      </div>
-
-      <PhaseTimeline
-        key={session.sessionId}
-        phases={session.phases}
-        advanceAction={advanceAction}
-        revertAction={revertAction}
-        completeAction={revealMode ? completeAction : undefined}
-        checkpointGateBlocked={Boolean(session.checkpointGateBlocked)}
-        revealMode={revealMode}
-        revealActive={revealActive}
-        revealRecapVisible={revealRecapVisible}
-        revealNodeCount={revealNodeCount}
-        launchDraw={launchDraw || (previousSessionStateRef.current === 'Prepared' && session.state !== 'Prepared')}
-        run={run}
-      />
-      </div>
-
-      {showEdgeHandle && (
-        <>
-          <button type="button" className={'edge-handle press' + (edgePulse ? ' pulse' : '')}
-            aria-label="展开场控抽屉" aria-expanded={stageControlOpen}
-            onClick={() => setStageControlOpen(true)}>
-            <i aria-hidden="true" />
-          </button>
-          <PrimitiveSheet modal={false} open={stageControlOpen} onOpenChange={setStageControlOpen}>
-            <SheetContent
-              unstyled
-              side="right"
-              showCloseButton={false}
-              overlayClassName="scrim"
-              aria-describedby={undefined}
-              className="drawer glass"
-              data-testid="host-control-drawer"
-            >
-              <SheetTitle className="sr-only">场控抽屉</SheetTitle>
-              <NarrowStageControlDrawer
-                state={state}
-                run={runControlAction}
-                bgmRun={run}
-                revealAction={revealAction}
-                completeAction={revealMode ? undefined : completeAction}
-                privateAudioAction={privateAudioAction}
-                phaseAudioAction={phaseAudioAction}
-                reducedMotion={reducedMotion}
-                emergencyDmUnlocked={emergencyDmUnlocked}
-                onClose={handleCloseDrawer}
-              />
-            </SheetContent>
-          </PrimitiveSheet>
-        </>
-      )}
-
-      {showSheetControls && (
-        <PrimitiveSheet modal={false} open onOpenChange={setStageControlOpen}>
-          <SheetContent className="sheet fy-control-sheet" showCloseButton={false}>
-            <header className="sheet-header">
-              <SheetTitle>场控抽屉</SheetTitle>
-              <SheetClose asChild>
-                <Button variant="ghost" size="icon" aria-label="关闭场控"><X size={18} /></Button>
-              </SheetClose>
-            </header>
-            <SheetDescription className="sr-only">本局平板、本环材料与流程操作</SheetDescription>
-            <div className="fy-control-sheet-body" data-testid="ctrl-drawer">
-              {stageControlBody}
-            </div>
-          </SheetContent>
-        </PrimitiveSheet>
-      )}
-    </div>
-  )
 }
 
 
@@ -8508,7 +7888,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                         </div>
 
                         {pinState && pinOpen && (
-                          <div className="pin0" data-testid="pairing-takeover-panel" role="region" aria-label="管理员接管码">
+                          <div className="pin0" role="region" data-testid="pairing-takeover-panel" aria-label="管理员接管码">
                             {pinState.isActive && formattedPin ? (
                               <b data-testid="pairing-takeover-pin">{formattedPin}</b>
                             ) : (
