@@ -360,43 +360,22 @@ describe('命令重试安全、选书栅栏、设置串行与 MinerU 探测',()=
     }
   })
 
-  it('checkMineruReadiness 支持实时宿主探测，并在旧宿主不支持探测命令时诚实降级而不伪造可用',async()=>{
+  it('checkMineruReadiness 不再发送未注册的 settings.check-mineru 命令，而是基于快照 setup 诚实推导就绪态',async()=>{
     const {adapter,sent,receive}=setup()
     try {
-      // 1. 宿主支持实时探测
-      const livePromise=adapter.checkMineruReadiness()
-      expect(sent).toHaveLength(1)
-      expect(sent[0].command).toBe('settings.check-mineru')
-      receive({
-        version:1,
-        requestId:sent[0].requestId,
-        epoch,
-        revision:1,
-        ok:true,
-        data:{
-          available:true,
-          status:'ok',
-          errorCode:'OK',
-          summary:'MinerU 4.0.1 实时探测通过',
-          executablePath:'C:\\tools\\mineru.exe',
-          elapsedMs:25,
-        },
-      })
-      await expect(livePromise).resolves.toEqual({
-        status:'ready',
-        available:true,
-        verified:true,
-        source:'live',
-        supported:true,
-        summary:'MinerU 4.0.1 实时探测通过',
-        detail:undefined,
-        errorCode:'OK',
-        executablePath:'C:\\tools\\mineru.exe',
+      // 1. 尚无快照时直接返回 unverified，不发任何 IPC 命令，避免阻塞设置队列
+      await expect(adapter.checkMineruReadiness()).resolves.toMatchObject({
+        status:'unverified',
+        available:null,
+        verified:false,
+        source:'unverified',
+        supported:false,
+        executablePath:null,
         ocrPythonPath:null,
-        elapsedMs:25,
       })
+      expect(sent).toHaveLength(0)
 
-      // 2. 旧宿主缺少探测命令且仅有路径配置时，不得伪造 available: true
+      // 2. 快照仅有路径配置而无探测结果时，不得伪造 available: true
       receive({
         kind:'snapshot',
         version:1,
@@ -404,10 +383,7 @@ describe('命令重试安全、选书栅栏、设置串行与 MinerU 探测',()=
         revision:2,
         data:makeSnapshot(2,{mineruExecutable:'C:\\tools\\mineru.exe',ocrPythonPath:'C:\\py\\python.exe'}),
       })
-      const unsupportedPromise=adapter.checkMineruReadiness()
-      expect(sent).toHaveLength(2)
-      receive({version:1,requestId:sent[1].requestId,epoch,revision:2,ok:false,error:'unsupported-command'})
-      await expect(unsupportedPromise).resolves.toMatchObject({
+      await expect(adapter.checkMineruReadiness()).resolves.toMatchObject({
         status:'unverified',
         available:null,
         verified:false,
@@ -416,8 +392,9 @@ describe('命令重试安全、选书栅栏、设置串行与 MinerU 探测',()=
         executablePath:'C:\\tools\\mineru.exe',
         ocrPythonPath:'C:\\py\\python.exe',
       })
+      expect(sent).toHaveLength(0)
 
-      // 3. 旧宿主返回 unknown-command / invalid-command 且快照带缓存 mineruAvailable 时，诚实返回 cached + verified: false
+      // 3. 快照带缓存 mineruAvailable 时，诚实返回 cached + verified: false
       receive({
         kind:'snapshot',
         version:1,
@@ -425,22 +402,7 @@ describe('命令重试安全、选书栅栏、设置串行与 MinerU 探测',()=
         revision:3,
         data:makeSnapshot(3,{mineruAvailable:true,mineruExecutable:'C:\\tools\\mineru.exe',ocrPythonPath:'C:\\py\\python.exe'}),
       })
-      const cachedPromise=adapter.checkMineruReadiness()
-      expect(sent).toHaveLength(3)
-      receive({version:1,requestId:sent[2].requestId,epoch,revision:3,ok:false,error:'unknown-command'})
-      await expect(cachedPromise).resolves.toMatchObject({
-        status:'ready',
-        available:true,
-        verified:false,
-        source:'cached',
-        supported:false,
-      })
-
-      // 4. 真实 C# 宿主对未实现命令返回 invalid-command 时同样触发诚实降级
-      const invalidCmdPromise=adapter.checkMineruReadiness()
-      expect(sent).toHaveLength(4)
-      receive({version:1,requestId:sent[3].requestId,epoch,revision:3,ok:false,error:'invalid-command'})
-      await expect(invalidCmdPromise).resolves.toMatchObject({
+      await expect(adapter.checkMineruReadiness()).resolves.toMatchObject({
         status:'ready',
         available:true,
         verified:false,
@@ -449,33 +411,50 @@ describe('命令重试安全、选书栅栏、设置串行与 MinerU 探测',()=
         executablePath:'C:\\tools\\mineru.exe',
         ocrPythonPath:'C:\\py\\python.exe',
       })
+      expect(sent).toHaveLength(0)
 
-      // 5. 实时探测显式返回 executablePath: null 时不得回退到旧快照缓存路径，而省略 ocrPythonPath 时仍可回退到快照路径
-      const explicitNullPromise=adapter.checkMineruReadiness()
-      expect(sent).toHaveLength(5)
+      // 4. 快照带非 idle 诊断结果时，优先沿用诊断缓存并保留 cached + verified: false
       receive({
+        kind:'snapshot',
         version:1,
-        requestId:sent[4].requestId,
         epoch,
-        revision:3,
-        ok:true,
-        data:{
-          available:false,
-          status:'warn',
-          errorCode:'MINERU_CLEARED',
-          summary:'未配置 MinerU',
-          executablePath:null,
-        },
+        revision:4,
+        data:makeSnapshot(4,{
+          mineruAvailable:true,
+          mineruExecutable:'C:\\tools\\mineru.exe',
+          ocrPythonPath:'C:\\py\\python.exe',
+          dictationAvailable:false,
+          dictationMode:'Vad',
+          dictationVadSilenceMs:1200,
+          dictationDevice:'',
+          microphones:[],
+          micTesting:false,
+          micLevel:0,
+          diagnostics:{
+            checking:false,
+            mineru:{status:'error',errorCode:'MINERU_MISSING',summary:'未检测到 MinerU',detail:'缺依赖',elapsedMs:18},
+          },
+        }),
       })
-      await expect(explicitNullPromise).resolves.toMatchObject({
+      await expect(adapter.checkMineruReadiness()).resolves.toMatchObject({
         status:'unavailable',
         available:false,
-        verified:true,
-        source:'live',
-        supported:true,
-        executablePath:null,
+        verified:false,
+        source:'cached',
+        supported:false,
+        errorCode:'MINERU_MISSING',
+        summary:'未检测到 MinerU',
+        detail:'缺依赖',
+        elapsedMs:18,
+        executablePath:'C:\\tools\\mineru.exe',
         ocrPythonPath:'C:\\py\\python.exe',
       })
+      expect(sent).toHaveLength(0)
+
+      // 5. adapter 释放后必须拒绝
+      adapter.dispose()
+      await expect(adapter.checkMineruReadiness()).rejects.toThrow('disposed')
+      expect(sent).toHaveLength(0)
     } finally {
       adapter.dispose()
     }
