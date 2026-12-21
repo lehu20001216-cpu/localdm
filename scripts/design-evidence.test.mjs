@@ -189,21 +189,38 @@ test('只读取真实包，过滤流程文件并拒绝歧义标题', t => {
   assert.throws(() => catalog(root))
 })
 
-import { compareNodes, fanOverlap } from './design-parity.mjs'
+import { compareNodes, inspectParity, landmarks, openDesign, showDesign } from './design-parity.mjs'
 import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
-test('宽窄窗口按卡宽计算重叠，独立识别旧壳、SVG、动效及字号偏差', () => {
-  assert.equal(fanOverlap([1], false), -14)
-  assert.equal(fanOverlap([1,1,1,1], true), -50)
-  assert.equal(fanOverlap([1,1,1,1], false), -14)
-  const fan = { ratios: [1,1,1,1], narrow: true, overlap: -50 }
-  const top = { font: 20, paths: ['M1 2'], motion: [{duration: 200}], children: ['BUTTON'] }
-  assert.deepEqual(compareNodes({ fan, top }, { fan, top }), [])
-  const errors = compareNodes({ fan, top, input: {} }, {
-    fan: { ...fan, overlap: -14 }, top: { font: 12, paths: [], motion: [], children: [] },
-  })
-  assert.equal(errors.length, 6)
+test('比对能识别缺构件、位置和字号偏差', () => {
+  const top = { x: 0, y: 0, width: 1600, height: 64, font: 20, radius: 0 }
+  assert.deepEqual(compareNodes({ top }, { top }), [])
+  assert.equal(compareNodes({ top, input: top }, { top: { ...top, font: 12, height: 90 } }).length, 3)
+})
+
+test('第三版每个对照屏的定位构件都在稿里，拿稿子比自己没有偏差，换一屏就报偏差', async t => {
+  const root = fileURLToPath(new URL('../', import.meta.url))
+  const { chromium } = createRequire(path.join(root, 'apps/pc-ui/package.json'))('@playwright/test')
+  if (!fs.existsSync(chromium.executablePath())) return t.skip('本机没有 Playwright 浏览器')
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await openDesign(browser, root, { width: 1920, height: 1032 })
+  const src = fs.readFileSync(path.join(root, 'scripts/verify-design-oracle.mjs'), 'utf8')
+  const scenes = [...src.matchAll(/id: 'pc\/\w+', scene: '(\w+)', design: '(\w+)'/g)]
+  assert.equal(scenes.length, Object.keys(landmarks).length)
+  for (const [, scene, id] of scenes) {
+    await showDesign(page, id)
+    await page.evaluate(() => document.querySelector('#fit').classList.add('v3'))
+    assert.deepEqual((await inspectParity(page, page, scene)).differences, [], scene)
+  }
+  const other = await openDesign(browser, root, { width: 1920, height: 1032 })
+  await showDesign(page, 'p25')
+  await showDesign(other, 'p03')
+  await other.evaluate(() => document.querySelector('#fit').classList.add('v3'))
+  assert.ok((await inspectParity(page, other, 'host')).differences.length > 0)
+  for (const [, id] of src.matchAll(/id: 'rn\/\w+', scene: '\w+', design: '(\w+)'/g)) await showDesign(page, id)
 })
 
 test('阶段检查拒绝未知场景、错误基线和越界未跟踪文件', t => {

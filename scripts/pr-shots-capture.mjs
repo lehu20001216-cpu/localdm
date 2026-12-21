@@ -193,7 +193,6 @@ async function navigateRnPage(page, pageId) {
     const loc = page.locator(selector).first()
     if (await loc.count()) {
       await loc.click({ timeout: 10000 })
-      await page.waitForTimeout(800)
       await waitForStableRender(page)
     } else {
       throw Error(`平板页面 ${pageId} 找不到导航按钮 ${selector}（请确认已连接到真实剧本宿主并进入对应阶段）`)
@@ -221,7 +220,7 @@ async function cmdCapturePc() {
   const bookSource = { title: realBook.bookTitle, packageHash: realBook.packageHash, sourceType: 'real-book' }
   fs.mkdirSync(outDir, { recursive: true })
 
-  const { chromium } = pcRequire('@playwright/test')
+  const { chromium, expect } = pcRequire('@playwright/test')
   const host = await connectHost(chromium, cdp, distDir)
   try {
     for (const vp of viewports) {
@@ -230,6 +229,7 @@ async function cmdCapturePc() {
         await navigatePcPage(host.page, pageId)
         await waitForStableRender(host.page)
         await scanDomForGuard(host.page, pageId)
+        await expect(host.page.locator('#root > *').first()).toBeVisible()
         const buf = await host.page.screenshot({ scale: 'css', animations: 'disabled', caret: 'hide' })
         const prov = buildBaseProvenance({
           gitHead: commit,
@@ -294,7 +294,7 @@ async function cmdCaptureRn() {
 
   fs.mkdirSync(outDir, { recursive: true })
   const srv = await startStaticServer(rnWebDir)
-  const { chromium } = pcRequire('@playwright/test')
+  const { chromium, expect } = pcRequire('@playwright/test')
   const browser = await chromium.launch()
   try {
     const ctx = await browser.newContext({
@@ -308,12 +308,11 @@ async function cmdCaptureRn() {
       const firstSection = pages.find(p => ['rn/book', 'rn/cards', 'rn/talk', 'rn/whisper'].includes(p))?.replace('rn/', '') || 'talk'
       await page.goto(`${srv.url}/?demo=1&stage=inGame&section=${encodeURIComponent(firstSection)}&theme=dark`, { waitUntil: 'domcontentloaded' })
       await page.locator('[data-testid="frame-nav"], [data-testid="nav-talk"], [data-testid="nav-board"]').first().waitFor({ timeout: 20000 })
-      await page.waitForTimeout(800)
       await waitForStableRender(page)
     } else {
       const serverHostPort = new URL(tabletOrigin).host
       await page.goto(`${srv.url}/?server=${encodeURIComponent(serverHostPort)}&theme=dark`, { waitUntil: 'domcontentloaded' })
-      await page.waitForTimeout(1500)
+      await page.waitForLoadState('load')
       await waitForStableRender(page)
 
       // 如果处于选角/大厅且需要进入游戏页，通过真实 UI 点击选择角色或进入大厅
@@ -336,6 +335,7 @@ async function cmdCaptureRn() {
       if (!isDemo) {
         await scanDomForGuard(page, pageId)
       }
+      await expect(page.locator('#root > *').first()).toBeVisible()
       const buf = await page.screenshot({ animations: 'disabled', caret: 'hide' })
       const prov = buildBaseProvenance({
         gitHead: commit,

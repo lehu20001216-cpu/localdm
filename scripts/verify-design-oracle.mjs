@@ -2,7 +2,7 @@
 // 外部设计真值与多代理独立验收硬门禁（External Test Oracle & Legacy-Zero Gate）
 //
 // 用法：
-//   1) 实跑电脑端实时真值比对（左：第二版设计稿 HTML｜右：当前构建或真实 WebView2 CDP）并出并排印样：
+//   1) 实跑电脑端实时真值比对（左：第三版设计稿 HTML｜右：当前构建或真实 WebView2 CDP）并出并排印样：
 //      node scripts/verify-design-oracle.mjs --live [--out .dev-data/design-oracle/latest] [--cdp http://127.0.0.1:9222]
 //   2) 对已有并排截图矩阵目录做跨目标感知与布局结构复核（替代原只查宽高的空心 checks.cjs）：
 //      node scripts/verify-design-oracle.mjs --matrix-dir "<dir>" [--out .dev-data/design-oracle/matrix-audit]
@@ -15,7 +15,7 @@
 //
 // 铁律：任何未在 scripts/design-waivers.json 中登记用户批准日期与原话的旧构件残留、新地标缺失或跨目标布局失配，一律返回非 0 退出码。
 
-import { inspectParity } from './design-parity.mjs'
+import { DESIGN_DIR, DESIGN_FILES, inspectParity, openDesign, showDesign } from './design-parity.mjs'
 import { saveRun, requiredChecks, verifiedRuns, assertSignoff, digest } from './design-evidence.mjs'
 import { connectHost, assertScene, captureBooks, endpoint } from './design-webview.mjs'
 import {
@@ -75,8 +75,8 @@ export function computeUiHash(platform = 'pc') {
       h.update(rel).update('\0').update(fs.readFileSync(abs))
     }
   }
-  for (const rel of ['第二版-电脑全部.html', '第二版-平板全部.html', '新页/电脑.css', '新页/电脑.js', '新页/平板.css', '新页/平板.js']) {
-    const file = path.join(repoRoot, '.local/design/第二版', rel)
+  for (const rel of DESIGN_FILES) {
+    const file = path.join(repoRoot, DESIGN_DIR, rel)
     h.update(rel).update(fs.existsSync(file) ? fs.readFileSync(file) : 'missing')
   }
   if (platform === 'pc') {
@@ -116,6 +116,8 @@ const PAGE_FILE_RULES = [
   { pattern: /^apps\/pc-ui\/src\/SeatArc\./, pages: ['pc/prep'] },
   { pattern: /^apps\/pc-ui\/src\/(ProductionShell|HostBackdrop|HostModelMark|AudioProgressPill|phase-groups)\./, pages: ['pc/startup', 'pc/library', 'pc/settings', 'pc/host', 'pc/prep', 'pc/send', 'pc/truth'] },
   { pattern: /^apps\/pc-ui\/src\/P5Settings\./, pages: ['pc/settings', 'pc/voice'] },
+  { pattern: /^apps\/pc-ui\/src\/(v3\/|styles\/v3\.css$)/, pages: ['pc/library', 'pc/all', 'pc/detail', 'pc/wizard', 'pc/prep', 'pc/host', 'pc/send', 'pc/truth', 'pc/settings', 'pc/voice'] },
+  { pattern: /^apps\/tablet-rn\/src\/v3\//, pages: ['rn/connect', 'rn/lobby', 'rn/pick', 'rn/wait', 'rn/download', 'rn/book', 'rn/manual', 'rn/cards', 'rn/talk', 'rn/whisper'] },
   { pattern: /^apps\/tablet-rn\/src\/(screens\/ConnectScreen|v2-pages\/ConnectView)\./, pages: ['rn/connect'] },
   { pattern: /^apps\/tablet-rn\/src\/(screens\/LobbyScreen|v2-pages\/LobbyView|v2-pages\/StoryPickerModal)\./, pages: ['rn/lobby'] },
   { pattern: /^apps\/tablet-rn\/src\/(screens\/RolePickScreen|v2-pages\/RoleSeatModal)\./, pages: ['rn/pick'] },
@@ -378,13 +380,6 @@ async function inspectRenderedPageContract(page, pageId) {
       return r.width > 2 && r.height > 2 && r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw
     }
     const q = sel => [...document.querySelectorAll(sel)].filter(visible)
-    const isCircularStamp = el => {
-      const r = el.getBoundingClientRect()
-      if (r.width < 68 || r.height < 68) return false
-      const ratio = r.width / r.height
-      return ratio >= 0.86 && ratio <= 1.16
-    }
-
     const legacyResidue = []
     const missingLandmarks = []
     const syntheticViolations = []
@@ -434,142 +429,14 @@ async function inspectRenderedPageContract(page, pageId) {
       })
     }
 
-    const buttons = q('button, [role="button"]')
-    const findBtn = re => buttons.find(b => re.test((b.textContent || '').trim()) || re.test(b.getAttribute('aria-label') || ''))
-
-    if (id === 'pc/library') {
-      // 1) 旧版两排纯色小书脊网格残留检测
-      const books = q('[data-testid^="shelf-book-"], [role="option"], .cv')
-      const rowTops = [...new Set(books.map(b => Math.round(b.getBoundingClientRect().top / 90)))]
-      if (rowTops.length >= 2) {
-        legacyResidue.push({ ruleId: 'legacy-multirow-spine-grid', detail: `书架仍为旧版多行网格（检出 ${rowTops.length} 排小书脊），未改成第二版单排大封面轮播` })
-      }
-      const maxCoverH = books.reduce((m, b) => Math.max(m, b.getBoundingClientRect().height), 0)
-      if (maxCoverH < vh * 0.46) {
-        missingLandmarks.push({ ruleId: 'landmark-hero-cover-scale', detail: `主选中封面高度仅 ${Math.round(maxCoverH)}px（不足视口高度 46%），不符合第二版居中大封面比例` })
-      }
-      const startBtn = findBtn(/^(开局|继续)$/)
-      if (!startBtn || !isCircularStamp(startBtn)) {
-        missingLandmarks.push({ ruleId: 'landmark-circular-cta', detail: '右下主按钮缺失或不是第二版圆印形态' })
-      }
-    } else if (id === 'pc/all') {
-      const dialogs = q('[role="dialog"]')
-      const narrowModal = dialogs.find(d => d.getBoundingClientRect().width < vw * 0.9)
-      if (narrowModal) {
-        legacyResidue.push({ ruleId: 'legacy-boxed-modal', detail: `「全部剧本」是居中窄弹窗（宽 ${Math.round(narrowModal.getBoundingClientRect().width)}px），设计稿要求全屏无框铺开` })
-      }
-    } else if (id === 'pc/detail') {
-      const sheet = document.querySelector('[data-testid="shelf-detail"]')
-      if (sheet && visible(sheet) && sheet.getBoundingClientRect().width < vw * 0.72) {
-        legacyResidue.push({ ruleId: 'legacy-narrow-right-drawer', detail: `「看原件」仍是旧版右侧窄抽屉（宽 ${Math.round(sheet.getBoundingClientRect().width)}px，左半屏旧书架外露），未改成第二版左大封面+右概览全屏页` })
-      }
-      const startBtn = findBtn(/^(开局|继续)$/)
-      if (!startBtn || !isCircularStamp(startBtn)) {
-        missingLandmarks.push({ ruleId: 'landmark-detail-circular-cta', detail: '看原件页缺少右下圆印「开局」主按钮' })
-      }
-    } else if (id === 'pc/wizard') {
-      const maxNumFont = q('*').reduce((m, el) => {
-        const txt = (el.textContent || '').trim()
-        return /^[四五六七八九十\d]{1,2}$/.test(txt) ? Math.max(m, parseFloat(getComputedStyle(el).fontSize) || 0) : m
-      }, 0)
-      if (maxNumFont < 110) {
-        missingLandmarks.push({ ruleId: 'landmark-giant-player-numeral', detail: `导入首页缺少第二版右侧超大号汉字人数（当前最大数字字号仅 ${Math.round(maxNumFont)}px，设计稿为 210px）` })
-      }
-      const nextBtn = findBtn(/继续|下一步|收入/)
-      if (!nextBtn || !isCircularStamp(nextBtn)) {
-        legacyResidue.push({ ruleId: 'legacy-wizard-pill-footer', detail: '导入向导底部仍是旧版长条/药丸按钮，未改成右下圆印' })
-      }
-    } else if (id === 'pc/prep') {
-      const startBtn = findBtn(/开始/)
-      if (startBtn && !isCircularStamp(startBtn)) {
-        legacyResidue.push({ ruleId: 'legacy-prep-pill-cta', detail: '开局入座主按钮不是圆印（当前为旧版宽药丸/椭圆文本「开始这一局」）' })
-      }
-      const hasRoomCode = q('*').some(el => /^\d{4}$/.test((el.textContent || '').trim()) && parseFloat(getComputedStyle(el).fontSize) >= 72)
-      if (!hasRoomCode) {
-        missingLandmarks.push({ ruleId: 'landmark-center-qr-roomcode', detail: '开局入座圆桌中央缺少大字号四位房间码与扫码区' })
-      }
-    } else if (id === 'pc/host') {
-      const oldDrawer = document.querySelector('[data-testid="host-control-drawer"], .fy-drawer')
-      if (oldDrawer && visible(oldDrawer)) {
-        legacyResidue.push({ ruleId: 'legacy-boxed-host-drawer', detail: '主持页右侧仍是旧版放映厅折叠卡片盒（平板/指引抽屉），未改成无框大时钟+圆头像+曲目条' })
-      }
-      const hasBigClock = q('*').some(el => /^\d{1,2}:\d{2}$/.test((el.textContent || '').trim()) && parseFloat(getComputedStyle(el).fontSize) >= 60)
-      if (!hasBigClock) {
-        missingLandmarks.push({ ruleId: 'landmark-host-giant-clock', detail: '主持页右上缺少第二版独立大号宋体时钟（>=60px）' })
-      }
-      const advPill = buttons.find(b => /进入第.+环/.test((b.textContent || '').trim()) && b.getBoundingClientRect().width > b.getBoundingClientRect().height * 1.3)
-      if (advPill) {
-        legacyResidue.push({ ruleId: 'legacy-bottom-pill-advance', detail: '主持页底部仍是旧版进度长栏+药丸按钮「进入第X环」，未改成右下分段环形按住拨盘' })
-      }
-    } else if (id === 'pc/send') {
-      const oldSidebarSelect = document.querySelector('[data-testid="ctrl-send-private-clue"]')
-      if (oldSidebarSelect && visible(oldSidebarSelect) && oldSidebarSelect.getBoundingClientRect().width < vw * 0.5) {
-        legacyResidue.push({ ruleId: 'legacy-sidebar-private-clue', detail: '私发线索仍是塞在右侧窄栏里的下拉选择器，未改成第二版全屏扇形实体卡墙+底排玩家头像投递' })
-      }
-    } else if (id === 'pc/truth') {
-      const oldDrawer = document.querySelector('[data-testid="host-control-drawer"], .fy-drawer')
-      if (oldDrawer && visible(oldDrawer)) {
-        legacyResidue.push({ ruleId: 'legacy-drawer-on-truth', detail: '终章揭晓页右侧仍挂着旧版平板场控盒，破坏全屏揭秘构图' })
-      }
-      const hasVerticalHeroTitle = q('h1, h2, [role="heading"]').some(el => {
-        const st = getComputedStyle(el)
-        const r = el.getBoundingClientRect()
-        return (st.writingMode.includes('vertical') || r.height > r.width * 1.6) && parseFloat(st.fontSize) >= 68
-      })
-      if (!hasVerticalHeroTitle) {
-        missingLandmarks.push({ ruleId: 'landmark-vertical-truth-title', detail: '终章揭晓页缺少左侧超大竖排标题（设计稿 112px vertical-rl）' })
-      }
-    } else if (id === 'pc/settings') {
-      const voiceCombo = buttons.find(b => b.getAttribute('role') === 'combobox' && /音色|晓晓|声音/.test((b.getAttribute('aria-label') || '') + (b.textContent || '')))
-      if (voiceCombo) {
-        legacyResidue.push({ ruleId: 'legacy-voice-dropdown-select', detail: '设置「主持人」页仍用旧版下拉框选朗读音色，未改成第二版 8 列并排可视化声波柱画廊' })
-      }
-    } else if (id === 'pc/voice') {
-      const settingsHeading = q('h1, h2, [data-testid="settings-title"]').find(el => (el.textContent || '').trim() === '设置')
-      if (settingsHeading) {
-        legacyResidue.push({ ruleId: 'legacy-inline-voice-enrollment-box', detail: '录自己的声音仍是嵌在「设置」表单里的红色小段落框（左侧设置导航仍在），未改成第二版全屏居中大字提词+底部贯通声波' })
-      }
-    } else if (id === 'rn/connect') {
-      const modePill = findBtn(/输入地址|相机不可用/)
-      if (modePill && modePill.getBoundingClientRect().top < 90) {
-        legacyResidue.push({ ruleId: 'legacy-rn-connect-top-mode-pills', detail: '平板连接页右上仍是旧版胶囊分段切换条（扫码/输入地址/相机不可用），设计稿无此分段框' })
-      }
-      const cta = findBtn(/^(连接|搜索中)$/)
-      if (!cta || !isCircularStamp(cta)) {
-        legacyResidue.push({ ruleId: 'legacy-rn-connect-pill-cta', detail: '平板连接页主按钮仍是旧版窄药丸「连接」，未改成右下圆印' })
-      }
-    } else if (id === 'rn/lobby') {
-      const pillPick = buttons.find(b => /按住选定/.test((b.textContent || '').trim()) && b.getBoundingClientRect().width > b.getBoundingClientRect().height * 1.35)
-      if (pillPick) {
-        legacyResidue.push({ ruleId: 'legacy-rn-lobby-pill-cta', detail: '平板大厅选本按钮仍是居中长药丸「按住选定，开始选角」，未改成右下圆印「按住」' })
-      }
-    } else if (id === 'rn/pick') {
-      const pillClaim = buttons.find(b => /按住认领/.test((b.textContent || '').trim()) && b.getBoundingClientRect().width > b.getBoundingClientRect().height * 1.35)
-      if (pillClaim) {
-        legacyResidue.push({ ruleId: 'legacy-rn-pick-pill-cta', detail: '平板选角按钮仍是旧版长药丸「按住认领」，未改成右下圆印「按住」' })
-      }
-      const hasTallVerticalName = q('*').some(el => {
-        const r = el.getBoundingClientRect()
-        const fs = parseFloat(getComputedStyle(el).fontSize) || 0
-        return r.left < vw * 0.35 && (r.height > r.width * 1.5 || fs >= 78) && r.height >= 160
-      })
-      if (!hasTallVerticalName) {
-        missingLandmarks.push({ ruleId: 'landmark-rn-pick-vertical-hero-name', detail: '平板选角缺少左侧超大竖排角色名（设计稿 116px 竖排 + 全屏铺满角色画，现状为横排标题+右方色块盒）' })
-      }
-    } else if (id === 'rn/talk' || id === 'rn/whisper') {
-      const talkTab = document.querySelector('[data-testid="tab-talk"]') || findBtn(/^对话$/)
-      if (talkTab) {
-        let p = talkTab.parentElement
-        while (p && p !== document.body) {
-          const r = p.getBoundingClientRect()
-          const st = getComputedStyle(p)
-          if (r.width >= 240 && r.width <= 620 && r.height <= 84 && parseFloat(st.borderRadius) >= 16 && st.backgroundColor !== 'rgba(0, 0, 0, 0)' && st.backgroundColor !== 'transparent') {
-            legacyResidue.push({ ruleId: 'legacy-rn-bottom-pill-dock', detail: '平板底栏五入口仍包在旧版悬浮药丸底座盒里，未改成第二版无底座纯文字底栏' })
-            break
-          }
-          p = p.parentElement
-        }
-      }
+    // 第三版外壳：电脑根节点带 .v3，平板局内页有左侧（竖屏在底部）的 读/查/说 主导航
+    if (id.startsWith('pc/')) {
+      if (!q('.v3').length) missingLandmarks.push({ ruleId: 'landmark-v3-root', detail: '页面没有套上第三版外壳（缺少可见的 .v3 根节点）' })
+      const old = q('[class]').filter(el => [...el.classList].some(c => c.startsWith('v2-')))
+      if (old.length) legacyResidue.push({ ruleId: 'legacy-v2-shell', detail: `仍有 ${old.length} 个可见的第二版构件（v2-*）` })
+    } else if (['rn/book', 'rn/manual', 'rn/cards', 'rn/talk', 'rn/whisper'].includes(id)) {
+      if (!q('[data-testid="v3-rail"]').length) missingLandmarks.push({ ruleId: 'landmark-v3-rail', detail: '缺少 读/查/说 主导航（v3-rail）' })
+      if (q('[data-testid="frame-nav"]').length) legacyResidue.push({ ruleId: 'legacy-rn-seven-tabs', detail: '仍显示第二版的七个标签' })
     }
 
     return { legacyResidue, missingLandmarks, syntheticViolations, fallbackViolations }
@@ -787,35 +654,33 @@ function auditExistingMatrixDir(matrixDir, outDir) {
 // ---------- 6. 模式 B：实时渲染外部设计稿 HTML vs 当前产品，做 DOM 旧壳清零 + 跨目标视觉比对（--live） ----------
 
 const PC_SCENES = [
-  { id: 'pc/library', scene: 'library', refIdx: 0, start: 'library' },
-  { id: 'pc/all', scene: 'all', refIdx: 0, start: 'library' },
-  { id: 'pc/detail', scene: 'detail', refIdx: 6, start: 'library' },
-  { id: 'pc/wizard', scene: 'wizard', refIdx: 7, start: 'wizard' },
-  { id: 'pc/prep', scene: 'prep', refIdx: 5, start: 'prep' },
-  { id: 'pc/host', scene: 'host', refIdx: 3, start: 'host' },
-  { id: 'pc/send', scene: 'send', refIdx: 4, start: 'send' },
-  { id: 'pc/truth', scene: 'truth', refIdx: 8, start: 'truth' },
-  { id: 'pc/settings', scene: 'settings', refIdx: 1, start: 'settings' },
-  { id: 'pc/voice', scene: 'voice', refIdx: 2, start: 'settings' },
+  { id: 'pc/library', scene: 'library', design: 'p03', start: 'library' },
+  { id: 'pc/all', scene: 'all', design: 'p04', start: 'library' },
+  { id: 'pc/detail', scene: 'detail', design: 'p07', start: 'library' },
+  { id: 'pc/wizard', scene: 'wizard', design: 'p16', start: 'wizard' },
+  { id: 'pc/prep', scene: 'prep', design: 'p23', start: 'prep' },
+  { id: 'pc/host', scene: 'host', design: 'p25', start: 'host' },
+  { id: 'pc/send', scene: 'send', design: 'p39', start: 'send' },
+  { id: 'pc/truth', scene: 'truth', design: 'p40', start: 'truth' },
+  { id: 'pc/settings', scene: 'settings', design: 'p41', start: 'settings' },
+  { id: 'pc/voice', scene: 'voice', design: 'p49', start: 'settings' },
 ]
 
 const RN_SCENES = [
-  { id: 'rn/connect', scene: 'connect', refIdx: 6, parity: 't1s1' },
-  { id: 'rn/lobby', scene: 'lobby', refIdx: 7, parity: 't1s4' },
-  { id: 'rn/pick', scene: 'pick', refIdx: 0, parity: 't2s1' },
-  { id: 'rn/wait', scene: 'wait', refIdx: 8, parity: 'sH' },
-  { id: 'rn/download', scene: 'download', refIdx: 9, parity: 't2s3' },
-  { id: 'rn/book', scene: 'book', refIdx: 1, parity: 't3s2' },
-  { id: 'rn/manual', scene: 'manual', refIdx: 4, parity: 't3xs2' },
-  { id: 'rn/cards', scene: 'cards', refIdx: 2, parity: 't5s1' },
-  { id: 'rn/talk', scene: 'talk', refIdx: 3, parity: 't6s1' },
-  { id: 'rn/whisper', scene: 'whisper', refIdx: 5, parity: 't6s6' },
+  { id: 'rn/connect', scene: 'connect', design: 't01' },
+  { id: 'rn/lobby', scene: 'lobby', design: 't03' },
+  { id: 'rn/pick', scene: 'pick', design: 't05' },
+  { id: 'rn/wait', scene: 'wait', design: 't04' },
+  { id: 'rn/download', scene: 'download', design: 't08' },
+  { id: 'rn/book', scene: 'book', design: 't10' },
+  { id: 'rn/manual', scene: 'manual', design: 't18' },
+  { id: 'rn/cards', scene: 'cards', design: 't20' },
+  { id: 'rn/talk', scene: 'talk', design: 't27' },
+  { id: 'rn/whisper', scene: 'whisper', design: 't35' },
 ]
 
 async function runLiveAudit(outDir) {
-  const designDir = path.join(repoRoot, '.local/design/第二版')
-  const pcDesignHtml = path.join(designDir, '第二版-电脑全部.html')
-  const rnDesignHtml = path.join(designDir, '第二版-平板全部.html')
+  const designHtml = path.join(repoRoot, DESIGN_DIR, DESIGN_FILES[0])
   const distDir = path.join(repoRoot, 'apps/pc-ui/dist')
   const rnWebDirRaw = argValue('rn-web-dir', '')
   const rnWebDir = rnWebDirRaw ? path.resolve(rnWebDirRaw) : ''
@@ -871,8 +736,8 @@ async function runLiveAudit(outDir) {
   if (pcToRun.length && !cdp) {
     throw Error('PC 端实本验收必须连接真实 WebView2 宿主（--cdp http://127.0.0.1:<端口>）与真实剧本目录（--books-root），禁止回退到合成模拟桥')
   }
-  if (pcToRun.length && !fs.existsSync(pcDesignHtml)) {
-    console.error(`找不到本机外部设计稿真值：${pcDesignHtml}`)
+  if (pcToRun.length && !fs.existsSync(designHtml)) {
+    console.error(`找不到本机外部设计稿真值：${designHtml}`)
     process.exit(2)
   }
   if (pcToRun.length && !fs.existsSync(path.join(distDir, 'index.html'))) {
@@ -897,7 +762,7 @@ async function runLiveAudit(outDir) {
     const catalogJson = await catalogRes.json()
     validateTabletRealBookCatalog(catalogJson, realBook)
   }
-  if (rnToRun.length && (!fs.existsSync(rnDesignHtml) || !fs.existsSync(path.join(rnWebDir, 'index.html')))) {
+  if (rnToRun.length && (!fs.existsSync(designHtml) || !fs.existsSync(path.join(rnWebDir, 'index.html')))) {
     console.error(`找不到平板设计稿或 Expo Web 导出产物：${rnWebDir}`)
     process.exit(2)
   }
@@ -934,58 +799,10 @@ async function runLiveAudit(outDir) {
           books = await captureBooks(host.page, booksRoot, outDir, argValue('book') || realBook.bookTitle, provenance)
         }
       }
-      const refCtx = await browser.newContext({ viewport, locale: 'zh-CN', deviceScaleFactor: 1, reducedMotion: 'reduce' })
-      await refCtx.route('**/*', async route => {
-        const u = new URL(route.request().url())
-        if (u.origin !== 'https://design.local') return route.abort()
-        const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '')
-        const file = path.resolve(designDir, rel)
-        const rootPrefix = (path.resolve(designDir) + path.sep).toLowerCase()
-        if (!file.toLowerCase().startsWith(rootPrefix) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
-          return route.fulfill({ status: 404, body: '' })
-        }
-        return route.fulfill({ path: file })
-      })
-      const refPage = await refCtx.newPage()
-      await refPage.goto('https://design.local/第二版-电脑全部.html', { waitUntil: 'domcontentloaded' })
-      /* eslint-disable no-undef */
-      await refPage.waitForFunction(() => typeof go === 'function' && typeof S === 'object')
-      await refPage.addStyleTag({
-        content:
-          '#fit{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;margin:0!important;overflow:hidden!important;z-index:9999!important;} #s{transform-origin:0 0!important;box-shadow:none!important;border-radius:0!important} #pick,#st2{display:none!important}',
-      })
+      const refPage = await openDesign(browser, repoRoot, viewport)
 
       for (const item of pcToRun) {
-        await refPage.evaluate(({ c, scene }) => {
-          S.day = false
-          S.nw = window.innerWidth <= 1100
-          S.all = false
-          go(c)
-          clr()
-          S.play = false
-          S.pic = 45
-          if (scene === 'all') S.all = true
-          if (scene === 'voice') S.rec = 'idle'
-          draw()
-          clr()
-          const el = document.querySelector('#s')
-          const fit = document.querySelector('#fit')
-          const w = el.offsetWidth
-          const h = el.offsetHeight
-          const scale = Math.min(window.innerWidth / w, window.innerHeight / h)
-          fit.style.background = getComputedStyle(el).getPropertyValue('--bg')
-          el.style.setProperty(
-            'transform',
-            `translate(${(window.innerWidth - w * scale) / 2}px,${(window.innerHeight - h * scale) / 2}px) scale(${scale})`,
-            'important',
-          )
-        }, { c: item.refIdx, scene: item.scene })
-        /* eslint-enable no-undef */
-        await refPage.evaluate(async () => {
-          await Promise.all([...document.images].filter(i => i.currentSrc).map(i => i.decode().catch(() => null)))
-          await document.fonts.ready
-          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-        })
+        await showDesign(refPage, item.design)
         const refGeom = await refPage.evaluate(() => ({
           bodyRect: document.body.getBoundingClientRect().toJSON(),
         }))
@@ -1054,7 +871,7 @@ async function runLiveAudit(outDir) {
           throw Error(`页面 ${item.id} 出现横向溢出: ${prodGeom.scrollWidth} > ${prodGeom.clientWidth}`)
         }
         const domAudit = await inspectRenderedPageContract(prodPage, item.id)
-        const parity = await inspectParity(refPage, prodPage, item.scene, item.refIdx)
+        const parity = await inspectParity(refPage, prodPage, item.scene)
         const rightBuf = await prodPage.screenshot(host ? { scale: 'css' } : { animations: 'disabled', caret: 'hide' })
         await prodCtx?.close()
 
@@ -1100,61 +917,15 @@ async function runLiveAudit(outDir) {
           fallbackViolations,
         })
       }
-      await refCtx.close()
+      await refPage.context().close()
     }
 
     if (rnToRun.length) {
       const rnViewport = { width: 1194, height: 834 }
-      const refRnCtx = await browser.newContext({ viewport: rnViewport, locale: 'zh-CN', deviceScaleFactor: 1, reducedMotion: 'reduce' })
-      await refRnCtx.route('**/*', async route => {
-        const u = new URL(route.request().url())
-        if (u.origin !== 'https://design.local') return route.abort()
-        const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '')
-        const file = path.resolve(designDir, rel)
-        const rootPrefix = (path.resolve(designDir) + path.sep).toLowerCase()
-        if (!file.toLowerCase().startsWith(rootPrefix) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
-          return route.fulfill({ status: 404, body: '' })
-        }
-        return route.fulfill({ path: file })
-      })
-      const refRnPage = await refRnCtx.newPage()
-      await refRnPage.goto('https://design.local/第二版-平板全部.html', { waitUntil: 'domcontentloaded' })
-      /* eslint-disable no-undef */
-      await refRnPage.waitForFunction(() => typeof go === 'function' && typeof S === 'object')
-      await refRnPage.addStyleTag({
-        content:
-          '#fit{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;margin:0!important;overflow:hidden!important;z-index:9999!important;} #p{transform-origin:0 0!important;box-shadow:none!important;border-radius:0!important} #pick,#st2{display:none!important}',
-      })
+      const refRnPage = await openDesign(browser, repoRoot, rnViewport)
 
       for (const item of rnToRun) {
-        await refRnPage.evaluate(({ c, scene }) => {
-          S.day = false
-          S.v = false
-          go(c)
-          clr()
-          S.play = false
-          if (scene === 'wait') S.rs = '等'
-          if (scene === 'download') S.dl = 46
-          draw()
-          clr()
-          const el = document.querySelector('#p')
-          const fit = document.querySelector('#fit')
-          const w = el.offsetWidth
-          const h = el.offsetHeight
-          const scale = Math.min(window.innerWidth / w, window.innerHeight / h)
-          fit.style.background = getComputedStyle(el).getPropertyValue('--bg')
-          el.style.setProperty(
-            'transform',
-            `translate(${(window.innerWidth - w * scale) / 2}px,${(window.innerHeight - h * scale) / 2}px) scale(${scale})`,
-            'important',
-          )
-        }, { c: item.refIdx, scene: item.scene })
-        /* eslint-enable no-undef */
-        await refRnPage.evaluate(async () => {
-          await Promise.all([...document.images].filter(i => i.currentSrc).map(i => i.decode().catch(() => null)))
-          await document.fonts.ready
-          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-        })
+        await showDesign(refRnPage, item.design)
         const refRnGeom = await refRnPage.evaluate(() => ({
           bodyRect: document.body.getBoundingClientRect().toJSON(),
         }))
@@ -1234,7 +1005,7 @@ async function runLiveAudit(outDir) {
           fallbackViolations,
         })
       }
-      await refRnCtx.close()
+      await refRnPage.context().close()
     }
   } finally {
     await host?.browser.close()
@@ -1300,7 +1071,7 @@ async function runLiveAudit(outDir) {
   const lines = [
     '采集模式 ' + mode + ' · 本次范围 ' + results.map(r => r.pageId).join(', '),
     failed.length
-      ? `# ❌ 实时外部设计真值门禁驳回（${failed.length}/${results.length} 页未按第二版设计稿落地）`
+      ? `# ❌ 实时外部设计真值门禁驳回（${failed.length}/${results.length} 页未按第三版设计稿落地）`
       : `# ✅ 实时外部设计真值机器门禁通过（${results.length}/${results.length} 页，仅本次范围，仍需独立审查）`,
     '',
     `- 代码指纹：\`${uiHash}\`｜Git HEAD：\`${provenance.branch}@${provenance.shortHead}\`（${provenance.dirty ? `脏工作区 ${provenance.dirtyCount} 项` : 'clean'}）｜生效用户豁免：**${waivers.length} 条**`,
