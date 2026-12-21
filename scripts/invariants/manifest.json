@@ -56,33 +56,9 @@
       ]
     },
     {
-      "id": "R3",
-      "category": "阅读",
-      "summary": "双指捏合从单页进入左右两页书本跨页，反向张开回到单页",
-      "probes": [
-        {
-          "file": "apps/tablet-rn/src/data/bookLayout.ts",
-          "mustMatch": [
-            "export function bookPair",
-            "export function limitBookPage",
-            "export function stepBookSpreadWithCover"
-          ],
-          "description": "书本跨页布局与翻页边界计算函数存在"
-        },
-        {
-          "file": "apps/tablet-rn/src/screens/ReaderScreen.tsx",
-          "mustMatch": [
-            "onSpread:",
-            "app\\.setReadingLayout\\('spread'\\)"
-          ],
-          "description": "阅读页保留单页与双页跨页切换回调"
-        }
-      ]
-    },
-    {
       "id": "R4",
       "category": "阅读",
-      "summary": "单击一页放大，横屏竖屏一致；放大后点页面外空白退出",
+      "summary": "双击一页放大，横屏竖屏一致；翻页保持大小，再双击或点页面外空白退回",
       "probes": [
         {
           "file": "apps/tablet-rn/src/screens/ReaderScreen.tsx",
@@ -301,7 +277,7 @@
     {
       "id": "V5",
       "category": "可见性与主题",
-      "summary": "每本剧本按原画动态取色且日夜对比度不降级；无封面色时回退默认主题底色",
+      "summary": "第三版固定配色，正文、次级和按钮文字对比度不降级",
       "probes": [
         {
           "file": "apps/pc-ui/scripts/check-contrast.mjs",
@@ -310,16 +286,6 @@
             "WCAG 2\\.2"
           ],
           "description": "PC 端对比度检查脚本守卫日夜文字与控件对比度"
-        },
-        {
-          "file": "apps/tablet-rn/src/v2/theme.tsx",
-          "mustMatch": [
-            "export const V2_COVER_PALETTES",
-            "export function resolveV2Colors",
-            "if\\s*\\(!palette\\s*\\|\\|\\s*palette\\.isDark\\s*!==\\s*dark\\)\\s*return\\s+base",
-            "const\\s+luminance\\s*="
-          ],
-          "description": "平板端 v2 主题系统保留动态取色、无封面默认主题回退与亮度对比度保护"
         }
       ]
     },

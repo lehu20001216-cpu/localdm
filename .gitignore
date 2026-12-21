@@ -22,6 +22,16 @@
 !/.local/design/第二版/给dot的提示词.md
 !/.local/design/第二版/新页/
 !/.local/design/第二版/图深/
+!/.local/design/第三版/
+/.local/design/第三版/*
+!/.local/design/第三版/第三版.html
+!/.local/design/第三版/功能对照.md
+!/.local/design/第三版/源/
+!/.local/design/第三版/图/
+!/.local/design/第三版/字/
+!/.local/design/第三版/后/
+/.local/design/第三版/字/shou.*
+/.local/design/第三版/字/*.txt
 /data/
 /artifacts/
 /TestResults/

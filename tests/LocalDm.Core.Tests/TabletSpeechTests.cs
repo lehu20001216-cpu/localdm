@@ -368,8 +368,10 @@ public sealed class TabletSpeechTests
         var t2 = Task.Run(() => service.SayAsync("session-2", "平板2抢先"));
 
         var results = await Task.WhenAll(t1, t2);
-        Assert.Single(results, r => r.Code == TabletSayCode.Accepted);
-        Assert.Single(results, r => r.Code == TabletSayCode.Busy);
+        // 主持人忙时后到的一条排队（REQ-0305）；两条恰好同时到达时仍可能回「忙」。
+        Assert.All(results, r => Assert.True(r.Code is TabletSayCode.Accepted or TabletSayCode.Busy));
+        Assert.Contains(results, r => r.Code == TabletSayCode.Accepted);
+        Assert.Single(speech.Calls);
     }
 
     [Fact]

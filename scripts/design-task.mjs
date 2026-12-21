@@ -19,7 +19,7 @@ if (!selected) {
 }
 const since = option('--since') || prior?.base || 'HEAD'
 const base = git('rev-parse', '--verify', since + '^{commit}')
-const design = path.join(root, '.local/design/第二版/第二版-电脑全部.html')
+const design = path.join(root, '.local/design/第三版/第三版.html')
 const designHash = fs.existsSync(design) ? digest(fs.readFileSync(design)) : null
 const gate = ['scripts/verify-design-oracle.mjs', '--stage-gate', '--allow-pages', selected, '--since', base]
 if (args.includes('--staged')) gate.push('--staged')

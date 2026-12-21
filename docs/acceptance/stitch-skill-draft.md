@@ -32,17 +32,32 @@ description: 在 localdm 仓库里找问题、写建议、出方案、开 PR 之
 - 手指写字只在角色本里生效，黑板只认笔。
 - 不强行切换别人平板上的画面，只给提示，由对方自己点。
 - 不新增合并审批、盲审、签字之类的流程和门禁。
-- 界面设计不归你。不自行改版式、配色、文案风格。需求要求动界面时，先读 `DESIGN.md`，只改点名的那一处，不丢现有功能，不加说明文字，界面文字不用 ✓ → ← ›。
+- 界面设计不归你。版式、配色、文案一律照第三版设计稿（见第三节），只改需求点名的屏。不丢现有功能，不加稿里没有的说明文字，界面文字不用 ✓ → ← ›。
 
-## 三、怎么修
+## 三、照第三版设计稿施工
+
+现行设计稿在 `.local/design/第三版/`，第二版停用。开工前按顺序读：`功能对照.md` 里自己那几屏的行、`源/电脑.js` 或 `源/平板.js` 里对应屏号的函数、`源/屏.css`、`后/<屏号>.webp`、`docs/INVARIANTS.md`。
+
+- 只做需求里点名的屏号。「一起放进来的旧功能」每一条都要在新界面点得到，用本屏已有的构件放。
+- 稿里没有的状态、数据、弹层，不自己设计。停下来在 PR 或方案里问，那一条状态填「未完成」。
+- 电脑：直接移植稿子的 HTML 和 CSS。页面根节点带 `.v3`，构件保留 `屏.css` 的类名，样式全部写在 `.v3` 作用域里。被换掉的旧样式和旧组件删掉，不叠在旧壳上。
+- 平板：用 React Native 原生组件重写，不嵌网页。新界面放 `apps/tablet-rn/src` 下的 `v3/`，局内主导航的 `testID` 是 `v3-rail`。最低 iOS 16.4。
+- 公共样式和组件由 A1、A2 两包先立好，后面的包直接用，不另写一份。确实要改公共件时，只加不改已有的行为。
+- 数据必须来自真实的程序状态。不写死示例名字、数字、文案，不拿别的图顶替。
+- 图标用仓库里已有的图标和稿子里的 SVG，不加依赖。
+- 大文件（`ProductionShell.tsx`、`ReaderScreen.tsx`、`ReaderView.tsx`）一次只有一个包在改。新界面拆成新文件，大文件里只留接线。
+- 翻页：前后几页提前合成图片常驻，手指移动时只在 UI 线程改角度，不触发 React 重渲染，不临时新建画布。落定后再把能写字的画布盖回来。
+
+## 四、怎么修
 
 - 先复现，再修行为出错的源头。复现不了，就写清缺什么信息，状态填「未完成」。
 - 只改该需求 `allowed_paths` 里的文件。不顺手重构，不加没人要的选项。
 - 一个 PR 只解决一件用户能感觉到的事。互相依赖的才合在一起。
-- 不能改 `docs/acceptance/requirements.yaml`、`tests/acceptance/`、`scripts/acceptance/`、`.github/workflows/acceptance*.yml`。测试不过就改业务代码。
+- 不能改 `docs/acceptance/requirements.yaml`、`tests/acceptance/`、`scripts/acceptance/`、`.github/workflows/acceptance*.yml`。测试不过就改业务代码。也不改 `scripts/verify-design-oracle.mjs`、`scripts/design-*.mjs`、`scripts/design-waivers.json`、`docs/INVARIANTS.md`、`scripts/invariants/`；行为没变、只是代码挪了位置导致底线探针报红时，在 PR 里写明，由验收方改。
+- 旧界面的组件测试因为换了界面而失败时，保留它验证的行为，改写成针对新界面的断言。不许删掉或跳过。
 - 做需求时发现别的问题，写进 `docs/acceptance/proposals/` 的一个 `.md`：现象、复现步骤、文件和行号。不顺手修。
 
-## 四、怎样才算完成
+## 五、怎样才算完成
 
 每条需求交 `docs/acceptance/reports/<编号>.json`，格式见 `docs/acceptance/design.md` 第 2 节。`status` 这样填：
 
@@ -55,7 +70,7 @@ description: 在 localdm 仓库里找问题、写建议、出方案、开 PR 之
 - 真机清单必须对着这条需求的 `quote` 写，步骤要能重现用户说的那个现象。反例：用户说「同意推进」按钮是灰的，清单却在测麦克风。
 - `command` 只能用这条需求 `tests` 里列的命令，`evidence` 必须是仓库里存在的文件。
 
-## 五、PR 正文
+## 六、PR 正文
 
 按这个顺序，用大白话写：
 1. 来源：需求编号或用户原话。

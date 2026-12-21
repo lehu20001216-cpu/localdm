@@ -37,7 +37,7 @@
 - Current state: `HANDOFF.md`（仅作最新基线指针，详细实况以 `git log -n 10` 与 `docs/audit/` 为准）
 - 画稿、改界面、翻新页面前先读 `DESIGN.md`，先发它要求的三行再动手。
 - UI/UX review & mockup-adaptation standards: `CODING_STANDARDS.md`
-- Active v2 UI design oracle (PC + Tablet HTML): `.local/design/第二版/` (the legacy ui-redesign drafts are retired; PC shares Chromium WebView2 and ports design HTML/CSS/SVG directly)
+- 现行界面设计稿（电脑和平板 115 屏）：`.local/design/第三版/`，先读里面的 `功能对照.md`。第二版已停用。电脑直接移植稿子的 HTML/CSS，平板用原生组件重写。
 - Behavioral safety invariants & mutation probe: `docs/INVARIANTS.md` + `python scripts/invariants/mutate.py --check`
 
 ## Rules and what enforces them
