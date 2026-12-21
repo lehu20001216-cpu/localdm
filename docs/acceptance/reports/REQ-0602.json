@@ -1,0 +1,20 @@
+{
+  "requirement": "REQ-0602",
+  "claims": [
+    {
+      "statement": "已将第三版设计稿 .local/design/第三版/源/屏.css 中电脑端变量（.lit/.dim、--mark、--ink、--paper、--song、--hei）与全部原始类名严格限定在 .v3 作用域内移植到 apps/pc-ui/src/styles/v3.css 并在 apps/pc-ui/src/main.tsx 引入；已在 apps/pc-ui/src/v3/ 建立顶栏（V3TopBar/V3WindowControls/V3PhaseTrack）、按住按钮（V3HoldButton）、磨砂输入胶囊（V3InputCapsule）、模型标志（V3ModelBadge/V3ModelLogo，复用 publicHostModelLabel 与稿中 Claude/GPT SVG 图标满足 T5）、弹层与对话框（V3Popover/V3Dialog）、开关（V3Switch）、分段选择（V3SegmentedControl）及基础按钮原语（V3Button/V3TextButton/V3IconButton）。全部新增组件均已补齐键盘操作、按住不足时长不触发/满时长仅触发一次、禁用态拦截、减少动效不播动画及 .v3 作用域隔离的行为测试，且未修改现有页面。待真机核查清单（对照 REQ-0602 原话「我的意思是按照你的第三版设计稿全做」）：1. 在 Windows 电脑端打开当前桌面应用，确认未迁移的书架、导入向导、主持台与设置页外观与改动前完全一致、无样式串扰；2. 待包 A4 接入 .v3 页面后，在真机复核亮灯（.v3.lit）与熄灯（.v3.dim）配色、字体、荧光笔焦点框及按住推进手感与第三版设计稿一致。",
+      "status": "待真机",
+      "evidence": [
+        "apps/pc-ui/src/styles/v3.css",
+        "apps/pc-ui/src/main.tsx",
+        "apps/pc-ui/src/v3/index.ts",
+        "apps/pc-ui/src/v3/V3HoldButton.test.tsx",
+        "apps/pc-ui/src/v3/V3Components.test.tsx",
+        "apps/pc-ui/src/v3/v3StylesScope.test.ts"
+      ],
+      "commit": "44e4a70b4c3d987c5f7dab2a80dca05acf05712a",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}
