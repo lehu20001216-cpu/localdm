@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useEffect, useMemo } from 'react';
 import { Platform, useWindowDimensions } from 'react-native';
 import { FONT } from '../theme/fonts';
-import type { Palette } from '../theme/tokens';
+import { DIM, INK, LIT, MARK, PAPER } from '../v3/colors';
+import { RAIL, RAIL_TALL, V3Provider } from '../v3/theme';
 
 const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
 type InsetsHook = () => { top: number; right: number; bottom: number; left: number };
@@ -40,21 +41,21 @@ export const V2_COVER_PALETTES: ReadonlyArray<readonly [string, string]> = [
   ['#3F6474', '#1B2C34'],
 ];
 
-/** 第二版设计稿的颜色，只给 src/v2 用，不改全局主题。 */
+/** 第二版组件换用第三版的固定配色，局内两版混用时看着是一套。 */
 const NIGHT = {
-  bg: '#090c0b', ink: '#f4ece1', ink2: '#bdb0a5', ink3: '#a3958c',
+  bg: DIM.bg, ink: DIM.fg, ink2: DIM.fg2, ink3: DIM.fg3,
   /** 装饰性分隔线与弹窗细边；交互控件边框请用 controlBorder（>= 3:1）。 */
-  hair: 'rgba(244,236,225,.14)',
+  hair: DIM.ln,
   /** 交互控件边框与分页指示点专用（相对 bg/pop >= 3:1，满足 WCAG 1.4.11）。 */
-  controlBorder: 'rgba(244,236,225,0.52)',
-  soft: 'rgba(244,236,225,.08)',
-  acc: '#edd19a', on: '#1c150a', pop: '#131816', veil: '9,12,11', glow: '#46564f', glowAlpha: 0.72,
-  ctaHi: '#f2deb6', ctaLo: '#bea77b', artAlpha: 0.82,
+  controlBorder: 'rgba(236,238,230,0.52)',
+  soft: 'rgba(236,238,230,.08)',
+  acc: MARK, on: INK, pop: DIM.sf, veil: '10,15,13', glow: DIM.sf, glowAlpha: 0.45,
+  ctaHi: MARK, ctaLo: MARK, artAlpha: 0.82,
   capFill: ['rgba(255,255,255,.1)', 'rgba(255,255,255,.045)'] as [string, string],
   capShadow: 'inset 0 0 0 0.5px rgba(255,255,255,.2), inset 0 1px 0 rgba(255,255,255,.12), 0 8px 26px rgba(0,0,0,.22)',
-  paper: '#e8dfcf', paperInk: '#3b2a22',
-  paperEye: '#d6bf9e', paperEyeInk: '#3b2a22',
-  paperNightRead: '#22160c', paperNightReadInk: '#d9c5b2',
+  paper: PAPER, paperInk: INK,
+  paperEye: '#eae2cc', paperEyeInk: INK,
+  paperNightRead: '#2a302c', paperNightReadInk: '#d5d8cf',
   pen: V2_PEN_NIGHT as { readonly ink: string; readonly brass: string; readonly red: string },
   modelClaude: '#d96b5a',
   toggleOn: '#5f9e6e',
@@ -62,15 +63,15 @@ const NIGHT = {
 };
 export type V2Colors = typeof NIGHT;
 const DAY: V2Colors = {
-  bg: '#ebe8e1', ink: '#241815', ink2: '#63534b', ink3: '#736359',
-  hair: 'rgba(36,24,21,.16)', controlBorder: 'rgba(36,24,21,0.52)', soft: 'rgba(36,24,21,.07)',
-  acc: '#7c5a1c', on: '#fffaf0', pop: '#faf8f3', veil: '235,232,225', glow: '#46564f', glowAlpha: 0.15,
-  ctaHi: '#a0885c', ctaLo: '#634816', artAlpha: 1,
+  bg: LIT.bg, ink: LIT.fg, ink2: LIT.fg2, ink3: LIT.fg3,
+  hair: LIT.ln, controlBorder: 'rgba(23,32,28,0.6)', soft: 'rgba(23,32,28,.07)',
+  acc: LIT.btn, on: LIT.btnf, pop: LIT.sf, veil: '40,52,46', glow: LIT.sf, glowAlpha: 0.16,
+  ctaHi: LIT.btn, ctaLo: LIT.btn, artAlpha: 1,
   capFill: ['rgba(255,255,255,.85)', 'rgba(255,255,255,.55)'],
-  capShadow: 'inset 0 0 0 0.5px rgba(90,50,30,.16), 0 8px 24px rgba(80,45,25,.12)',
-  paper: '#fffdf8', paperInk: '#3b2a22',
-  paperEye: '#d6bf9e', paperEyeInk: '#3b2a22',
-  paperNightRead: '#22160c', paperNightReadInk: '#d9c5b2',
+  capShadow: 'inset 0 0 0 0.5px rgba(23,32,28,.16), 0 8px 24px rgba(23,32,28,.12)',
+  paper: PAPER, paperInk: INK,
+  paperEye: '#eae2cc', paperEyeInk: INK,
+  paperNightRead: '#2a302c', paperNightReadInk: '#d5d8cf',
   pen: V2_PEN,
   modelClaude: '#c25646',
   toggleOn: '#3f7a4f',
@@ -78,7 +79,7 @@ const DAY: V2Colors = {
 };
 
 /** 线索卡背：两种外观都用同一套，像同一副牌。 */
-export const COVER = { hi: '#4b5a53', mid: '#1d2522', lo: '#121715', ink: '#e8e4da', rule: 'rgba(232,228,218,.28)' };
+export const COVER = { hi: '#24382f', mid: '#24382f', lo: '#24382f', ink: '#dfe5dc', rule: 'rgba(236,238,230,.28)' };
 export const SHADOW = {
   card: '0 22px 44px rgba(0,0,0,.45)',
   zoom: '0 40px 90px rgba(0,0,0,.6)',
@@ -101,35 +102,14 @@ export interface V2Appearance {
   glass: 'clear' | 'regular' | 'solid';
   reduced: boolean;
 }
-/** 仅接收 ThemeProvider 已校验的语义颜色。公开封面不下发图片，换局时随原主题同步回退。 */
-export function resolveV2Colors(dark: boolean, palette?: Palette): V2Colors {
-  const base = dark ? NIGHT : DAY;
-  if (!palette || palette.isDark !== dark) return base;
-  const { bg, ink, ink2, ink3, brass: acc, on, panel: pop, glow, paper, paperInk } = palette;
-  const rgb = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
-  // 过渡端只向远离按钮文字的亮度方向偏移，最小对比度仍由已校验的按钮底色保证。
-  const luminance = (hex: string) => rgb(hex).reduce((sum, channel, i) => {
-    const v = channel / 255;
-    const linear = v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-    return sum + linear * [0.2126, 0.7152, 0.0722][i]!;
-  }, 0);
-  const lighter = luminance(acc) > luminance(on);
-  const end = '#' + rgb(acc).map(v =>
-    Math.round(lighter ? v + (255 - v) * 0.22 : v * 0.82).toString(16).padStart(2, '0')
-  ).join('');
-  return {
-    ...base, bg, ink, ink2, ink3, acc, on, pop, glow, veil: rgb(bg).join(','),
-    paper: paper || base.paper,
-    paperInk: paperInk || base.paperInk,
-    paperEyeInk: paperInk || base.paperEyeInk,
-    hair: mix(ink, dark ? 0.14 : 0.16), controlBorder: mix(ink, 0.52), soft: mix(ink, dark ? 0.08 : 0.07),
-    ctaHi: lighter ? end : acc, ctaLo: lighter ? acc : end,
-  };
-}
+export const resolveV2Colors = (dark: boolean): V2Colors => dark ? NIGHT : DAY;
 
-const Appearance = createContext<(V2Appearance & { c: V2Colors }) | null>(null);
-export function V2Provider({ dark, glass, reduced, palette, children }: V2Appearance & { palette?: Palette; children: React.ReactNode }) {
-  const value = useMemo(() => ({ dark, glass, reduced, c: resolveV2Colors(dark, palette) }), [dark, glass, reduced, palette]);
+const Appearance = createContext<(V2Appearance & { c: V2Colors; rail: boolean }) | null>(null);
+export function V2Provider({ dark, glass, reduced, rail = false, children }: V2Appearance & {
+  /** 局内：左边或底下有第三版导航，可用宽高要扣掉它 */
+  rail?: boolean; children: React.ReactNode;
+}) {
+  const value = useMemo(() => ({ dark, glass, reduced, rail, c: resolveV2Colors(dark) }), [dark, glass, reduced, rail]);
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined' || !document.documentElement) return;
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
@@ -140,20 +120,24 @@ export function V2Provider({ dark, glass, reduced, palette, children }: V2Appear
       styleEl.id = styleId;
       styleEl.textContent =
         'button:focus:not(:focus-visible),[role="button"]:focus:not(:focus-visible),[role="tab"]:focus:not(:focus-visible){outline:none!important;}' +
-        'button:focus-visible,[role="button"]:focus-visible,[role="tab"]:focus-visible{outline:2px solid var(--localdm-focus-ring,#edd19a)!important;outline-offset:-2px;}';
+        'button:focus-visible,[role="button"]:focus-visible,[role="tab"]:focus-visible{outline:2px solid var(--localdm-focus-ring,#e6d35a)!important;outline-offset:-2px;}';
       document.head.appendChild(styleEl);
     }
   }, [dark, value.c.acc]);
-  return <Appearance.Provider value={value}>{children}</Appearance.Provider>;
+  return <V3Provider dim={dark} reduced={reduced}><Appearance.Provider value={value}>{children}</Appearance.Provider></V3Provider>;
 }
 
 /** 颜色、外观和画布尺寸。s 是相对设计稿画布（1194×834 / 834×1194）的缩放，只用在大字和卡片上。 */
 export function useV2() {
   const look = useContext(Appearance);
   if (!look) throw new Error('第二版界面要包在 V2Provider 里');
-  const { width: w, height: h } = useWindowDimensions();
+  const win = useWindowDimensions();
   const insets = useSafeAreaInsetsSafe();
-  const tall = h > w;
+  const tall = win.height > win.width;
+  const side = look.rail && !tall;
+  const w = side ? win.width - RAIL - insets.left : win.width;
+  // 竖屏底部原来就按 64 留了位置，只扣导航多出来的
+  const h = look.rail && tall ? win.height - (RAIL_TALL - 64) : win.height;
   const fit = tall ? Math.min(w / 834, h / 1194) : Math.min(w / 1194, h / 834);
   return {
     ...look, w, h, tall, insets,
@@ -161,7 +145,7 @@ export function useV2() {
     /** 状态栏和底部横条比设计稿多占的高度 */
     dt: Math.max(0, insets.top - 12),
     db: Math.max(0, insets.bottom - 8),
-    dl: Math.max(0, insets.left),
+    dl: side ? 0 : Math.max(0, insets.left),
     dr: Math.max(0, insets.right),
   };
 }

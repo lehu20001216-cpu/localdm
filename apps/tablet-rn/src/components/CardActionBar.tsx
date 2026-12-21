@@ -98,7 +98,7 @@ export function CardActionBar({
   onToggleRelated,
 }: CardActionBarProps) {
   const palette = useTheme();
-  const v2 = resolveV2Colors(palette.isDark, palette);
+  const v2 = resolveV2Colors(palette.isDark);
   const app = useAppState();
   const [uncontrolledShareOpen, setUncontrolledShareOpen] = useState(false);
   const [uncontrolledMoreOpen, setUncontrolledMoreOpen] = useState(false);

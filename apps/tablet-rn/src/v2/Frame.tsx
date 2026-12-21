@@ -1,195 +1,99 @@
 import type { ImageSource } from 'expo-image';
-import React, { useCallback, useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { v2NavMetrics } from '../components/androidLayout';
-import { Avatar, Capsule, Glow, Icon, IconButton, V2Pressable } from './kit';
-import { chineseNumber } from './fanLayout';
-import { V2_LAYERS } from './layers';
-import { SONG, useV2 } from './theme';
+import React from 'react';
+import { StyleSheet, View } from 'react-native';
+import { IconButton } from '../v3/kit';
+import { Shell, type V3Tab } from '../v3/Shell';
+import { RAIL, RAIL_TALL, useV3 } from '../v3/theme';
 
 export type V2Section = 'book' | 'cards' | 'manual' | 'talk' | 'whisper' | 'board' | 'timeline';
-const TABS: readonly (readonly [V2Section, string])[] = [
-  ['book', '角色本'], ['cards', '线索'], ['manual', '手册'], ['talk', '对话'], ['whisper', '私聊'], ['board', '黑板'], ['timeline', '时间线'],
-];
+type Sub = V2Section | 'truth';
+const GROUPS: Record<V3Tab, readonly { key: Sub; label: string }[]> = {
+  read: [{ key: 'book', label: '角色本' }, { key: 'manual', label: '手册' }, { key: 'truth', label: '真相' }],
+  look: [{ key: 'cards', label: '线索' }, { key: 'board', label: '黑板' }, { key: 'timeline', label: '时间线' }],
+  say: [{ key: 'talk', label: '对话' }, { key: 'whisper', label: '只给主持人' }],
+};
+const TABS = Object.keys(GROUPS) as V3Tab[];
+const tabOf = (section: V2Section) => TABS.find(tab => GROUPS[tab].some(x => x.key === section))!;
+// 每一页各有自己的 Frame，换页就重新挂载，所以「上次看到哪」只能记在外面
+const last: Record<V3Tab, Sub> = { read: 'book', look: 'cards', say: 'talk' };
 
-/** 局内每一页共用的顶栏和底部导航，数据来自 Shell。 */
+/** 局内每一页共用的导航和顶栏，数据来自 useSessionFrame。 */
 export interface FrameProps {
   section: V2Section;
   onSection: (section: V2Section) => void;
   /** 有新内容、要亮圆点的页 */
   fresh: readonly V2Section[];
-  /** 当前可用的底部页签；不传时默认全部展示 */
+  /** 当前能去的页；不传时全部都能去 */
   availableSections?: readonly V2Section[];
+  /** 真相和手册共用一页，用它切换。这本没有真相页时不传 */
+  truth?: { viewing: boolean; only: boolean; onView: (truth: boolean) => void };
   seat: { name: string; avatar: ImageSource | null; admin: boolean };
   onSeat: () => void;
   onDevices: () => void;
-  /** 从 1 数起的环节序号和名字；还没开始时传 number: 0（如「等待开局」），不显示序号；不展示时传 null */
   phase: { number: number; name: string } | null;
   onPhase: () => void;
-  /** 断线时可点重连；其余只是状态 */
+  /** 本环节倒计时，没有就不画 */
+  time?: React.ReactNode;
   network: 'online' | 'offline' | 'reconnecting' | 'back';
   onReconnect: () => void;
+  onChangePc?: () => void;
   onSettings: () => void;
 }
 
-export function Frame({
-  tools,
-  hideNav = false,
-  hideChrome = false,
-  bannerRightOffset = 0,
-  overlay,
-  children,
-  ...p
-}: FrameProps & {
+export function Frame({ tools, hideNav = false, hideChrome = false, fit = false, overlay, children, ...p }: FrameProps & {
   tools?: React.ReactNode;
+  /** 安卓竖屏弹键盘时收起底部导航 */
   hideNav?: boolean;
-  /** 隐藏顶栏与底栏但不卸载主舞台 children，避免手势树被中途销毁 */
+  /** 收起导航和顶栏但不卸载内容，手势不会断 */
   hideChrome?: boolean;
-  /** 右侧分屏面板宽度（如横屏个人黑板），将顶栏工具胶囊限制在左侧主区域，避免双层顶栏叠放（R-08） */
-  bannerRightOffset?: number;
-  /** 渲染在 frame-main 之外的顶层浮层（如 Toast、底部输入停靠层、高 zIndex 菜单），避免原生端被 frame-main 截断在 zIndex: 20 以下 */
+  /** 第三版的页传 true：内容只占导航和顶栏以外。第二版的页自己留顶栏和底栏的位置，换完就删掉这个开关 */
+  fit?: boolean;
+  /** 浮在内容上面的一层，如提示、底部输入条 */
   overlay?: React.ReactNode;
   children: React.ReactNode;
 }) {
-  const { c, w, tall, dt, db, dl, dr } = useV2();
-  const [skipFocused, setSkipFocused] = useState(false);
-  const mainRef = useRef<React.ComponentRef<typeof View> | null>(null);
-  const serif = { fontFamily: SONG, color: c.ink, fontWeight: '600' } as const;
-  const notice = p.network === 'offline' ? '离线阅读中' : p.network === 'reconnecting' ? '重连中' : p.network === 'back' ? '已重新连上' : '';
-  const tabs = p.availableSections ? TABS.filter(([key]) => p.availableSections!.includes(key)) : TABS;
-  const navMetrics = v2NavMetrics(w, tabs.length);
-
-  const handleSkipToMain = useCallback(() => {
-    const node = mainRef.current as unknown as { focus?: (opts?: { preventScroll?: boolean }) => void } | null;
-    if (node && typeof node.focus === 'function') {
-      try {
-        node.focus({ preventScroll: true });
-      } catch {
-        node.focus();
-      }
-    }
-  }, []);
-
-  const bannerProps = { role: 'banner' } as Record<string, unknown>;
-  const mainProps = { role: 'main', tabIndex: Platform.OS === 'web' ? -1 : undefined } as Record<string, unknown>;
-  const navProps = { role: 'navigation' } as Record<string, unknown>;
-
+  const { tall, left } = useV3();
+  const tab = tabOf(p.section);
+  const sub: Sub = p.section === 'manual' && p.truth && (p.truth.viewing || p.truth.only) ? 'truth' : p.section;
+  last[tab] = sub;
+  const subsOf = (t: V3Tab) => GROUPS[t].filter(({ key }) =>
+    key === 'truth' ? !!p.truth
+      : key === 'manual' && p.truth?.only ? false
+        : !p.availableSections || p.availableSections.includes(key));
+  const go = (key: Sub) => {
+    if (key === 'manual' || key === 'truth') p.truth?.onView(key === 'truth');
+    p.onSection(key === 'truth' ? 'manual' : key);
+  };
+  const box = fit ? undefined : hideChrome ? StyleSheet.absoluteFill
+    : tall ? { left: 0, right: 0, top: 0, bottom: hideNav ? 0 : RAIL_TALL - 64 } : { left: RAIL + left, right: 0, top: 0, bottom: 0 };
   return (
-    <View style={StyleSheet.absoluteFill}>
-      <Glow />
-      {Platform.OS === 'web' && !hideChrome && (
-        <Pressable
-          testID="frame-skip-to-main"
-          accessibilityRole="link"
-          accessibilityLabel="跳到主内容"
-          onFocus={() => setSkipFocused(true)}
-          onBlur={() => setSkipFocused(false)}
-          onPress={handleSkipToMain}
-          style={[
-            styles.skipLink,
-            skipFocused
-              ? [styles.skipLinkVisible, { top: 12 + dt, left: 16 + dl, backgroundColor: c.acc, borderColor: c.ink }]
-              : styles.skipLinkHidden,
-          ]}
-        >
-          <Text style={[styles.skipLinkText, { color: c.on }]}>跳到主内容</Text>
-        </Pressable>
-      )}
-      {!hideChrome && (
-        <View
-          testID="frame-banner"
-          accessibilityLabel="顶部栏"
-          pointerEvents="box-none"
-          style={[
-            styles.top,
-            {
-              top: 14 + dt,
-              left: 26 + dl,
-              right: (bannerRightOffset > 0 ? 12 : 26) + dr + bannerRightOffset,
-              gap: tall ? 14 : bannerRightOffset > 0 ? 12 : 24,
-              paddingRight: tall ? 8 : bannerRightOffset > 0 ? 4 : 22,
-            },
-          ]}
-          {...bannerProps}
-        >
-          <View style={styles.row}>
-            <V2Pressable testID="nav-seat" accessibilityRole="button" accessibilityLabel={`${p.seat.name}，当前角色，点击管理座位`}
-              onPress={p.onSeat} hitSlop={6} style={[styles.row, { minHeight: 46 }]}>
-              <View style={{ borderRadius: 22, boxShadow: p.seat.admin ? `0 0 0 2px ${c.bg}, 0 0 0 3.5px ${c.acc}` : undefined }}>
-                <Avatar source={p.seat.avatar} name={p.seat.name} size={40} decorative />
-              </View>
-              {!tall && <Text numberOfLines={1} style={[serif, { fontSize: 18 }]}>{p.seat.name}</Text>}
-            </V2Pressable>
-            {p.seat.admin && !tall && (
-              <V2Pressable accessibilityRole="button" accessibilityLabel="管理员，查看平板设备" onPress={p.onDevices} hitSlop={6} style={styles.admin}>
-                <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 15, color: c.acc }}>管理员</Text>
-              </V2Pressable>
-            )}
-          </View>
-          {p.phase && (
-            <V2Pressable testID="nav-phase" accessibilityRole="button"
-              accessibilityLabel={p.phase.number > 0 ? `${chineseNumber(p.phase.number)} ${p.phase.name}，第 ${p.phase.number} 个环节，看全部环节` : `${p.phase.name}，看全部环节`}
-              onPress={p.onPhase} style={[styles.row, { height: 48, paddingHorizontal: tall ? 0 : 8, flexShrink: 1, minWidth: 0 }]}>
-              {p.phase.number > 0 && (
-                <Text allowFontScaling={false} numberOfLines={1} style={[serif, { fontSize: 32, fontWeight: '900', color: c.acc, flexShrink: 0 }]}>{chineseNumber(p.phase.number)}</Text>
-              )}
-              <Text numberOfLines={1} style={[serif, { fontSize: tall ? 17 : 19, flexShrink: 1 }]}>{p.phase.name}</Text>
-            </V2Pressable>
-          )}
-          {!!notice && (
-            <V2Pressable disabled={p.network !== 'offline'} dimWhenDisabled={false} onPress={p.onReconnect} accessibilityRole={p.network === 'offline' ? 'button' : 'text'}
-              accessibilityLabel={p.network === 'offline' ? '离线阅读中，点击重连' : notice} accessibilityLiveRegion="polite"
-              style={[styles.row, { height: 46, gap: 8 }]}>
-              <Icon name={p.network === 'offline' ? 'off' : 're'} size={19} color={c.acc} />
-              <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 16, color: c.ink2 }}>{notice}</Text>
-            </V2Pressable>
-          )}
-          <View style={{ flex: 1 }} />
-          <Capsule>
-            {tools}
-            {p.seat.admin && tall && <IconButton testID="tool-devices-btn" icon="dev" label="查看平板设备" on onPress={p.onDevices} />}
-            <IconButton testID="tool-settings-btn" icon="set" label="设置" onPress={p.onSettings} />
-          </Capsule>
-        </View>
-      )}
-      <View ref={mainRef} testID="frame-main" style={StyleSheet.absoluteFill} {...mainProps}>
-        {children}
-      </View>
-      {!hideNav && !hideChrome && (
-        <View
-          testID="frame-nav"
-          accessibilityLabel="主导航"
-          style={[styles.nav, { height: 64 + db, paddingBottom: db }]}
-          {...navProps}
-        >
-          <View style={[styles.navList, { gap: navMetrics.gap }]} accessibilityRole="tablist">
-            {tabs.map(([key, label]) => (
-              <V2Pressable key={key} testID={`nav-${key}`} accessibilityRole="tab" accessibilityLabel={p.fresh.includes(key) ? `${label}，有新内容` : label}
-                accessibilityState={{ selected: key === p.section }} onPress={() => p.onSection(key)}
-                style={[styles.navItem, { paddingHorizontal: navMetrics.itemPaddingHorizontal }]}>
-                <Text numberOfLines={1} style={{ fontFamily: SONG, fontSize: navMetrics.fontSize, fontWeight: key === p.section ? '700' : '500',
-                  color: key === p.section ? c.acc : c.ink2 }}>{label}</Text>
-                {p.fresh.includes(key) && key !== p.section && <View style={[styles.dot, { backgroundColor: c.acc, right: navMetrics.dotRight }]} />}
-              </V2Pressable>
-            ))}
-          </View>
-        </View>
-      )}
-      {overlay}
-    </View>
+    <Shell<Sub>
+      tab={tab}
+      onTab={next => {
+        if (next === tab) return;
+        const can = subsOf(next);
+        go((can.find(x => x.key === last[next]) ?? can[0]!).key);
+      }}
+      fresh={TABS.filter(t => GROUPS[t].some(x => (p.fresh as readonly string[]).includes(x.key)))}
+      seat={{ name: p.seat.name, face: p.seat.avatar }}
+      onSeat={p.onSeat}
+      now={{ text: p.phase?.name ?? '等待开局', time: p.time, onPress: p.onPhase }}
+      offline={p.network === 'offline' ? { text: '和电脑断开了', onReconnect: p.onReconnect, onChangePc: p.onChangePc }
+        : p.network === 'reconnecting' ? { text: '正在重连' } : p.network === 'back' ? { text: '重新连上了' } : null}
+      subs={subsOf(tab).map(x => ({ ...x, fresh: (p.fresh as readonly string[]).includes(x.key) }))}
+      sub={sub}
+      onSub={go}
+      tools={<>
+        {tools}
+        {p.seat.admin && <IconButton testID="tool-devices-btn" icon="dev" label="查看平板设备" onPress={p.onDevices} />}
+        <IconButton testID="tool-settings-btn" icon="set" label="设置" onPress={p.onSettings} />
+      </>}
+      bare={hideChrome}
+      noRail={hideNav && tall}
+      box={box}
+      overlay={overlay && (box ? <View pointerEvents="box-none" style={[{ position: 'absolute' }, box]}>{overlay}</View> : overlay)}
+    >
+      {children}
+    </Shell>
   );
 }
-
-const styles = StyleSheet.create({
-  skipLink: { position: 'absolute', zIndex: V2_LAYERS.skipLink },
-  skipLinkHidden: { width: 1, height: 1, margin: -1, overflow: 'hidden', opacity: 0, top: 0, left: 0 },
-  skipLinkVisible: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 20, borderWidth: 2, opacity: 1 },
-  skipLinkText: { fontFamily: SONG, fontSize: 16, fontWeight: '700' },
-  top: { position: 'absolute', zIndex: V2_LAYERS.frameChrome, left: 26, right: 26, height: 50, flexDirection: 'row', alignItems: 'center' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  admin: { height: 46, justifyContent: 'center' },
-  nav: { position: 'absolute', zIndex: V2_LAYERS.frameChrome, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
-  navList: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-  navItem: { height: 56, paddingHorizontal: 6, justifyContent: 'center' },
-  dot: { position: 'absolute', right: -6, top: 13, width: 7, height: 7, borderRadius: 4 },
-});

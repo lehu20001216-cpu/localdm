@@ -11,7 +11,7 @@ import { HEI, INK, MARK, SONG, useV3 } from './theme';
 
 // ---------- 图标：沿用两套旧图标，iPad 上是 SF Symbols ----------
 const OWN = { shrink: 'M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7' } as const;
-const BASE = ['grid', 'x', 'more', 'set'] as const satisfies readonly V2Icon[];
+const BASE = ['grid', 'x', 'more', 'set', 'dev'] as const satisfies readonly V2Icon[];
 type Extra = Extract<ExtraIconName, 'pen' | 'share' | 'mic' | 'crop'>;
 export type IconName = keyof typeof OWN | (typeof BASE)[number] | Extra;
 
@@ -52,18 +52,18 @@ export function IconButton({ icon, label, on, ...rest }: Omit<TapProps, 'style' 
   );
 }
 
-export function T({ song, bold, size = 16, dim, lines, style, children }: {
-  song?: boolean; bold?: boolean; size?: number; dim?: 2 | 3; lines?: number; style?: StyleProp<TextStyle>; children: React.ReactNode;
+export function T({ song, bold, size = 16, dim, lines, style, testID, children }: {
+  song?: boolean; bold?: boolean; size?: number; dim?: 2 | 3; lines?: number; style?: StyleProp<TextStyle>; testID?: string; children: React.ReactNode;
 }) {
   const { c } = useV3();
   return (
-    <Text numberOfLines={lines} style={[{ fontFamily: song ? SONG : HEI, fontWeight: bold ? '700' : song ? '600' : '500', fontSize: size,
+    <Text testID={testID} numberOfLines={lines} style={[{ fontFamily: song ? SONG : HEI, fontWeight: bold ? '700' : song ? '600' : '500', fontSize: size,
       color: dim === 2 ? c.fg2 : dim === 3 ? c.fg3 : c.fg }, style]}>{children}</Text>
   );
 }
 
 /** 荧光笔划过的一句话，两头略歪。 */
-export function Mark({ children, size = 18 }: { children: string; size?: number }) {
+export function Mark({ children, size = 18, testID }: { children: string; size?: number; testID?: string }) {
   const [{ w, h }, setBox] = useState({ w: 0, h: 0 });
   const e = size * 0.24;
   return (
@@ -72,7 +72,7 @@ export function Mark({ children, size = 18 }: { children: string; size?: number 
       <Svg width={w} height={h} style={StyleSheet.absoluteFill}>
         <Path d={`M${e + 3} 1H${w - 4}Q${w} 1 ${w - 0.5} 6L${w - e} ${h - 4}Q${w - e - 1} ${h - 1} ${w - e - 5} ${h - 1}H4Q0 ${h - 1} .5 ${h - 5}L${e} 4Q${e} 1 ${e + 3} 1Z`} fill={MARK} />
       </Svg>
-      <Text numberOfLines={1} style={{ fontFamily: SONG, fontWeight: '700', fontSize: size, lineHeight: size * 1.6, color: INK }}>{children}</Text>
+      <Text testID={testID} numberOfLines={1} style={{ fontFamily: SONG, fontWeight: '700', fontSize: size, lineHeight: size * 1.6, color: INK }}>{children}</Text>
     </View>
   );
 }

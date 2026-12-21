@@ -2,8 +2,6 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
-import presets from '../../../design/tokens/runtime-presets.json';
-import { mergePalette } from '../src/theme/ThemeContext';
 import { V2Provider, V2_PEN, resolveV2Colors } from '../src/v2/theme';
 import { normalizeInkPoint, shouldCaptureInk } from '../src/v2-pages/PenToolbar';
 import { ReaderView, type ReaderPageItem, type ReaderViewProps } from '../src/v2-pages/ReaderView';
@@ -277,44 +275,6 @@ describe('ReaderView', () => {
     expect(shouldCaptureInk('mouse', false, false, true)).toBe(false);
   });
 
-  it('手册与真相普通平板无需权限随时可切，不含禁用符号', () => {
-    const dom = setupDom();
-    const onChangeManualTab = jest.fn();
-    const root = createRoot(dom.window.document.getElementById('root'));
-
-    const manualPages: ReaderPageItem[] = [
-      { index: 0, pageNum: 0, isCover: true, source: null },
-      { index: 1, pageNum: 1, source: null },
-    ];
-
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <ReaderView
-            {...makeProps({
-              section: 'manual',
-              pages: manualPages,
-              currentIndex: 1,
-              hasTruth: true,
-              manualTab: 'manual',
-              onChangeManualTab,
-            })}
-          />
-        </V2Provider>,
-      );
-    });
-
-    const truthTab = dom.window.document.querySelector('[data-testid="manual-sub-tab-truth"]') as HTMLButtonElement;
-    expect(truthTab).not.toBeNull();
-    act(() => {
-      truthTab.click();
-    });
-    expect(onChangeManualTab).toHaveBeenCalledWith('truth');
-
-    const text = dom.window.document.body.textContent ?? '';
-    expect(text).not.toMatch(/[✓✔→←›]/);
-  });
-
   it('阅读设置支持切到双页跨页与适宽，且点空白关闭', () => {
     const dom = setupDom();
     const onChangeLayout = jest.fn();
@@ -362,15 +322,14 @@ describe('ReaderView', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('封印页在日夜、护眼、夜读与自定义剧本色板下均消费 V2 主题语义色', () => {
+  it('封印页在日夜、护眼、夜读下均消费 V2 主题语义色', () => {
     const dom = setupDom();
     const root = createRoot(dom.window.document.getElementById('root'));
-    const customLight = mergePalette(false, { dark: presets[0]!.themes.dark, light: presets[0]!.themes.light });
-    const resolvedLight = resolveV2Colors(false, customLight);
+    const resolvedLight = resolveV2Colors(false);
 
     act(() => {
       root.render(
-        <V2Provider dark={false} glass="regular" reduced palette={customLight}>
+        <V2Provider dark={false} glass="regular" reduced>
           <ReaderView {...makeProps({ currentIndex: 4, openedPages: 3, paperTone: 'orig' })} />
         </V2Provider>,
       );
@@ -395,7 +354,7 @@ describe('ReaderView', () => {
 
     act(() => {
       root.render(
-        <V2Provider dark={false} glass="regular" reduced palette={customLight}>
+        <V2Provider dark={false} glass="regular" reduced>
           <ReaderView {...makeProps({ currentIndex: 4, openedPages: 3, paperTone: 'eye' })} />
         </V2Provider>,
       );

@@ -4,7 +4,6 @@ import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
 import { AppState } from '../src/data/appState';
 import { V2Provider } from '../src/v2/theme';
-import { Frame } from '../src/v2/Frame';
 import { ReaderView, type ReaderViewProps } from '../src/v2-pages/ReaderView';
 
 const { createRoot } = require('react-dom/client');
@@ -389,63 +388,4 @@ describe('Reader Audit P1 Fixes', () => {
     expect(swiftSrc).toContain('let savedZoom = zoomEnabled && scrollView.zoomScale > 1.01');
   });
 
-  test('R-05: portrait manual/truth tab sits below top bar row without overlap', () => {
-    mockWin = { width: 768, height: 1024 };
-    const view = mount(
-      <V2Provider dark glass="regular" reduced>
-        <ReaderView
-          {...makeReaderProps({
-            section: 'manual',
-            hasTruth: true,
-            manualTab: 'manual',
-            onChangeManualTab: jest.fn(),
-          })}
-        />
-      </V2Provider>,
-    );
-    try {
-      const tab = view.container.querySelector('[data-testid="manual-sub-tab-manual"]');
-      expect(tab).not.toBeNull();
-      const wrapStyle = (tab?.parentElement?.parentElement as HTMLElement | null)?.style;
-      expect(parseFloat(wrapStyle?.top || '0')).toBeGreaterThanOrEqual(70);
-    } finally {
-      view.unmount();
-    }
-  });
-
-  test('R-08: Frame banner respects bannerRightOffset and PersonalBoardPanel aligns on top row', () => {
-    mockWin = { width: 1180, height: 820 };
-    const view = mount(
-      <V2Provider dark glass="regular" reduced>
-        <Frame
-          section="book"
-          onSection={jest.fn()}
-          fresh={[]}
-          seat={{ name: '角色A', avatar: null, admin: false }}
-          onSeat={jest.fn()}
-          onDevices={jest.fn()}
-          phase={{ number: 1, name: '第一幕' }}
-          onPhase={jest.fn()}
-          network="online"
-          onReconnect={jest.fn()}
-          onSettings={jest.fn()}
-          bannerRightOffset={590}
-        >
-          <div />
-        </Frame>
-      </V2Provider>,
-    );
-    try {
-      const banner = view.container.querySelector('[data-testid="frame-banner"]') as HTMLElement | null;
-      expect(banner).not.toBeNull();
-      expect(parseFloat(banner?.style.right || '0')).toBeGreaterThanOrEqual(590);
-    } finally {
-      view.unmount();
-    }
-
-    const panelSrc = readSrc('src/components/PersonalBoardPanel.tsx');
-    expect(panelSrc).toContain('const topBarOffset = props.embeddedInReader ? dt + 4 : dt + 64;');
-    const readerViewSrc = readSrc('src/v2-pages/ReaderView.tsx');
-    expect(readerViewSrc).toContain('bannerRightOffset={splitLandscape && personalBoardOpen ? personalBoardWidth : 0}');
-  });
 });

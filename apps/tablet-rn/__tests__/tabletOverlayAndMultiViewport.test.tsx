@@ -751,7 +751,6 @@ describe('平板端遮挡与层级多视口回归测试', () => {
 
       const overlayHost = container.querySelector('[data-testid="shell-v2-overlay-host"]');
       const devicesModal = container.querySelector('[data-testid="devices-modal"]');
-      const countdownWrap = container.querySelector('[data-testid="shell-countdown-pill-wrap"]');
       const adminNoticeHost = container.querySelector('[data-testid="shell-admin-notice-host"]');
 
       expect(overlayHost).not.toBeNull();
@@ -763,17 +762,11 @@ describe('平板端遮挡与层级多视口回归测试', () => {
 
       const hostZ = Number(overlayHost!.getAttribute('data-z-index'));
       const devicesZ = readStyle(devicesModal).zIndex;
-      const countdownZ = readStyle(countdownWrap).zIndex;
 
       expect(hostZ).toBe(V2_LAYERS.overlayHost);
       expect(devicesZ).toBe(V2_LAYERS.modal);
-      expect(countdownZ).toBeLessThan(devicesZ);
-      expect(countdownZ).toBeLessThan(hostZ);
-
-      // 平时 countdownPillWrap 不压住 Frame 顶栏（top = 14 + dt, height = 50 -> bottom = 64 + dt）
-      const dt = Math.max(0, vp.insets.top - 12);
-      const frameTopBottom = 64 + dt;
-      expect(readStyle(countdownWrap).top).toBeGreaterThanOrEqual(frameTopBottom + 8);
+      // 倒计时在顶栏里，不再另浮一条
+      expect(container.querySelector('[data-testid="v3-now"] [data-testid="tablet-countdown-text"]')).not.toBeNull();
 
       // 私聊页离线状态下（二行私聊顶栏底边 100 + dt），countdownPillWrap 与 AdminNoticeBanner 仍不压私聊顶栏
       mockApp = makeShellApp({ section: 'whisper', online: false });
@@ -784,9 +777,8 @@ describe('平板端遮挡与层级多视口回归测试', () => {
           </SafeAreaInsetsContext.Provider>,
         );
       });
-      const whisperCountdownWrap = container.querySelector('[data-testid="shell-countdown-pill-wrap"]');
+      const dt = Math.max(0, vp.insets.top - 12);
       const whisperSubBottom = 100 + dt;
-      expect(readStyle(whisperCountdownWrap).top).toBeGreaterThanOrEqual(whisperSubBottom + 8);
 
       // 验证独立 WhisperView 下离线私聊顶栏不与 AdminNoticeBanner 重叠，且所有独立弹窗均高于 AdminNoticeBanner
       await act(async () => {

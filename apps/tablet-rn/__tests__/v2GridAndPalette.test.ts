@@ -1,8 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import presets from '../../../design/tokens/runtime-presets.json';
-import { currentTablePalette, mergePalette } from '../src/theme/ThemeContext';
-import { parseTableUi } from '../src/data/models';
+import { DAY_PALETTE, NIGHT_PALETTE } from '../src/theme/tokens';
 import { gridCoverTitle } from '../src/v2/fanLayout';
 import { resolveV2Colors } from '../src/v2/theme';
 
@@ -68,64 +66,17 @@ test('铺开的卡背组名始终在内框中居中一列，保留完整字符',
   }
 });
 
-test.each([true, false])('第二版只消费当前局和代次授权的日夜颜色，切出立即回落 %s', dark => {
-  const {light, dark: night} = presets[0]!.themes;
-  const ui = parseTableUi({ sessionId: 'live', contentGeneration: 7, paletteOverrides: { dark: night, light } });
-  const active = mergePalette(dark, currentTablePalette('inGame', 'live', 7, ui));
-  const tone = dark ? night : light;
-  const colors = resolveV2Colors(dark, active);
-  expect(colors).toMatchObject({
-    bg: tone.bg, pop: tone.panel, glow: tone.high, acc: tone.brass, on: tone.onBrass, ink: tone.ink,
-    paper: tone.paper, paperInk: tone.paperInk,
-  });
-  for (const p of [
-    currentTablePalette('inGame', 'live', 8, ui),
-    currentTablePalette('inGame', 'other', 7, ui),
-    currentTablePalette('waitingStory', 'live', 7, ui),
-  ]) {
-    const fallback = mergePalette(dark);
-    expect(resolveV2Colors(dark, mergePalette(dark, p))).toMatchObject({bg: fallback.bg, glow: fallback.glow});
-  }
+test('平板固定第三版配色：局内灰绿底加荧光笔，开局前亮灯（V5）', () => {
+  expect(NIGHT_PALETTE).toMatchObject({ bg: '#1a2420', panel: '#26322d', brass: '#e6d35a' });
+  expect(DAY_PALETTE).toMatchObject({ bg: '#dfe4dd', panel: '#eef1eb', brass: '#17201c' });
+  expect(resolveV2Colors(true)).toMatchObject({ bg: NIGHT_PALETTE.bg, pop: NIGHT_PALETTE.panel, acc: NIGHT_PALETTE.brass });
+  expect(resolveV2Colors(false)).toMatchObject({ bg: DAY_PALETTE.bg, pop: DAY_PALETTE.panel, acc: DAY_PALETTE.brass });
 });
 
-test('平板默认日夜主题对齐第二版深墨绿基色，无酒红回退或酒红背景光斑', () => {
-  const defaultNight = mergePalette(true);
-  const defaultDay = mergePalette(false);
-  expect(defaultNight.bg).toBe('#090C0B');
-  expect(defaultNight.panel).toBe('#131816');
-  expect(defaultNight.glow).toBe('#46564F');
-  expect(defaultNight.brass).toBe('#EDD19A');
-  expect(defaultNight.blobA).toBe('#46564F');
-  expect(defaultNight.blobB).toBe('#1E2623');
-  expect(defaultNight.blobC).toBe('#131816');
-
-  expect(defaultDay.bg).toBe('#EBE8E1');
-  expect(defaultDay.panel).toBe('#F5F3ED');
-  expect(defaultDay.brass).toBe('#7C5A1C');
-
-  expect(resolveV2Colors(true, defaultNight)).toMatchObject({
-    bg: '#090C0B',
-    pop: '#131816',
-    glow: '#46564F',
-    acc: '#EDD19A',
-    on: '#1C150A',
-  });
-  expect(resolveV2Colors(false, defaultDay)).toMatchObject({
-    bg: '#EBE8E1',
-    pop: '#F5F3ED',
-    acc: '#7C5A1C',
-    on: '#FFFAF0',
-  });
-});
-
-test('语义纸色、封印字色、画笔色与封面降级色在日夜与自定义剧本色板下保持可读对比度', () => {
+test('语义纸色、封印字色、画笔色与封面降级色在日夜两套保持可读对比度', () => {
   const cases = [
     { dark: true, c: resolveV2Colors(true) },
     { dark: false, c: resolveV2Colors(false) },
-    ...presets.flatMap(preset => [
-      { dark: true, c: resolveV2Colors(true, mergePalette(true, { dark: preset.themes.dark, light: preset.themes.light })) },
-      { dark: false, c: resolveV2Colors(false, mergePalette(false, { dark: preset.themes.dark, light: preset.themes.light })) },
-    ]),
   ];
   for (const { dark, c } of cases) {
     expect(contrastRatio(c.paper, c.paperInk)).toBeGreaterThanOrEqual(4.5);
@@ -143,14 +94,10 @@ test('语义纸色、封印字色、画笔色与封面降级色在日夜与自�
   }
 });
 
-test('ink3 次级状态文字（>= 4.5:1）与 controlBorder 交互边框（>= 3:1）在默认与自定义色板下满足 WCAG AA', () => {
+test('ink3 次级状态文字（>= 4.5:1）与 controlBorder 交互边框（>= 3:1）在日夜两套里满足 WCAG AA', () => {
   const v2Cases = [
     resolveV2Colors(true),
     resolveV2Colors(false),
-    ...presets.flatMap(preset => [
-      resolveV2Colors(true, mergePalette(true, { dark: preset.themes.dark, light: preset.themes.light })),
-      resolveV2Colors(false, mergePalette(false, { dark: preset.themes.dark, light: preset.themes.light })),
-    ]),
   ];
 
   for (const c of v2Cases) {
@@ -161,12 +108,8 @@ test('ink3 次级状态文字（>= 4.5:1）与 controlBorder 交互边框（>= 3
   }
 
   const semanticCases = [
-    mergePalette(true),
-    mergePalette(false),
-    ...presets.flatMap(preset => [
-      mergePalette(true, { dark: preset.themes.dark, light: preset.themes.light }),
-      mergePalette(false, { dark: preset.themes.dark, light: preset.themes.light }),
-    ]),
+    NIGHT_PALETTE,
+    DAY_PALETTE,
   ];
 
   for (const p of semanticCases) {

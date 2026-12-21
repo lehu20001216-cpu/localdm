@@ -2,18 +2,10 @@ import React, { createContext, useContext, useMemo } from 'react';
 import { useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FONT } from '../theme/fonts';
+import { DIM, LIT } from './colors';
 
-/** 第三版固定两套配色：开局前亮灯，局内熄灯。数值照设计稿 源/屏.css。 */
-const LIT = {
-  bg: '#dfe4dd', bg2: '#d3dad2', sf: '#eef1eb', fg: '#17201c', fg2: '#4a5751', fg3: '#6b776f',
-  ln: 'rgba(23,32,28,.14)', ln2: 'rgba(23,32,28,.34)', btn: '#17201c', btnf: '#f3f5ef',
-};
-const DIM: typeof LIT = {
-  bg: '#1a2420', bg2: '#141c19', sf: '#26322d', fg: '#eceee6', fg2: '#b4beb6', fg3: '#8a968e',
-  ln: 'rgba(236,238,230,.13)', ln2: 'rgba(236,238,230,.32)', btn: '#eceee6', btnf: '#17201c',
-};
-export const MARK = '#e6d35a';
-export const INK = '#17201c';
+export { INK, MARK } from './colors';
+
 export const SONG = FONT.serif;
 export const HEI = FONT.sans;
 

@@ -16,6 +16,7 @@ import { dur } from '../theme/design';
 import { playSfx } from '../utils/sfx';
 import { useV2 } from '../v2/theme';
 import type { FrameProps, V2Section } from '../v2/Frame';
+import { RoundCountdown } from '../components/RoundCountdown';
 import { ReaderView, type ReaderChapterItem, type ReaderNoteEntry, type ReaderPageItem } from '../v2-pages/ReaderView';
 import type { PdfExportModalProps } from '../v2-pages/PdfExportModal';
 import { PEN_COLORS, type InkStroke } from '../v2-pages/PenToolbar';
@@ -93,9 +94,13 @@ export function useSessionFrame(justReconnected: boolean, onDevices: () => void)
       app.phaseSheetOpen = true;
       app.notify();
     },
+    truth: app.truthUnlocked && app.truthPageCount > 0
+      ? { viewing: app.viewingTruthInHandbook, only: app.handbookPageCount === 0, onView: v => app.setViewingTruthInHandbook(v) } : undefined,
+    time: <RoundCountdown />,
     network: !app.online ? 'offline' : justReconnected ? 'back'
       : app.connectionHealth === 'suspected' ? 'reconnecting' : 'online',
     onReconnect: () => { playSfx('tap'); void app.refreshNow(); },
+    onChangePc: controls.changePc,
     onSettings: controls.openSettings,
   };
   const seatNumber = Math.max(1, app.catalog.roles.findIndex(r => r.roleId === app.myRoleId) + 1);
