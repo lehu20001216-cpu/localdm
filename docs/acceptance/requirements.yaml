@@ -2300,12 +2300,16 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
     given: （包 A3，平板角色本）屏 t10「角色本」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t10 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    when: 用验收方在 src/v3/ReaderPage.tsx 写好的 t10 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t10.webp 同尺寸并排看，布局、字级、颜色、构件一致：横着拿默认两页，白边裁掉，字比原来大。左右拖着翻，双击就放大。纸面压暗，关灯看不刺眼。原有功能仍点得到：拆到第几页、停读提示。新开发：裁白边（开关在 t44）；横拿默认左右两页，竖拿一页；正文按清单的 contentBox 裁掉白边，笔迹仍落在原来的位置；读本右侧分屏黑板的残留代码删掉
     allowed_paths:
     - apps/tablet-rn/src/screens/ReaderScreen.tsx
     - apps/tablet-rn/src/screens/ReaderPort.tsx
     - apps/tablet-rn/src/v2-pages/ReaderView.tsx
+    - apps/tablet-rn/src/screens/useTabletControls.ts
+    - apps/tablet-rn/src/data/appState.ts
+    - apps/tablet-rn/src/data/readerManifest.ts
+    - apps/tablet-rn/src/components/NativePencilCanvas.tsx
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2314,12 +2318,15 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
     given: （包 A3，平板角色本）屏 t11「遇到没拆的页」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t11 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    when: 用验收方在 src/v3/ReaderPage.tsx 写好的 t11 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t11.webp 同尺寸并排看，布局、字级、颜色、构件一致：想拆就拆，不用等主持人。按住拆一页，或者一直拆到下一个停的地方。原有功能仍点得到：按住拆一页、拆到下一个停读点、流星彩蛋
     allowed_paths:
     - apps/tablet-rn/src/screens/ReaderScreen.tsx
     - apps/tablet-rn/src/screens/ReaderPort.tsx
     - apps/tablet-rn/src/v2-pages/ReaderView.tsx
+    - apps/tablet-rn/src/screens/useTabletControls.ts
+    - apps/tablet-rn/src/data/appState.ts
+    - apps/tablet-rn/src/components/unseal/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2328,13 +2335,18 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
     given: （包 A3，平板角色本）屏 t12「放大读」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t12 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    when: 用验收方在 src/v3/ReaderPage.tsx 写好的 t12 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t12.webp 同尺寸并排看，布局、字级、颜色、构件一致：双击放大，翻页也保持这么大，再双击回到两页。右下角的小图告诉你看到哪一块。原有功能仍点得到：截取后贴共享黑板、贴我的黑板、私聊问、记笔记；手指书写开关；点页面外空白退出；放大后翻页保持大小；打开手指书写后，单指能写、双指仍能缩放（Expo Go 里取不到触点类型时也一样）
     allowed_paths:
     - apps/tablet-rn/src/screens/ReaderScreen.tsx
     - apps/tablet-rn/src/screens/ReaderPort.tsx
     - apps/tablet-rn/src/v2-pages/ReaderView.tsx
+    - apps/tablet-rn/src/screens/useTabletControls.ts
+    - apps/tablet-rn/src/data/appState.ts
     - apps/tablet-rn/src/components/ReaderCaptureOverlay.tsx
+    - apps/tablet-rn/src/data/readerCapture.ts
+    - apps/tablet-rn/src/components/NativePencilCanvas.tsx
+    - apps/tablet-rn/src/components/StylusInkOverlay.tsx
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2343,12 +2355,14 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
     given: （包 A3，平板角色本）屏 t13「拆开以后」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t13 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    when: 用验收方在 src/v3/ReaderPage.tsx 写好的 t13 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t13.webp 同尺寸并排看，布局、字级、颜色、构件一致：纸从折角掀开，下面的字跟着露出来。
     allowed_paths:
     - apps/tablet-rn/src/screens/ReaderScreen.tsx
     - apps/tablet-rn/src/screens/ReaderPort.tsx
     - apps/tablet-rn/src/v2-pages/ReaderView.tsx
+    - apps/tablet-rn/src/screens/useTabletControls.ts
+    - apps/tablet-rn/src/data/appState.ts
     - apps/tablet-rn/src/components/unseal/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
@@ -2356,13 +2370,16 @@ requirements:
     status: 未完成
   - id: REQ-0680
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 D3，平板读本其余）屏 t14「跳页」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t14 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    when: 用验收方在 src/v3/ReaderPage.tsx 写好的 t14 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t14.webp 同尺寸并排看，布局、字级、颜色、构件一致：按章分开，能搜本子里的字，也能只看写过字的页。原有功能仍点得到：文字笔记、书签、只看批注
     allowed_paths:
     - apps/tablet-rn/src/screens/ReaderScreen.tsx
+    - apps/tablet-rn/src/screens/ReaderPort.tsx
     - apps/tablet-rn/src/v2-pages/ReaderView.tsx
+    - apps/tablet-rn/src/screens/useTabletControls.ts
+    - apps/tablet-rn/src/data/appState.ts
     - apps/tablet-rn/src/data/readerNotes.ts
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
@@ -2370,52 +2387,71 @@ requirements:
     status: 未完成
   - id: REQ-0681
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 D3，平板读本其余）屏 t15「拿笔写」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t15 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    when: 用验收方在 src/v3/ReaderPage.tsx 写好的 t15 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t15.webp 同尺寸并排看，布局、字级、颜色、构件一致：工具条横在底边，荧光笔、红笔、橡皮都在一排。原有功能仍点得到：清空本页、笔粗、颜色、撤销和重做、文字笔记入口
     allowed_paths:
+    - apps/tablet-rn/src/screens/ReaderScreen.tsx
+    - apps/tablet-rn/src/screens/ReaderPort.tsx
+    - apps/tablet-rn/src/v2-pages/ReaderView.tsx
+    - apps/tablet-rn/src/screens/useTabletControls.ts
+    - apps/tablet-rn/src/data/appState.ts
     - apps/tablet-rn/src/v2-pages/PenToolbar.tsx
     - apps/tablet-rn/src/components/PensBar.tsx
     - apps/tablet-rn/src/components/StylusInkOverlay.tsx
+    - apps/tablet-rn/src/components/NativePencilCanvas.tsx
+    - apps/tablet-rn/src/data/readerNotes.ts
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
     status: 未完成
   - id: REQ-0682
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 D3，平板读本其余）屏 t17「导出」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t17 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/t17.webp 同尺寸并排看，布局、字级、颜色、构件一致：左边是真封面，自己写的字可以带上；导出全部页（底线 R2，稿里「只含拆开的页」不照做）。原有功能仍点得到：按底线 R2 导出全部页（稿里「只含拆开的页」这句不照做）
+    when: 用验收方在 src/v3/ReaderPage.tsx 写好的 t17 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/t17.webp 同尺寸并排看，布局、字级、颜色、构件一致：左边是真封面；默认导出整本全部页（底线 R2），打开「带上我写的字」才只含拆开的页。原有功能仍点得到：导出整本、导出拆开的页带批注、进度、取消、失败重试、分享
     allowed_paths:
+    - apps/tablet-rn/src/screens/ReaderScreen.tsx
+    - apps/tablet-rn/src/screens/ReaderPort.tsx
+    - apps/tablet-rn/src/v2-pages/ReaderView.tsx
+    - apps/tablet-rn/src/screens/useTabletControls.ts
+    - apps/tablet-rn/src/data/appState.ts
     - apps/tablet-rn/src/v2-pages/PdfExportModal.tsx
+    - apps/tablet-rn/src/data/rolePdfExport.ts
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
     status: 未完成
   - id: REQ-0683
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 D3，平板读本其余）屏 t18「手册」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t18 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    when: 用验收方在 src/v3/ReaderPage.tsx 写好的 t18 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t18.webp 同尺寸并排看，布局、字级、颜色、构件一致：手册和角色本同一种翻法，顶上直接换。原有功能仍点得到：官方勘误、目录、搜索
     allowed_paths:
     - apps/tablet-rn/src/screens/ReaderScreen.tsx
+    - apps/tablet-rn/src/screens/ReaderPort.tsx
     - apps/tablet-rn/src/v2-pages/ReaderView.tsx
+    - apps/tablet-rn/src/screens/useTabletControls.ts
+    - apps/tablet-rn/src/data/appState.ts
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
     status: 未完成
   - id: REQ-0684
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 D3，平板读本其余）屏 t19「真相」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t19 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    when: 用验收方在 src/v3/ReaderPage.tsx 写好的 t19 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t19.webp 同尺寸并排看，布局、字级、颜色、构件一致：在读里排在手册旁边，随时能翻，写字和跳页都通用。
     allowed_paths:
     - apps/tablet-rn/src/screens/ReaderScreen.tsx
+    - apps/tablet-rn/src/screens/ReaderPort.tsx
     - apps/tablet-rn/src/v2-pages/ReaderView.tsx
+    - apps/tablet-rn/src/screens/useTabletControls.ts
+    - apps/tablet-rn/src/data/appState.ts
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2769,12 +2805,18 @@ requirements:
     status: 未完成
   - id: REQ-0709
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 D3，平板读本其余）屏 t44「设置」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t44 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/t44.webp 同尺寸并排看，布局、字级、颜色、构件一致：本子留在左边，改什么左边马上变。能裁白边，四种纸面直接看样子。原有功能仍点得到：离线剧本管理、壁纸、体验记录、恢复默认（含清空本机笔迹）、悬浮按钮的玻璃档位、字号。新开发：白边开关
+    when: 用验收方在 src/v3/Settings.tsx 写好的 t44 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/t44.webp 同尺寸并排看，布局、字级、颜色、构件一致：本子留在左边，改什么左边马上变。能裁白边，四种纸面直接看样子。原有功能仍点得到：离线剧本管理、壁纸、体验记录、恢复默认（含清空本机笔迹）、悬浮按钮的玻璃档位、小游戏入口。新开发：白边开关、柔光纸色、动效开关、直接换页；旧的「适宽」并进双击放大，存过适宽的按一页读
     allowed_paths:
+    - apps/tablet-rn/src/screens/ReaderScreen.tsx
+    - apps/tablet-rn/src/screens/ReaderPort.tsx
+    - apps/tablet-rn/src/v2-pages/ReaderView.tsx
+    - apps/tablet-rn/src/screens/useTabletControls.ts
+    - apps/tablet-rn/src/data/appState.ts
     - apps/tablet-rn/src/v2-pages/ReadingSettingsModal.tsx
+    - apps/tablet-rn/src/theme/motion.ts
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2845,12 +2887,16 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
     given: （包 A3，平板角色本）屏 t10v「角色本 · 竖」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t10v 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    when: 用验收方在 src/v3/ReaderPage.tsx 写好的 t10v 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t10v.webp 同尺寸并排看，布局、字级、颜色、构件一致：一页占满，底下只剩读、查、说，麦克风在右手边。原有功能仍点得到：拆到第几页、停读提示。新开发：裁白边（开关在 t44）
     allowed_paths:
     - apps/tablet-rn/src/screens/ReaderScreen.tsx
     - apps/tablet-rn/src/screens/ReaderPort.tsx
     - apps/tablet-rn/src/v2-pages/ReaderView.tsx
+    - apps/tablet-rn/src/screens/useTabletControls.ts
+    - apps/tablet-rn/src/data/appState.ts
+    - apps/tablet-rn/src/data/readerManifest.ts
+    - apps/tablet-rn/src/components/NativePencilCanvas.tsx
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
