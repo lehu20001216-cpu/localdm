@@ -39,6 +39,15 @@ export const V3_FONTS = {
   hei: FONT.sans,
 } as const;
 
+export const MARK = V3_SHARED.mark;
+export const INK = V3_SHARED.ink;
+export const SONG = FONT.serif;
+export const HEI = FONT.sans;
+
+export const RAIL = 88;
+export const RAIL_TALL = 96;
+export const NOW = 64;
+
 export type V3Mode = 'lit' | 'dim';
 export type V3GlassMode = 'clear' | 'regular' | 'solid';
 
@@ -206,20 +215,23 @@ export function useV3SessionBridge(): V3SessionBridge | null {
 }
 
 export function V3Provider({
-  mode = 'dim',
+  mode,
+  dim,
   glass = 'regular',
   reduced = false,
   children,
 }: {
   mode?: V3Mode;
+  dim?: boolean;
   glass?: V3GlassMode;
   reduced?: boolean;
   children: React.ReactNode;
 }) {
+  const resolvedMode: V3Mode = mode ?? (dim === false ? 'lit' : 'dim');
   const value = useMemo<V3Appearance>(() => {
-    const c = resolveV3Colors(mode);
-    return { mode, dark: c.dark, glass, reduced, c };
-  }, [mode, glass, reduced]);
+    const c = resolveV3Colors(resolvedMode);
+    return { mode: resolvedMode, dark: c.dark, glass, reduced, c };
+  }, [resolvedMode, glass, reduced]);
 
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined' || !document.documentElement) return;
@@ -234,6 +246,7 @@ export function useOptionalV3(): V3Appearance | null {
   return useContext(V3Context);
 }
 
+/** 颜色和局内各块的位置。main 是导航和顶栏以外、留给内容的那一块。 */
 export function useV3() {
   const ctx = useContext(V3Context);
   const { width: w, height: h } = useWindowDimensions();
@@ -246,15 +259,39 @@ export function useV3() {
     reduced: false,
     c: V3_DIM,
   };
+  // 稿子自带 12 点状态栏和 8 点底部横条的余量，只补多出来的
+  const top = Math.max(0, insets.top - 12);
+  const bottom = Math.max(0, insets.bottom - 8);
+  const left = Math.max(0, insets.left);
+  const right = Math.max(0, insets.right);
+  const rail = tall ? 0 : RAIL;
+  const main = {
+    left: rail + left,
+    top: NOW + top,
+    width: w - rail - left - right,
+    height: h - NOW - top - bottom - (tall ? RAIL_TALL : 0),
+  };
   return {
     ...appearance,
+    dim: appearance.dark,
     w,
     h,
     tall,
     insets,
-    dt: Math.max(0, insets.top - 12),
-    db: Math.max(0, insets.bottom - 8),
-    dl: Math.max(0, insets.left),
-    dr: Math.max(0, insets.right),
+    top,
+    bottom,
+    left,
+    right,
+    main,
+    dt: top,
+    db: bottom,
+    dl: left,
+    dr: right,
   };
+}
+
+/** 主区里一张书页能放多大。 */
+export function pageSize(main: { width: number; height: number }, two: boolean, ratio: number) {
+  const width = Math.floor(Math.min(two ? (main.width - 76) / 2 : main.width - 116, (main.height - (two ? 41 : 18)) * ratio));
+  return { width, height: Math.round(width / ratio) };
 }
