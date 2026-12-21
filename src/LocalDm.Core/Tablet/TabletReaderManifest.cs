@@ -19,6 +19,9 @@ public sealed record TabletReaderManifestItem
 
     /// <summary>原件的实际字节数；文件不在或读不到时为 null。缩放规格由调用方决定是否公开。</summary>
     public long? OriginalSize { get; init; }
+
+    /// <summary>书页正文外接框（占整页比例）；可选，缺省或不适用时为 null。</summary>
+    public PageContentBox? ContentBox { get; init; }
 }
 
 /// <summary>清单版本号的唯一算法：原件哈希 + 输出规格。改规格就换版本，改内容也换版本。</summary>

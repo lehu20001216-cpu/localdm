@@ -6,11 +6,20 @@
  *
  * 清单里只有本角色自己的东西；被揭秘门槛拦住的和别的角色的角色本不会出现在里面。
  */
+export interface PageContentBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface ReaderManifestItem {
   path: string;
   version: string;
   /** 电脑直接给出的大小；要现做缩放时给 null，此时按份数算百分比。 */
   size: number | null;
+  /** 书页正文外接框（占整页比例）；缺省或不合法时省略，按整页显示。 */
+  contentBox?: PageContentBox;
 }
 
 export interface ReaderManifest {
@@ -30,6 +39,24 @@ function normalizePath(value: string): string | null {
   return trimmed;
 }
 
+function parseContentBox(raw: unknown): PageContentBox | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const { x, y, width, height } = raw as Record<string, unknown>;
+  const nums = [x, y, width, height];
+  if (!nums.every((v): v is number => typeof v === 'number' && Number.isFinite(v))) return undefined;
+  const spans: [number, number][] = [[x as number, width as number], [y as number, height as number]];
+  if (spans.some(([start, span]) => start < 0 || span <= 0 || start + span > 1)) return undefined;
+  return { x: x as number, y: y as number, width: width as number, height: height as number };
+}
+
+function buildManifestItem(path: string, version: string, item: Record<string, unknown>): ReaderManifestItem {
+  const size = typeof item.size === 'number' && Number.isFinite(item.size) && item.size > 0
+    ? Math.trunc(item.size)
+    : null;
+  const contentBox = parseContentBox(item.contentBox);
+  return contentBox ? { path, version, size, contentBox } : { path, version, size };
+}
+
 export function parseReaderManifest(raw: unknown): ReaderManifest | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const record = raw as Record<string, unknown>;
@@ -45,10 +72,7 @@ export function parseReaderManifest(raw: unknown): ReaderManifest | null {
     const version = typeof item.version === 'string' ? item.version.trim() : '';
     if (!path || !version || seen.has(path)) continue;
     seen.add(path);
-    const size = typeof item.size === 'number' && Number.isFinite(item.size) && item.size > 0
-      ? Math.trunc(item.size)
-      : null;
-    items.push({ path, version, size });
+    items.push(buildManifestItem(path, version, item));
   }
   if (!Array.isArray(record.items) || items.length !== record.items.length) return null;
   return {
@@ -89,10 +113,7 @@ export function parsePublicReaderManifest(raw: unknown): PublicReaderManifest | 
     // 公开清单绝不允许混入角色本或真相页。
     if (path.startsWith('/tablet/role/') || path.startsWith('/tablet/truth/')) return null;
     seen.add(path);
-    const size = typeof item.size === 'number' && Number.isFinite(item.size) && item.size > 0
-      ? Math.trunc(item.size)
-      : null;
-    items.push({ path, version, size });
+    items.push(buildManifestItem(path, version, item));
   }
   if (items.length !== record.items.length) return null;
   return {

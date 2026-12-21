@@ -191,6 +191,66 @@ public sealed class WicTabletImageScaler : ITabletImageScaler
         }
     }
 
+    public bool TryDecodeGrayscale(
+        byte[] sourceBytes,
+        int maxLongEdge,
+        out byte[] luminance,
+        out int width,
+        out int height)
+    {
+        luminance = [];
+        width = 0;
+        height = 0;
+        if (sourceBytes is null || sourceBytes.Length == 0 || maxLongEdge <= 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var input = new MemoryStream(sourceBytes, writable: false);
+            var decoder = BitmapDecoder.Create(input, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            if (decoder.Frames.Count == 0)
+            {
+                return false;
+            }
+
+            BitmapSource source = decoder.Frames[0];
+            if (source.PixelWidth <= 0 || source.PixelHeight <= 0)
+            {
+                return false;
+            }
+
+            var maxSide = Math.Max(source.PixelWidth, source.PixelHeight);
+            if (maxSide > maxLongEdge)
+            {
+                var scale = (double)maxLongEdge / maxSide;
+                source = new TransformedBitmap(source, new ScaleTransform(scale, scale));
+            }
+
+            var gray = source.Format == PixelFormats.Gray8
+                ? source
+                : new FormatConvertedBitmap(source, PixelFormats.Gray8, null, 0);
+            var w = gray.PixelWidth;
+            var h = gray.PixelHeight;
+            if (w <= 0 || h <= 0)
+            {
+                return false;
+            }
+
+            var buffer = new byte[w * h];
+            gray.CopyPixels(buffer, w, 0);
+            luminance = buffer;
+            width = w;
+            height = h;
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     private static string BuildCachePath(string cacheDirectory, string normalizedHash, int clampedEdge) =>
         Path.Combine(cacheDirectory, $"{normalizedHash}-{clampedEdge}.jpg");
 

@@ -230,6 +230,146 @@ public sealed class TabletReaderManifestTests
         Assert.NotEqual(Id("one", "pkg-v1"), Id("two", "pkg-v1"));
     }
 
+    [Fact]
+    public async Task ManifestIncludesCachedContentBoxForRoleAndHandbookOnlyWithoutChangingVersion()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var root = new TempDir();
+        var basePkg = Package();
+
+        var roleBytes = new byte[] { 1, 2, 3, 4 };
+        var handbookBytes = new byte[] { 5, 6, 7, 8 };
+        var truthBytes = new byte[] { 9, 10, 11, 12 };
+        var roleHash = Convert.ToHexStringLower(SHA256.HashData(roleBytes));
+        var handbookHash = Convert.ToHexStringLower(SHA256.HashData(handbookBytes));
+        var truthHash = Convert.ToHexStringLower(SHA256.HashData(truthBytes));
+
+        await File.WriteAllBytesAsync(Path.Combine(root.Path, "a.png"), roleBytes, ct);
+        await File.WriteAllBytesAsync(Path.Combine(root.Path, "hb1.png"), handbookBytes, ct);
+        await File.WriteAllBytesAsync(Path.Combine(root.Path, "tr1.png"), truthBytes, ct);
+
+        var assets = new Dictionary<string, TabletAsset>(basePkg.Tablet!.Assets)
+        {
+            ["a"] = basePkg.Tablet.Assets["a"] with { ContentHash = roleHash, SourceContentHash = roleHash },
+            ["hb1"] = new TabletAsset
+            {
+                AssetId = "hb1", ContentHash = handbookHash, RelativePath = "hb1.png",
+                SourceFileId = "hb", SourceContentHash = handbookHash, SourcePageNumber = 1,
+                Kind = TabletAssetKind.HandbookPage, PixelHeight = 600, PixelWidth = 400,
+            },
+            ["tr1"] = new TabletAsset
+            {
+                AssetId = "tr1", ContentHash = truthHash, RelativePath = "tr1.png",
+                SourceFileId = "tr", SourceContentHash = truthHash, SourcePageNumber = 1,
+                Kind = TabletAssetKind.TruthPage, PixelHeight = 600, PixelWidth = 400,
+            },
+        };
+        var pkg = basePkg with
+        {
+            Tablet = basePkg.Tablet with
+            {
+                Assets = assets,
+                PublicHandbookPageAssetIds = ["hb1"],
+                TruthPageAssetIds = ["tr1"],
+            },
+        };
+
+        var pixels = new byte[400 * 600];
+        Array.Fill(pixels, (byte)255);
+        for (var y = 90; y < 510; y++)
+            for (var x = 80; x < 320; x++)
+                if ((y - 90) % 16 < 9 && (x - 80) % 10 < 7)
+                    pixels[y * 400 + x] = 30;
+        var expectedBox = PageContentBox.Detect(pixels, 400, 600);
+
+        var scaler = new FakeGrayscaleScaler(pixels, 400, 600);
+
+        async Task VerifyHostAsync()
+        {
+            var content = new PackageTabletContent(pkg, root.Path);
+            await using var web = TabletWebHost.Create(
+                content,
+                new EmptyPublicFeedSource(),
+                ["--urls", TabletTestEndpoint.ListenUrl],
+                root.Path,
+                administration: new NoopAdministration(),
+                imageScaler: scaler);
+            var port = await TabletTestEndpoint.StartAsync(web, ct);
+            try
+            {
+                using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+                await client.GetAsync("/", ct);
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/join", null, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/claim?roleId=a", null, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/tablet/role/open/1", null, ct)).StatusCode);
+
+                using var publicDoc = JsonDocument.Parse(await client.GetStringAsync("/tablet/reader/public-manifest", ct));
+                var publicHandbook = publicDoc.RootElement.GetProperty("items").EnumerateArray()
+                    .Single(e => e.GetProperty("path").GetString() == "/tablet/handbook/source/1");
+                AssertBoxEqual(expectedBox, publicHandbook.GetProperty("contentBox"));
+                Assert.Equal(TabletReaderManifestVersions.Resolve(handbookHash, scaled: true), publicHandbook.GetProperty("version").GetString());
+
+                using var roleDoc = JsonDocument.Parse(await client.GetStringAsync("/tablet/reader/manifest", ct));
+                var items = roleDoc.RootElement.GetProperty("items").EnumerateArray().ToArray();
+                var roleItem = items.Single(e => e.GetProperty("path").GetString() == "/tablet/role/source/1");
+                var handbookItem = items.Single(e => e.GetProperty("path").GetString() == "/tablet/handbook/source/1");
+                var truthItem = items.Single(e => e.GetProperty("path").GetString() == "/tablet/truth/source/1");
+
+                AssertBoxEqual(expectedBox, roleItem.GetProperty("contentBox"));
+                AssertBoxEqual(expectedBox, handbookItem.GetProperty("contentBox"));
+                Assert.False(truthItem.TryGetProperty("contentBox", out _));
+                Assert.Equal(TabletReaderManifestVersions.Resolve(roleHash, scaled: true), roleItem.GetProperty("version").GetString());
+            }
+            finally
+            {
+                await web.StopAsync(ct);
+            }
+        }
+
+        await VerifyHostAsync();
+        Assert.Equal(2, scaler.DecodeCount);
+
+        // 重建宿主模拟重启：磁盘缓存命中，不再重复解码。
+        await VerifyHostAsync();
+        Assert.Equal(2, scaler.DecodeCount);
+
+        static void AssertBoxEqual(PageContentBox expected, JsonElement actual)
+        {
+            Assert.Equal(expected.X, actual.GetProperty("x").GetDouble(), 4);
+            Assert.Equal(expected.Y, actual.GetProperty("y").GetDouble(), 4);
+            Assert.Equal(expected.Width, actual.GetProperty("width").GetDouble(), 4);
+            Assert.Equal(expected.Height, actual.GetProperty("height").GetDouble(), 4);
+        }
+    }
+
+    private sealed class FakeGrayscaleScaler(byte[] luminance, int width, int height) : ITabletImageScaler
+    {
+        private int _decodeCount;
+        public int DecodeCount => Volatile.Read(ref _decodeCount);
+
+        public TabletScaledImage ScaleToTabletJpeg(
+            byte[] sourceBytes,
+            string originalContentType,
+            string? cacheDirectory = null,
+            int maxLongEdge = TabletImageDefaults.MaxLongEdge,
+            int quality = TabletImageDefaults.JpegQuality) =>
+            new(sourceBytes, originalContentType);
+
+        public bool TryDecodeGrayscale(
+            byte[] sourceBytes,
+            int maxLongEdge,
+            out byte[] pixels,
+            out int w,
+            out int h)
+        {
+            Interlocked.Increment(ref _decodeCount);
+            pixels = luminance;
+            w = width;
+            h = height;
+            return true;
+        }
+    }
+
     private static ScriptPackage Package()
     {
         var package = LocalDm.App.Demo.DemoPackage.Create();
