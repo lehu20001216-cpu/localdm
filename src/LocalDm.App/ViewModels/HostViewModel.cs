@@ -131,6 +131,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     public string PendingCorrectionText => _pendingProposal switch
     {
         { Kind: HostProposalKind.RevertPhase } => $"DM 提议：回到上一环节「{_session.PreviousPhaseTitle}」。",
+        { Kind: HostProposalKind.AdvancePhase } when _session.CheckpointGateBlocked => "DM 提议：推进到下一环节。本环节还有必过卡点没完成，确认后会直接跳过。",
         { Kind: HostProposalKind.AdvancePhase } => "DM 提议：推进到下一环节。",
         { Kind: HostProposalKind.StartCountdown, Minutes: { } minutes } => $"DM 提议：开始 {minutes} 分钟倒计时。",
         { Kind: HostProposalKind.PlaySpoilerCue, CueId: { } cueId } => $"DM 提议：播放剧透音频「{cueId}」。",
@@ -5367,7 +5368,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
 
         // The reply itself holds the busy gate. Record a valid suggestion now;
-        // confirmation still requires an idle session and all mandatory checkpoints.
+        // confirmation still requires an idle session. Unmet checkpoints are named in the
+        // proposal text, and the human confirming it skips them.
         if (!CanOfferProposal(proposal))
         {
             SetPendingProposal(null);
@@ -5381,7 +5383,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     private bool CanConfirmProposal() =>
         _pendingProposal is { } proposal && !_session.Busy
-        && (proposal.Kind != HostProposalKind.AdvancePhase || _session.CanAdvance);
+        && (proposal.Kind != HostProposalKind.AdvancePhase || _session.IsAdvanceVisible);
 
     private bool CanOfferProposal(HostProposal proposal) => proposal.Kind switch
     {
@@ -5431,7 +5433,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 await _session.RevertPhaseAsync();
                 break;
             case HostProposalKind.AdvancePhase:
-                await _session.AdvanceAsync();
+                await (_session.CheckpointGateBlocked ? _session.AdvanceWithOverrideAsync() : _session.AdvanceAsync());
                 break;
             case HostProposalKind.StartCountdown when proposal.Minutes is { } minutes:
                 StartCountdown(minutes);
@@ -6316,6 +6318,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         if (e.PropertyName is nameof(SessionViewModel.Busy) or nameof(SessionViewModel.CanAdvance))
         {
             ConfirmCorrectionCommand.RaiseCanExecuteChanged();
+            OnPropertyChanged(nameof(PendingCorrectionText));
         }
         if (e.PropertyName == nameof(SessionViewModel.Revision) && _pendingProposal is not null && _session.Revision != _pendingRevision)
         {

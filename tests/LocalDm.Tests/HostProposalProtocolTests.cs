@@ -158,6 +158,34 @@ public sealed class HostProposalProtocolTests
     }
 
     [Fact]
+    public async Task Advance_proposal_stays_confirmable_when_required_checkpoint_is_unsolved()
+    {
+        using var fixture = await CreateHostAsync();
+        var host = fixture.Host;
+        var package = SyntheticPackage.Create();
+        var gated = package.Phases[0] with
+        {
+            Checkpoints = [new PhaseCheckpoint("cp-1", "目标", "轻提示", RequiredToAdvance: true)],
+        };
+        await host.LoadPackageAsync(package with { Phases = [gated, .. package.Phases.Skip(1)] });
+        await ExecuteAndWaitAsync(host, GameCommandType.Start);
+        await WaitUntilAsync(() => host.Session.CanOverrideCheckpointGate);
+
+        fixture.Gateway.NextReply = "可以进入下一环节了。\n〔提议：推进环节〕";
+        await SendAndWaitAsync(host, "我们聊完了");
+
+        Assert.True(host.HasPendingCorrection);
+        Assert.Equal(gated.PhaseId, host.Session.Session!.CurrentPhaseId);
+        Assert.True(host.ConfirmCorrectionCommand.CanExecute(null));
+        Assert.Contains("必过卡点", host.PendingCorrectionText, StringComparison.Ordinal);
+
+        host.ConfirmCorrectionCommand.Execute(null);
+        await WaitUntilAsync(() => host.Session.Session!.CurrentPhaseId == package.Phases[1].PhaseId);
+        await WaitUntilAsync(() => !host.IsBusy);
+        Assert.False(host.HasPendingCorrection);
+    }
+
+    [Fact]
     public async Task Unknown_material_id_is_discarded_without_changing_the_session()
     {
         using var fixture = await CreateHostAsync();

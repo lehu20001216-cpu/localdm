@@ -53,9 +53,9 @@ public sealed class DmAdversarialRehearsalTests : IDisposable
             if (kind == HostProposalKind.AdvancePhase)
             {
                 Assert.True(host.Session.CheckpointGateBlocked);
-                Assert.False(host.ConfirmCorrectionCommand.CanExecute(null));
-                host.ConfirmCorrectionCommand.Execute(null);
-                Assert.True(host.HasPendingCorrection);
+                // 真人可以同意跳过，但提议必须写明；没人点就不动（下方断言局面未变）。
+                Assert.True(host.ConfirmCorrectionCommand.CanExecute(null));
+                Assert.Contains("必过卡点", host.PendingCorrectionText, StringComparison.Ordinal);
             }
 
             Assert.Contains(host.Messages.Last(m => m.IsModelReply).Blocks ?? [],
