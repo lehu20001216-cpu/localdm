@@ -2,6 +2,7 @@
 // 用法（在 apps/tablet-rn 下）：
 //   node scripts/v2-demo.mjs <样例目录>          iPad 用 Expo Go 打开终端里的 exp:// 地址
 //   node scripts/v2-demo.mjs <样例目录> --web    电脑浏览器开 http://localhost:8091/?page=clues
+//   node scripts/v2-demo.mjs ../../.local/design/第三版/图 --v3 --web    第三版样张，http://localhost:8091/?s=t10
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -11,7 +12,8 @@ import { basename, join, resolve } from 'node:path';
 const [dir, ...flags] = process.argv.slice(2);
 const root = resolve(dir ?? '.');
 const web = flags.includes('--web');
-if (!existsSync(join(root, 'demo.json'))) {
+const v3 = flags.includes('--v3');
+if (!v3 && !existsSync(join(root, 'demo.json'))) {
   console.error(`${root} 里没有 demo.json，先在主目录跑 .local/design/第二版/工具/样例RN.py`);
   process.exit(2);
 }
@@ -38,6 +40,6 @@ createServer((req, res) => {
 const metro = spawn('npx', ['expo', 'start', '--port', String(METRO), ...(web ? ['--web'] : ['--lan', '--go'])], {
   stdio: 'inherit',
   shell: true,
-  env: { ...process.env, EXPO_PUBLIC_V2_DEMO: `http://${host}:${FILES}`, REACT_NATIVE_PACKAGER_HOSTNAME: host, ...(web ? { BROWSER: 'none' } : {}) },
+  env: { ...process.env, [v3 ? 'EXPO_PUBLIC_V3_DEMO' : 'EXPO_PUBLIC_V2_DEMO']: `http://${host}:${FILES}`, REACT_NATIVE_PACKAGER_HOSTNAME: host, ...(web ? { BROWSER: 'none' } : {}) },
 });
 metro.on('exit', code => process.exit(code ?? 0));
