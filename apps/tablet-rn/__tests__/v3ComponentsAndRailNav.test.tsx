@@ -38,12 +38,14 @@ function hexToRgb(hex: string): [number, number, number] {
   ];
 }
 
+function toLinear(v: number): number {
+  const c = v / 255;
+  return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
 function luminance(hex: string): number {
-  const [r, g, b] = hexToRgb(hex).map(v => {
-    const c = v / 255;
-    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const [rawR, rawG, rawB] = hexToRgb(hex);
+  return 0.2126 * toLinear(rawR) + 0.7152 * toLinear(rawG) + 0.0722 * toLinear(rawB);
 }
 
 function contrastRatio(a: string, b: string): number {
@@ -271,7 +273,7 @@ describe('V3 theme tokens and V5 fixed palette', () => {
 describe('V3 public components', () => {
   test('V3Panel, V3Modal, and V3Drawer keep opaque c.sf regardless of glass mode (V4)', () => {
     mount(
-      <V3Provider mode="dim" glass="tint">
+      <V3Provider mode="dim" glass="clear">
         <V3Panel testID="panel">
           <span>正文内容</span>
         </V3Panel>
@@ -483,7 +485,7 @@ describe('V3 rail navigation and top-bar sub-tabs in Frame', () => {
           onMic,
         }}
       >
-        <V2Provider light={false}>
+        <V2Provider dark glass="regular" reduced={false}>
           <Frame
             seat={{ name: '林医生', avatar: null, admin: true }}
             phase={{ number: 1, name: '第一幕' }}
