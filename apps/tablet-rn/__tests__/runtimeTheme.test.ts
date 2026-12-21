@@ -10,17 +10,20 @@ jest.mock('../src/theme/designEasing', () => ({ EASE: {} }));
 
 describe('runtime palette on the authenticated tablet projection', () => {
   const {dark,light} = presets[0]!.themes;
-  test('applies both color modes without losing non-theme slots', () => {
+  test('keeps third-edition fixed night/day palettes regardless of per-book paletteOverrides (V5)', () => {
     const p = parseTableUi({paletteOverrides:{dark, light}}).paletteOverrides;
-    expect(mergePalette(true, p)).toMatchObject({bg:dark.bg, ink:dark.ink, warn:NIGHT_PALETTE.warn});
-    expect(mergePalette(false, p)).toMatchObject({bg:light.bg, on:light.onBrass, warn:DAY_PALETTE.warn});
+    expect(mergePalette(true, p)).toBe(NIGHT_PALETTE);
+    expect(mergePalette(false, p)).toBe(DAY_PALETTE);
+    expect(mergePalette(true, p)).toMatchObject({bg:NIGHT_PALETTE.bg, ink:NIGHT_PALETTE.ink, warn:NIGHT_PALETTE.warn});
+    expect(mergePalette(false, p)).toMatchObject({bg:DAY_PALETTE.bg, on:DAY_PALETTE.on, warn:DAY_PALETTE.warn});
   });
-  test('a disconnect, table switch or withdrawn palette restores both original modes', () => {
+  test('currentTablePalette always returns undefined and both modes remain fixed across stage switches', () => {
     const payload = { sessionId: 'live', contentGeneration: 7, paletteOverrides: { dark, light } };
     const table = parseTableUi(payload);
     const live = currentTablePalette('inGame', 'live', 7, table);
-    expect(mergePalette(true, live).bg).toBe(dark.bg);
-    expect(mergePalette(false, live).bg).toBe(light.bg);
+    expect(live).toBeUndefined();
+    expect(mergePalette(true, live)).toBe(NIGHT_PALETTE);
+    expect(mergePalette(false, live)).toBe(DAY_PALETTE);
     for (const pair of [
       currentTablePalette('connect', 'live', 7, table),
       currentTablePalette('waitingStory', 'live', 7, table),

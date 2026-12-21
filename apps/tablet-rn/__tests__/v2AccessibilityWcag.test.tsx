@@ -284,7 +284,7 @@ describe('WCAG 2.2 P2: Landmarks, Skip Link, and ScreenHeading', () => {
     const skip = doc.querySelector<HTMLButtonElement>('[data-testid="frame-skip-to-main"]')!;
     const banner = doc.querySelector<HTMLElement>('[data-testid="frame-banner"]')!;
     const main = doc.querySelector<HTMLElement>('[data-testid="frame-main"]')!;
-    const nav = doc.querySelector<HTMLElement>('[data-testid="frame-nav"]')!;
+    const nav = doc.querySelector<HTMLElement>('[data-testid="v3-rail"]')!;
 
     expect(skip).not.toBeNull();
     expect(skip.getAttribute('role')).toBe('link');
@@ -829,7 +829,7 @@ describe('WCAG 2.2 P2: Native iOS/Android Accessibility & Stacking Regressions',
     expect(readStyle(doc.querySelector('[data-testid="web-sr-h1"]')).opacity).toBe(0);
   }));
 
-  it('Frame overlay 渲染为 frame-banner/frame-nav 的同级节点，ChatCore 高 zIndex 浮层不被困在 frame-main 内', withDom((doc, root) => {
+  it('Frame overlay 渲染为 frame-banner/v3-rail 的同级节点，ChatCore 高 zIndex 浮层不被困在 frame-main 内', withDom((doc, root) => {
     (Platform as any).OS = 'ios';
     act(() => {
       root.render(
@@ -843,7 +843,7 @@ describe('WCAG 2.2 P2: Native iOS/Android Accessibility & Stacking Regressions',
 
     const banner = doc.querySelector('[data-testid="frame-banner"]')!;
     const main = doc.querySelector('[data-testid="frame-main"]')!;
-    const nav = doc.querySelector('[data-testid="frame-nav"]')!;
+    const nav = doc.querySelector('[data-testid="v3-rail"]')!;
     const mainChild = doc.querySelector('[data-testid="main-child"]')!;
     const overlay = doc.querySelector('[data-testid="custom-overlay"]')!;
 

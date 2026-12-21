@@ -68,53 +68,53 @@ test('铺开的卡背组名始终在内框中居中一列，保留完整字符',
   }
 });
 
-test.each([true, false])('第二版只消费当前局和代次授权的日夜颜色，切出立即回落 %s', dark => {
+test.each([true, false])('第三版固定日夜色板不随单本动态覆盖漂移（V5） %s', dark => {
   const {light, dark: night} = presets[0]!.themes;
   const ui = parseTableUi({ sessionId: 'live', contentGeneration: 7, paletteOverrides: { dark: night, light } });
   const active = mergePalette(dark, currentTablePalette('inGame', 'live', 7, ui));
-  const tone = dark ? night : light;
+  const expected = mergePalette(dark);
   const colors = resolveV2Colors(dark, active);
   expect(colors).toMatchObject({
-    bg: tone.bg, pop: tone.panel, glow: tone.high, acc: tone.brass, on: tone.onBrass, ink: tone.ink,
-    paper: tone.paper, paperInk: tone.paperInk,
+    bg: expected.bg, pop: expected.panel, glow: expected.glow, acc: expected.brass, on: expected.on, ink: expected.ink,
+    paper: expected.paper, paperInk: expected.paperInk,
   });
   for (const p of [
     currentTablePalette('inGame', 'live', 8, ui),
     currentTablePalette('inGame', 'other', 7, ui),
     currentTablePalette('waitingStory', 'live', 7, ui),
   ]) {
-    const fallback = mergePalette(dark);
-    expect(resolveV2Colors(dark, mergePalette(dark, p))).toMatchObject({bg: fallback.bg, glow: fallback.glow});
+    expect(p).toBeUndefined();
+    expect(resolveV2Colors(dark, mergePalette(dark, p))).toMatchObject({bg: expected.bg, glow: expected.glow});
   }
 });
 
-test('平板默认日夜主题对齐第二版深墨绿基色，无酒红回退或酒红背景光斑', () => {
+test('平板默认日夜主题对齐第三版固定灰绿日夜基色，无酒红回退或单本染色', () => {
   const defaultNight = mergePalette(true);
   const defaultDay = mergePalette(false);
-  expect(defaultNight.bg).toBe('#090C0B');
-  expect(defaultNight.panel).toBe('#131816');
-  expect(defaultNight.glow).toBe('#46564F');
-  expect(defaultNight.brass).toBe('#EDD19A');
-  expect(defaultNight.blobA).toBe('#46564F');
-  expect(defaultNight.blobB).toBe('#1E2623');
-  expect(defaultNight.blobC).toBe('#131816');
+  expect(defaultNight.bg).toBe('#1a2420');
+  expect(defaultNight.panel).toBe('#26322d');
+  expect(defaultNight.glow).toBe('#26322d');
+  expect(defaultNight.brass).toBe('#e6d35a');
+  expect(defaultNight.blobA).toBe('#26322d');
+  expect(defaultNight.blobB).toBe('#1a2420');
+  expect(defaultNight.blobC).toBe('#141c19');
 
-  expect(defaultDay.bg).toBe('#EBE8E1');
-  expect(defaultDay.panel).toBe('#F5F3ED');
-  expect(defaultDay.brass).toBe('#7C5A1C');
+  expect(defaultDay.bg).toBe('#dfe4dd');
+  expect(defaultDay.panel).toBe('#eef1eb');
+  expect(defaultDay.brass).toBe('#17201c');
 
   expect(resolveV2Colors(true, defaultNight)).toMatchObject({
-    bg: '#090C0B',
-    pop: '#131816',
-    glow: '#46564F',
-    acc: '#EDD19A',
-    on: '#1C150A',
+    bg: '#1a2420',
+    pop: '#26322d',
+    glow: '#26322d',
+    acc: '#e6d35a',
+    on: '#17201c',
   });
   expect(resolveV2Colors(false, defaultDay)).toMatchObject({
-    bg: '#EBE8E1',
-    pop: '#F5F3ED',
-    acc: '#7C5A1C',
-    on: '#FFFAF0',
+    bg: '#dfe4dd',
+    pop: '#eef1eb',
+    acc: '#17201c',
+    on: '#f3f5ef',
   });
 });
 

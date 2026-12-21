@@ -521,29 +521,83 @@ describe('V2 Frame 竖屏管理员设备按钮、开局前环节入口与按能�
     expect(mockApp.notify).toHaveBeenCalled();
   }));
 
-  test('手册页数为 0 且真相未解锁时隐藏「手册」页签；解锁或有手册页后展示并可切换', withDom(async (container, root) => {
-    mockApp = makeApp({ handbookPageCount: 0, truthUnlocked: false, truthPageCount: 0 });
+  test('手册页数为 0 且真相未解锁时隐藏「手册」「真相」子标签；解锁或有手册页后展示并可切换', withDom(async (container, root) => {
+    mockApp = makeApp({ handbookPageCount: 0, truthUnlocked: false, truthPageCount: 0, section: 'book' });
     await act(async () => root.render(<CardsScreen />));
 
-    expect(container.querySelector('[data-testid="nav-book"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="nav-cards"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="nav-manual"]')).toBeNull();
-    expect(container.querySelector('[data-testid="nav-talk"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="nav-whisper"]')).not.toBeNull();
+    // 主导航栏固定 3 项（读/查/说）+ 角色头像位
+    expect(container.querySelector('[data-testid="v3-rail"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="v3-rail-read"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="v3-rail-investigate"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="v3-rail-talk"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="nav-seat"]')).not.toBeNull();
 
-    // 真相解锁后出现手册页签并可点击切换
+    // 当前在 CardsScreen（cards 属于「查」组），顶栏展示线索/黑板/时间线子标签，不含手册
+    expect(container.querySelector('[data-testid="v3-sub-cards"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="v3-sub-manual"]')).toBeNull();
+
+    // 真相解锁后，在阅读页（读组）展示「真相」子标签并可切换
     mockApp = makeApp({ handbookPageCount: 0, truthUnlocked: true, truthPageCount: 3 });
     await act(async () => root.render(<CardsScreen />));
+    const readRailBtn = container.querySelector<HTMLButtonElement>('[data-testid="v3-rail-read"]');
+    expect(readRailBtn).not.toBeNull();
+    await act(async () => readRailBtn!.click());
+    expect(mockApp.select).toHaveBeenCalledWith('book');
 
-    const manualBtn = container.querySelector<HTMLButtonElement>('[data-testid="nav-manual"]');
-    expect(manualBtn).not.toBeNull();
-    await act(async () => manualBtn!.click());
-    expect(mockApp.select).toHaveBeenCalledWith('manual');
+    // 在 V2Screen 中渲染带 Frame 的阅读组：验证「角色本」「手册」「真相」按能力显隐
+    const { Frame } = require('../src/v2/Frame');
+    await act(async () =>
+      root.render(
+        <V2Screen>
+          <Frame
+            section="book"
+            onSection={mockApp.select}
+            fresh={[]}
+            seat={{ name: '林晚', avatar: null, admin: false }}
+            onSeat={() => {}}
+            onDevices={() => {}}
+            phase={{ number: 1, name: '第一幕' }}
+            onPhase={() => {}}
+            network="online"
+            onReconnect={() => {}}
+            onSettings={() => {}}
+          >
+            <div />
+          </Frame>
+        </V2Screen>,
+      ),
+    );
+    expect(container.querySelector('[data-testid="v3-sub-book"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="v3-sub-manual"]')).toBeNull();
+    expect(container.querySelector('[data-testid="v3-sub-truth"]')).not.toBeNull();
 
-    // 有公开手册页时也展示手册页签
+    // 有公开手册页时也展示「手册」子标签并可点击切换
     mockApp = makeApp({ handbookPageCount: 4, truthUnlocked: false, truthPageCount: 0 });
-    await act(async () => root.render(<CardsScreen />));
-    expect(container.querySelector('[data-testid="nav-manual"]')).not.toBeNull();
+    await act(async () =>
+      root.render(
+        <V2Screen>
+          <Frame
+            section="book"
+            onSection={mockApp.select}
+            fresh={[]}
+            seat={{ name: '林晚', avatar: null, admin: false }}
+            onSeat={() => {}}
+            onDevices={() => {}}
+            phase={{ number: 1, name: '第一幕' }}
+            onPhase={() => {}}
+            network="online"
+            onReconnect={() => {}}
+            onSettings={() => {}}
+          >
+            <div />
+          </Frame>
+        </V2Screen>,
+      ),
+    );
+    const manualSub = container.querySelector<HTMLButtonElement>('[data-testid="v3-sub-manual"]');
+    expect(manualSub).not.toBeNull();
+    expect(container.querySelector('[data-testid="v3-sub-truth"]')).toBeNull();
+    await act(async () => manualSub!.click());
+    expect(mockApp.select).toHaveBeenCalledWith('manual');
   }));
 });

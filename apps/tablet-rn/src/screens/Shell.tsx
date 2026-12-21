@@ -28,6 +28,7 @@ import { SpinningArc } from '../components/ChatPendingTag';
 import { DevicesModal } from '../v2-pages/DevicesModal';
 import { AdminNoticeBanner } from '../v2-pages/kitExtra';
 import { V2_LAYERS } from '../v2/layers';
+import { V3_RAIL_WIDTH } from '../v3/RailNav';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
 import { GlassSurface } from '../components/GlassSurface';
@@ -830,6 +831,7 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
         const countdownVisible = Boolean(activeCountdown && countdownRemainingSec !== null);
         const countdownWarnTop = bannerBaseTop + (countdownVisible ? 42 : 0);
         const mentionToastTop = countdownWarnTop + (countdownWarnText ? 42 : 0);
+        const railLeftInset = !isPortrait && !chromeHidden ? V3_RAIL_WIDTH + insets.left : 0;
         return (
           <>
             {countdownVisible && activeCountdown && countdownRemainingSec !== null ? (
@@ -838,7 +840,7 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
                 pointerEvents="none"
                 style={[
                   styles.countdownPillWrap,
-                  { top: bannerBaseTop },
+                  { top: bannerBaseTop, left: railLeftInset },
                 ]}
               >
                 <GlassSurface

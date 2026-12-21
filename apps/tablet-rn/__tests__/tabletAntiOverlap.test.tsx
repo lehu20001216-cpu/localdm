@@ -583,29 +583,37 @@ describe('平板端全页面防重叠几何回归测试', () => {
           );
 
           const bannerEl = container.querySelector('[data-testid="frame-banner"]');
-          const navEl = container.querySelector('[data-testid="frame-nav"]');
+          const navEl = container.querySelector('[data-testid="v3-rail"]');
+          const mainEl = container.querySelector('[data-testid="frame-main"]');
           const dotsEl = container.querySelector('[data-testid="reader-page-dots-row"]');
           const leafEl = container.querySelector('[data-testid="reader-active-leaf"]');
           const penEl = container.querySelector('[data-testid="pen-toolbar"]');
 
           expect(bannerEl).not.toBeNull();
           expect(navEl).not.toBeNull();
+          expect(mainEl).not.toBeNull();
           expect(dotsEl).not.toBeNull();
           expect(leafEl).not.toBeNull();
 
           const bannerRect = rectFromAbsStyle(readStyle(bannerEl), vp, { height: 50 });
           const navRect = rectFromAbsStyle(readStyle(navEl), vp);
+          const mainRect = rectFromAbsStyle(readStyle(mainEl), vp);
           const dotsRect = rectFromAbsStyle(readStyle(dotsEl), vp, { height: 40 });
           const leafRect = rectFromAbsStyle(readStyle(leafEl), vp);
 
-          // 顶栏、页码点、底部导航栏互相零重叠
+          // 顶栏、页码点、V3 导航栏（横屏左栏 / 竖屏底栏）与主舞台互相零重叠
+          if (vp.width >= vp.height) {
+            expect(rectsOverlap(mainRect, navRect)).toBe(false);
+          } else {
+            expect(mainRect.bottom).toBe(vp.height - 32);
+          }
           expect(rectsOverlap(bannerRect, leafRect)).toBe(false);
           expect(leafRect.top).toBeGreaterThanOrEqual(bannerRect.bottom + 8);
           expect(rectsOverlap(leafRect, dotsRect)).toBe(false);
           expect(leafRect.bottom).toBeLessThanOrEqual(dotsRect.top - 8);
-          expect(rectsOverlap(dotsRect, navRect)).toBe(false);
-          expect(dotsRect.bottom).toBeLessThanOrEqual(navRect.top);
-          expect(rectsOverlap(leafRect, navRect)).toBe(false);
+          if (vp.height > vp.width) {
+            expect(dotsRect.bottom).toBeLessThanOrEqual(vp.height);
+          }
 
           if (scenario.downloadBanner) {
             const dt = Math.max(0, vp.insets.top - 12);
@@ -641,7 +649,11 @@ describe('平板端全页面防重叠几何回归测试', () => {
         );
 
         const bannerRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="frame-banner"]')), vp, { height: 50 });
-        const navRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="frame-nav"]')), vp);
+        const navRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="v3-rail"]')), vp);
+        const mainRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="frame-main"]')), vp);
+        if (vp.width >= vp.height) {
+          expect(rectsOverlap(mainRect, navRect)).toBe(false);
+        }
         const dotsRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="reader-page-dots-row"]')), vp, { height: 40 });
         const penRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="pen-toolbar"]')), vp, { width: 56, height: 390 });
 
@@ -666,7 +678,6 @@ describe('平板端全页面防重叠几何回归测试', () => {
           };
           expect(rectsOverlap(shiftedRect, bannerRect)).toBe(false);
           expect(rectsOverlap(shiftedRect, dotsRect)).toBe(false);
-          expect(rectsOverlap(shiftedRect, navRect)).toBe(false);
           expect(rectsOverlap(shiftedRect, penRect)).toBe(false);
           expect(shiftedRect.left).toBeGreaterThanOrEqual(vp.insets.left);
         }
@@ -961,7 +972,11 @@ describe('平板端全页面防重叠几何回归测试', () => {
         // 扇形模式
         renderInV2(<CluesView {...commonProps} layout="fan" />);
         const bannerRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="frame-banner"]')), vp, { height: 50 });
-        const navRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="frame-nav"]')), vp);
+        const navRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="v3-rail"]')), vp);
+        const mainRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="frame-main"]')), vp);
+        if (vp.width >= vp.height) {
+          expect(rectsOverlap(mainRect, navRect)).toBe(false);
+        }
         const filtersEl = container.querySelector('[data-testid="cards-filters"]');
         const facetEl = container.querySelector('[data-testid="cards-facet-bar"]');
         const fanStageEl = container.querySelector('[data-testid="cards-fan-stage"]');
@@ -979,8 +994,9 @@ describe('平板端全页面防重叠几何回归测试', () => {
         expect(vp.width - filtersRect.right).toBeGreaterThanOrEqual(48 + dr);
         expect(facetRect.top).toBeGreaterThanOrEqual(filtersRect.bottom);
         expect(fanStageRect.top).toBeGreaterThanOrEqual(facetRect.bottom);
-        expect(rectsOverlap(fanStageRect, navRect)).toBe(false);
-        expect(fanStageRect.bottom).toBeLessThanOrEqual(navRect.top - 50);
+        if (vp.height > vp.width) {
+          expect(fanStageRect.bottom).toBeLessThanOrEqual(vp.height);
+        }
 
         // 网格铺开模式
         renderInV2(<CluesView {...commonProps} layout="grid" />);
@@ -1043,7 +1059,8 @@ describe('平板端全页面防重叠几何回归测试', () => {
         );
 
         const bannerRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="frame-banner"]')), vp, { height: 50 });
-        const navRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="frame-nav"]')), vp);
+        const navRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="v3-rail"]')), vp);
+        const mainRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="frame-main"]')), vp);
         const listRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="chat-list-frame"]')), vp);
         const dockStyle = readStyle(container.querySelector('[data-testid="chat-bottom-dock"]'));
         // chat-bottom-dock 为 pointerEvents="box-none" 容器，可视输入区（输入栏 60px + 状态浮条至 124px）贴底停靠在 bottom = dockStyle.bottom
@@ -1058,13 +1075,14 @@ describe('平板端全页面防重叠几何回归测试', () => {
         };
 
         // 顶部下载胶囊 bottom = 72 + dt + 46 = 118 + dt
+        if (vp.width >= vp.height) {
+          expect(rectsOverlap(mainRect, navRect)).toBe(false);
+        }
         expect(listRect.top).toBeGreaterThanOrEqual(bannerRect.bottom);
         expect(listRect.top).toBeGreaterThanOrEqual(118 + dt);
         expect(rectsOverlap(listRect, bannerRect)).toBe(false);
         expect(rectsOverlap(listRect, dockVisibleRect)).toBe(false);
         expect(listRect.bottom).toBeLessThanOrEqual(dockVisibleRect.top);
-        expect(rectsOverlap(dockVisibleRect, navRect)).toBe(false);
-        expect(dockVisibleRect.bottom).toBeLessThanOrEqual(navRect.top);
       });
 
       it(`${vp.name}: 私聊页（离线副标题 + topOverlay 悬浮胶囊 + 键盘弹起）零重叠`, () => {

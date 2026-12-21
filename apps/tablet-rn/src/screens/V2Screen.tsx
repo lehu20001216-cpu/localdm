@@ -1,27 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AccessibilityInfo, Platform } from 'react-native';
 import { useAppState } from '../data/AppStateContext';
 import { useTheme } from '../theme/ThemeContext';
 import { useAppReducedMotion } from '../theme/motion';
 import { V2Provider } from '../v2/theme';
+import { V3SessionBridgeProvider, type V3SessionBridge } from '../v3/theme';
+import { playSfx } from '../utils/sfx';
 
-const HEX6_RE = /^#[0-9a-fA-F]{6}$/;
-
-function isCompleteV2Palette(palette: ReturnType<typeof useTheme> | undefined): boolean {
-  if (!palette) return false;
-  return (
-    HEX6_RE.test(palette.bg) &&
-    HEX6_RE.test(palette.ink) &&
-    HEX6_RE.test(palette.ink2) &&
-    HEX6_RE.test(palette.ink3) &&
-    HEX6_RE.test(palette.brass) &&
-    HEX6_RE.test(palette.on) &&
-    HEX6_RE.test(palette.panel) &&
-    HEX6_RE.test(palette.glow)
-  );
-}
-
-// 第二版沿用同一局已验证的日夜语义色，不在组件里获取封面或推断颜色。
+// 第三版固定配色（INVARIANTS V5）：开局前亮灯、开局后熄灯，不再按原画动态取色。
 export function V2Screen({ children }: { children: React.ReactNode }) {
   const app = useAppState();
   const palette = useTheme();
@@ -42,10 +28,30 @@ export function V2Screen({ children }: { children: React.ReactNode }) {
   }, []);
   // 正式设置的日夜开关写 themePref（含跟随系统）；night 是阅读图片滤镜。
   const dark = app.themePref ? palette.isDark : app.night !== 'off';
-  const safePalette = isCompleteV2Palette(palette) ? palette : undefined;
+  const hasHandbook = app.handbookPageCount > 0;
+  const hasTruth = app.truthUnlocked && app.truthPageCount > 0;
+  const viewingTruth = app.viewingTruthInHandbook;
+  const sessionBridge = useMemo<V3SessionBridge>(() => ({
+    hasHandbook,
+    hasTruth,
+    viewingTruth,
+    onSelectTruth: (truth: boolean) => {
+      playSfx('tap');
+      app.setViewingTruthInHandbook(truth);
+    },
+    onMic: () => {
+      playSfx('tap');
+      if (app.section !== 'talk' && app.section !== 'whisper') {
+        app.select('talk');
+      }
+    },
+  }), [app, hasHandbook, hasTruth, viewingTruth]);
+
   return (
-    <V2Provider dark={dark} palette={safePalette} glass={solid ? 'solid' : app.glassStyle} reduced={reduced}>
-      {children}
-    </V2Provider>
+    <V3SessionBridgeProvider value={sessionBridge}>
+      <V2Provider dark={dark} glass={solid ? 'solid' : app.glassStyle} reduced={reduced}>
+        {children}
+      </V2Provider>
+    </V3SessionBridgeProvider>
   );
 }

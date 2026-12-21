@@ -1,24 +1,29 @@
 import type { ImageSource } from 'expo-image';
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { v2NavMetrics } from '../components/androidLayout';
-import { Avatar, Capsule, Glow, Icon, IconButton, V2Pressable } from './kit';
-import { chineseNumber } from './fanLayout';
+import { Glow } from './kit';
 import { V2_LAYERS } from './layers';
 import { SONG, useV2 } from './theme';
+import {
+  V3RailNav,
+  V3TopBar,
+  V3_RAIL_WIDTH,
+  resolveV3SubItems,
+  sectionToV3Group,
+  type V3RailGroup,
+  type V3SubItem,
+} from '../v3/RailNav';
+import { useV3SessionBridge } from '../v3/theme';
 
 export type V2Section = 'book' | 'cards' | 'manual' | 'talk' | 'whisper' | 'board' | 'timeline';
-const TABS: readonly (readonly [V2Section, string])[] = [
-  ['book', '角色本'], ['cards', '线索'], ['manual', '手册'], ['talk', '对话'], ['whisper', '私聊'], ['board', '黑板'], ['timeline', '时间线'],
-];
 
-/** 局内每一页共用的顶栏和底部导航，数据来自 Shell。 */
+/** 局内每一页共用的第三版侧栏/底栏（v3-rail）和顶栏，数据来自 Shell。 */
 export interface FrameProps {
   section: V2Section;
   onSection: (section: V2Section) => void;
   /** 有新内容、要亮圆点的页 */
   fresh: readonly V2Section[];
-  /** 当前可用的底部页签；不传时默认全部展示 */
+  /** 当前可用的子页面；不传时默认全部展示 */
   availableSections?: readonly V2Section[];
   seat: { name: string; avatar: ImageSource | null; admin: boolean };
   onSeat: () => void;
@@ -30,6 +35,18 @@ export interface FrameProps {
   network: 'online' | 'offline' | 'reconnecting' | 'back';
   onReconnect: () => void;
   onSettings: () => void;
+  /** 可选：是否有手册页（未传时读取 V3SessionBridge） */
+  hasHandbook?: boolean;
+  /** 可选：是否已解锁真相页（未传时读取 V3SessionBridge） */
+  hasTruth?: boolean;
+  /** 可选：当前手册区是否在看真相（未传时读取 V3SessionBridge） */
+  viewingTruth?: boolean;
+  /** 可选：切换手册与真相的回调（未传时读取 V3SessionBridge） */
+  onSelectTruth?: (truth: boolean) => void;
+  /** 可选：顶栏倒计时显示 */
+  countdownText?: string | null;
+  /** 可选：侧栏麦克风按钮回调（默认切换到对话页） */
+  onMic?: () => void;
 }
 
 export function Frame({
@@ -43,21 +60,88 @@ export function Frame({
 }: FrameProps & {
   tools?: React.ReactNode;
   hideNav?: boolean;
-  /** 隐藏顶栏与底栏但不卸载主舞台 children，避免手势树被中途销毁 */
+  /** 隐藏顶栏与导航栏但不卸载主舞台 children，避免手势树被中途销毁 */
   hideChrome?: boolean;
-  /** 右侧分屏面板宽度（如横屏个人黑板），将顶栏工具胶囊限制在左侧主区域，避免双层顶栏叠放（R-08） */
+  /** 右侧分屏面板宽度（如横屏个人黑板），将顶栏工具限制在左侧主区域 */
   bannerRightOffset?: number;
-  /** 渲染在 frame-main 之外的顶层浮层（如 Toast、底部输入停靠层、高 zIndex 菜单），避免原生端被 frame-main 截断在 zIndex: 20 以下 */
+  /** 渲染在 frame-main 之外的顶层浮层（如 Toast、底部输入停靠层、高 zIndex 菜单） */
   overlay?: React.ReactNode;
   children: React.ReactNode;
 }) {
-  const { c, w, tall, dt, db, dl, dr } = useV2();
+  const { c, tall, dt, dl } = useV2();
+  const bridge = useV3SessionBridge();
   const [skipFocused, setSkipFocused] = useState(false);
   const mainRef = useRef<React.ComponentRef<typeof View> | null>(null);
-  const serif = { fontFamily: SONG, color: c.ink, fontWeight: '600' } as const;
-  const notice = p.network === 'offline' ? '离线阅读中' : p.network === 'reconnecting' ? '重连中' : p.network === 'back' ? '已重新连上' : '';
-  const tabs = p.availableSections ? TABS.filter(([key]) => p.availableSections!.includes(key)) : TABS;
-  const navMetrics = v2NavMetrics(w, tabs.length);
+
+  const activeGroup = sectionToV3Group(p.section);
+  const lastSectionByGroupRef = useRef<Record<V3RailGroup, V2Section>>({
+    read: 'book',
+    investigate: 'cards',
+    talk: 'talk',
+  });
+  useEffect(() => {
+    lastSectionByGroupRef.current[activeGroup] = p.section;
+  }, [activeGroup, p.section]);
+
+  const hasHandbook = p.hasHandbook ?? bridge?.hasHandbook;
+  const hasTruth = p.hasTruth ?? bridge?.hasTruth;
+  const viewingTruth = p.viewingTruth ?? bridge?.viewingTruth ?? false;
+  const onSelectTruth = p.onSelectTruth ?? bridge?.onSelectTruth;
+  const countdownText = p.countdownText ?? bridge?.countdownText ?? null;
+
+  const subItems = useMemo(
+    () =>
+      resolveV3SubItems({
+        group: activeGroup,
+        availableSections: p.availableSections,
+        hasHandbook,
+        hasTruth,
+      }),
+    [activeGroup, p.availableSections, hasHandbook, hasTruth],
+  );
+
+  const handleSelectGroup = useCallback(
+    (group: V3RailGroup) => {
+      if (group === activeGroup) return;
+      const groupItems = resolveV3SubItems({
+        group,
+        availableSections: p.availableSections,
+        hasHandbook,
+        hasTruth,
+      });
+      const remembered = lastSectionByGroupRef.current[group];
+      const target = groupItems.find(item => item.section === remembered)?.section
+        ?? groupItems[0]?.section;
+      if (target) {
+        p.onSection(target);
+      }
+    },
+    [activeGroup, hasHandbook, hasTruth, p],
+  );
+
+  const handleSelectSubItem = useCallback(
+    (item: V3SubItem) => {
+      if (item.section === 'manual') {
+        onSelectTruth?.(Boolean(item.truth));
+      }
+      p.onSection(item.section);
+    },
+    [onSelectTruth, p],
+  );
+
+  const handleMic = useCallback(() => {
+    if (p.onMic) {
+      p.onMic();
+      return;
+    }
+    if (bridge?.onMic) {
+      bridge.onMic();
+      return;
+    }
+    if (p.section !== 'talk' && p.section !== 'whisper') {
+      p.onSection('talk');
+    }
+  }, [bridge, p]);
 
   const handleSkipToMain = useCallback(() => {
     const node = mainRef.current as unknown as { focus?: (opts?: { preventScroll?: boolean }) => void } | null;
@@ -70,9 +154,16 @@ export function Frame({
     }
   }, []);
 
-  const bannerProps = { role: 'banner' } as Record<string, unknown>;
   const mainProps = { role: 'main', tabIndex: Platform.OS === 'web' ? -1 : undefined } as Record<string, unknown>;
-  const navProps = { role: 'navigation' } as Record<string, unknown>;
+  const showRail = !hideNav && !hideChrome;
+  // 横屏：左侧让出 V3_RAIL_WIDTH（88px）与安全区；
+  // 竖屏：现有页面（ReaderView/CluesView/ChatCore）内部已按 64px 底栏预留底部空间，
+  // 第三版竖屏底栏为 96px，仅需额外让出 32px，避免把居中的纸页顶进顶栏。
+  const mainStyle = showRail
+    ? tall
+      ? { position: 'absolute' as const, left: 0, right: 0, top: 0, bottom: 32 }
+      : { position: 'absolute' as const, left: V3_RAIL_WIDTH + dl, right: 0, top: 0, bottom: 0 }
+    : StyleSheet.absoluteFill;
 
   return (
     <View style={StyleSheet.absoluteFill}>
@@ -96,84 +187,38 @@ export function Frame({
         </Pressable>
       )}
       {!hideChrome && (
-        <View
-          testID="frame-banner"
-          accessibilityLabel="顶部栏"
-          pointerEvents="box-none"
-          style={[
-            styles.top,
-            {
-              top: 14 + dt,
-              left: 26 + dl,
-              right: (bannerRightOffset > 0 ? 12 : 26) + dr + bannerRightOffset,
-              gap: tall ? 14 : bannerRightOffset > 0 ? 12 : 24,
-              paddingRight: tall ? 8 : bannerRightOffset > 0 ? 4 : 22,
-            },
-          ]}
-          {...bannerProps}
-        >
-          <View style={styles.row}>
-            <V2Pressable testID="nav-seat" accessibilityRole="button" accessibilityLabel={`${p.seat.name}，当前角色，点击管理座位`}
-              onPress={p.onSeat} hitSlop={6} style={[styles.row, { minHeight: 46 }]}>
-              <View style={{ borderRadius: 22, boxShadow: p.seat.admin ? `0 0 0 2px ${c.bg}, 0 0 0 3.5px ${c.acc}` : undefined }}>
-                <Avatar source={p.seat.avatar} name={p.seat.name} size={40} decorative />
-              </View>
-              {!tall && <Text numberOfLines={1} style={[serif, { fontSize: 18 }]}>{p.seat.name}</Text>}
-            </V2Pressable>
-            {p.seat.admin && !tall && (
-              <V2Pressable accessibilityRole="button" accessibilityLabel="管理员，查看平板设备" onPress={p.onDevices} hitSlop={6} style={styles.admin}>
-                <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 15, color: c.acc }}>管理员</Text>
-              </V2Pressable>
-            )}
-          </View>
-          {p.phase && (
-            <V2Pressable testID="nav-phase" accessibilityRole="button"
-              accessibilityLabel={p.phase.number > 0 ? `${chineseNumber(p.phase.number)} ${p.phase.name}，第 ${p.phase.number} 个环节，看全部环节` : `${p.phase.name}，看全部环节`}
-              onPress={p.onPhase} style={[styles.row, { height: 48, paddingHorizontal: tall ? 0 : 8, flexShrink: 1, minWidth: 0 }]}>
-              {p.phase.number > 0 && (
-                <Text allowFontScaling={false} numberOfLines={1} style={[serif, { fontSize: 32, fontWeight: '900', color: c.acc, flexShrink: 0 }]}>{chineseNumber(p.phase.number)}</Text>
-              )}
-              <Text numberOfLines={1} style={[serif, { fontSize: tall ? 17 : 19, flexShrink: 1 }]}>{p.phase.name}</Text>
-            </V2Pressable>
-          )}
-          {!!notice && (
-            <V2Pressable disabled={p.network !== 'offline'} dimWhenDisabled={false} onPress={p.onReconnect} accessibilityRole={p.network === 'offline' ? 'button' : 'text'}
-              accessibilityLabel={p.network === 'offline' ? '离线阅读中，点击重连' : notice} accessibilityLiveRegion="polite"
-              style={[styles.row, { height: 46, gap: 8 }]}>
-              <Icon name={p.network === 'offline' ? 'off' : 're'} size={19} color={c.acc} />
-              <Text style={{ fontFamily: SONG, fontWeight: '500', fontSize: 16, color: c.ink2 }}>{notice}</Text>
-            </V2Pressable>
-          )}
-          <View style={{ flex: 1 }} />
-          <Capsule>
-            {tools}
-            {p.seat.admin && tall && <IconButton testID="tool-devices-btn" icon="dev" label="查看平板设备" on onPress={p.onDevices} />}
-            <IconButton testID="tool-settings-btn" icon="set" label="设置" onPress={p.onSettings} />
-          </Capsule>
-        </View>
+        <V3TopBar
+          section={p.section}
+          activeGroup={activeGroup}
+          viewingTruth={viewingTruth}
+          subItems={subItems}
+          fresh={p.fresh}
+          seat={p.seat}
+          phase={p.phase}
+          countdownText={countdownText}
+          network={p.network}
+          bannerRightOffset={bannerRightOffset}
+          hideRail={hideNav}
+          tools={tools}
+          onPhase={p.onPhase}
+          onDevices={p.onDevices}
+          onReconnect={p.onReconnect}
+          onSettings={p.onSettings}
+          onSelectSubItem={handleSelectSubItem}
+        />
       )}
-      <View ref={mainRef} testID="frame-main" style={StyleSheet.absoluteFill} {...mainProps}>
+      <View ref={mainRef} testID="frame-main" style={mainStyle} {...mainProps}>
         {children}
       </View>
-      {!hideNav && !hideChrome && (
-        <View
-          testID="frame-nav"
-          accessibilityLabel="主导航"
-          style={[styles.nav, { height: 64 + db, paddingBottom: db }]}
-          {...navProps}
-        >
-          <View style={[styles.navList, { gap: navMetrics.gap }]} accessibilityRole="tablist">
-            {tabs.map(([key, label]) => (
-              <V2Pressable key={key} testID={`nav-${key}`} accessibilityRole="tab" accessibilityLabel={p.fresh.includes(key) ? `${label}，有新内容` : label}
-                accessibilityState={{ selected: key === p.section }} onPress={() => p.onSection(key)}
-                style={[styles.navItem, { paddingHorizontal: navMetrics.itemPaddingHorizontal }]}>
-                <Text numberOfLines={1} style={{ fontFamily: SONG, fontSize: navMetrics.fontSize, fontWeight: key === p.section ? '700' : '500',
-                  color: key === p.section ? c.acc : c.ink2 }}>{label}</Text>
-                {p.fresh.includes(key) && key !== p.section && <View style={[styles.dot, { backgroundColor: c.acc, right: navMetrics.dotRight }]} />}
-              </V2Pressable>
-            ))}
-          </View>
-        </View>
+      {showRail && (
+        <V3RailNav
+          activeGroup={activeGroup}
+          fresh={p.fresh}
+          seat={p.seat}
+          onSeat={p.onSeat}
+          onSelectGroup={handleSelectGroup}
+          onMic={handleMic}
+        />
       )}
       {overlay}
     </View>
@@ -185,11 +230,4 @@ const styles = StyleSheet.create({
   skipLinkHidden: { width: 1, height: 1, margin: -1, overflow: 'hidden', opacity: 0, top: 0, left: 0 },
   skipLinkVisible: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 20, borderWidth: 2, opacity: 1 },
   skipLinkText: { fontFamily: SONG, fontSize: 16, fontWeight: '700' },
-  top: { position: 'absolute', zIndex: V2_LAYERS.frameChrome, left: 26, right: 26, height: 50, flexDirection: 'row', alignItems: 'center' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  admin: { height: 46, justifyContent: 'center' },
-  nav: { position: 'absolute', zIndex: V2_LAYERS.frameChrome, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
-  navList: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-  navItem: { height: 56, paddingHorizontal: 6, justifyContent: 'center' },
-  dot: { position: 'absolute', right: -6, top: 13, width: 7, height: 7, borderRadius: 4 },
 });
