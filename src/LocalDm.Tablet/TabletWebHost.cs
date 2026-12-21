@@ -1478,6 +1478,8 @@ public static partial class TabletWebHost
             return CacheImageWithETag(loaded.Bytes, loaded.ContentType, loaded.ETag, ResolveImageCacheControl(allowPrivateCache: true, immutableAfterLoad), context);
         }
 
+        var contentBoxCache = new PageContentBoxCache();
+
         // 平板公开预取清单（规格「甲」）：只要求已加入本局，不要求已认领角色。
         // 仅返回封面、手册页与不需要授权的普通线索卡，不包含角色本、真相页或 requiresGrant 专属卡。
         // 新增独立接口而非复用 /tablet/reader/manifest，是为了保留既有「未认领返回 404」的角色清单契约。
@@ -1520,7 +1522,7 @@ public static partial class TabletWebHost
                     {
                         continue;
                     }
-                    items.Add(ReaderManifestItem(activeContent, item, imageScaler));
+                    items.Add(ReaderManifestItem(activeContent, item, imageScaler, roleId: null, contentBoxCache));
                 }
 
                 var activePackage = (activeContent is SwitchableTabletContent sc ? sc.Snapshot.Inner : activeContent) as PackageTabletContent;
@@ -1593,7 +1595,7 @@ public static partial class TabletWebHost
                              maxRoleSourcePage: maxRoleSourcePage,
                              includeRoleTruthPages: true))
                 {
-                    items.Add(ReaderManifestItem(activeContent, item, imageScaler));
+                    items.Add(ReaderManifestItem(activeContent, item, imageScaler, role.RoleId, contentBoxCache));
                 }
 
                 foreach (var card in state.CardsForSession(key))
@@ -1638,7 +1640,9 @@ public static partial class TabletWebHost
         static object ReaderManifestItem(
             ITabletContent content,
             TabletReaderManifestItem item,
-            ITabletImageScaler? imageScaler)
+            ITabletImageScaler? imageScaler,
+            string? roleId = null,
+            PageContentBoxCache? contentBoxCache = null)
         {
             var scaled = imageScaler is not null;
             long? size = null;
@@ -1652,12 +1656,100 @@ public static partial class TabletWebHost
                 size = cachedLength;
             }
 
+            var version = TabletReaderManifestVersions.Resolve(item.ContentHash, scaled);
+            var contentBox = ResolveContentBox(content, item, imageScaler, roleId, contentBoxCache);
+            if (contentBox is { IsValid: true } box)
+            {
+                return new
+                {
+                    path = item.Path,
+                    version,
+                    size,
+                    contentBox = new
+                    {
+                        x = box.X,
+                        y = box.Y,
+                        width = box.Width,
+                        height = box.Height,
+                    },
+                };
+            }
+
             return new
             {
                 path = item.Path,
-                version = TabletReaderManifestVersions.Resolve(item.ContentHash, scaled),
+                version,
                 size,
             };
+        }
+
+        static PageContentBox? ResolveContentBox(
+            ITabletContent content,
+            TabletReaderManifestItem item,
+            ITabletImageScaler? imageScaler,
+            string? roleId,
+            PageContentBoxCache? contentBoxCache)
+        {
+            if (item.ContentBox is { IsValid: true } precomputed)
+            {
+                return precomputed;
+            }
+
+            if (contentBoxCache is null)
+            {
+                return null;
+            }
+
+            const string RolePrefix = "/tablet/role/source/";
+            const string HandbookPrefix = "/tablet/handbook/source/";
+            var isRolePage = item.Path.StartsWith(RolePrefix, StringComparison.Ordinal);
+            var isHandbookPage = !isRolePage && item.Path.StartsWith(HandbookPrefix, StringComparison.Ordinal);
+            if (!isRolePage && !isHandbookPage)
+            {
+                return null;
+            }
+
+            var cacheDir = content.TabletSizedCacheDirectory;
+            if (contentBoxCache.TryGetCached(item.ContentHash, cacheDir, out var cached))
+            {
+                return cached;
+            }
+
+            if (imageScaler is null)
+            {
+                return null;
+            }
+
+            var pageText = isRolePage
+                ? item.Path[RolePrefix.Length..]
+                : item.Path[HandbookPrefix.Length..];
+            if (!int.TryParse(pageText, out var pageNumber) || pageNumber < 1)
+            {
+                return null;
+            }
+
+            if (isRolePage && string.IsNullOrEmpty(roleId))
+            {
+                return null;
+            }
+
+            return contentBoxCache.GetOrCompute(item.ContentHash, cacheDir, () =>
+            {
+                var found = isRolePage
+                    ? content.TryGetRoleSourcePage(roleId!, pageNumber, out var bytes, out _)
+                    : content.TryGetHandbookPage(pageNumber, out bytes, out _);
+                if (!found || bytes.Length == 0)
+                {
+                    return null;
+                }
+
+                if (!imageScaler.TryDecodeGrayscale(bytes, maxLongEdge: 600, out var luminance, out var width, out var height))
+                {
+                    return null;
+                }
+
+                return PageContentBox.Detect(luminance, width, height);
+            });
         }
 
         // PDF 导出是独立的全页访问能力。普通阅读接口及逐页拆封规则保持不变。

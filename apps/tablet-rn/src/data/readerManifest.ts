@@ -6,11 +6,20 @@
  *
  * 清单里只有本角色自己的东西；被揭秘门槛拦住的和别的角色的角色本不会出现在里面。
  */
+export interface PageContentBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface ReaderManifestItem {
   path: string;
   version: string;
   /** 电脑直接给出的大小；要现做缩放时给 null，此时按份数算百分比。 */
   size: number | null;
+  /** 书页正文外接框（占整页比例）；缺省或不合法时省略，按整页显示。 */
+  contentBox?: PageContentBox;
 }
 
 export interface ReaderManifest {
@@ -28,6 +37,15 @@ function normalizePath(value: string): string | null {
   if (!trimmed.startsWith('/tablet/')) return null;
   if (trimmed.includes('..') || trimmed.includes('\\')) return null;
   return trimmed;
+}
+
+function parseContentBox(raw: unknown): PageContentBox | undefined {
+  if (!raw) return undefined;
+  const { x, y, width, height } = raw as PageContentBox;
+  const min = Math.min(x, y, width, height);
+  if (Math.abs(min) !== min) return undefined;
+  if ([width, height, x + width, y + height].some((v) => Math.ceil(v) !== 1)) return undefined;
+  return { x, y, width, height };
 }
 
 export function parseReaderManifest(raw: unknown): ReaderManifest | null {
@@ -48,7 +66,8 @@ export function parseReaderManifest(raw: unknown): ReaderManifest | null {
     const size = typeof item.size === 'number' && Number.isFinite(item.size) && item.size > 0
       ? Math.trunc(item.size)
       : null;
-    items.push({ path, version, size });
+    const contentBox = parseContentBox(item.contentBox);
+    items.push(contentBox ? { path, version, size, contentBox } : { path, version, size });
   }
   if (!Array.isArray(record.items) || items.length !== record.items.length) return null;
   return {

@@ -1,0 +1,32 @@
+{
+  "requirement": "REQ-0603",
+  "claims": [
+    {
+      "statement": "在 LocalDm.Core.Tablet 实现 PageContentBox.Detect 灰度正文框检测（兼容白底/泛黄纸面、过滤孤立噪点、保留末行短句、空白页与满版图返回整页）与 PageContentBoxCache 按原件哈希内存+磁盘缓存；通过 WIC 灰度解码接入 TabletWebHost，仅对角色本和组织者手册页计算并随阅读清单透传可选 contentBox，原件、图片接口和版本号算法不变。全部 6 项 REQ0603 验收断言已通过本地 net10.0 运行验证，Windows WPF 验收项目已无告警编译并由 CI 自动执行。",
+      "status": "已证实修复",
+      "evidence": [
+        "src/LocalDm.Core/Tablet/PageContentBox.cs",
+        "src/LocalDm.Core/Tablet/PageContentBoxCache.cs",
+        "src/LocalDm.Tablet/TabletWebHost.cs"
+      ],
+      "command": "dotnet test tests/acceptance/dotnet --filter \"FullyQualifiedName~REQ0603\"",
+      "expect_exit": 0,
+      "commit": "02c94b5b8206f0628248156e963a2e56de62e4f8",
+      "environment": "自动测试",
+      "book_source": "无"
+    },
+    {
+      "statement": "在 apps/tablet-rn/src/data/readerManifest.ts 解析并校验阅读清单中的可选 contentBox 字段，合法时原样保留，缺省、越界、零宽高或非有限数时安全忽略并保持清单项可用。node 验收测试修前失败、修后通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "apps/tablet-rn/src/data/readerManifest.ts",
+        "apps/tablet-rn/__tests__/readerManifest.test.ts"
+      ],
+      "command": "node --test tests/acceptance/node/req-0603.test.mjs",
+      "expect_exit": 0,
+      "commit": "02c94b5b8206f0628248156e963a2e56de62e4f8",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

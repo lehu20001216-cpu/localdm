@@ -78,4 +78,18 @@ public interface ITabletImageScaler
         int maxDimension = 12_000,
         long maxTotalPixels = 50_000_000) =>
         new(TabletAvatarImageStatus.InvalidImage);
+
+    /// <summary>将原图解码并等比缩放到指定长边上限的 8 位灰度像素（供正文框检测使用）。</summary>
+    bool TryDecodeGrayscale(
+        byte[] sourceBytes,
+        int maxLongEdge,
+        out byte[] luminance,
+        out int width,
+        out int height)
+    {
+        luminance = [];
+        width = 0;
+        height = 0;
+        return false;
+    }
 }
