@@ -49,12 +49,16 @@ export interface FlipBookProps {
   enabled?: boolean;
   /** 点左右边缘翻页 */
   tapToFlip?: boolean;
+  /** 直接换页，不要翻的动作 */
+  swap?: boolean;
+  /** 夜读：书口跟着变暗 */
+  night?: boolean;
   /** 双击放大。x、y 是点在这一页上的位置，0 到 1 */
   onZoom?: (index: number, x: number, y: number) => void;
 }
 
-export function FlipBook({ count, index, onIndex, two, page, renderPage, last = count - 1, live, enabled = true, tapToFlip = false, onZoom }: FlipBookProps) {
-  const { reduced } = useV3();
+export function FlipBook({ count, index, onIndex, two, page, renderPage, last = count - 1, live, enabled = true, tapToFlip = false, swap = false, night = false, onZoom }: FlipBookProps) {
+  const reduced = useV3().reduced || swap;
   const { width: W, height: H } = page;
   const spread = spreadOf(Math.min(index, last), two);
   const end = spreadOf(last, two);
@@ -233,9 +237,9 @@ export function FlipBook({ count, index, onIndex, two, page, renderPage, last = 
     <GestureDetector gesture={gesture}>
       <View testID="v3-book" collapsable={false} {...webKeyProps(onKey)} style={{ width: total + SIDE * 2, height: H }}>
         <View style={[styles.base, { left: noLeft ? hinge : SIDE - before, right: noRight ? SIDE + W : SIDE - after }]}>
-          {!noLeft && <Edge width={before} />}
+          {!noLeft && <Edge width={before} night={night} />}
           <View style={{ flex: 1 }} />
-          {!noRight && <Edge width={after} />}
+          {!noRight && <Edge width={after} night={night} />}
         </View>
         {left.map(k => k * 2 + 1 < count && (
           <Sheet key={`b${k}`} pose={pose} leaf={k} back top={k === spread - 1} x={SIDE} width={W} height={H}>{renderPage(k * 2 + 1)}</Sheet>
@@ -258,10 +262,10 @@ export function FlipBook({ count, index, onIndex, two, page, renderPage, last = 
 }
 
 /** 书口：一叠纸的侧面。 */
-function Edge({ width }: { width: number }) {
+function Edge({ width, night }: { width: number; night: boolean }) {
   return (
-    <View style={[styles.edge, { width }]}>
-      {Array.from({ length: Math.ceil(width / 3) }, (_, k) => <View key={k} style={styles.line} />)}
+    <View style={[styles.edge, { width }, night && { backgroundColor: '#39433e' }]}>
+      {Array.from({ length: Math.ceil(width / 3) }, (_, k) => <View key={k} style={[styles.line, night && { backgroundColor: '#26302c' }]} />)}
     </View>
   );
 }

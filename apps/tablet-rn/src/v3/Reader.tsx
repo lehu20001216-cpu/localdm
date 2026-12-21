@@ -5,13 +5,25 @@ import { Gesture, GestureDetector, PointerType } from 'react-native-gesture-hand
 import Animated, { cancelAnimation, Easing, runOnJS, useAnimatedStyle, useSharedValue, withDecay, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
 import { FlipBook, SIDE, type FlipBookProps } from './FlipBook';
-import { Hold, IconButton, Shade, type IconName } from './kit';
+import { Hold, IconButton, Mark, Shade, TextTap, type IconName } from './kit';
 import { placePage, type ContentBox } from './pageFlip';
-import { INK, MARK, pageSize, SONG, useV3 } from './theme';
+import { INK, MARK, PAPER, pageSize, SONG, useV3 } from './theme';
 
-const PAPER = '#f6f6f1';
-/** 熄灯后纸面压暗一点、偏暖，关灯看不刺眼 */
-const NIGHT = 'rgba(117,115,44,.17)';
+/** 纸色：原色、米黄、柔光（压暗一点、偏暖，关灯看不刺眼）、夜读（黑底浅字）。 */
+export type Tone = 'orig' | 'eye' | 'soft' | 'night';
+export const TINT: Partial<Record<Tone, string>> = { eye: 'rgba(222,190,122,.28)', soft: 'rgba(117,115,44,.17)' };
+
+/** 盖在纸面上的颜色。夜读先整张反色，再压到暖灰，照片和红笔也跟着反。 */
+function Toned({ tone }: { tone: Tone }) {
+  if (tone === 'night') return (
+    <>
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#ffffff', mixBlendMode: 'difference' }]} />
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#1e2623', mixBlendMode: 'lighten' }]} />
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#e2dccb', mixBlendMode: 'multiply' }]} />
+    </>
+  );
+  return TINT[tone] ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: TINT[tone] }]} /> : null;
+}
 
 // ---------- 一页纸 ----------
 export interface PaperProps {
@@ -26,18 +38,29 @@ export interface PaperProps {
   full?: boolean;
   /** 笔迹等画在原页坐标里的东西：容器和整张原页一样大，裁不裁白边位置都不变 */
   children?: React.ReactNode;
+  tone?: Tone;
+  label?: string;
+  /** 图画出来了 */
+  onReady?: () => void;
+  /** 盖在已经画好的同一页上面给人写字：没有底色，也不提示没传过来 */
+  bare?: boolean;
+  /** 图没到时纸上写什么 */
+  empty?: string;
 }
-export function Paper({ source, ratio, box, width, height, full, children }: PaperProps) {
-  const { dim } = useV3();
+export function Paper({ source, ratio, box, width, height, full, children, tone = 'orig', label, onReady, bare, empty = '这一页还没传过来' }: PaperProps) {
+  const [shown, setShown] = useState(false);
+  // 下面那页已经画好了，图到之前先不盖反色，免得闪一下白
+  const toned = !bare || (shown && !!source);
   return (
-    <View style={{ width, height, overflow: 'hidden', backgroundColor: PAPER }}>
-      <View style={[styles.abs, placePage(box, ratio, width, height)]}>
+    <View pointerEvents={bare ? 'box-none' : 'auto'} style={{ width, height, overflow: 'hidden', backgroundColor: bare ? undefined : PAPER, isolation: 'isolate' }}>
+      <View pointerEvents={bare ? 'box-none' : 'auto'} style={[styles.abs, placePage(box, ratio, width, height)]}>
         {source
-          ? <Image source={source} contentFit="fill" allowDownscaling={!full} style={StyleSheet.absoluteFill} />
-          : <View style={[StyleSheet.absoluteFill, styles.center]}><Text style={styles.missing}>这一页还没传过来</Text></View>}
+          ? <Image source={source} contentFit="fill" allowDownscaling={!full} cachePolicy="memory-disk" accessibilityLabel={label} alt={label}
+              onDisplay={() => { setShown(true); onReady?.(); }} style={StyleSheet.absoluteFill} />
+          : !bare && <View style={[StyleSheet.absoluteFill, styles.center]}><Text style={styles.missing}>{empty}</Text></View>}
         {children}
       </View>
-      {dim && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: NIGHT }]} />}
+      {toned && <Toned tone={tone} />}
     </View>
   );
 }
@@ -54,6 +77,8 @@ export interface SealProps {
 }
 export function Seal({ pageNumber, width, height, onOpen, toStop, busy }: SealProps) {
   const { c } = useV3();
+  // 窄窗里一页比按钮还窄时整体缩一点
+  const fit = Math.min(1, (width - 24) / 300);
   const one = useSharedValue(0), all = useSharedValue(0);
   const digits = Math.round(width * 0.29);
   // 按住时墨色从下往上灌满大页码
@@ -70,8 +95,20 @@ export function Seal({ pageNumber, width, height, onOpen, toStop, busy }: SealPr
         {number(0.42)}
         <Animated.View style={[styles.inkFill, ink]}><View style={styles.inkText}>{number(1)}</View></Animated.View>
       </View>
-      <Hold testID="seal-one" look="paper" hint="想拆就拆" label="按住拆开这一页" onDone={onOpen} busy={busy} progress={one} />
-      {toStop && <Hold testID="seal-all" look="line" label={`按住一直拆到第 ${toStop.pageNumber} 页`} onDone={toStop.onOpen} busy={busy} progress={all} holdMs={1200} />}
+      <View style={{ gap: 20, transform: [{ scale: fit }] }}>
+        <Hold testID="seal-one" look="paper" hint="想拆就拆" label="按住拆开这一页" onDone={onOpen} busy={busy} progress={one} />
+        {toStop && <Hold testID="seal-all" look="line" label={`按住一直拆到第 ${toStop.pageNumber} 页`} onDone={toStop.onOpen} busy={busy} progress={all} holdMs={1200} />}
+      </View>
+    </View>
+  );
+}
+
+/** 再往后还没拆的页，只有页码。 */
+export function Blank({ pageNumber, width, height }: { pageNumber: number; width: number; height: number }) {
+  const digits = Math.round(width * 0.29);
+  return (
+    <View accessible accessibilityLabel={`第 ${pageNumber} 页，还没拆`} style={[styles.seal, { width, height }]}>
+      <Text allowFontScaling={false} style={[styles.number, { fontSize: digits, lineHeight: digits * 1.2, opacity: 0.2 }]}>{pageNumber}</Text>
     </View>
   );
 }
@@ -134,17 +171,23 @@ export interface ZoomProps {
   onTurn: (index: number) => void;
   onExit: () => void;
   /** 左下角「回到整页」右边的工具，如笔、截取 */
-  tools?: readonly { icon: IconName; label: string; on?: boolean; onPress: () => void }[];
-  enabled?: boolean;
+  tools?: readonly { icon: IconName; label: string; on?: boolean; onPress: () => void; testID?: string }[];
+  /** 正在用手指写字：一根手指留给笔，两根手指拖动和缩放 */
+  drawing?: boolean;
+  /** 右下角的小图。拿着笔时收起来，不挡工具条 */
+  map?: boolean;
+  /** 正在截取：拖出一块，松手出现能做的事。rect 是这页纸上的位置，0 到 1 */
+  capture?: { busy?: boolean; actions: readonly { key: string; label: string }[]; onAction: (key: string, rect: ContentBox) => void; onClose: () => void } | null;
 }
 
 /** 双击一页放大：一根手指拖着看，拖过左右边就翻页，放大多少不变。 */
-export function Zoom({ index, count, ratio, from, renderPage, renderThumb, onTurn, onExit, tools = [], enabled = true }: ZoomProps) {
+export function Zoom({ index, count, ratio, from, renderPage, renderThumb, onTurn, onExit, tools = [], drawing = false, map = true, capture }: ZoomProps) {
   const { c, w, h, tall, top, bottom, left, right, reduced } = useV3();
   const width = Math.round(w * (tall ? 1.5 : 1.1)), height = Math.round(width / ratio);
   const scale = useSharedValue(1);
   const x = useSharedValue(0), y = useSharedValue(0);
-  const held = useSharedValue({ x: 0, y: 0, scale: 1 });
+  const held = useSharedValue({ x: 0, y: 0, scale: 1, fx: 0, fy: 0 });
+  const enabled = !capture;
   /** 上一次往哪边翻，新的一页就从那边进来 */
   const [side, setSide] = useState(0);
 
@@ -168,9 +211,9 @@ export function Zoom({ index, count, ratio, from, renderPage, renderThumb, onTur
   }, [index, w, h]);
 
   const turn = (d: number) => { setSide(d); onTurn(index + d); };
-  const pan = Gesture.Pan().enabled(enabled).maxPointers(1)
+  const pan = Gesture.Pan().enabled(enabled && !drawing).maxPointers(1)
     .onTouchesDown((e, manager) => { 'worklet'; if (e.pointerType === PointerType.STYLUS) manager.fail(); })
-    .onStart(() => { 'worklet'; cancelAnimation(x); cancelAnimation(y); held.value = { x: x.value, y: y.value, scale: scale.value }; })
+    .onStart(() => { 'worklet'; cancelAnimation(x); cancelAnimation(y); held.value = { x: x.value, y: y.value, scale: scale.value, fx: 0, fy: 0 }; })
     .onUpdate(e => {
       'worklet';
       const lo = minX(scale.value), nx = held.value.x + e.translationX;
@@ -191,15 +234,16 @@ export function Zoom({ index, count, ratio, from, renderPage, renderThumb, onTur
       y.value = withDecay({ velocity: e.velocityY, clamp: [minY(scale.value), 0] });
     });
   const pinch = Gesture.Pinch().enabled(enabled)
-    .onStart(() => { 'worklet'; cancelAnimation(x); cancelAnimation(y); held.value = { x: x.value, y: y.value, scale: scale.value }; })
+    .onStart(e => { 'worklet'; cancelAnimation(x); cancelAnimation(y); held.value = { x: x.value, y: y.value, scale: scale.value, fx: e.focalX, fy: e.focalY }; })
     .onUpdate(e => {
       'worklet';
-      const s = Math.max(1, Math.min(3, held.value.scale * e.scale)), k = s / scale.value;
-      x.value = clamp(e.focalX - (e.focalX - x.value) * k, minX(s));
-      y.value = clamp(e.focalY - (e.focalY - y.value) * k, minY(s));
+      // 两根手指中间那个点一直压着同一个字，所以也能拖
+      const from = held.value, s = Math.max(1, Math.min(3, from.scale * e.scale)), k = s / from.scale;
+      x.value = clamp(e.focalX - (from.fx - from.x) * k, minX(s));
+      y.value = clamp(e.focalY - (from.fy - from.y) * k, minY(s));
       scale.value = s;
     });
-  const twice = Gesture.Tap().enabled(enabled).numberOfTaps(2).maxDuration(260).onEnd((_, ok) => { 'worklet'; if (ok) runOnJS(onExit)(); });
+  const twice = Gesture.Tap().enabled(enabled && !drawing).numberOfTaps(2).maxDuration(260).onEnd((_, ok) => { 'worklet'; if (ok) runOnJS(onExit)(); });
 
   const sheet = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }, { translateY: y.value }, { scale: scale.value }] }));
   const thumb = { width: 120, height: Math.round(120 / ratio) };
@@ -212,14 +256,50 @@ export function Zoom({ index, count, ratio, from, renderPage, renderThumb, onTur
           </Animated.View>
         </View>
       </GestureDetector>
-      <View style={[styles.abs, styles.bar, { left: 18 + left, bottom: 18 + bottom, backgroundColor: c.bg }]}>
+      {capture && <Capture {...capture} toPage={r => ({
+        x: (r.x - x.value) / (width * scale.value), y: (r.y - y.value) / (height * scale.value), width: r.width / (width * scale.value), height: r.height / (height * scale.value),
+      })} />}
+      {!capture && <View style={[styles.abs, styles.bar, { left: 18 + left, bottom: 18 + bottom, backgroundColor: c.bg }]}>
         <IconButton testID="zoom-exit" icon="shrink" label="回到整页" onPress={onExit} />
         {tools.map(t => <IconButton key={t.label} {...t} />)}
-      </View>
-      <View pointerEvents="none" style={[styles.abs, styles.map, thumb, { right: 18 + right, bottom: Math.max(18, 18 + bottom), marginTop: top }]}>
+      </View>}
+      {map && <View pointerEvents="none" style={[styles.abs, styles.map, thumb, { right: 18 + right, bottom: Math.max(18, 18 + bottom), marginTop: top }]}>
         {renderThumb(index, thumb)}
         <Window x={x} y={y} scale={scale} k={thumb.width / width} w={w} h={h} />
-      </View>
+      </View>}
+    </View>
+  );
+}
+
+/** 截取：在放大的页上拖一块，下面跟着出现能做的事。没拖之前框是空的，只提示一句。 */
+function Capture({ busy, actions, onAction, onClose, toPage }: NonNullable<ZoomProps['capture']> & { toPage: (r: ContentBox) => ContentBox }) {
+  const { c, w, h, top, bottom } = useV3();
+  const [rect, setRect] = useState<ContentBox | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const move = (x: number, y: number, dx: number, dy: number) => setRect({ x: Math.max(0, Math.min(x, x + dx)), y: Math.max(0, Math.min(y, y + dy)), width: Math.abs(dx), height: Math.abs(dy) });
+  const done = () => { setDragging(false); setRect(r => (r && r.width > 24 && r.height > 24 ? r : null)); };
+  const pan = Gesture.Pan().enabled(!busy).maxPointers(1).minDistance(2)
+    .onStart(() => { 'worklet'; runOnJS(setDragging)(true); })
+    .onUpdate(e => { 'worklet'; runOnJS(move)(e.x - e.translationX, e.y - e.translationY, e.translationX, e.translationY); })
+    .onFinalize(() => { 'worklet'; runOnJS(done)(); });
+  // 条子放在框的下面，放不下就放上面
+  const low = !!rect && rect.y + rect.height + 84 > h - bottom;
+  return (
+    <View testID="capture" style={StyleSheet.absoluteFill}>
+      <GestureDetector gesture={pan}>
+        <View collapsable={false} style={[StyleSheet.absoluteFill, { overflow: 'hidden', backgroundColor: rect ? undefined : 'rgba(12,17,15,.42)' }]}>
+          {rect && <View testID="capture-rect" style={[styles.abs, styles.crop, { left: rect.x, top: rect.y, width: rect.width, height: rect.height }]} />}
+        </View>
+      </GestureDetector>
+      {!rect && <View pointerEvents="none" style={[styles.abs, styles.say, { top: 24 + top }]}><Mark size={20}>拖出要截的那一块</Mark></View>}
+      {!dragging && (
+        <View pointerEvents="box-none" style={[styles.abs, styles.acts, !rect ? { bottom: 18 + bottom } : low ? { top: Math.max(12 + top, rect.y - 72) } : { top: rect.y + rect.height + 14 }]}>
+          <View accessibilityRole="toolbar" accessibilityLabel="截下来做什么" style={[styles.bar, styles.actRow, { backgroundColor: c.sf, maxWidth: w - 24 }]}>
+            {rect && actions.map(a => <TextTap key={a.key} testID={`capture-${a.key}`} label={a.label} bold disabled={busy} onPress={() => onAction(a.key, toPage(rect))} />)}
+            <TextTap testID="capture-cancel" label="算了" disabled={busy} onPress={onClose} />
+          </View>
+        </View>
+      )}
     </View>
   );
 }
@@ -245,5 +325,9 @@ const styles = StyleSheet.create({
   glow: { position: 'absolute', transform: [{ rotate: '90deg' }] },
   bar: { flexDirection: 'row', padding: 6, borderRadius: 18, boxShadow: '0 10px 30px rgba(0,0,0,.35)' },
   map: { borderRadius: 6, overflow: 'hidden', boxShadow: '0 10px 30px rgba(0,0,0,.35)' },
+  crop: { borderRadius: 4, boxShadow: '0 0 0 3000px rgba(12,17,15,.42), inset 0 0 0 3px #e6d35a' },
+  say: { left: 0, right: 0, alignItems: 'center' },
+  acts: { left: 0, right: 0, alignItems: 'center' },
+  actRow: { flexWrap: 'wrap', justifyContent: 'center' },
   window: { left: 0, top: 0, boxShadow: '0 0 0 260px rgba(23,32,28,.4), inset 0 0 0 2px #17201c' },
 });

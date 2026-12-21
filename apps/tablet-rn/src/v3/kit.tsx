@@ -1,9 +1,11 @@
 import { Image, type ImageSource } from 'expo-image';
-import React, { useId, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View, type PressableProps, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
-import Animated, { useAnimatedStyle, useDerivedValue, type SharedValue } from 'react-native-reanimated';
+import React, { useEffect, useId, useState } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View, type PressableProps, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import Animated, { Easing, useAnimatedStyle, useDerivedValue, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import { useAndroidBack } from '../components/androidSystemUi';
 import { normalizeButtonA11yProps } from '../components/webAria';
+import { WebDialogContainer } from '../components/WebDialogContainer';
 import { useHoldGesture, webKeyProps } from '../v2/kit';
 import { Icon as BaseIcon, type V2Icon } from '../v2/primitives';
 import { ExtraIcon, type ExtraIconName } from '../v2-pages/icons';
@@ -11,8 +13,8 @@ import { HEI, INK, MARK, SONG, useV3 } from './theme';
 
 // ---------- 图标：沿用两套旧图标，iPad 上是 SF Symbols ----------
 const OWN = { shrink: 'M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7' } as const;
-const BASE = ['grid', 'x', 'more', 'set', 'dev'] as const satisfies readonly V2Icon[];
-type Extra = Extract<ExtraIconName, 'pen' | 'share' | 'mic' | 'crop'>;
+const BASE = ['grid', 'x', 'more', 'set', 'dev', 'find', 'undo', 'redo'] as const satisfies readonly V2Icon[];
+type Extra = Extract<ExtraIconName, 'pen' | 'share' | 'mic' | 'crop' | 'hl' | 'rub' | 'trash' | 'textBox' | 'bookmark' | 'bookmarkFill'>;
 export type IconName = keyof typeof OWN | (typeof BASE)[number] | Extra;
 
 export function Icon({ name, size = 22, color }: { name: IconName; size?: number; color: string }) {
@@ -84,6 +86,101 @@ export function Face({ source, name, size }: { source: ImageSource | null; name:
     : <View style={[shape, styles.center]}><T song size={size * 0.4}>{name.slice(0, 1)}</T></View>;
 }
 
+/** 只有字的按钮。 */
+export function TextTap({ label, dim = 2, bold, size = 17, ...rest }: Omit<TapProps, 'style' | 'children'> & { label: string; dim?: 2 | 3; bold?: boolean; size?: number }) {
+  return <Tap accessibilityLabel={label} {...rest} style={styles.textTap}><T size={size} dim={bold ? undefined : dim} bold={bold}>{label}</T></Tap>;
+}
+
+/** 主要动作，一块面板里只有一个。 */
+export function Button({ label, ...rest }: Omit<TapProps, 'style' | 'children'> & { label: string }) {
+  const { c } = useV3();
+  return <Tap accessibilityLabel={label} {...rest} style={[styles.button, { backgroundColor: c.btn }]}><T bold size={18} style={{ color: c.btnf }}>{label}</T></Tap>;
+}
+
+/** 几个里面选一个。 */
+export function Seg<K extends string>({ items, value, onChange, label, testID }: {
+  items: readonly (readonly [K, string])[]; value: K; onChange: (key: K) => void; label: string; testID?: string;
+}) {
+  const { c } = useV3();
+  return (
+    <View accessibilityRole="radiogroup" accessibilityLabel={label} style={[styles.seg, { backgroundColor: c.ln }]}>
+      {items.map(([key, text]) => {
+        const on = key === value;
+        return (
+          <Tap key={key} testID={testID && `${testID}-${key}`} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={text}
+            hitSlop={{ top: 5, bottom: 5 }} onPress={() => { if (!on) onChange(key); }} style={[styles.segItem, on && { backgroundColor: c.btn }]}>
+            <T bold={on} dim={on ? undefined : 2} style={on && { color: c.btnf }}>{text}</T>
+          </Tap>
+        );
+      })}
+    </View>
+  );
+}
+
+/** 开关。整行都能点，字在左边。 */
+export function Switch({ label, on, onChange, disabled, compact, testID }: {
+  label: string; on: boolean; onChange: (on: boolean) => void; disabled?: boolean; /** 放在工具条里，不撑满一行 */ compact?: boolean; testID?: string;
+}) {
+  const { c, reduced } = useV3();
+  const at = useSharedValue(on ? 1 : 0);
+  useEffect(() => { at.value = withTiming(on ? 1 : 0, { duration: reduced ? 1 : 180, easing: Easing.out(Easing.cubic) }); }, [at, on, reduced]);
+  const knob = useAnimatedStyle(() => ({ transform: [{ translateX: at.value * 21 }] }));
+  return (
+    <Tap testID={testID} accessibilityRole="switch" accessibilityState={{ checked: on }} accessibilityLabel={label} disabled={disabled}
+      onPress={() => onChange(!on)} style={[styles.switch, compact && styles.switchCompact]}>
+      <T size={compact ? 16 : 17} bold={!compact} style={!compact && { flex: 1 }}>{label}</T>
+      <View style={[styles.track, { backgroundColor: on ? c.btn : c.ln2 }]}>
+        <Animated.View style={[styles.knob, { backgroundColor: on ? MARK : c.fg }, knob]} />
+      </View>
+    </Tap>
+  );
+}
+
+// ---------- 弹窗和侧边面板 ----------
+interface LayerProps { visible: boolean; title: string; onClose: () => void; /** 正在处理时点外面关不掉 */ locked?: boolean; testID?: string; children: React.ReactNode }
+
+/** 从右边推出来的一块，头上是标题和关闭，内容自己能滚。 */
+export function Panel({ visible, title, onClose, testID, footer, children }: Omit<LayerProps, 'locked'> & { footer?: React.ReactNode }) {
+  const { c, w, top, bottom, right, reduced } = useV3();
+  const id = useId(), width = Math.min(526, w * 0.9);
+  const x = useSharedValue(1);
+  useEffect(() => {
+    x.value = visible ? withTiming(0, { duration: reduced ? 1 : 300, easing: Easing.out(Easing.cubic) }) : 1;
+  }, [reduced, visible, x]);
+  const slide = useAnimatedStyle(() => ({ transform: [{ translateX: x.value * width }] }), [width]);
+  useAndroidBack(62, visible, () => { onClose(); return true; });
+  if (!visible) return null;
+  return (
+    <WebDialogContainer visible onClose={onClose} labelledBy={id} accessibilityLabel={title} testID={testID} accessibilityViewIsModal style={[StyleSheet.absoluteFill, { zIndex: 60 }]}>
+      <Pressable accessibilityLabel={`关闭${title}`} onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: c.veil }]} />
+      <Animated.View style={[styles.panel, { width, backgroundColor: c.sf, paddingTop: 22 + top, paddingBottom: 18 + bottom, paddingRight: 34 + right }, slide]}>
+        <View style={styles.head}>
+          <Text id={id} nativeID={id} accessibilityRole="header" style={{ flex: 1, fontFamily: SONG, fontWeight: '700', fontSize: 30, lineHeight: 40, color: c.fg }}>{title}</Text>
+          <IconButton testID={testID && `${testID}-close`} icon="x" label="关闭" onPress={onClose} />
+        </View>
+        <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flex: 1 }}>{children}</ScrollView>
+        {footer}
+      </Animated.View>
+    </WebDialogContainer>
+  );
+}
+
+export function Dialog({ visible, title, onClose, locked, testID, width = 640, children }: LayerProps & { width?: number }) {
+  const { c, w, h, reduced } = useV3();
+  const p = useSharedValue(0);
+  useEffect(() => { p.value = visible ? withTiming(1, { duration: reduced ? 1 : 240, easing: Easing.out(Easing.cubic) }) : 0; }, [p, reduced, visible]);
+  const rise = useAnimatedStyle(() => ({ opacity: p.value, transform: [{ translateY: (1 - p.value) * 18 }] }));
+  useAndroidBack(62, visible, () => { if (!locked) onClose(); return true; });
+  if (!visible) return null;
+  return (
+    <WebDialogContainer visible onClose={onClose} dismissible={!locked} accessibilityLabel={title} testID={testID} accessibilityViewIsModal
+      style={[StyleSheet.absoluteFill, styles.center, { zIndex: 60 }]}>
+      <Pressable accessibilityLabel={`关闭${title}`} disabled={locked} onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: c.veil }]} />
+      <Animated.View style={[styles.dialog, { width: Math.min(width, w - 48), maxHeight: h * 0.9, backgroundColor: c.sf }, rise]}>{children}</Animated.View>
+    </WebDialogContainer>
+  );
+}
+
 // ---------- 按住 ----------
 export interface HoldProps {
   hint?: string;
@@ -145,6 +242,17 @@ export function Shade({ stops, color = '#0c110f' }: { stops: readonly (readonly 
 }
 
 const styles = StyleSheet.create({
+  textTap: { minHeight: 46, paddingHorizontal: 10, justifyContent: 'center' },
+  button: { height: 56, paddingHorizontal: 28, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  seg: { flexDirection: 'row', padding: 4, borderRadius: 14, alignSelf: 'flex-start' },
+  segItem: { height: 38, paddingHorizontal: 18, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  switch: { minHeight: 62, flexDirection: 'row', alignItems: 'center', gap: 16 },
+  switchCompact: { minHeight: 46, gap: 10, paddingLeft: 12, paddingRight: 6 },
+  track: { width: 52, height: 31, borderRadius: 16, padding: 3 },
+  knob: { width: 25, height: 25, borderRadius: 13 },
+  panel: { position: 'absolute', right: 0, top: 0, bottom: 0, paddingLeft: 34 },
+  head: { flexDirection: 'row', alignItems: 'center', marginBottom: 14 },
+  dialog: { borderRadius: 26, padding: 34, boxShadow: '0 30px 80px rgba(0,0,0,.45)' },
   icon: { width: 46, height: 46, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
   center: { alignItems: 'center', justifyContent: 'center' },
   hold: { height: 72, minWidth: 290, borderRadius: 18, overflow: 'hidden', alignSelf: 'center' },
