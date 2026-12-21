@@ -4,7 +4,7 @@ import { Platform, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ensureLocalFonts } from '../../theme/loadFonts';
-import { IconButton } from '../kit';
+import { IconButton, T } from '../kit';
 import type { ContentBox } from '../pageFlip';
 import { Book, Paper, Seal, SealOff, Zoom } from '../Reader';
 import { Shell, type ShellProps } from '../Shell';
@@ -56,8 +56,8 @@ function Read() {
   const size = pageSize(main, two, RATIO);
   const shell: Omit<ShellProps<'role' | 'guide' | 'truth'>, 'children'> = {
     tab: 'read', onTab: noop, fresh: ['say'], seat: { name: '小野', face: file('脸-0') }, onSeat: noop, onMic: noop,
-    now: { text: opened <= index + 1 ? `读到第 ${opened - 1} 页` : '读到第 14 页停下', time: '23:40', onPress: noop },
-    offline: state === 't50' ? { text: '和电脑断开了，正在重连', onReconnect: noop, onChangePc: noop } : null,
+    now: { text: opened <= index + 1 ? `读到第 ${opened - 1} 页` : '读到第 14 页停下', time: <T song bold size={22}>23:40</T>, onPress: noop },
+    offline: state === 't50' ? { text: '和电脑断开了', onReconnect: noop, onChangePc: noop } : null,
     subs: SUBS, sub: guide ? 'guide' : 'role', onSub: noop, bare: !!zoom,
     tools: <><IconButton icon="grid" label="跳页" /><IconButton icon="pen" label="笔" />{tall ? <IconButton icon="more" label="更多" /> : <IconButton icon="share" label="导出" />}</>,
   };

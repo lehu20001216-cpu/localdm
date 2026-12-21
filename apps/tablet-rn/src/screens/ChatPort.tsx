@@ -33,7 +33,7 @@ import { useClueZoomCardActions } from './utils/useClueZoomCardActions';
 import { useSessionFrame } from './ReaderPort';
 
 type Session = ReturnType<typeof useAppState>;
-type Chrome = { offlineTabs: React.ReactNode; justReconnected: boolean; adminNotice?: boolean; onDevices: () => void; onDownload: () => void };
+type Chrome = { justReconnected: boolean; adminNotice?: boolean; onDevices: () => void; onDownload: () => void };
 export type ComposerBinding = Pick<ChatCoreProps, 'draft' | 'onDraftChange' | 'attachedCardIds' | 'onAttachCardsChange' |
   'onSend' | 'onOfflineSend' | 'voiceState' | 'voiceSeconds' | 'canUndoVoice' | 'onMicPress' | 'onUndoVoice' | 'inputLocked'>;
 export type TalkInput = ComposerBinding & Pick<TalkViewProps, 'hintTopics' | 'hintTopicStates' | 'hintDisabled' | 'onRequestHint'>;
@@ -286,7 +286,7 @@ function useConversation(chrome: Chrome, available: readonly ClueCard[], source:
   const playback: ChatCoreProps['playback'] = !mine ? 'idle' : app.hostPaused ? 'paused' : app.hostSpeaking ? 'speaking' : 'idle';
   const base = {
     ...cards, cardActions, onLongPressMessageText: handleLongPressMessageText,
-    frame: { ...frame, tools: chrome.offlineTabs }, adminNotice: Boolean(chrome.adminNotice), roles: peers, meAvatar, hostAvatar, hostModelLabel,
+    frame, adminNotice: Boolean(chrome.adminNotice), roles: peers, meAvatar, hostAvatar, hostModelLabel,
     myRoleName: app.myRole?.displayName, isAdmin: app.isAdmin, online: app.online,
     hostBusy: app.hostBusy && playback === 'idle', playback,
     onTogglePlayback: () => { if (app.myRoleId) void (app.hostPaused ? app.resumeSpeaking() : app.pauseSpeaking()); },

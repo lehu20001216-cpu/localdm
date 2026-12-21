@@ -180,24 +180,12 @@ async function navigateRnPage(page, pageId) {
     await page.locator('[data-testid="lobby-view"]').first().waitFor({ timeout: 20000 })
     return
   }
-  const navMap = {
-    'rn/book': '[data-testid="nav-book"]',
-    'rn/cards': '[data-testid="nav-cards"]',
-    'rn/talk': '[data-testid="nav-talk"]',
-    'rn/whisper': '[data-testid="nav-whisper"]',
-    'rn/board': '[data-testid="nav-board"]',
-    'rn/timeline': '[data-testid="nav-timeline"]',
-  }
-  const selector = navMap[pageId]
-  if (selector) {
-    const loc = page.locator(selector).first()
-    if (await loc.count()) {
-      await loc.click({ timeout: 10000 })
-      await waitForStableRender(page)
-    } else {
-      throw Error(`平板页面 ${pageId} 找不到导航按钮 ${selector}（请确认已连接到真实剧本宿主并进入对应阶段）`)
-    }
-    return
+  const nav = { 'rn/book': ['read', 'book'], 'rn/cards': ['look', 'cards'], 'rn/board': ['look', 'board'], 'rn/timeline': ['look', 'timeline'], 'rn/talk': ['say', 'talk'], 'rn/whisper': ['say', 'whisper'] }[pageId]
+  for (const id of nav ? [`nav-${nav[0]}`, `sub-${nav[1]}`] : []) {
+    const loc = page.locator(`[data-testid="${id}"]`).first()
+    if (!await loc.count()) throw Error(`平板页面 ${pageId} 找不到导航按钮 ${id}（请确认已连接到真实剧本宿主并进入对应阶段）`)
+    await loc.click({ timeout: 10000 })
+    await waitForStableRender(page)
   }
   await waitForStableRender(page)
 }
@@ -307,7 +295,7 @@ async function cmdCaptureRn() {
     if (isDemo) {
       const firstSection = pages.find(p => ['rn/book', 'rn/cards', 'rn/talk', 'rn/whisper'].includes(p))?.replace('rn/', '') || 'talk'
       await page.goto(`${srv.url}/?demo=1&stage=inGame&section=${encodeURIComponent(firstSection)}&theme=dark`, { waitUntil: 'domcontentloaded' })
-      await page.locator('[data-testid="frame-nav"], [data-testid="nav-talk"], [data-testid="nav-board"]').first().waitFor({ timeout: 20000 })
+      await page.locator('[data-testid="v3-rail"]').first().waitFor({ timeout: 20000 })
       await waitForStableRender(page)
     } else {
       const serverHostPort = new URL(tabletOrigin).host
@@ -318,7 +306,7 @@ async function cmdCaptureRn() {
       // 如果处于选角/大厅且需要进入游戏页，通过真实 UI 点击选择角色或进入大厅
       const needsInGame = pages.some(p => ['rn/book', 'rn/cards', 'rn/talk', 'rn/whisper', 'rn/board', 'rn/timeline'].includes(p))
       if (needsInGame) {
-        const hasNav = await page.locator('[data-testid="nav-talk"], [data-testid="nav-board"]').count()
+        const hasNav = await page.locator('[data-testid="v3-rail"]').count()
         if (!hasNav) {
           const lobbyView = page.locator('[data-testid="lobby-view"]')
           if (await lobbyView.count()) {

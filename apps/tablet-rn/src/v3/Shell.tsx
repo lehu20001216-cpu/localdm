@@ -1,8 +1,8 @@
 import type { ImageSource } from 'expo-image';
-import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useRef } from 'react';
+import { Platform, StyleSheet, View, type ViewStyle } from 'react-native';
 import { Face, Icon, Mark, T, Tap } from './kit';
-import { MARK, NOW, RAIL, RAIL_TALL, useV3 } from './theme';
+import { INK, MARK, NOW, RAIL, RAIL_TALL, useV3 } from './theme';
 
 export type V3Tab = 'read' | 'look' | 'say';
 const TABS: readonly (readonly [V3Tab, string])[] = [['read', '读'], ['look', '查'], ['say', '说']];
@@ -18,8 +18,8 @@ export interface ShellProps<Sub extends string = string> {
   onMic?: () => void;
   onMicEnd?: () => void;
   /** 顶栏左边那一句：现在该干什么，点开看全部环节 */
-  now: { text: string; time?: string; onPress: () => void };
-  /** 断线时顶栏整条换成重连提示，看本不受影响。正在重连时不传 onReconnect */
+  now: { text: string; time?: React.ReactNode; onPress: () => void };
+  /** 断线时左边那句换成重连提示，换页和工具照常。正在重连时不传 onReconnect */
   offline?: { text: string; onReconnect?: () => void; onChangePc?: () => void } | null;
   subs?: readonly { key: Sub; label: string; fresh?: boolean }[];
   sub?: Sub;
@@ -27,18 +27,24 @@ export interface ShellProps<Sub extends string = string> {
   tools?: React.ReactNode;
   /** 放大读时收起导航和顶栏，内容不重新挂载 */
   bare?: boolean;
+  /** 只收起导航，如安卓竖屏弹出键盘时 */
+  noRail?: boolean;
+  /** 内容占的位置，默认是导航和顶栏以外 */
+  box?: ViewStyle;
   overlay?: React.ReactNode;
   children: React.ReactNode;
 }
 
 /** 局内外框：横屏导航在左，竖屏在底。 */
-export function Shell<Sub extends string>({ bare, overlay, children, ...p }: ShellProps<Sub>) {
+export function Shell<Sub extends string>({ bare, noRail, box, overlay, children, ...p }: ShellProps<Sub>) {
   const { c, tall, top, bottom, left, right, w, h, main } = useV3();
+  const mainRef = useRef<React.ComponentRef<typeof View>>(null);
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }]}>
-      <View testID="v3-main" role="main" style={[styles.abs, bare ? { left: 0, top: 0, width: w, height: h } : main]}>{children}</View>
+      {Platform.OS === 'web' && !bare && <SkipLink onPress={() => mainRef.current?.focus()} />}
+      <View ref={mainRef} testID="v3-main" role="main" {...WEB_FOCUSABLE} style={[styles.abs, box ?? (bare ? { left: 0, top: 0, width: w, height: h } : main)]}>{children}</View>
       {!bare && <Now {...p} />}
-      {!bare && (
+      {!bare && !noRail && (
         <View testID="v3-rail" role="navigation" accessibilityLabel="主导航"
           style={[styles.abs, styles.rail, { backgroundColor: c.bg2 }, tall
             ? { left: 0, right: 0, bottom: 0, height: RAIL_TALL + bottom, paddingBottom: bottom, paddingLeft: 28 + left, paddingRight: 28 + right, flexDirection: 'row', justifyContent: 'space-between' }
@@ -47,7 +53,7 @@ export function Shell<Sub extends string>({ bare, overlay, children, ...p }: She
             <Face source={p.seat.face} name={p.seat.name} size={52} />
           </Tap>
           {!tall && <View style={{ height: 26 }} />}
-          {TABS.map(([key, label]) => {
+          <View accessibilityRole="tablist" style={tall && styles.tabsTall}>{TABS.map(([key, label]) => {
             const on = key === p.tab, dot = !on && p.fresh?.includes(key);
             return (
               <Tap key={key} testID={`nav-${key}`} accessibilityRole="tab" accessibilityState={{ selected: on }}
@@ -58,7 +64,7 @@ export function Shell<Sub extends string>({ bare, overlay, children, ...p }: She
                 {dot && <View style={styles.dot} />}
               </Tap>
             );
-          })}
+          })}</View>
           {!tall && <View style={{ flex: 1 }} />}
           {p.onMic && (
             <Tap testID="nav-mic" accessibilityLabel="按住问主持人" onPressIn={p.onMic} onPressOut={p.onMicEnd} hitSlop={8}
@@ -73,43 +79,53 @@ export function Shell<Sub extends string>({ bare, overlay, children, ...p }: She
   );
 }
 
+/** 网页上键盘用户按一次 Tab 就能跳过导航，平时看不见。 */
+function SkipLink({ onPress }: { onPress: () => void }) {
+  const [shown, setShown] = React.useState(false);
+  return (
+    <Tap testID="skip-to-main" accessibilityRole="link" accessibilityLabel="跳到主内容" onPress={onPress}
+      onFocus={() => setShown(true)} onBlur={() => setShown(false)} style={[styles.abs, styles.skip, { opacity: shown ? 1 : 0 }]}>
+      <T bold style={{ color: INK }}>跳到主内容</T>
+    </Tap>
+  );
+}
+
 function Now<Sub extends string>({ now, offline, subs, sub, onSub, tools }: Omit<ShellProps<Sub>, 'children'>) {
   const { c, tall, top, left, right } = useV3();
   return (
-    <View testID="v3-now" style={[styles.abs, styles.now, { left: (tall ? 0 : RAIL) + left, right, top, height: NOW }]}>
+    <View testID="v3-now" role="banner" style={[styles.abs, styles.now, { left: (tall ? 0 : RAIL) + left, right, top, height: NOW }]}>
+      <Tap testID="nav-phase" accessibilityLabel={`${offline ? `${offline.text}，` : ''}${now.text}，看全部环节`} accessibilityLiveRegion="polite"
+        onPress={now.onPress} hitSlop={{ top: 9, bottom: 9 }} style={{ flexShrink: 1 }}>
+        <Mark>{offline?.text ?? now.text}</Mark>
+      </Tap>
       {offline ? (
         <>
-          <View accessibilityLiveRegion="polite" style={{ flexShrink: 1 }}><Mark>{offline.text}</Mark></View>
-          {!tall && <T dim={2} lines={1}>先看本，不耽误</T>}
-          <View style={{ flex: 1 }} />
-          {offline.onReconnect && <Tap onPress={offline.onReconnect} style={styles.sub}><T dim={2}>现在重连</T></Tap>}
-          {offline.onChangePc && <Tap onPress={offline.onChangePc} style={styles.sub}><T dim={2}>换电脑</T></Tap>}
+          {offline.onReconnect && <Tap testID="nav-reconnect" onPress={offline.onReconnect} style={styles.sub}><T dim={2}>现在重连</T></Tap>}
+          {!tall && offline.onChangePc && <Tap onPress={offline.onChangePc} style={styles.sub}><T dim={2}>换电脑</T></Tap>}
         </>
-      ) : (
-        <>
-          <Tap testID="nav-now" accessibilityLabel={`${now.text}，看全部环节`} onPress={now.onPress} hitSlop={{ top: 9, bottom: 9 }} style={{ flexShrink: 1 }}>
-            <Mark>{now.text}</Mark>
+      ) : now.time}
+      <View style={{ flex: 1 }} />
+      <View accessibilityRole="tablist" style={styles.row}>
+        {subs?.map(x => (
+          <Tap key={x.key} testID={`sub-${x.key}`} accessibilityRole="tab" accessibilityState={{ selected: x.key === sub }}
+            accessibilityLabel={x.fresh ? `${x.label}，有新内容` : x.label} onPress={() => onSub?.(x.key)} style={styles.sub}>
+            <T bold={x.key === sub} dim={x.key === sub ? undefined : 3}>{x.label}</T>
+            {x.fresh && x.key !== sub && <View style={[styles.dot, { top: 8, right: 2 }]} />}
           </Tap>
-          {!!now.time && <T song bold size={22} style={{ fontVariant: ['tabular-nums'] }}>{now.time}</T>}
-          <View style={{ flex: 1 }} />
-          <View accessibilityRole="tablist" style={styles.row}>
-            {subs?.map(x => (
-              <Tap key={x.key} testID={`sub-${x.key}`} accessibilityRole="tab" accessibilityState={{ selected: x.key === sub }}
-                accessibilityLabel={x.fresh ? `${x.label}，有新内容` : x.label} onPress={() => onSub?.(x.key)} style={styles.sub}>
-                <T bold={x.key === sub} dim={x.key === sub ? undefined : 3}>{x.label}</T>
-                {x.fresh && x.key !== sub && <View style={[styles.dot, { top: 8, right: 2 }]} />}
-              </Tap>
-            ))}
-          </View>
-          {!!subs?.length && !!tools && <View style={{ width: 1, height: 24, backgroundColor: c.ln2 }} />}
-          <View style={[styles.row, { gap: 14 }]}>{tools}</View>
-        </>
-      )}
+        ))}
+      </View>
+      {!!subs?.length && !!tools && <View style={{ width: 1, height: 24, backgroundColor: c.ln2 }} />}
+      <View style={styles.row}>{tools}</View>
     </View>
   );
 }
 
+// 内容区只在网页上能接焦点，给「跳到主内容」用
+const WEB_FOCUSABLE = Platform.OS === 'web' ? { tabIndex: -1 as const } : null;
+
 const styles = StyleSheet.create({
+  skip: { top: 12, left: 16, zIndex: 9, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 12, backgroundColor: MARK },
+  tabsTall: { flex: 1, flexDirection: 'row', justifyContent: 'space-evenly' },
   abs: { position: 'absolute' },
   rail: { alignItems: 'center' },
   tab: { width: 88, height: 84, alignItems: 'center', justifyContent: 'center' },

@@ -62,7 +62,7 @@ export function CardRelatedRecordsSheet({
   onClose,
 }: CardRelatedRecordsSheetProps) {
   const palette = useTheme();
-  const v2 = resolveV2Colors(palette.isDark, palette);
+  const v2 = resolveV2Colors(palette.isDark);
   const { width: winW } = useWindowDimensions();
   const [noteDraft, setNoteDraft] = useState('');
   const [addedHint, setAddedHint] = useState<string | null>(null);

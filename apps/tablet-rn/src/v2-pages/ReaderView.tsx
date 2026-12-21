@@ -41,7 +41,7 @@ import {
   READER_STAGE_UNSEAL_EXTRA_BOTTOM,
 } from '../utils/readerLayout';
 import { Frame, type FrameProps } from '../v2/Frame';
-import { Capsule, IconButton, type KeyDownEventLike, Rise, ScreenHeading, Tabs, Toast, V2Pressable, V2TextInput, webKeyProps } from '../v2/kit';
+import { Capsule, IconButton, type KeyDownEventLike, Rise, ScreenHeading, Toast, V2Pressable, V2TextInput, webKeyProps } from '../v2/kit';
 import { MOTION } from '../v2/motion';
 import { SHADOW, SONG, fade, mix, useV2 } from '../v2/theme';
 import { AvatarPickerModal, type AvatarPickerModalProps } from './AvatarPickerModal';
@@ -2670,7 +2670,6 @@ export function ReaderView(p: ReaderViewProps) {
         {...safeFrame}
         section={p.section}
         hideChrome={hideChrome}
-        bannerRightOffset={splitLandscape && personalBoardOpen ? personalBoardWidth : 0}
         tools={
           <>
             <IconButton
@@ -2917,29 +2916,6 @@ export function ReaderView(p: ReaderViewProps) {
         <ReauthOverlay visible={Boolean(p.reauthorizing)} />
       </Frame>
 
-      {/* 手册与真相切换 Tab：对所有平板开放，不设门槛 */}
-      {!hideChrome && !isRole && p.hasTruth && (
-        <View
-          pointerEvents="box-none"
-          style={[
-            styles.manualTabsWrap,
-            {
-              top: tall ? 14 + dt + 56 : 14 + dt,
-            },
-          ]}
-        >
-          <Tabs
-            testID="manual-sub-tab"
-            items={[
-              ['manual', '流程手册'],
-              ['truth', '真相复盘'],
-            ]}
-            value={p.manualTab ?? 'manual'}
-            onChange={tab => p.onChangeManualTab?.(tab)}
-          />
-        </View>
-      )}
-
       {/* 顶部全局状态胶囊（壳层：下载进度/中断 或 主持人在说/想） */}
       {!hideChrome && (p.downloadBanner ? (
         <DownloadBannerPill
@@ -3159,15 +3135,6 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 18,
     borderRadius: 20,
-  },
-  manualTabsWrap: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    height: 50,
-    zIndex: 21,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   overlayColumn: {
     flex: 1,

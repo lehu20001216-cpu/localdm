@@ -1,7 +1,8 @@
 import React, { act } from 'react';
 import { V2Screen } from '../src/screens/V2Screen';
+import { Frame } from '../src/v2/Frame';
 import { CardsScreen } from '../src/screens/CardsScreen';
-import { ReaderPort, type ReaderBinding } from '../src/screens/ReaderPort';
+import { ReaderPort, useSessionFrame, type ReaderBinding } from '../src/screens/ReaderPort';
 import { PrivateChatPort, PublicChatPort } from '../src/screens/ChatPort';
 
 let mockApp: Record<string, any>;
@@ -422,7 +423,7 @@ beforeEach(() => {
 describe('V2 Frame 竖屏管理员设备按钮、开局前环节入口与按能力过滤底部页签', () => {
   test('竖屏管理员在 book / cards / talk / whisper 四个页签均可一键打开设备管理，非管理员不展示', withDom(async (container, root) => {
     const onDevices = jest.fn();
-    const chrome = { offlineTabs: null, justReconnected: false, onDevices, onDownload: () => {} };
+    const chrome = { justReconnected: false, onDevices, onDownload: () => {} };
 
     const views = [
       () => (
@@ -489,22 +490,6 @@ describe('V2 Frame 竖屏管理员设备按钮、开局前环节入口与按能�
     }
   }));
 
-  test('横屏管理员保留「管理员」文字按钮且不重复渲染竖屏图标按钮', withDom(async (container, root) => {
-    mockWindow = { width: 1180, height: 820 };
-    const onDevices = jest.fn();
-    mockApp = makeApp({ isAdmin: true });
-    await act(async () => root.render(<CardsScreen onDevices={onDevices} />));
-
-    expect(container.querySelector('[data-testid="tool-devices-btn"]')).toBeNull();
-    const adminTextBtn = Array.from(container.querySelectorAll('button')).find(
-      b => b.getAttribute('aria-label') === '管理员，查看平板设备',
-    );
-    expect(adminTextBtn).toBeDefined();
-    expect(adminTextBtn?.textContent).toContain('管理员');
-    await act(async () => adminTextBtn!.click());
-    expect(onDevices).toHaveBeenCalledTimes(1);
-  }));
-
   test('开局前 phaseIndex === 0 显示「等待开局」且不带序号，点击可打开控场抽屉', withDom(async (container, root) => {
     mockApp = makeApp({
       ui: { phaseTitle: '等待开局', phaseIndex: 0, phaseCount: 1, adminRoleNames: ['沈知微'] },
@@ -521,29 +506,24 @@ describe('V2 Frame 竖屏管理员设备按钮、开局前环节入口与按能�
     expect(mockApp.notify).toHaveBeenCalled();
   }));
 
-  test('手册页数为 0 且真相未解锁时隐藏「手册」页签；解锁或有手册页后展示并可切换', withDom(async (container, root) => {
-    mockApp = makeApp({ handbookPageCount: 0, truthUnlocked: false, truthPageCount: 0 });
-    await act(async () => root.render(<CardsScreen />));
-
-    expect(container.querySelector('[data-testid="nav-book"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="nav-cards"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="nav-manual"]')).toBeNull();
-    expect(container.querySelector('[data-testid="nav-talk"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="nav-whisper"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="nav-seat"]')).not.toBeNull();
-
-    // 真相解锁后出现手册页签并可点击切换
-    mockApp = makeApp({ handbookPageCount: 0, truthUnlocked: true, truthPageCount: 3 });
-    await act(async () => root.render(<CardsScreen />));
-
-    const manualBtn = container.querySelector<HTMLButtonElement>('[data-testid="nav-manual"]');
-    expect(manualBtn).not.toBeNull();
-    await act(async () => manualBtn!.click());
+  test('没有手册和真相页时「读」里只剩角色本；有了就能切过去', withDom(async (container, root) => {
+    const at = (id: string) => container.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    const readBook = async (extra: object) => {
+      mockApp = makeApp({ handbookPageCount: 0, truthUnlocked: false, truthPageCount: 0, setViewingTruthInHandbook: jest.fn(), ...extra });
+      const Probe = () => {
+        const { frame } = useSessionFrame(false, () => {});
+        return <Frame {...frame} section="book"><div /></Frame>;
+      };
+      await act(async () => root.render(<V2Screen><Probe /></V2Screen>));
+    };
+    await readBook({});
+    expect([at('sub-book'), at('sub-manual'), at('sub-truth')].map(Boolean)).toEqual([true, false, false]);
+    await readBook({ truthUnlocked: true, truthPageCount: 3 });
+    expect([at('sub-manual'), at('sub-truth')].map(Boolean)).toEqual([false, true]);
+    await act(async () => at('sub-truth')!.click());
+    expect(mockApp.setViewingTruthInHandbook).toHaveBeenCalledWith(true);
     expect(mockApp.select).toHaveBeenCalledWith('manual');
-
-    // 有公开手册页时也展示手册页签
-    mockApp = makeApp({ handbookPageCount: 4, truthUnlocked: false, truthPageCount: 0 });
-    await act(async () => root.render(<CardsScreen />));
-    expect(container.querySelector('[data-testid="nav-manual"]')).not.toBeNull();
+    await readBook({ handbookPageCount: 4 });
+    expect([at('sub-manual'), at('sub-truth')].map(Boolean)).toEqual([true, false]);
   }));
 });

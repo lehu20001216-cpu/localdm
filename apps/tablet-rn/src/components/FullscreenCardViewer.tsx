@@ -80,7 +80,7 @@ export function FullscreenCardViewer({
 }: FullscreenCardViewerProps) {
   const app = useAppState();
   const palette = useTheme();
-  const v2 = resolveV2Colors(palette.isDark, palette);
+  const v2 = resolveV2Colors(palette.isDark);
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
 
@@ -844,7 +844,7 @@ function ViewerCard({ card, width, height, showBack, flipTarget, seen, seenTestI
 }) {
   const app = useAppState();
   const palette = useTheme();
-  const v2 = resolveV2Colors(palette.isDark, palette);
+  const v2 = resolveV2Colors(palette.isDark);
   const flipVal = useSharedValue(flipTarget);
   useEffect(() => {
     flipVal.value = withTiming(flipTarget, APP_MOTION.flipSettle);

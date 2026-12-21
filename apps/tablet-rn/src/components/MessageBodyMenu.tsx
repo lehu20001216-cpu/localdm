@@ -61,7 +61,7 @@ export function MessageBodyMenu({
   onClose,
 }: MessageBodyMenuProps) {
   const palette = useTheme();
-  const v2 = resolveV2Colors(palette.isDark, palette);
+  const v2 = resolveV2Colors(palette.isDark);
   const { width: winW, height: winH } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const visible = target !== null;

@@ -16,3 +16,9 @@ console.error = (...args) => {
   }
   origError(...args);
 };
+
+// 原生安全区模块在 jsdom 里取不到；要测边距的用例自己再 mock 一次覆盖它
+jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaProvider: ({ children }) => children,
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));

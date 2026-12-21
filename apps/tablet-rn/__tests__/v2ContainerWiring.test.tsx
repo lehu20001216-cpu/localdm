@@ -347,22 +347,17 @@ beforeEach(() => {
 });
 
 describe('V2 容器接线与不变量验证', () => {
-  test('V2Screen 在完整 6 位 hex 调色板下应用动态主题（V5），残缺调色板安全回退到 V2 默认色', withDom(async (container, root) => {
+  test('V2Screen 只用固定的亮灯、熄灯两套，不跟剧本变色（V5）', withDom(async (container, root) => {
     const Probe = () => {
       const { c } = useV2();
       return <span data-testid="v2-probe" data-bg={c.bg} data-acc={c.acc} />;
     };
-
+    const probe = () => container.querySelector('[data-testid="v2-probe"]')!;
     await act(async () => root.render(<V2Screen><Probe /></V2Screen>));
-    const applied = container.querySelector('[data-testid="v2-probe"]')!;
-    expect(applied.getAttribute('data-bg')).toBe('#101418');
-    expect(applied.getAttribute('data-acc')).toBe('#d9b26f');
-
-    mockTheme = { isDark: true, bg: '#101418' };
+    expect([probe().getAttribute('data-bg'), probe().getAttribute('data-acc')]).toEqual(['#1a2420', '#e6d35a']);
+    mockTheme = { isDark: false, bg: '#101418' };
     await act(async () => root.render(<V2Screen><Probe /></V2Screen>));
-    const fallback = container.querySelector('[data-testid="v2-probe"]')!;
-    expect(fallback.getAttribute('data-bg')).toMatch(/^#[0-9a-fA-F]{6}$/);
-    expect(fallback.getAttribute('data-bg')).not.toBe('#101418');
+    expect(probe().getAttribute('data-bg')).toBe('#dfe4dd');
   }));
 
   test('ConnectScreen 接入 V2 ReadingSettingsModal，点击设置收起键盘并打开 V2 设置弹窗', withDom(async (container, root) => {

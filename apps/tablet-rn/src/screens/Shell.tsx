@@ -33,7 +33,6 @@ import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
 import { GlassSurface } from '../components/GlassSurface';
 import { PhasePort } from './PhasePort';
 import { useTabletControls } from './useTabletControls';
-import { SegmentedControl } from '../components/SegmentedControl';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { exportRolePdf, shareRolePdfFile, verifyRolePdfAccess, type RolePdfExportErrorCode } from '../data/rolePdfExport';
 import { GlassModal } from '../components/GlassModal';
@@ -44,12 +43,8 @@ import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import { pageImageSource } from '../data/pageImages';
 import {
-  computeRoundCountdownRemainingSeconds,
-  createRoundCountdownAnchor,
   createRoundCountdownWarningState,
   evaluateRoundCountdownWarning,
-  roundCountdownTransitionKey,
-  type RoundCountdownAnchor,
   type RoundCountdownWarningState,
   type Section,
 } from '../data/models';
@@ -59,6 +54,7 @@ import { TimelineScreen } from '../screens/TimelineScreen';
 import { ReaderScreen } from '../screens/ReaderScreen';
 import { ReaderPort, type ReaderBinding } from './ReaderPort';
 import { V2Screen } from './V2Screen';
+import { useRoundCountdown } from '../components/RoundCountdown';
 import { PrivateChatPort, PublicChatPort } from './ChatPort';
 import { TalkScreen, type TalkDraftState } from '../screens/TalkScreen';
 import { WhisperScreen, type WhisperDraftState } from '../screens/WhisperScreen';
@@ -83,13 +79,6 @@ interface NavTab {
   key: Section;
   icon: IconName;
   label: string;
-}
-
-function formatCountdownClock(seconds: number): string {
-  const safe = Math.max(0, Math.floor(seconds));
-  const mins = Math.floor(safe / 60);
-  const secs = safe % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 interface ConversationDrafts {
@@ -147,7 +136,6 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
   const [mentionToast, setMentionToast] = useState<string | null>(null);
   const [stageDialogCount, setStageDialogCount] = useState(0);
   const mentionToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [countdownNowMs, setCountdownNowMs] = useState(() => Date.now());
   const [countdownWarnText, setCountdownWarnText] = useState<string | null>(null);
   const countdownWarnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const countdownWarnStateRef = useRef<RoundCountdownWarningState>(createRoundCountdownWarningState());
@@ -163,30 +151,7 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
       countdownWarnTimerRef.current = null;
     }
   }, [app.ui.sessionId, app.ui.phaseId]);
-  const activeCountdown = app.ui.countdown && app.ui.countdown.status !== 'Idle' ? app.ui.countdown : null;
-  const countdownTransitionKey = useMemo(
-    () => roundCountdownTransitionKey(activeCountdown),
-    [activeCountdown],
-  );
-  const isCountdownRunning = activeCountdown?.status === 'Running';
-  const activeCountdownRef = useRef(activeCountdown);
-  activeCountdownRef.current = activeCountdown;
-  const [countdownAnchor, setCountdownAnchor] = useState<RoundCountdownAnchor | null>(null);
-  useEffect(() => {
-    if (!isCountdownRunning || !countdownTransitionKey) {
-      setCountdownAnchor(null);
-      return;
-    }
-    const now = Date.now();
-    setCountdownAnchor(createRoundCountdownAnchor(activeCountdownRef.current, now));
-    setCountdownNowMs(now);
-    const timer = setInterval(() => setCountdownNowMs(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [countdownTransitionKey, isCountdownRunning]);
-  const countdownRemainingSec = useMemo(
-    () => computeRoundCountdownRemainingSeconds(activeCountdown, countdownNowMs, countdownAnchor),
-    [activeCountdown, countdownNowMs, countdownAnchor],
-  );
+  const { countdown: activeCountdown, remaining: countdownRemainingSec } = useRoundCountdown();
   useEffect(() => {
     const result = evaluateRoundCountdownWarning(
       countdownWarnStateRef.current,
@@ -437,22 +402,6 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
 
   // 顶栏/底栏全屏退场动画（全屏看页或看卡时隐去）
   const chromeHidden = app.immersive || app.cardViewerOpen;
-  // 断线切换和设置共用真实顶栏的工具槽，不用旧机位绝对定位压住按钮。
-  const offlineTabs = chatFrame && app.myRoleId && !app.online && !chromeHidden ? (
-      <SegmentedControl<'talk' | 'whisper'>
-        glassy
-        options={[
-          { value: 'talk', label: '公聊' },
-          { value: 'whisper', label: '私聊' },
-        ]}
-        value={activeSection === 'whisper' ? 'whisper' : 'talk'}
-        onChange={(next) => {
-          playSfx('tap');
-          app.select(next);
-        }}
-        testIdPrefix="top-chat-mode"
-      />
-  ) : null;
   const chromeHiddenSV = useSharedValue(chromeHidden ? 1 : 0);
   useEffect(() => {
     chromeHiddenSV.value = chromeHidden ? 1 : 0;
@@ -789,7 +738,7 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
               <WhisperScreen
                 key={conversationIdentity}
                 isActive={activeSection === 'whisper' && !backdropDimmed && !app.readingSheetOpen && !app.cardViewerOpen && !detail}
-                renderChat={binding => <V2Screen><PrivateChatPort binding={binding} chrome={{...chatChrome, justReconnected, offlineTabs, adminNotice: showShellAdminNotice}} /></V2Screen>}
+                renderChat={binding => <V2Screen><PrivateChatPort binding={binding} chrome={{...chatChrome, justReconnected, adminNotice: showShellAdminNotice}} /></V2Screen>}
                 initialDraftState={draftsRef.current.whisper}
                 onDraftPersist={persistWhisperDraft}
               />
@@ -799,7 +748,7 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
               <TalkScreen
                 key={conversationIdentity}
                 isActive={activeSection === 'talk' && !backdropDimmed && !app.readingSheetOpen && !app.cardViewerOpen && !detail}
-                renderChat={binding => <V2Screen><PublicChatPort binding={binding} chrome={{...chatChrome, justReconnected, offlineTabs, adminNotice: showShellAdminNotice}} /></V2Screen>}
+                renderChat={binding => <V2Screen><PublicChatPort binding={binding} chrome={{...chatChrome, justReconnected, adminNotice: showShellAdminNotice}} /></V2Screen>}
                 initialDraftState={draftsRef.current.talk}
                 onDraftPersist={persistTalkDraft}
               />
@@ -827,66 +776,10 @@ export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
         const whisperSubBarExtra = activeSection === 'whisper' && (!app.online || justReconnected) ? 36 : 0;
         const adminNoticeExtra = showShellAdminNotice ? 64 : 0;
         const bannerBaseTop = topBarBottom + 8 + whisperSubBarExtra + adminNoticeExtra;
-        const countdownVisible = Boolean(activeCountdown && countdownRemainingSec !== null);
-        const countdownWarnTop = bannerBaseTop + (countdownVisible ? 42 : 0);
+        const countdownWarnTop = bannerBaseTop;
         const mentionToastTop = countdownWarnTop + (countdownWarnText ? 42 : 0);
         return (
           <>
-            {countdownVisible && activeCountdown && countdownRemainingSec !== null ? (
-              <View
-                testID="shell-countdown-pill-wrap"
-                pointerEvents="none"
-                style={[
-                  styles.countdownPillWrap,
-                  { top: bannerBaseTop },
-                ]}
-              >
-                <GlassSurface
-                  borderRadius={999}
-                  style={[
-                    styles.countdownPill,
-                    (activeCountdown.status === 'Expired' || countdownRemainingSec <= 300)
-                      ? { borderColor: designAlpha(palette.brass, 0.55) }
-                      : null,
-                  ]}
-                >
-                  <View testID="tablet-countdown-pill" style={styles.countdownPillInner}>
-                    <View
-                      style={[
-                        styles.countdownDot,
-                        {
-                          backgroundColor: activeCountdown.status === 'Paused'
-                            ? palette.ink3
-                            : (activeCountdown.status === 'Expired' || countdownRemainingSec <= 60)
-                              ? palette.warn
-                              : palette.brass,
-                        },
-                      ]}
-                    />
-                    <Text
-                      testID="tablet-countdown-text"
-                      style={[
-                        styles.countdownPillText,
-                        {
-                          color: (activeCountdown.status === 'Expired' || countdownRemainingSec <= 300)
-                            ? palette.brass
-                            : palette.ink,
-                          fontFamily: FONT.sans,
-                        },
-                        FONT.tabularNums,
-                      ]}
-                    >
-                      {activeCountdown.status === 'Expired' || countdownRemainingSec === 0
-                        ? '时间到'
-                        : activeCountdown.status === 'Paused'
-                          ? `已暂停 · ${formatCountdownClock(countdownRemainingSec)}`
-                          : formatCountdownClock(countdownRemainingSec)}
-                    </Text>
-                  </View>
-                </GlassSurface>
-              </View>
-            ) : null}
-
             {countdownWarnText ? (
               <View
                 testID="shell-countdown-warn-wrap"
@@ -1853,31 +1746,6 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   mentionToastText: {
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  countdownPillWrap: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-    zIndex: V2_LAYERS.countdownBanner,
-  },
-  countdownPill: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-  },
-  countdownPillInner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-  },
-  countdownDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-  },
-  countdownPillText: {
     fontSize: 13,
     fontWeight: '600',
   },

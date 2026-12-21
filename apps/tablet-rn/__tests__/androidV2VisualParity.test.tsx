@@ -347,6 +347,7 @@ describe('Android v2 Visual & System Parity', () => {
   }));
 
   test('ChatCore drops bottom-nav gap and hides bottom nav on Android adjustResize IME, and dismisses mention bar on back', withDom(async (container, root) => {
+    mockWindow = { width: 800, height: 1280 };
     mockInsets = { top: 0, bottom: 16, left: 0, right: 0 };
     await act(async () => {
       root.render(
@@ -404,7 +405,7 @@ describe('Android v2 Visual & System Parity', () => {
     // Before Android keyboard opens: bottom dock is at 72 + db (db = 16 - 8 = 8 => 80) and nav is visible
     const dockBefore = JSON.parse(container.querySelector('[data-testid="chat-bottom-dock"]')!.getAttribute('data-style')!);
     expect(dockBefore.bottom).toBe(80);
-    expect(container.querySelector('[data-testid="nav-talk"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="nav-say"]')).not.toBeNull();
 
     // Android IME opens: bottom dock drops to 12 (no wasted bottom-nav gap) and nav hides
     await act(async () => {
@@ -412,7 +413,7 @@ describe('Android v2 Visual & System Parity', () => {
     });
     const dockOpen = JSON.parse(container.querySelector('[data-testid="chat-bottom-dock"]')!.getAttribute('data-style')!);
     expect(dockOpen.bottom).toBe(12);
-    expect(container.querySelector('[data-testid="nav-talk"]')).toBeNull();
+    expect(container.querySelector('[data-testid="nav-say"]')).toBeNull();
 
     // Android IME hides: restores 80 and bottom nav reappears
     await act(async () => {
@@ -420,7 +421,7 @@ describe('Android v2 Visual & System Parity', () => {
     });
     const dockClosed = JSON.parse(container.querySelector('[data-testid="chat-bottom-dock"]')!.getAttribute('data-style')!);
     expect(dockClosed.bottom).toBe(80);
-    expect(container.querySelector('[data-testid="nav-talk"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="nav-say"]')).not.toBeNull();
   }));
 
   test('ReaderView wires PenToolbar onClose so Android hardware back closes the open pen toolbar', withDom(async (container, root) => {
@@ -589,10 +590,10 @@ describe('Android v2 Visual & System Parity', () => {
     }
 
     const cases = [
-      { w: 1280, h: 800, insets: { top: 0, bottom: 0, left: 24, right: 0 }, expectedGap: 44 },
-      { w: 800, h: 1280, insets: { top: 24, bottom: 16, left: 0, right: 0 }, expectedGap: 32 },
-      { w: 1194, h: 834, insets: { top: 20, bottom: 20, left: 0, right: 0 }, expectedGap: 44 },
-      { w: 600, h: 960, insets: { top: 24, bottom: 16, left: 0, right: 0 }, expectedGap: 24 },
+      { w: 1280, h: 800, insets: { top: 0, bottom: 0, left: 24, right: 0 } },
+      { w: 800, h: 1280, insets: { top: 24, bottom: 16, left: 0, right: 0 } },
+      { w: 1194, h: 834, insets: { top: 20, bottom: 20, left: 0, right: 0 } },
+      { w: 600, h: 960, insets: { top: 24, bottom: 16, left: 0, right: 0 } },
     ];
 
     for (const tc of cases) {
@@ -609,8 +610,8 @@ describe('Android v2 Visual & System Parity', () => {
       expect(latest!.s).toBeLessThanOrEqual(1.25);
       expect(latest!.dl).toBe(tc.insets.left);
       expect(latest!.dr).toBe(tc.insets.right);
-      const tablist = container.querySelector('[data-role="tablist"]')!;
-      expect(JSON.parse(tablist.getAttribute('data-style')!).gap).toBe(tc.expectedGap);
+      const rail = JSON.parse(container.querySelector('[data-testid="v3-rail"]')!.getAttribute('data-style')!);
+      expect(tc.w > tc.h ? rail.width : rail.height).toBe(tc.w > tc.h ? 88 + tc.insets.left : 96 + Math.max(0, tc.insets.bottom - 8));
     }
   }));
 

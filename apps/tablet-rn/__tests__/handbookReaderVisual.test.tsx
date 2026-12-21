@@ -1,8 +1,7 @@
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
-import presets from '../../../design/tokens/runtime-presets.json';
 import { AppState } from '../src/data/appState';
-import { mergePalette } from '../src/theme/ThemeContext';
+import { DAY_PALETTE, NIGHT_PALETTE } from '../src/theme/tokens';
 import { computeFittedPageDimensions, computeReaderStageLayout } from '../src/utils/readerLayout';
 import { V2Provider } from '../src/v2/theme';
 import { ReaderView, type ReaderPageItem, type ReaderViewProps } from '../src/v2-pages/ReaderView';
@@ -18,10 +17,7 @@ interface CapturedImageCall {
 
 const mockCapturedImages: CapturedImageCall[] = [];
 let mockApp: AppState = new AppState();
-let mockPalette: ReturnType<typeof mergePalette> = mergePalette(true, {
-  dark: presets[0]!.themes.dark,
-  light: presets[0]!.themes.light,
-});
+let mockPalette: typeof NIGHT_PALETTE = NIGHT_PALETTE;
 
 function mockFlattenStyle(style: unknown): Record<string, unknown> {
   if (!style) return {};
@@ -363,10 +359,7 @@ describe('流程手册（Handbook / Manual）无白色边框、柔和层级与�
   beforeEach(() => {
     mockCapturedImages.length = 0;
     mockApp = new AppState();
-    mockPalette = mergePalette(true, {
-      dark: presets[0]!.themes.dark,
-      light: presets[0]!.themes.light,
-    });
+    mockPalette = NIGHT_PALETTE;
     dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
     (globalThis as Record<string, unknown>).window = dom.window;
     (globalThis as Record<string, unknown>).document = dom.window.document;
@@ -556,10 +549,7 @@ describe('流程手册（Handbook / Manual）无白色边框、柔和层级与�
       mockApp.online = true;
       mockApp.handbookPageCount = 4;
       mockApp.handbookPage = 2;
-      mockPalette = mergePalette(dark, {
-        dark: presets[0]!.themes.dark,
-        light: presets[0]!.themes.light,
-      });
+      mockPalette = dark ? NIGHT_PALETTE : DAY_PALETTE;
 
       await act(async () => {
         root.render(<ReaderScreen mode="manual" />);

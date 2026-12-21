@@ -281,10 +281,10 @@ describe('WCAG 2.2 P2: Landmarks, Skip Link, and ScreenHeading', () => {
       );
     });
 
-    const skip = doc.querySelector<HTMLButtonElement>('[data-testid="frame-skip-to-main"]')!;
-    const banner = doc.querySelector<HTMLElement>('[data-testid="frame-banner"]')!;
-    const main = doc.querySelector<HTMLElement>('[data-testid="frame-main"]')!;
-    const nav = doc.querySelector<HTMLElement>('[data-testid="frame-nav"]')!;
+    const skip = doc.querySelector<HTMLButtonElement>('[data-testid="skip-to-main"]')!;
+    const banner = doc.querySelector<HTMLElement>('[data-testid="v3-now"]')!;
+    const main = doc.querySelector<HTMLElement>('[data-testid="v3-main"]')!;
+    const nav = doc.querySelector<HTMLElement>('[data-testid="v3-rail"]')!;
 
     expect(skip).not.toBeNull();
     expect(skip.getAttribute('role')).toBe('link');
@@ -319,7 +319,7 @@ describe('WCAG 2.2 P2: Landmarks, Skip Link, and ScreenHeading', () => {
         </V2Provider>,
       );
     });
-    expect(doc.querySelector('[data-testid="frame-skip-to-main"]')).toBeNull();
+    expect(doc.querySelector('[data-testid="skip-to-main"]')).toBeNull();
   }));
 
   it('六大主视图均具备 main 地标与一级 ScreenHeading，ReaderView 浮层具备二级标题', withDom((doc, root) => {
@@ -829,7 +829,7 @@ describe('WCAG 2.2 P2: Native iOS/Android Accessibility & Stacking Regressions',
     expect(readStyle(doc.querySelector('[data-testid="web-sr-h1"]')).opacity).toBe(0);
   }));
 
-  it('Frame overlay 渲染为 frame-banner/frame-nav 的同级节点，ChatCore 高 zIndex 浮层不被困在 frame-main 内', withDom((doc, root) => {
+  it('Frame overlay 渲染为 v3-now/v3-rail 的同级节点，ChatCore 高 zIndex 浮层不被困在 v3-main 内', withDom((doc, root) => {
     (Platform as any).OS = 'ios';
     act(() => {
       root.render(
@@ -841,18 +841,18 @@ describe('WCAG 2.2 P2: Native iOS/Android Accessibility & Stacking Regressions',
       );
     });
 
-    const banner = doc.querySelector('[data-testid="frame-banner"]')!;
-    const main = doc.querySelector('[data-testid="frame-main"]')!;
-    const nav = doc.querySelector('[data-testid="frame-nav"]')!;
+    const banner = doc.querySelector('[data-testid="v3-now"]')!;
+    const main = doc.querySelector('[data-testid="v3-main"]')!;
+    const nav = doc.querySelector('[data-testid="v3-rail"]')!;
     const mainChild = doc.querySelector('[data-testid="main-child"]')!;
     const overlay = doc.querySelector('[data-testid="custom-overlay"]')!;
 
     expect(main.contains(mainChild)).toBe(true);
     expect(main.contains(overlay)).toBe(false);
-    expect(overlay.parentElement).toBe(banner.parentElement);
-    expect(overlay.parentElement).toBe(nav.parentElement);
+    expect(overlay.parentElement!.parentElement).toBe(banner.parentElement);
+    expect(banner.parentElement).toBe(nav.parentElement);
 
-    // ChatCore: 消息流与标题在 frame-main 内，底部停靠层与下载横幅在 frame-main 外
+    // ChatCore: 消息流与标题在 v3-main 内，底部停靠层与下载横幅在 v3-main 外
     act(() => {
       root.render(
         <V2Provider dark glass="regular" reduced>
@@ -866,7 +866,7 @@ describe('WCAG 2.2 P2: Native iOS/Android Accessibility & Stacking Regressions',
       );
     });
 
-    const chatMain = doc.querySelector('[data-testid="frame-main"]')!;
+    const chatMain = doc.querySelector('[data-testid="v3-main"]')!;
     const scrollList = doc.querySelector('[data-testid="chat-scroll-list"]')!;
     const heading = doc.querySelector('[data-testid="chat-screen-heading"]')!;
     const bottomDock = doc.querySelector('[data-testid="chat-bottom-dock"]')!;
