@@ -27,7 +27,7 @@ test('没有正文框或者框是坏的，就放整张原页', () => {
 });
 
 test('弹簧一定停在终点，不会越过书脊', () => {
-  for (const [from, v, to] of [[60, 0, 180], [150, -900, 0], [20, 900, 0]] as const) {
+  for (const [from, v, to] of [[60, 0, 180], [150, -900, 0], [20, 900, 0]] as [number, number, number][]) {
     let s = { angle: from, velocity: v, done: false }, n = 0;
     while (!s.done && n++ < 400) {
       s = springStep(s.angle, s.velocity, to, 1 / 120);
