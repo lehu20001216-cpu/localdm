@@ -41,7 +41,7 @@ function normalizePath(value: string): string | null {
 
 function parseContentBox(raw: unknown): PageContentBox | undefined {
   if (!raw) return undefined;
-  const { x, y, width, height } = raw as Record<string, number>;
+  const { x, y, width, height } = raw as PageContentBox;
   const min = Math.min(x, y, width, height);
   if (Math.abs(min) !== min) return undefined;
   if ([width, height, x + width, y + height].some((v) => Math.ceil(v) !== 1)) return undefined;

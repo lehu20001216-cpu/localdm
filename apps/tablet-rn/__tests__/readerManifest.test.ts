@@ -15,11 +15,11 @@ describe('readerManifest contentBox parsing', () => {
     });
 
     expect(parsed).not.toBeNull();
-    expect(parsed?.items[0].contentBox).toEqual(valid);
-    expect(parsed?.items[1].contentBox).toBeUndefined();
-    expect(parsed?.items[2].contentBox).toBeUndefined();
-    expect(parsed?.items[3].contentBox).toBeUndefined();
-    expect(parsed?.items[4].contentBox).toBeUndefined();
+    expect(parsed?.items[0]?.contentBox).toEqual(valid);
+    expect(parsed?.items[1]?.contentBox).toBeUndefined();
+    expect(parsed?.items[2]?.contentBox).toBeUndefined();
+    expect(parsed?.items[3]?.contentBox).toBeUndefined();
+    expect(parsed?.items[4]?.contentBox).toBeUndefined();
   });
 
   test('parseReaderManifest 允许整页 (0,0,1,1) 并忽略 y/height 越界', () => {
@@ -34,8 +34,8 @@ describe('readerManifest contentBox parsing', () => {
     });
 
     expect(parsed).not.toBeNull();
-    expect(parsed?.items[0].contentBox).toEqual(full);
-    expect(parsed?.items[1].contentBox).toBeUndefined();
-    expect(parsed?.items[2].contentBox).toBeUndefined();
+    expect(parsed?.items[0]?.contentBox).toEqual(full);
+    expect(parsed?.items[1]?.contentBox).toBeUndefined();
+    expect(parsed?.items[2]?.contentBox).toBeUndefined();
   });
 });
