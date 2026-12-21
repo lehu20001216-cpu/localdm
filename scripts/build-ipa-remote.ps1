@@ -10,7 +10,8 @@ param(
     [string]$Profile = 'release',
     [ValidateSet('macos-latest', 'macos-15')]
     [string]$Runner = 'macos-latest',
-    [switch]$SkipDesignOracle
+    [switch]$SkipDesignOracle,
+    [switch]$SkipChecks
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,7 +33,9 @@ try {
     & git -c credential.helper= -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $b64" push $remoteUrl "${Branch}:${Branch}"
     if ($LASTEXITCODE -ne 0) { throw "推送 $Branch 到 $MirrorRepo 失败。" }
 
-    $dispatch = & gh workflow run tablet-ipa.yml --repo $MirrorRepo --ref $Branch -f "profile=$Profile" -f "runner=$Runner"
+    $wfArgs = @('workflow', 'run', 'tablet-ipa.yml', '--repo', $MirrorRepo, '--ref', $Branch, '-f', "profile=$Profile", '-f', "runner=$Runner", '-f', 'release_stage=candidate')
+    if ($SkipChecks) { $wfArgs += @('-f', 'skip_checks=true') }
+    $dispatch = & gh @wfArgs
     if ($LASTEXITCODE -ne 0) { throw "触发 tablet-ipa.yml (profile=$Profile, runner=$Runner) 失败。" }
 
     if (($dispatch -join ' ') -notmatch 'https://github\.com/[^/]+/[^/]+/actions/runs/(\d+)') {

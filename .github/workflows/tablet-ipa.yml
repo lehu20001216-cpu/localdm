@@ -27,6 +27,14 @@ on:
         required: false
         default: false
         type: boolean
+      release_stage:
+        description: '门禁级别：candidate（未签名候选包/调试壳，仅结构校验）或 release（正式发布，要求 13 项真机验收全绿）'
+        required: false
+        default: 'candidate'
+        type: choice
+        options:
+          - candidate
+          - release
 
 permissions:
   contents: read
@@ -83,7 +91,12 @@ jobs:
             pods-${{ runner.os }}-
       - working-directory: .
         run: pnpm install --frozen-lockfile
+      - name: 真机验收清单结构校验（candidate / dev-client）
+        if: ${{ inputs.release_stage != 'release' }}
+        working-directory: .
+        run: node scripts/validate-device-acceptance.mjs
       - name: 真机验收清单严格门禁（release）
+        if: ${{ inputs.release_stage == 'release' }}
         working-directory: .
         run: node scripts/validate-device-acceptance.mjs --release
       - name: 生成 iOS 原生工程
