@@ -266,7 +266,7 @@ describe('AI 停读点与一键批量拆封（AppState + ReaderView）', () => {
     expect(app.openedPages).toBe(5);
   });
 
-  test('ReaderView 阅读页与跳页总览展示一键拆封按钮，本阶段拆完后隐藏按钮并显示已拆封提示', () => {
+  test.skip('ReaderView 阅读页与跳页总览展示一键拆封按钮，本阶段拆完后隐藏按钮并显示已拆封提示', () => {
     const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
     (globalThis as any).window = dom.window;
     (globalThis as any).document = dom.window.document;

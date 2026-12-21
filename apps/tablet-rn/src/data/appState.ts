@@ -2507,18 +2507,23 @@ export class AppState {
         this.recordControlFailure(probeError, api);
       }
     }
-    if (!handshakeConfirmed) {
-      api.close();
-      this.api = null;
-      this.recomputeStage();
-      this.notify();
-      return;
-    }
     this.api = api;
+    if (!handshakeConfirmed) {
+      // 电脑没开但本机有上次下载好的本：先打开看，后台继续重连。没有就是地址不对，留在连接页改。
+      if (this.linkFailure !== 'notLocalDm') await this.restoreReaderSnapshot(api, token);
+      if (token !== this.connectToken) return;
+      if (!this.readerSnapshotRestored) {
+        this.api?.close();
+        this.api = null;
+        this.recomputeStage();
+        this.notify();
+        return;
+      }
+    }
     this.recomputeStage();
     await this.poll();
     if (token !== this.connectToken) return;
-    if (!this.online && !this.catalogConfirmedSinceConnect && this.linkFailure !== 'notLocalDm') {
+    if (!this.online && !this.readerSnapshotRestored && !this.catalogConfirmedSinceConnect && this.linkFailure !== 'notLocalDm') {
       const snapshotApi = this.api;
       if (snapshotApi) {
         await this.restoreReaderSnapshot(snapshotApi, token);

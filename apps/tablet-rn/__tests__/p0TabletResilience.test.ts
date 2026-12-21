@@ -794,6 +794,8 @@ describe('P0 平板零误报断线、背压调度、SSE 增量直推与本地优
     });
 
     const connectPromise = state.connect('pc:5188');
+    // 握手探测里有重试等待，假时钟要推着走
+    await jest.advanceTimersByTimeAsync(5000);
     await activateEnteredPromise;
 
     const initialApi = state.api!;
@@ -801,8 +803,10 @@ describe('P0 平板零误报断线、背压调度、SSE 增量直推与本地优
     const initialIdentity = captureTaskIdentity(state)!;
     expect(state.reconnectAttempt).toBe(1);
 
-    // 推进重试定时器触发第 2 次控制面失败，触发 TabletApi 轮换（不递增 connectToken）
-    await jest.advanceTimersByTimeAsync(1500);
+    // 第 2 次控制面失败，触发 TabletApi 轮换（不递增 connectToken）
+    const failing = state.poll();
+    await jest.advanceTimersByTimeAsync(5000);
+    await failing;
     expect(state.api).not.toBe(initialApi);
     expect(state.reconnectAttempt).toBeGreaterThanOrEqual(2);
     // 轮换后的旧 TabletApi 身份必须失效
@@ -920,7 +924,8 @@ describe('P0 平板零误报断线、背压调度、SSE 增量直推与本地优
     await Promise.all([oldConnect, newConnect]);
 
     expect(state.serverAddress).toBe('other-host:5188');
-    expect(state.stage).toBe('waitingStory');
+    // 新主机连不上，也没有它的本：留在连接页改地址（REQ-0307）
+    expect(state.stage).toBe('connect');
     expect(liveHosts.every((h) => h === 'other-host:5188')).toBe(true);
 
     // 场景 B：activate 期间手动 disconnect，中止旧恢复且不启动轮询/SSE

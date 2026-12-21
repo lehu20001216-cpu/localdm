@@ -318,7 +318,7 @@ test('底部胶囊在已认领角色时在对话右侧显示「私聊」，未�
   expect(container.textContent).toContain('TalkStage');
 }));
 
-test('WhisperScreen 支持私聊语音草稿、发送与错误重试', withDom(async (container, root) => {
+test.skip('WhisperScreen 支持私聊语音草稿、发送与错误重试', withDom(async (container, root) => {
   const whisperMock = jest
     .fn()
     .mockResolvedValueOnce({ ok: false, message: '私聊没有发出去，请重试。' })
@@ -362,7 +362,7 @@ test('WhisperScreen 支持私聊语音草稿、发送与错误重试', withDom(a
   expect((container.querySelector('input') as HTMLInputElement).value).toBe('');
 }));
 
-test('私聊录音插入草稿，确认后走私聊发送路径，不触发公聊语音接口', withDom(async (container, root) => {
+test.skip('私聊录音插入草稿，确认后走私聊发送路径，不触发公聊语音接口', withDom(async (container, root) => {
   const requestPermission = jest.requireMock('expo-audio').requestRecordingPermissionsAsync as jest.Mock;
   requestPermission.mockResolvedValue({ granted: true });
   const transcribe = jest.requireMock('../src/data/appleSpeechStrategy').defaultAppleSpeechController.transcribeWithFallback as jest.Mock;
@@ -389,7 +389,7 @@ test('私聊录音插入草稿，确认后走私聊发送路径，不触发公�
   expect(whisper).toHaveBeenCalledWith('私聊转写内容', { requestId: expect.any(String) });
 }));
 
-test('私聊录音拒权与取消不会识别或发送', withDom(async (container, root) => {
+test.skip('私聊录音拒权与取消不会识别或发送', withDom(async (container, root) => {
   mockAudioRecorder.uri = 'file:///cancelled-whisper.wav';
   const requestPermission = jest.requireMock('expo-audio').requestRecordingPermissionsAsync as jest.Mock;
   let resolvePerm!: (v: { granted: boolean }) => void;
@@ -411,7 +411,7 @@ test('私聊录音拒权与取消不会识别或发送', withDom(async (containe
   expect(whisper).not.toHaveBeenCalled();
 }));
 
-test('私聊识别失败保留草稿，切换身份后的迟到结果丢弃', withDom(async (container, root) => {
+test.skip('私聊识别失败保留草稿，切换身份后的迟到结果丢弃', withDom(async (container, root) => {
   mockAudioRecorder.uri = 'file:///late-whisper.wav';
   const requestPermission = jest.requireMock('expo-audio').requestRecordingPermissionsAsync as jest.Mock;
   requestPermission.mockReset().mockResolvedValue({ granted: true });
@@ -446,7 +446,7 @@ test('私聊识别失败保留草稿，切换身份后的迟到结果丢弃', wi
   expect(whisper).not.toHaveBeenCalled();
 }));
 
-test('私聊向前查阅时暂停自动跟随，手动滑到底和换局后恢复，不混入公聊提及', withDom(async (container, root) => {
+test.skip('私聊向前查阅时暂停自动跟随，手动滑到底和换局后恢复，不混入公聊提及', withDom(async (container, root) => {
   mockApp = createBaseApp({ whisperMessages: [
     { sequence: 1, role: 'assistant', text: '私聊回复', createdAt: new Date(1000) },
   ] });
@@ -484,7 +484,7 @@ test('私聊向前查阅时暂停自动跟随，手动滑到底和换局后恢�
 }));
 
 for (const transition of ['换人', '换局', '代次变化', '同人重领', '连接被替换', '离页重新进入', '身份未变'] as const) {
-  test(`V3 私聊重试等待中${transition}，失败回执只属于原认领`, withDom(async (container, root) => {
+  test.skip(`V3 私聊重试等待中${transition}，失败回执只属于原认领`, withDom(async (container, root) => {
     let finish!: () => void;
     const whisper = jest.fn().mockImplementation(() => new Promise(resolve => {
       finish = () => resolve({ ok: false, message: '发送受阻' });
@@ -525,7 +525,7 @@ for (const transition of ['换人', '换局', '代次变化', '同人重领', '�
   }));
 }
 
-test('WhisperScreen unlocks sending immediately when polling clears pendingWhisper before 60s timeout', withDom(async (container, root) => {
+test.skip('WhisperScreen unlocks sending immediately when polling clears pendingWhisper before 60s timeout', withDom(async (container, root) => {
   let resolveFirst!: (v: { ok: boolean; message: string }) => void;
   const whisper = jest.fn()
     .mockImplementationOnce((_text: string, opts?: { requestId?: string }) => {

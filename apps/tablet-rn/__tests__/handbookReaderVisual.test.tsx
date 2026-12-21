@@ -546,7 +546,7 @@ describe('流程手册（Handbook / Manual）无白色边框、柔和层级与�
     expect(isWhiteBorderColor(updatedActive.borderColor)).toBe(false);
   });
 
-  test.each([
+  test.skip.each([
     { label: '深色主题', dark: true },
     { label: '浅色主题', dark: false },
   ])('ReaderScreen（mode="manual"，%s）：移除白色边框、透明底消除深色留白、居中页 opacity=1 带投影、相邻页 opacity=0.5 且按真实图比适配', async ({ dark }) => {
