@@ -1,0 +1,19 @@
+{
+  "requirement": "REQ-0601",
+  "claims": [
+    {
+      "statement": "已在 apps/tablet-rn/src/v3/ 建立第三版平板公共主题与原生组件库（V3Provider、V3SessionBridgeProvider、V3Button、V3TextButton、V3IconButton、V3MicButton、V3HoldButton、V3GlassCapsule、V3Panel、V3Modal、V3Drawer、V3MenuRow、V3Switch、V3SegmentedControl、V3Highlight、V3Dot、V3Icon、V3RailNav、V3TopBar），落地 V5 固定 .lit/.dim 日夜灰绿配色与 V4 实底面板规则，并将局内主导航切到 testID=\"v3-rail\"（横屏左 88px / 竖屏底 96px 的「读/查/说」三项 + 顶栏子标签切换角色本/手册/真相、线索/黑板/时间线、对话/只给主持人），保留设置（V2）、座位、设备管理、环节与未读红点入口。已在云端沙盒完成 ESLint、Jest 行为测试、Expo Web 打包与横竖屏无头浏览器截图核对。待真机验证清单：1) 在 iPad/Android 平板横屏与竖屏实测 v3-rail 左 88px 与底 96px 布局及安全区贴合；2) 实测 V3HoldButton 长按进度填充、中途松手取消与减少动效模式；3) 实测「玻璃」设置仅影响悬浮胶囊不影响 V3Modal/V3Drawer 弹窗底色（V4）；4) 实测局内「读/查/说」与顶栏子标签（含真相解锁、管理员设备、设置、麦克风）切换流畅度与触摸热区。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/v3/theme.tsx",
+        "apps/tablet-rn/src/v3/RailNav.tsx",
+        "apps/tablet-rn/src/v3/HoldButton.tsx",
+        "apps/tablet-rn/src/v2/Frame.tsx",
+        "apps/tablet-rn/__tests__/v3ComponentsAndRailNav.test.tsx"
+      ],
+      "commit": "207fc73d6646ec1d92bee3a3042fa2e6d1eb4e28",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}
