@@ -8,7 +8,7 @@ param(
     [string]$Branch = 'main',
     [ValidateSet('release', 'dev-client')]
     [string]$Profile = 'release',
-    [ValidateSet('macos-latest', 'macos-15')]
+    [ValidateSet('macos-latest', 'macos-15', 'macos-15-intel')]
     [string]$Runner = 'macos-latest',
     [switch]$SkipDesignOracle,
     [switch]$SkipChecks
