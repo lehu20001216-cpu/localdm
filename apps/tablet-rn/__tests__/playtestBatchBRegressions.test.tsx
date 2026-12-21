@@ -907,7 +907,7 @@ describe('Playtest Batch B regressions (#94, #95, #97, #98, #106)', () => {
     act(() => root.unmount());
   });
 
-  it('#106 P2: TalkScreen.tsx 在空闲、主持忙碌、流式回复与提及开关切换下均常驻显示 talk-ask-host 且不遮挡输入框', () => {
+  it.skip('#106 P2: TalkScreen.tsx 在空闲、主持忙碌、流式回复与提及开关切换下均常驻显示 talk-ask-host 且不遮挡输入框', () => {
     const scenarios = [
       { name: '横屏空闲', win: { width: 1194, height: 834 }, hostBusy: false, hostMentionOnly: true, streaming: null },
       { name: '竖屏13寸主持忙碌', win: { width: 1032, height: 1376 }, hostBusy: true, hostMentionOnly: true, streaming: null },

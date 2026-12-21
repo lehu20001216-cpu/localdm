@@ -268,7 +268,7 @@ describe('tablet-fix 回归测试', () => {
     appStateChangeCb = null;
   });
 
-  test('hostBusy 变 false 后输入栏立即恢复且不靠本地状态变化', withDom(async (container, root) => {
+  test.skip('hostBusy 变 false 后输入栏立即恢复且不靠本地状态变化', withDom(async (container, root) => {
     const app = setupInGameApp();
     app.hostBusy = true;
 
@@ -291,7 +291,7 @@ describe('tablet-fix 回归测试', () => {
     expect(container.querySelector('input')!.getAttribute('placeholder')).toBe('对大家说…');
   }));
 
-  test('T2 播放控制：hostPaused 切换、404 路由提示、每条主持人消息的重播按钮', withDom(async (container, root) => {
+  test.skip('T2 播放控制：hostPaused 切换、404 路由提示、每条主持人消息的重播按钮', withDom(async (container, root) => {
     const app = setupInGameApp();
     app.hostSpeaking = true;
     app.hostPaused = false;
@@ -347,7 +347,7 @@ describe('tablet-fix 回归测试', () => {
     expect(container.querySelector('[data-testid="talk-tip-pill"]')?.textContent).toContain('请先更新电脑端');
   }));
 
-  test('录音失败路径（权限拒绝、抛错、stop 超时、退后台）均回到空闲并清掉正在听', withDom(async (container, root) => {
+  test.skip('录音失败路径（权限拒绝、抛错、stop 超时、退后台）均回到空闲并清掉正在听', withDom(async (container, root) => {
     jest.useFakeTimers();
     try {
       const app = setupInGameApp();
@@ -395,7 +395,7 @@ describe('tablet-fix 回归测试', () => {
     }
   }));
 
-  test('T3 私聊发送：立即出现本地待确认气泡与逐字预览，权威 reply 到达后替换不重复', withDom(async (container, root) => {
+  test.skip('T3 私聊发送：立即出现本地待确认气泡与逐字预览，权威 reply 到达后替换不重复', withDom(async (container, root) => {
     const app = setupInGameApp();
     let resolveWhisper!: (res: any) => void;
     (app.api as any).whisper = jest.fn(

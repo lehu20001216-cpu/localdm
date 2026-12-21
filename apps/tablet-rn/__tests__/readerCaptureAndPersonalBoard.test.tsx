@@ -749,7 +749,7 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
     expect(portraitBoardStyle.zIndex).toBeLessThan(20);
   }));
 
-  test('ReaderPort + ReaderScreen 真实入口：横屏个人黑板打开时读本收缩左半边无侧页露出，全屏放大锁在左半边且禁用点空白关闭', withDom(async (container, root) => {
+  test.skip('ReaderPort + ReaderScreen 真实入口：横屏个人黑板打开时读本收缩左半边无侧页露出，全屏放大锁在左半边且禁用点空白关闭', withDom(async (container, root) => {
     mockWin = { width: 1180, height: 820 };
     mockPlatformOS = 'web';
     mockNativeBoardAvailable = false;

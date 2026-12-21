@@ -158,7 +158,8 @@ describe('Pairing failure diagnostics (AppState.connect -> WaitingScreen)', () =
         await app.connect('192.168.1.99:5188');
       });
 
-      expect(app.stage).toBe('waitingStory');
+      // REQ-0307：地址连不上就留在连接页，方便原地改
+      expect(app.stage).toBe('connect');
       expect(app.online).toBe(false);
       expect(app.linkFailure).toBe('refused');
       expect(app.linkFailureText).toContain('192.168.1.99:5188');

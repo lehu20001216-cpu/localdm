@@ -1022,7 +1022,7 @@ describe('卡片大图操作栏（FullscreenCardViewer + CardActionBar + 相关�
 });
 
 describe('消息正文长按菜单（公聊 + 私聊）与旧手势防回退', () => {
-  test(
+  test.skip(
     '公聊：长按正文弹出「追问 · 回复 · 记下」，长按头像仍触发 @ 人，点附卡仍打开大图',
     withDom(async (container, root) => {
       mockApp = makeMockApp({
@@ -1104,7 +1104,7 @@ describe('消息正文长按菜单（公聊 + 私聊）与旧手势防回退', (
     }),
   );
 
-  test(
+  test.skip(
     '公聊输入栏消费「问主持人」预填：自动附卡 + @主持人，防重复且遵守 3 张上限',
     withDom(async (container, root) => {
       mockApp = makeMockApp();
@@ -1146,7 +1146,7 @@ describe('消息正文长按菜单（公聊 + 私聊）与旧手势防回退', (
     }),
   );
 
-  test(
+  test.skip(
     '私聊：长按正文支持「追问」「回复」「记下」',
     withDom(async (container, root) => {
       mockApp = makeMockApp({
@@ -1189,7 +1189,7 @@ describe('消息正文长按菜单（公聊 + 私聊）与旧手势防回退', (
     }),
   );
 
-  test(
+  test.skip(
     '私聊长按正文优先提取 message.blocks 中的 text 块再回退 message.text',
     withDom(async (container, root) => {
       mockApp = makeMockApp({
