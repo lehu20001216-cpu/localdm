@@ -9,6 +9,7 @@ import './styles/p3.css'
 import './styles/ported/host.css'
 import './styles/ported/stage.css'
 import './styles/global-widescreen.css'
+import './styles/v3.css'
 import { isWebView2DevHost, resolveDevBridgeUrl } from './dev-ws-bridge'
 import { ProductionBoot } from './ProductionBoot'
 const root=createRoot(document.getElementById('root')!)

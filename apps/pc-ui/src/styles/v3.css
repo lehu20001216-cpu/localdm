@@ -1,0 +1,878 @@
+/* 第三版视觉系统（电脑端 .v3 作用域）。开局前亮灯（.lit），开局后熄灯（.dim）。
+ * 所有规则严格限定在 .v3 作用域内，保留 源/屏.css 原始类名，不污染非 .v3 节点。
+ */
+
+.v3 {
+  --mark: #e6d35a;
+  --ink: #17201c;
+  --paper: #f6f6f1;
+  --song: "Noto Serif SC", "Songti SC", "STSong", serif;
+  --hei: "Noto Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --bg: #dfe4dd;
+  --bg2: #d3dad2;
+  --sf: #eef1eb;
+  --fg: #17201c;
+  --fg2: #4a5751;
+  --fg3: #6b776f;
+  --ln: rgba(23, 32, 28, 0.14);
+  --ln2: rgba(23, 32, 28, 0.34);
+  --btn: #17201c;
+  --btnf: #f3f5ef;
+  --sh: 0 18px 50px rgba(30, 45, 38, 0.18);
+  position: relative;
+  overflow: hidden;
+  font-family: var(--hei);
+  color: var(--fg);
+  background: var(--bg);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-align: left;
+}
+
+.v3.lit,
+.v3 .lit {
+  --bg: #dfe4dd;
+  --bg2: #d3dad2;
+  --sf: #eef1eb;
+  --fg: #17201c;
+  --fg2: #4a5751;
+  --fg3: #6b776f;
+  --ln: rgba(23, 32, 28, 0.14);
+  --ln2: rgba(23, 32, 28, 0.34);
+  --btn: #17201c;
+  --btnf: #f3f5ef;
+  --sh: 0 18px 50px rgba(30, 45, 38, 0.18);
+}
+
+.v3.dim,
+.v3 .dim {
+  --bg: #1a2420;
+  --bg2: #141c19;
+  --sf: #26322d;
+  --fg: #eceee6;
+  --fg2: #b4beb6;
+  --fg3: #8a968e;
+  --ln: rgba(236, 238, 230, 0.13);
+  --ln2: rgba(236, 238, 230, 0.32);
+  --btn: #eceee6;
+  --btnf: #17201c;
+  --sh: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+
+.v3 * {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+.v3 button,
+.v3 input,
+.v3 textarea {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  text-align: inherit;
+}
+
+.v3 button {
+  cursor: pointer;
+}
+
+.v3 button:disabled,
+.v3 button.off {
+  cursor: not-allowed;
+}
+
+.v3 :is(button, a, input, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--mark);
+  outline-offset: 3px;
+}
+
+.v3 ul,
+.v3 ol {
+  list-style: none;
+}
+
+.v3 img {
+  display: block;
+  max-width: none;
+}
+
+.v3 .i {
+  width: 22px;
+  height: 22px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+  display: block;
+}
+
+.v3 .s {
+  font-family: var(--song);
+}
+
+.v3 .r {
+  display: flex;
+  align-items: center;
+}
+
+.v3 .c {
+  display: flex;
+  flex-direction: column;
+}
+
+.v3 .g {
+  flex: 1;
+}
+
+.v3 .a {
+  position: absolute;
+}
+
+.v3 .t2 {
+  color: var(--fg2);
+}
+
+.v3 .t3 {
+  color: var(--fg3);
+}
+
+.v3 .sm {
+  font-size: 14px;
+}
+
+.v3 .nw {
+  white-space: nowrap;
+}
+
+.v3 .num {
+  font-variant-numeric: tabular-nums;
+}
+
+.v3 h1,
+.v3 h2,
+.v3 h3 {
+  font-family: var(--song);
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  text-wrap: balance;
+}
+
+.v3 .mk {
+  color: var(--ink);
+  background: linear-gradient(96deg, transparent 0.5%, var(--mark) 2% 97.5%, transparent 99.5%);
+  padding: 0.02em 0.32em 0.06em;
+  border-radius: 0.3em 0.15em 0.35em 0.1em;
+  white-space: nowrap;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+/* 按钮：实心是主操作；按住才生效的带底部进度 */
+.v3 .bt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 52px;
+  padding: 0 26px;
+  border-radius: 14px;
+  background: var(--btn);
+  color: var(--btnf);
+  font-weight: 600;
+  font-size: 17px;
+  white-space: nowrap;
+}
+
+.v3 .bt.q {
+  background: transparent;
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1.5px var(--ln2);
+}
+
+.v3 .bt.off,
+.v3 .bt:disabled {
+  opacity: 0.38;
+}
+
+.v3 .tx {
+  color: var(--fg2);
+  font-weight: 500;
+  white-space: nowrap;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.v3 .tx:hover:not(:disabled) {
+  color: var(--fg);
+}
+
+.v3 .tx:disabled,
+.v3 .tx.off {
+  opacity: 0.38;
+}
+
+.v3 .ib {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+  color: var(--fg2);
+  flex: none;
+}
+
+.v3 .ib:hover:not(:disabled),
+.v3 .ib.on {
+  background: var(--ln);
+  color: var(--fg);
+}
+
+.v3 .ib:disabled,
+.v3 .ib.off {
+  opacity: 0.38;
+}
+
+.v3 .hold {
+  position: relative;
+  overflow: hidden;
+  height: 72px;
+  min-width: 290px;
+  border-radius: 18px;
+  background: var(--btn);
+  color: var(--btnf);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 24px;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.v3 .hold::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--mark);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.2s;
+}
+
+.v3 .hold.dn::before {
+  transform: scaleX(1);
+  transition: transform var(--hold-ms, 900ms) linear;
+}
+
+.v3 .hold.half::before {
+  transform: scaleX(0.46);
+}
+
+.v3 .hold.off,
+.v3 .hold:disabled {
+  opacity: 0.38;
+}
+
+.v3 .hold > * {
+  position: relative;
+}
+
+.v3 .hold small {
+  font-size: 14px;
+  opacity: 0.72;
+  display: block;
+}
+
+.v3 .hold b {
+  font-family: var(--song);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.2;
+  display: block;
+}
+
+.v3 .sw {
+  width: 50px;
+  height: 30px;
+  border-radius: 15px;
+  background: var(--ln2);
+  position: relative;
+  flex: none;
+  transition: background-color 0.16s ease;
+}
+
+.v3 .sw::after {
+  content: "";
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--sf);
+  top: 3px;
+  left: 3px;
+  transition: left 0.16s ease, background-color 0.16s ease;
+}
+
+.v3 .sw.on {
+  background: var(--fg);
+}
+
+.v3 .sw.on::after {
+  left: 23px;
+  background: var(--mark);
+}
+
+.v3 .sw:disabled,
+.v3 .sw.off {
+  opacity: 0.38;
+}
+
+.v3 .seg {
+  display: inline-flex;
+  background: var(--ln);
+  border-radius: 12px;
+  padding: 4px;
+  gap: 2px;
+}
+
+.v3 .seg button {
+  height: 40px;
+  padding: 0 18px;
+  border-radius: 9px;
+  color: var(--fg2);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.v3 .seg .on {
+  background: var(--btn);
+  color: var(--btnf);
+}
+
+.v3 .sl {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--ln2);
+  position: relative;
+  flex: 1;
+  min-width: 120px;
+}
+
+.v3 .sl i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--fg);
+  border-radius: 2px;
+}
+
+.v3 .sl i::after {
+  content: "";
+  position: absolute;
+  right: -9px;
+  top: -7px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--fg);
+}
+
+.v3 .fc {
+  border-radius: 50%;
+  object-fit: cover;
+  flex: none;
+  background: var(--sf);
+}
+
+.v3 .pp {
+  background: var(--paper);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+  object-fit: cover;
+  object-position: top;
+}
+
+.v3 .cd {
+  border-radius: 9px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36);
+  object-fit: cover;
+  object-position: top;
+  background: #26322d;
+}
+
+.v3 .bk {
+  border-radius: 9px;
+  background: #24382f;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36);
+  display: grid;
+  place-items: center;
+  color: #dfe5dc;
+  font-family: var(--song);
+  font-weight: 600;
+  position: relative;
+  flex: none;
+}
+
+.v3 .bk::after {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border: 1px solid rgba(236, 238, 230, 0.28);
+  border-radius: 5px;
+}
+
+.v3 .pop {
+  position: absolute;
+  background: var(--sf);
+  border-radius: 20px;
+  box-shadow: var(--sh), inset 0 0 0 1px var(--ln);
+  z-index: 20;
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.v3 .veil {
+  position: absolute;
+  inset: 0;
+  background: rgba(10, 15, 13, 0.62);
+  z-index: 15;
+  transition: opacity 0.16s ease;
+}
+
+.v3.lit .veil,
+.v3 .lit .veil {
+  background: rgba(40, 52, 46, 0.5);
+}
+
+.v3 .dlg {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--sf);
+  border-radius: 24px;
+  box-shadow: var(--sh);
+  z-index: 21;
+  padding: 36px 40px;
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.v3 .wv {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 28px;
+}
+
+.v3 .wv i {
+  width: 3px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.v3 .sc {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ln2) transparent;
+}
+
+.v3 .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mark);
+  flex: none;
+}
+
+.v3.lit .dot,
+.v3 .lit .dot {
+  box-shadow: 0 0 0 1.5px var(--ink);
+}
+
+.v3 .inp {
+  height: 56px;
+  border-radius: 16px;
+  background: var(--sf);
+  box-shadow: inset 0 0 0 1px var(--ln);
+  display: flex;
+  align-items: center;
+  padding: 0 8px 0 20px;
+  gap: 4px;
+  color: var(--fg3);
+}
+
+.v3 .inp input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  color: var(--fg);
+}
+
+.v3 .inp input::placeholder {
+  color: var(--fg3);
+}
+
+.v3 .mic {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: var(--btn);
+  color: var(--btnf);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.v3 .mic .i {
+  width: 25px;
+  height: 25px;
+}
+
+.v3 .row {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-height: 70px;
+  border-bottom: 1px solid var(--ln);
+}
+
+.v3 .row > b {
+  font-weight: 500;
+  font-size: 17px;
+  width: 200px;
+  flex: none;
+}
+
+.v3 .qr {
+  background: #fff;
+  border-radius: 18px;
+  padding: 18px;
+  color: #17201c;
+}
+
+.v3 .qr svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.v3 .cov {
+  border-radius: 5px 10px 10px 5px;
+  object-fit: cover;
+  box-shadow: 0 14px 34px rgba(20, 32, 26, 0.34), inset 5px 0 0 rgba(0, 0, 0, 0.12);
+  flex: none;
+  display: block;
+  position: relative;
+  overflow: hidden;
+}
+
+.v3 .cov.ty {
+  display: flex;
+  justify-content: flex-end;
+  color: #f1f3ec;
+}
+
+.v3 .cov.ty span {
+  writing-mode: vertical-rl;
+  font-family: var(--song);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+/* 电脑：外壳 */
+.v3 .win {
+  display: flex;
+  margin-left: 14px;
+}
+
+.v3 .win span,
+.v3 .win button {
+  width: 44px;
+  height: 56px;
+  display: grid;
+  place-items: center;
+  color: var(--fg3);
+}
+
+.v3 .win button:hover {
+  color: var(--fg);
+  background: var(--ln);
+  border-radius: 10px;
+}
+
+.v3 .win .i {
+  width: 16px;
+  height: 16px;
+}
+
+.v3 .top {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 64px;
+  display: flex;
+  align-items: center;
+  padding: 0 8px 0 28px;
+  z-index: 10;
+  gap: 6px;
+}
+
+.v3 .top .logo {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  margin-right: 18px;
+  flex: none;
+}
+
+.v3 .top .nv {
+  height: 64px;
+  padding: 0 14px;
+  color: var(--fg2);
+  font-weight: 500;
+  font-size: 17px;
+  white-space: nowrap;
+}
+
+.v3 .top .nv.on {
+  color: var(--fg);
+  font-weight: 700;
+}
+
+/* 环节一条线 */
+.v3 .trk {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+  height: 64px;
+  cursor: pointer;
+}
+
+.v3 .trk > span {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--fg3);
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+.v3 .trk .past {
+  color: var(--fg2);
+}
+
+.v3 .trk .cur {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.v3 .trk i {
+  width: 11px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--ln2);
+  margin-right: -4px;
+  display: inline-block;
+}
+
+.v3 .trk i.d {
+  background: var(--fg2);
+}
+
+.v3 .trk .mk {
+  font-family: var(--song);
+  font-weight: 700;
+  font-size: 17px;
+  margin: 0 6px 0 4px;
+}
+
+.v3 .art {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+}
+
+.v3 .art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, var(--bg) 22%, rgba(26, 36, 32, 0.72) 58%, rgba(26, 36, 32, 0.3)),
+    linear-gradient(0deg, var(--bg) 6%, transparent 40%, transparent 80%, rgba(26, 36, 32, 0.75));
+}
+
+.v3 .con {
+  position: absolute;
+  left: 32px;
+  right: 32px;
+  bottom: 26px;
+  height: 72px;
+  display: flex;
+  gap: 14px;
+  align-items: stretch;
+  z-index: 12;
+}
+
+.v3 .con .bx {
+  background: var(--sf);
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  gap: 2px;
+}
+
+.v3 .con .inp {
+  height: 72px;
+  border-radius: 18px;
+  flex: 1;
+  font-size: 17px;
+  padding: 0 14px 0 24px;
+}
+
+.v3 .say {
+  font-family: var(--song);
+  font-weight: 600;
+  font-size: 56px;
+  line-height: 1.48;
+  letter-spacing: 0.01em;
+}
+
+.v3 .say .un {
+  opacity: 0.36;
+}
+
+.v3 .seats {
+  display: flex;
+  gap: 30px;
+}
+
+.v3 .seats > * {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 16px;
+  color: var(--fg2);
+}
+
+.v3 .seats .on {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+/* 输入条沿用现有程序的磨砂胶囊：上亮下暗的薄层、半像素亮边、圆头 */
+.v3 .con .bx,
+.v3 .con .inp,
+.v3 .gl {
+  border-radius: 36px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.045));
+  backdrop-filter: blur(26px) saturate(1.5);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 8px 26px rgba(0, 0, 0, 0.2);
+}
+
+.v3 .con .hold {
+  border-radius: 36px;
+  padding: 0 34px;
+}
+
+.v3 .con .inp {
+  padding: 0 10px 0 28px;
+}
+
+.v3 .gl .seg {
+  border-radius: 26px;
+}
+
+.v3 .gl .seg button {
+  border-radius: 22px;
+  height: 44px;
+}
+
+.v3 .mdl {
+  height: 48px;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 12px;
+  border-radius: 24px;
+  color: var(--fg);
+  font-family: var(--song);
+  font-weight: 600;
+  font-size: 17px;
+  white-space: nowrap;
+}
+
+.v3 .mdl .i {
+  width: 14px;
+  height: 14px;
+  opacity: 0.6;
+}
+
+.v3 .snd {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--mark);
+  color: var(--ink);
+  margin-left: 6px;
+  flex: none;
+  opacity: 0.55;
+  transition: opacity 0.14s ease;
+}
+
+.v3 .snd[data-ready="true"],
+.v3 .snd.on {
+  opacity: 1;
+}
+
+.v3 .snd:disabled {
+  opacity: 0.55;
+}
+
+/* 晚上关灯玩：熄灯后纸面压暗一点、偏暖 */
+.v3.dim .pp,
+.v3 .dim .pp {
+  filter: brightness(0.86) sepia(0.14);
+}
+
+.v3.dim .pp .pp,
+.v3 .dim .pp .pp {
+  filter: none;
+}
+
+/* 减少动效：禁用进度条、开关与弹层过渡动画，保持状态切换清晰 */
+.v3[data-motion="off"] *,
+.v3[data-motion="off"] *::before,
+.v3[data-motion="off"] *::after,
+[data-motion="off"] .v3 *,
+[data-motion="off"] .v3 *::before,
+[data-motion="off"] .v3 *::after,
+.v3 .hold[data-reduced-motion="true"]::before {
+  transition: none !important;
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v3 *,
+  .v3 *::before,
+  .v3 *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
