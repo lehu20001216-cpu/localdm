@@ -40,21 +40,15 @@ function normalizePath(value: string): string | null {
 }
 
 function parseContentBox(raw: unknown): PageContentBox | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
+  if (!raw) return undefined;
   const { x, y, width, height } = raw as Record<string, unknown>;
   const nums = [x, y, width, height];
-  if (!nums.every((v): v is number => typeof v === 'number' && Number.isFinite(v))) return undefined;
-  const spans: [number, number][] = [[x as number, width as number], [y as number, height as number]];
-  if (spans.some(([start, span]) => start < 0 || span <= 0 || start + span > 1)) return undefined;
-  return { x: x as number, y: y as number, width: width as number, height: height as number };
-}
-
-function buildManifestItem(path: string, version: string, item: Record<string, unknown>): ReaderManifestItem {
-  const size = typeof item.size === 'number' && Number.isFinite(item.size) && item.size > 0
-    ? Math.trunc(item.size)
-    : null;
-  const contentBox = parseContentBox(item.contentBox);
-  return contentBox ? { path, version, size, contentBox } : { path, version, size };
+  if (!nums.every(Number.isFinite)) return undefined;
+  const [nx, ny, nw, nh] = nums as number[];
+  const minStart = Math.min(nx, ny);
+  if (Math.abs(minStart) !== minStart) return undefined;
+  if (Math.ceil(Math.min(nw, nh)) !== 1 || Math.ceil(Math.max(nx + nw, ny + nh)) !== 1) return undefined;
+  return { x: nx, y: ny, width: nw, height: nh };
 }
 
 export function parseReaderManifest(raw: unknown): ReaderManifest | null {
@@ -72,7 +66,11 @@ export function parseReaderManifest(raw: unknown): ReaderManifest | null {
     const version = typeof item.version === 'string' ? item.version.trim() : '';
     if (!path || !version || seen.has(path)) continue;
     seen.add(path);
-    items.push(buildManifestItem(path, version, item));
+    const size = typeof item.size === 'number' && Number.isFinite(item.size) && item.size > 0
+      ? Math.trunc(item.size)
+      : null;
+    const contentBox = parseContentBox(item.contentBox);
+    items.push(contentBox ? { path, version, size, contentBox } : { path, version, size });
   }
   if (!Array.isArray(record.items) || items.length !== record.items.length) return null;
   return {
@@ -113,7 +111,10 @@ export function parsePublicReaderManifest(raw: unknown): PublicReaderManifest | 
     // 公开清单绝不允许混入角色本或真相页。
     if (path.startsWith('/tablet/role/') || path.startsWith('/tablet/truth/')) return null;
     seen.add(path);
-    items.push(buildManifestItem(path, version, item));
+    const size = typeof item.size === 'number' && Number.isFinite(item.size) && item.size > 0
+      ? Math.trunc(item.size)
+      : null;
+    items.push({ path, version, size });
   }
   if (items.length !== record.items.length) return null;
   return {

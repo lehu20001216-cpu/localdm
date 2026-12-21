@@ -1,4 +1,4 @@
-import { parsePublicReaderManifest, parseReaderManifest } from '../src/data/readerManifest';
+import { parseReaderManifest } from '../src/data/readerManifest';
 
 describe('readerManifest contentBox parsing', () => {
   test('parseReaderManifest 保留合法 contentBox，忽略缺失与非法值', () => {
@@ -22,18 +22,20 @@ describe('readerManifest contentBox parsing', () => {
     expect(parsed?.items[4].contentBox).toBeUndefined();
   });
 
-  test('parsePublicReaderManifest 保留手册页合法 contentBox 并忽略非法值', () => {
-    const valid = { x: 0.12, y: 0.08, width: 0.76, height: 0.84 };
-    const parsed = parsePublicReaderManifest({
-      publicHandbookPageCount: 2,
+  test('parseReaderManifest 允许整页 (0,0,1,1) 并忽略 y/height 越界', () => {
+    const full = { x: 0, y: 0, width: 1, height: 1 };
+    const parsed = parseReaderManifest({
+      roleId: 'r1',
       items: [
-        { path: '/tablet/handbook/source/1', version: 'v1', size: 50, contentBox: valid },
-        { path: '/tablet/handbook/source/2', version: 'v2', size: 50, contentBox: { x: 0, y: 0, width: 0, height: 1 } },
+        { path: '/tablet/role/source/1', version: 'v1', size: 50, contentBox: full },
+        { path: '/tablet/role/source/2', version: 'v2', size: 50, contentBox: { x: 0, y: 0.6, width: 1, height: 0.5 } },
+        { path: '/tablet/role/source/3', version: 'v3', size: 50, contentBox: { x: 0, y: 0, width: 1, height: 0 } },
       ],
     });
 
     expect(parsed).not.toBeNull();
-    expect(parsed?.items[0].contentBox).toEqual(valid);
+    expect(parsed?.items[0].contentBox).toEqual(full);
     expect(parsed?.items[1].contentBox).toBeUndefined();
+    expect(parsed?.items[2].contentBox).toBeUndefined();
   });
 });
