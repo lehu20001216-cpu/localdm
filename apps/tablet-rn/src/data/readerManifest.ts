@@ -41,14 +41,11 @@ function normalizePath(value: string): string | null {
 
 function parseContentBox(raw: unknown): PageContentBox | undefined {
   if (!raw) return undefined;
-  const { x, y, width, height } = raw as Record<string, unknown>;
-  const nums = [x, y, width, height];
-  if (!nums.every(Number.isFinite)) return undefined;
-  const [nx, ny, nw, nh] = nums as number[];
-  const minStart = Math.min(nx, ny);
-  if (Math.abs(minStart) !== minStart) return undefined;
-  if (Math.ceil(Math.min(nw, nh)) !== 1 || Math.ceil(Math.max(nx + nw, ny + nh)) !== 1) return undefined;
-  return { x: nx, y: ny, width: nw, height: nh };
+  const { x, y, width, height } = raw as Record<string, number>;
+  const min = Math.min(x, y, width, height);
+  if (Math.abs(min) !== min) return undefined;
+  if ([width, height, x + width, y + height].some((v) => Math.ceil(v) !== 1)) return undefined;
+  return { x, y, width, height };
 }
 
 export function parseReaderManifest(raw: unknown): ReaderManifest | null {
