@@ -1347,7 +1347,7 @@ requirements:
     - apps/tablet-rn/src/screens/V2Screen.tsx
     - apps/tablet-rn/src/theme/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0602
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1363,7 +1363,7 @@ requirements:
     - apps/pc-ui/src/styles.css
     - apps/pc-ui/src/main.tsx
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0603
     quote: 一起做，全部交给你了
     signed: true
@@ -1386,7 +1386,7 @@ requirements:
       target: FullyQualifiedName~REQ0603
     - runner: node
       target: tests/acceptance/node/req-0603.test.mjs
-    status: 未完成
+    status: 已证实修复
   - id: REQ-0604
     quote: 两页并排的翻页效果真的能做的很丝滑吗？我原来就是没搞出来
     signed: true
@@ -1403,17 +1403,15 @@ requirements:
     tests:
     - runner: node
       target: tests/acceptance/node/req-0604.test.mjs
-    status: 未完成
+    status: 待真机
   - id: REQ-0611
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C1，电脑启动）屏 p01「启动」仍是旧界面
-    when: 按第三版设计稿 p01 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p01 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p01.webp 同尺寸并排看，布局、字级、颜色、构件一致：只说桌子快摆好了，下面一条进度线。
     allowed_paths:
     - apps/pc-ui/src/ProductionBoot.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1423,13 +1421,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C1，电脑启动）屏 p02「打不开」仍是旧界面
-    when: 按第三版设计稿 p02 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p02 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p02.webp 同尺寸并排看，布局、字级、颜色、构件一致：说清被谁占了、进度还在不在，重试就在旁边。原有功能仍点得到：WPF 原生失败窗口也换成同样的说法和三个按钮
     allowed_paths:
     - apps/pc-ui/src/ProductionBoot.tsx
     - src/LocalDm.App/PcUi/PcWebViewWindow.cs
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1439,13 +1435,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C2，电脑书架）屏 p03「书架」仍是旧界面
-    when: 按第三版设计稿 p03 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p03 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p03.webp 同尺寸并排看，布局、字级、颜色、构件一致：先问今晚几个人。能玩的排在前面，没玩完的直接接着玩。原有功能仍点得到：键盘左右换本、材料没准备好的本标出缺什么
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
     - apps/pc-ui/src/shelf-layout.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1455,12 +1449,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C2，电脑书架）屏 p04「全部剧本」仍是旧界面
-    when: 按第三版设计稿 p04 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p04 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p04.webp 同尺寸并排看，布局、字级、颜色、构件一致：真封面摊开一排，按最近玩的、人数、能不能开局排。原有功能仍点得到：排序、准备未完成的本、重置（重置要按住）
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1470,12 +1462,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C2，电脑书架）屏 p05「按人数筛选」仍是旧界面
-    when: 按第三版设计稿 p05 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p05 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p05.webp 同尺寸并排看，布局、字级、颜色、构件一致：点上面的数字换人数。人数不对的书退到后面变淡，不会消失。
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1485,12 +1475,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C2，电脑书架）屏 p06「空书架」仍是旧界面
-    when: 按第三版设计稿 p06 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p06 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p06.webp 同尺寸并排看，布局、字级、颜色、构件一致：整块都能拖文件夹进来，并说明收哪些文件。
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1500,12 +1488,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C3，电脑看原件和封面）屏 p07「看原件 · 概览」仍是旧界面
-    when: 按第三版设计稿 p07 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p07 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p07.webp 同尺寸并排看，布局、字级、颜色、构件一致：第一眼就是「可以开局」，接着是四样原件，点开就能翻。原有功能仍点得到：简介改写后要确认公开、平板是否显示配图、封面进度
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1515,12 +1501,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C3，电脑看原件和封面）屏 p08「看原件 · 角色」仍是旧界面
-    when: 按第三版设计稿 p08 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p08 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p08.webp 同尺寸并排看，布局、字级、颜色、构件一致：六张都完整，名字挪到画下面，简介点一下就能改。原有功能仍点得到：改每个角色的停读阶段和页码、角色配图是否给平板看
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1530,13 +1514,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C3，电脑看原件和封面）屏 p09「看原件 · 流程」仍是旧界面
-    when: 按第三版设计稿 p09 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p09 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p09.webp 同尺寸并排看，布局、字级、颜色、构件一致：五幕摊成五列，一屏看完。点哪一环，下面写它要发什么、注意什么。
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
     - apps/pc-ui/src/DetailSupplementalTabs.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1546,13 +1528,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C3，电脑看原件和封面）屏 p10「看原件 · 原件」仍是旧界面
-    when: 按第三版设计稿 p10 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p10 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p10.webp 同尺寸并排看，布局、字级、颜色、构件一致：按角色本、线索卡、手册、真相分开。线索卡再按案发现场、校园走访成组。
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
     - apps/pc-ui/src/DetailSupplementalTabs.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1562,13 +1542,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C3，电脑看原件和封面）屏 p11「看原件 · 音乐」仍是旧界面
-    when: 按第三版设计稿 p11 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p11 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p11.webp 同尺寸并排看，布局、字级、颜色、构件一致：每首歌写明放在哪一环，能试听。缺音频的那首可以当场补上。
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
     - apps/pc-ui/src/DetailSupplementalTabs.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1578,13 +1556,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C3，电脑看原件和封面）屏 p12「看原件 · 清单」仍是旧界面
-    when: 按第三版设计稿 p12 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p12 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p12.webp 同尺寸并排看，布局、字级、颜色、构件一致：收了多少、剩多少等你定。同一类的合成一条，一次处理掉。
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
     - apps/pc-ui/src/DetailSupplementalTabs.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1594,13 +1570,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C3，电脑看原件和封面）屏 p13「看原件 · 勘误」仍是旧界面
-    when: 按第三版设计稿 p13 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p13 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p13.webp 同尺寸并排看，布局、字级、颜色、构件一致：只列改动，每条带页码，能直接翻到手册那一页。
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
     - apps/pc-ui/src/DetailSupplementalTabs.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1610,12 +1584,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C3，电脑看原件和封面）屏 p14「原件大图」仍是旧界面
-    when: 按第三版设计稿 p14 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p14 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p14.webp 同尺寸并排看，布局、字级、颜色、构件一致：手册按左右两页看，翻页在两边，页码收在角上。
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1625,12 +1597,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C3，电脑看原件和封面）屏 p15「选封面」仍是旧界面
-    when: 按第三版设计稿 p15 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p15 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p15.webp 同尺寸并排看，布局、字级、颜色、构件一致：候选封面排成一排，居中那张就是要用的，也能选本机图片。原有功能仍点得到：外部封面、恢复底色
     allowed_paths:
     - apps/pc-ui/src/LibraryCoverPicker.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1640,12 +1610,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C4，电脑导入）屏 p16「导入 · 选文件夹」仍是旧界面
-    when: 按第三版设计稿 p16 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p16 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p16.webp 同尺寸并排看，布局、字级、颜色、构件一致：只做一件事：拖文件夹。人数自动认，认错了就地改。左边写着一共几步。原有功能仍点得到：粘贴路径、从上次中断处接着导
     allowed_paths:
     - apps/pc-ui/src/ProductionWizardP2.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1655,12 +1623,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C4，电脑导入）屏 p17「导入 · 归类」仍是旧界面
-    when: 按第三版设计稿 p17 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p17 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p17.webp 同尺寸并排看，布局、字级、颜色、构件一致：认对的不打扰，只问没认出来的两组。原有功能仍点得到：角色海报归给谁、背景音乐识别结果、公共材料审核
     allowed_paths:
     - apps/pc-ui/src/ProductionWizardP2.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1670,12 +1636,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C4，电脑导入）屏 p18「导入 · 读文字」仍是旧界面
-    when: 按第三版设计稿 p18 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p18 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p18.webp 同尺寸并排看，布局、字级、颜色、构件一致：正在读的那一页会抬起来。可以放到后台，读完会响一声。原有功能仍点得到：失败重试、放到后台
     allowed_paths:
     - apps/pc-ui/src/ProductionWizardP2.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1685,12 +1649,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C4，电脑导入）屏 p19「导入 · 核对流程」仍是旧界面
-    when: 按第三版设计稿 p19 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p19 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p19.webp 同尺寸并排看，布局、字级、颜色、构件一致：只摆出拿不准的那一处，旁边就是手册原页，选一个就行。原有功能仍点得到：环节增、删、上移、下移，逐条改标题和要点，对照原页
     allowed_paths:
     - apps/pc-ui/src/ProductionWizardP2.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1700,12 +1662,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C4，电脑导入）屏 p20「导入 · 卡片裁切」仍是旧界面
-    when: 按第三版设计稿 p20 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p20 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p20.webp 同尺寸并排看，布局、字级、颜色、构件一致：切线直接画在真卡上。切对一张，其余同样的一起切。原有功能仍点得到：行列数、镜像翻转、裁切线微调
     allowed_paths:
     - apps/pc-ui/src/ProductionWizardP2.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1715,12 +1675,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C4，电脑导入）屏 p21「导入 · 分给谁」仍是旧界面
-    when: 按第三版设计稿 p21 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p21 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p21.webp 同尺寸并排看，布局、字级、颜色、构件一致：真卡在上，人在下，一条线连着。只剩一张没主的标出来。原有功能仍点得到：按角色领取、公共卡和专属卡切换
     allowed_paths:
     - apps/pc-ui/src/ProductionWizardP2.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1730,12 +1688,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C4，电脑导入）屏 p22「导入 · 收好了」仍是旧界面
-    when: 按第三版设计稿 p22 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p22 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p22.webp 同尺寸并排看，布局、字级、颜色、构件一致：封面亮出来，写「上架了」，旁边就能开局。
     allowed_paths:
     - apps/pc-ui/src/ProductionWizardP2.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1745,14 +1701,12 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 B4，电脑入座）屏 p23「入座」仍是旧界面
-    when: 按第三版设计稿 p23 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p23 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p23.webp 同尺寸并排看，布局、字级、颜色、构件一致：二维码放大到左边。六张立绘并排，有人入座就亮，没来的那张空着。原有功能仍点得到：选管理员（可多位）、释放角色、带本席、没拿平板的人
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/SeatArc.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1762,14 +1716,12 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 B4，电脑入座）屏 p24「连接平板」仍是旧界面
-    when: 按第三版设计稿 p24 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p24 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p24.webp 同尺寸并排看，布局、字级、颜色、构件一致：房间码写大。连不上时，修复的按钮就在码旁边。原有功能仍点得到：换本机地址、复制地址、防火墙提示和处理
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/components/QrCodeSvg.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1779,15 +1731,13 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
     given: （包 A4，电脑主持 · 搜证）屏 p25「主持 · 搜证」仍是旧界面
-    when: 按第三版设计稿 p25 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p25 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p25.webp 同尺寸并排看，布局、字级、颜色、构件一致：正在说的话占满左半边，工具全落到底下一排。右边只报这一环看哪几组，卡在各人平板上看。原有功能仍点得到：重播、停止朗读、逐句高亮、必过卡点没达标时写明差什么并可强行推进、手动输入、@人
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/HostBackdrop.tsx
     - apps/pc-ui/src/AudioProgressPill.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1797,13 +1747,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 B1，电脑主持的抽屉和计时）屏 p26「主持 · 读本计时」仍是旧界面
-    when: 按第三版设计稿 p26 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p26 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p26.webp 同尺寸并排看，布局、字级、颜色、构件一致：读本时只留一个大倒计时，加六根进度条，谁还在读一眼看见。原有功能仍点得到：自定义和快速倒计时、暂停、加减时间
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1813,14 +1761,12 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 B1，电脑主持的抽屉和计时）屏 p27「全部环节」仍是旧界面
-    when: 按第三版设计稿 p27 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p27 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p27.webp 同尺寸并排看，布局、字级、颜色、构件一致：五幕五列，现在这一环涂黄。点别的环节先看说明，按住才跳。原有功能仍点得到：退回上一环、跳到任意环（都要按住）
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/phase-groups.ts
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1830,14 +1776,12 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 B1，电脑主持的抽屉和计时）屏 p28「曲目」仍是旧界面
-    when: 按第三版设计稿 p28 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p28 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p28.webp 同尺寸并排看，布局、字级、颜色、构件一致：从音乐按钮上方打开，音量在最上面，正在放的那首涂黄。原有功能仍点得到：下一首、静音、音量、循环
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/AudioProgressPill.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1847,13 +1791,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 B1，电脑主持的抽屉和计时）屏 p29「本局记录」仍是旧界面
-    when: 按第三版设计稿 p29 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p29 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p29.webp 同尺寸并排看，布局、字级、颜色、构件一致：记录靠右打开，口播照样看得清。可以只看一个人说过的。原有功能仍点得到：搜索、按人筛选、读更早、导出
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1863,14 +1805,12 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 B1，电脑主持的抽屉和计时）屏 p30「主持模型」仍是旧界面
-    when: 按第三版设计稿 p30 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p30 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p30.webp 同尺寸并排看，布局、字级、颜色、构件一致：菜单靠右打开，不挡口播。每个模型带自己的标志，写一句特点，下面调想多久。原有功能仍点得到：思考强度、上下文用量和整理
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/HostModelMark.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1880,13 +1820,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 B1，电脑主持的抽屉和计时）屏 p31「更多主持操作」仍是旧界面
-    when: 按第三版设计稿 p31 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p31 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p31.webp 同尺寸并排看，布局、字级、颜色、构件一致：动作在上，开关在下。主持指引、推理进度、私发都从这里进。原有功能仍点得到：应急主持的解锁和锁定、私发线索、快捷键速查、主动说话或只在被叫到时回应、聊天字号、跳过直读、已公开线索、专属卡授权、倒计时
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1896,13 +1834,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 B2，电脑主持的流程弹窗、私发、真相）屏 p32「主持人提议改流程」仍是旧界面
-    when: 按第三版设计稿 p32 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p32 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p32.webp 同尺寸并排看，布局、字级、颜色、构件一致：用主持人的口气问全桌，说清为什么，两个大按钮选。原有功能仍点得到：改流程提议的同意和不改、必过卡点按住强行推进
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1912,13 +1848,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 B1，电脑主持的抽屉和计时）屏 p33「暂停」仍是旧界面
-    when: 按第三版设计稿 p33 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p33 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p33.webp 同尺寸并排看，布局、字级、颜色、构件一致：写明停在哪一环、平板也停了，回来接得上。原有功能仍点得到：暂停时配乐和倒计时一起停
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1928,13 +1862,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 B1，电脑主持的抽屉和计时）屏 p34「这一局」仍是旧界面
-    when: 按第三版设计稿 p34 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p34 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p34.webp 同尺寸并排看，布局、字级、颜色、构件一致：重来、换本、结束收在一处，每个写明会丢什么，都要按住才生效。原有功能仍点得到：局内切日夜
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1944,13 +1876,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
     given: （包 A4，电脑主持 · 搜证）屏 p35「窄窗」仍是旧界面
-    when: 按第三版设计稿 p35 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p35 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p35.webp 同尺寸并排看，布局、字级、颜色、构件一致：窄窗里从上到下：说的话、卡、人、输入、下一环，谁也不盖谁。原有功能仍点得到：窄窗里原来抽屉装的线索、角色、工具都点得到
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1960,13 +1890,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 B2，电脑主持的流程弹窗、私发、真相）屏 p36「主持指引」仍是旧界面
-    when: 按第三版设计稿 p36 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p36 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p36.webp 同尺寸并排看，布局、字级、颜色、构件一致：按住才显示，松手就藏。带本的人也可以去平板上看。原有功能仍点得到：按住才显示
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1976,13 +1904,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 B2，电脑主持的流程弹窗、私发、真相）屏 p37「推理进度」仍是旧界面
-    when: 按第三版设计稿 p37 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p37 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p37.webp 同尺寸并排看，布局、字级、颜色、构件一致：只写已经推到的，没推到的不露题目。卡住的那条能让主持人给点提示。
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1992,13 +1918,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 B2，电脑主持的流程弹窗、私发、真相）屏 p38「收私密答案」仍是旧界面
-    when: 按第三版设计稿 p38 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p38 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p38.webp 同尺寸并排看，布局、字级、颜色、构件一致：全桌只看得到谁写完了，内容不上屏。按住才一起揭晓。原有功能仍点得到：催没写完的人、揭晓
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -2008,7 +1932,7 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 B2，电脑主持的流程弹窗、私发、真相）屏 p39「发专属音频」仍是旧界面
-    when: 按第三版设计稿 p39 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p39 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p39.webp 同尺寸并排看，布局、字级、颜色、构件一致：主持人提一句，按住一次就发到六个人各自的平板。不抢屏，各人自己点开听。原有功能仍点得到：逐人单发、试听、送达状态。新开发：按住一次发给所有收件人
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
@@ -2018,8 +1942,6 @@ requirements:
     - src/LocalDm.App/PcUi/PcIpcGuard.cs
     - src/LocalDm.App/TabletAudioLibrary.cs
     - tests/LocalDm.Tests/**
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -2029,13 +1951,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 B2，电脑主持的流程弹窗、私发、真相）屏 p40「真相」仍是旧界面
-    when: 按第三版设计稿 p40 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p40 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p40.webp 同尺寸并排看，布局、字级、颜色、构件一致：念到哪亮到哪，配这一段的画，底下是段落进度。原有功能仍点得到：本局回顾、公开真相、恢复原定流程、结束
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -2045,12 +1965,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C5，电脑设置）屏 p41「设置 · 主持人」仍是旧界面
-    when: 按第三版设计稿 p41 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p41 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p41.webp 同尺寸并排看，布局、字级、颜色、构件一致：声音做成能试听的卡，行宽收窄，左边看名字右边就能调。原有功能仍点得到：停顿阈值、朗读语速、克隆声音选择
     allowed_paths:
     - apps/pc-ui/src/P5Settings.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -2060,12 +1978,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C5，电脑设置）屏 p42「设置 · 听写」仍是旧界面
-    when: 按第三版设计稿 p42 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p42 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p42.webp 同尺寸并排看，布局、字级、颜色、构件一致：说一句，立刻把听到的字写出来，告诉你听不听得清。原有功能仍点得到：测试麦克风、听写引擎、免按住
     allowed_paths:
     - apps/pc-ui/src/P5Settings.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -2075,12 +1991,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C5，电脑设置）屏 p43「设置 · 外观」仍是旧界面
-    when: 按第三版设计稿 p43 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p43 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p43.webp 同尺寸并排看，布局、字级、颜色、构件一致：上面就是真的主持画面，拖一下字号马上变。灯光可以跟着开局走。原有功能仍点得到：对话宽度、标题字体、主题和背景浓淡（可到 0）、界面缩放、减少动效
     allowed_paths:
     - apps/pc-ui/src/P5Settings.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -2090,12 +2004,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C5，电脑设置）屏 p44「设置 · 预设」仍是旧界面
-    when: 按第三版设计稿 p44 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p44 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p44.webp 同尺寸并排看，布局、字级、颜色、构件一致：先选今晚是沉浸、热闹还是新手，一次配好，再细调。原有功能仍点得到：主题包和预设的导入导出
     allowed_paths:
     - apps/pc-ui/src/P5Settings.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -2105,12 +2017,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C5，电脑设置）屏 p45「设置 · 平板」仍是旧界面
-    when: 按第三版设计稿 p45 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p45 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p45.webp 同尺寸并排看，布局、字级、颜色、构件一致：写谁拿着哪台、谁是管理员。修网络的事挪到诊断里。原有功能仍点得到：设和撤管理员、接管码、释放角色、撤销授权
     allowed_paths:
     - apps/pc-ui/src/P5Settings.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -2120,12 +2030,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C5，电脑设置）屏 p46「设置 · 诊断」仍是旧界面
-    when: 按第三版设计稿 p46 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p46 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p46.webp 同尺寸并排看，布局、字级、颜色、构件一致：要处理的排在最上面，按一下就修。正常的只留一行。原有功能仍点得到：导出日志、检查更新、文字识别和文档工具的路径
     allowed_paths:
     - apps/pc-ui/src/P5Settings.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -2135,12 +2043,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C5，电脑设置）屏 p47「设置 · 提示词」仍是旧界面
-    when: 按第三版设计稿 p47 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p47 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p47.webp 同尺寸并排看，布局、字级、颜色、构件一致：左边选场合，右边直接改主持人照着说的话，改坏了能恢复。
     allowed_paths:
     - apps/pc-ui/src/P5Settings.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -2150,13 +2056,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C5，电脑设置）屏 p48「选模型」仍是旧界面
-    when: 按第三版设计稿 p48 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p48 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p48.webp 同尺寸并排看，布局、字级、颜色、构件一致：弹层居中，适合主持的排前面，每个写一句快慢。原有功能仍点得到：只列 Claude 和 GPT
     allowed_paths:
     - apps/pc-ui/src/P5Settings.tsx
     - apps/pc-ui/src/HostModelMark.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -2166,12 +2070,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 C5，电脑设置）屏 p49「录自己的声音」仍是旧界面
-    when: 按第三版设计稿 p49 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p49 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p49.webp 同尺寸并排看，布局、字级、颜色、构件一致：要读的字放大，读到哪亮到哪，音量合不合适随时写着。原有功能仍点得到：逐句录、重录、试听、删除
     allowed_paths:
     - apps/pc-ui/src/P5Settings.tsx
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -2181,13 +2083,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 B3，电脑主持的听写和出错）屏 p50「听你说」仍是旧界面
-    when: 按第三版设计稿 p50 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p50 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p50.webp 同尺寸并排看，布局、字级、颜色、构件一致：听到的话直接写成大字，全桌都能纠正。松手就发，不想发也来得及。原有功能仍点得到：识别文字发出前可改、可取消
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -2197,13 +2097,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 B3，电脑主持的听写和出错）屏 p51「想和出错」仍是旧界面
-    when: 按第三版设计稿 p51 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p51 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p51.webp 同尺寸并排看，布局、字级、颜色、构件一致：模型连不上也不停桌，照手册继续主持，旁边可以换模型。原有功能仍点得到：停止生成、重试本步、换模型
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -2213,13 +2111,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 B3，电脑主持的听写和出错）屏 p52「私密音频」仍是旧界面
-    when: 按第三版设计稿 p52 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p52 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p52.webp 同尺寸并排看，布局、字级、颜色、构件一致：全桌知道有人在听，内容不出现。原有功能仍点得到：送达进度
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -2229,13 +2125,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 B3，电脑主持的听写和出错）屏 p53「指认」仍是旧界面
-    when: 按第三版设计稿 p53 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p53 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p53.webp 同尺寸并排看，布局、字级、颜色、构件一致：线下用手指投。屏幕只管数三二一，结果由人记。
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -2245,13 +2139,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
     given: （包 A4，电脑主持 · 搜证）屏 p54「主持人说长话」仍是旧界面
-    when: 按第三版设计稿 p54 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p54 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p54.webp 同尺寸并排看，布局、字级、颜色、构件一致：只放大正在念的那句，念过的和没念的都变小。
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -2261,13 +2153,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
     given: （包 A4，电脑主持 · 搜证）屏 p55「没有大画的本」仍是旧界面
-    when: 按第三版设计稿 p55 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p55 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p55.webp 同尺寸并排看，布局、字级、颜色、构件一致：没有大画、不分幕、环节名很长，也照样排得下。人物用原来的卡面。
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -2277,14 +2167,12 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 B4，电脑入座）屏 p56「四个人、名字很长」仍是旧界面
-    when: 按第三版设计稿 p56 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 p56 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p56.webp 同尺寸并排看，布局、字级、颜色、构件一致：四个人就排四格，名字横着写，长了就换行。
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/SeatArc.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - apps/pc-ui/src/v3/**
-    - apps/pc-ui/src/styles/v3.css
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -2294,12 +2182,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D1，平板连接、下载、断线）屏 t01「连接」仍是旧界面
-    when: 按第三版设计稿 t01 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t01 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t01.webp 同尺寸并排看，布局、字级、颜色、构件一致：左边扫码，右边数字键已经摆好，不用再弹键盘。原有功能仍点得到：相机不可用时的说明、演示模式
     allowed_paths:
     - apps/tablet-rn/src/screens/ConnectScreen.tsx
     - apps/tablet-rn/src/v2-pages/ConnectView.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2308,12 +2195,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D1，平板连接、下载、断线）屏 t02「连不上」仍是旧界面
-    when: 按第三版设计稿 t02 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t02 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t02.webp 同尺寸并排看，布局、字级、颜色、构件一致：先说没有这个房间，再说怎么查。上次连过的电脑点一下就试。原有功能仍点得到：上次连过的电脑、相机不可用
     allowed_paths:
     - apps/tablet-rn/src/screens/ConnectScreen.tsx
     - apps/tablet-rn/src/v2-pages/ConnectView.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2322,12 +2208,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D1，平板连接、下载、断线）屏 t03「选本」仍是旧界面
-    when: 按第三版设计稿 t03 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t03 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t03.webp 同尺寸并排看，布局、字级、颜色、构件一致：封面摆正。先按人数筛，再按住定下来，不会误触。原有功能仍点得到：非管理员能看介绍、不能定本
     allowed_paths:
     - apps/tablet-rn/src/screens/LobbyScreen.tsx
     - apps/tablet-rn/src/v2-pages/LobbyView.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2336,12 +2221,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D1，平板连接、下载、断线）屏 t04「开本了」仍是旧界面
-    when: 按第三版设计稿 t04 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t04 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t04.webp 同尺寸并排看，布局、字级、颜色、构件一致：电脑开了哪本，封面就到手上，接着去挑角色。原有功能仍点得到：等待中、材料整理中
     allowed_paths:
     - apps/tablet-rn/src/screens/LobbyScreen.tsx
     - apps/tablet-rn/src/v2-pages/WaitingView.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2350,13 +2234,12 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D2，平板选角）屏 t05「选角」仍是旧界面
-    when: 按第三版设计稿 t05 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t05 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t05.webp 同尺寸并排看，布局、字级、颜色、构件一致：立绘铺满屏幕，点底下的头像换人看，按住才认领。原有功能仍点得到：接管已离线的席位
     allowed_paths:
     - apps/tablet-rn/src/screens/RolePickScreen.tsx
     - apps/tablet-rn/src/v2/PickView.tsx
     - apps/tablet-rn/src/v2-pages/RoleSeatModal.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2365,12 +2248,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D2，平板选角）屏 t06「人物介绍」仍是旧界面
-    when: 按第三版设计稿 t06 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t06 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t06.webp 同尺寸并排看，布局、字级、颜色、构件一致：翻出剧本里那一页原件，旁边就能认领。
     allowed_paths:
     - apps/tablet-rn/src/v2/PickView.tsx
     - apps/tablet-rn/src/v2-pages/RoleSeatModal.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2379,12 +2261,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D2，平板选角）屏 t07「等人」仍是旧界面
-    when: 按第三版设计稿 t07 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t07 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t07.webp 同尺寸并排看，布局、字级、颜色、构件一致：等人时本子已经在下，可以先看，不用干等。原有功能仍点得到：谁是管理员、谁还没到
     allowed_paths:
     - apps/tablet-rn/src/screens/WaitingScreen.tsx
     - apps/tablet-rn/src/v2-pages/WaitingView.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2393,12 +2274,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D1，平板连接、下载、断线）屏 t08「下载」仍是旧界面
-    when: 按第三版设计稿 t08 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t08 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t08.webp 同尺寸并排看，布局、字级、颜色、构件一致：角色本先下，下好就能翻。开局后一直是暗的，不会突然亮一下。原有功能仍点得到：逐项进度、重试、后台继续
     allowed_paths:
     - apps/tablet-rn/src/screens/DownloadScreen.tsx
     - apps/tablet-rn/src/v2-pages/DownloadView.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2407,12 +2287,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D1，平板连接、下载、断线）屏 t09「存好了」仍是旧界面
-    when: 按第三版设计稿 t09 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t09 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t09.webp 同尺寸并排看，布局、字级、颜色、构件一致：写明断网也能翻，翻开角色本是唯一的大按钮。原有功能仍点得到：逐项进度、重试、后台继续
     allowed_paths:
     - apps/tablet-rn/src/screens/DownloadScreen.tsx
     - apps/tablet-rn/src/v2-pages/DownloadView.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2421,12 +2300,12 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
     given: （包 A3，平板角色本）屏 t10「角色本」仍是旧界面
-    when: 按第三版设计稿 t10 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t10 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t10.webp 同尺寸并排看，布局、字级、颜色、构件一致：横着拿默认两页，白边裁掉，字比原来大。左右拖着翻，双击就放大。纸面压暗，关灯看不刺眼。原有功能仍点得到：拆到第几页、停读提示。新开发：裁白边（开关在 t44）；横拿默认左右两页，竖拿一页；正文按清单的 contentBox 裁掉白边，笔迹仍落在原来的位置；读本右侧分屏黑板的残留代码删掉
     allowed_paths:
     - apps/tablet-rn/src/screens/ReaderScreen.tsx
+    - apps/tablet-rn/src/screens/ReaderPort.tsx
     - apps/tablet-rn/src/v2-pages/ReaderView.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2435,12 +2314,12 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
     given: （包 A3，平板角色本）屏 t11「遇到没拆的页」仍是旧界面
-    when: 按第三版设计稿 t11 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t11 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t11.webp 同尺寸并排看，布局、字级、颜色、构件一致：想拆就拆，不用等主持人。按住拆一页，或者一直拆到下一个停的地方。原有功能仍点得到：按住拆一页、拆到下一个停读点、流星彩蛋
     allowed_paths:
     - apps/tablet-rn/src/screens/ReaderScreen.tsx
+    - apps/tablet-rn/src/screens/ReaderPort.tsx
     - apps/tablet-rn/src/v2-pages/ReaderView.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2449,13 +2328,13 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
     given: （包 A3，平板角色本）屏 t12「放大读」仍是旧界面
-    when: 按第三版设计稿 t12 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t12 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t12.webp 同尺寸并排看，布局、字级、颜色、构件一致：双击放大，翻页也保持这么大，再双击回到两页。右下角的小图告诉你看到哪一块。原有功能仍点得到：截取后贴共享黑板、贴我的黑板、私聊问、记笔记；手指书写开关；点页面外空白退出；放大后翻页保持大小；打开手指书写后，单指能写、双指仍能缩放（Expo Go 里取不到触点类型时也一样）
     allowed_paths:
     - apps/tablet-rn/src/screens/ReaderScreen.tsx
+    - apps/tablet-rn/src/screens/ReaderPort.tsx
     - apps/tablet-rn/src/v2-pages/ReaderView.tsx
     - apps/tablet-rn/src/components/ReaderCaptureOverlay.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2464,13 +2343,13 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
     given: （包 A3，平板角色本）屏 t13「拆开以后」仍是旧界面
-    when: 按第三版设计稿 t13 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t13 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t13.webp 同尺寸并排看，布局、字级、颜色、构件一致：纸从折角掀开，下面的字跟着露出来。
     allowed_paths:
     - apps/tablet-rn/src/screens/ReaderScreen.tsx
+    - apps/tablet-rn/src/screens/ReaderPort.tsx
     - apps/tablet-rn/src/v2-pages/ReaderView.tsx
     - apps/tablet-rn/src/components/unseal/**
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2479,13 +2358,12 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D3，平板读本其余）屏 t14「跳页」仍是旧界面
-    when: 按第三版设计稿 t14 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t14 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t14.webp 同尺寸并排看，布局、字级、颜色、构件一致：按章分开，能搜本子里的字，也能只看写过字的页。原有功能仍点得到：文字笔记、书签、只看批注
     allowed_paths:
     - apps/tablet-rn/src/screens/ReaderScreen.tsx
     - apps/tablet-rn/src/v2-pages/ReaderView.tsx
     - apps/tablet-rn/src/data/readerNotes.ts
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2494,13 +2372,12 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D3，平板读本其余）屏 t15「拿笔写」仍是旧界面
-    when: 按第三版设计稿 t15 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t15 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t15.webp 同尺寸并排看，布局、字级、颜色、构件一致：工具条横在底边，荧光笔、红笔、橡皮都在一排。原有功能仍点得到：清空本页、笔粗、颜色、撤销和重做、文字笔记入口
     allowed_paths:
     - apps/tablet-rn/src/v2-pages/PenToolbar.tsx
     - apps/tablet-rn/src/components/PensBar.tsx
     - apps/tablet-rn/src/components/StylusInkOverlay.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2509,11 +2386,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D3，平板读本其余）屏 t17「导出」仍是旧界面
-    when: 按第三版设计稿 t17 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t17 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t17.webp 同尺寸并排看，布局、字级、颜色、构件一致：左边是真封面，自己写的字可以带上；导出全部页（底线 R2，稿里「只含拆开的页」不照做）。原有功能仍点得到：按底线 R2 导出全部页（稿里「只含拆开的页」这句不照做）
     allowed_paths:
     - apps/tablet-rn/src/v2-pages/PdfExportModal.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2522,12 +2398,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D3，平板读本其余）屏 t18「手册」仍是旧界面
-    when: 按第三版设计稿 t18 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t18 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t18.webp 同尺寸并排看，布局、字级、颜色、构件一致：手册和角色本同一种翻法，顶上直接换。原有功能仍点得到：官方勘误、目录、搜索
     allowed_paths:
     - apps/tablet-rn/src/screens/ReaderScreen.tsx
     - apps/tablet-rn/src/v2-pages/ReaderView.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2536,12 +2411,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D3，平板读本其余）屏 t19「真相」仍是旧界面
-    when: 按第三版设计稿 t19 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t19 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t19.webp 同尺寸并排看，布局、字级、颜色、构件一致：在读里排在手册旁边，随时能翻，写字和跳页都通用。
     allowed_paths:
     - apps/tablet-rn/src/screens/ReaderScreen.tsx
     - apps/tablet-rn/src/v2-pages/ReaderView.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2550,7 +2424,7 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D4，平板线索）屏 t20「线索」仍是旧界面
-    when: 按第三版设计稿 t20 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t20 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t20.webp 同尺寸并排看，布局、字级、颜色、构件一致：按来源摞成一叠叠，点一叠就摊开。没看过的带黄点。原有功能仍点得到：网格和横滑两种看法、已看过。新开发：专属卡写明是谁的
     allowed_paths:
     - apps/tablet-rn/src/v2/CluesView.tsx
@@ -2558,7 +2432,6 @@ requirements:
     - apps/tablet-rn/src/v2/ClueCard.tsx
     - apps/tablet-rn/src/screens/CardsScreen.tsx
     - apps/tablet-rn/src/screens/CardStage.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2567,7 +2440,7 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D4，平板线索）屏 t21「全部铺开」仍是旧界面
-    when: 按第三版设计稿 t21 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t21 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t21.webp 同尺寸并排看，布局、字级、颜色、构件一致：专属的卡写明是谁的，别人的先盖着，免得看错。想看还是能翻。
     allowed_paths:
     - apps/tablet-rn/src/v2/CluesView.tsx
@@ -2575,7 +2448,6 @@ requirements:
     - apps/tablet-rn/src/v2/ClueCard.tsx
     - apps/tablet-rn/src/screens/CardsScreen.tsx
     - apps/tablet-rn/src/screens/CardStage.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2584,7 +2456,7 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D4，平板线索）屏 t22「找线索」仍是旧界面
-    when: 按第三版设计稿 t22 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t22 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t22.webp 同尺寸并排看，布局、字级、颜色、构件一致：搜的是卡上的字。还能只看没翻过的、收藏的、某个人的。原有功能仍点得到：收藏、按人、按回合筛选
     allowed_paths:
     - apps/tablet-rn/src/v2/CluesView.tsx
@@ -2592,7 +2464,6 @@ requirements:
     - apps/tablet-rn/src/v2/ClueCard.tsx
     - apps/tablet-rn/src/screens/CardsScreen.tsx
     - apps/tablet-rn/src/screens/CardStage.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2601,7 +2472,7 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D4，平板线索）屏 t23「看一张」仍是旧界面
-    when: 按第三版设计稿 t23 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t23 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t23.webp 同尺寸并排看，布局、字级、颜色、构件一致：卡占满屏高，点一下翻面，操作收成右边四个图标。原有功能仍点得到：双指缩放、旋转、前后张、点空白关闭
     allowed_paths:
     - apps/tablet-rn/src/v2/CluesView.tsx
@@ -2609,7 +2480,6 @@ requirements:
     - apps/tablet-rn/src/v2/ClueCard.tsx
     - apps/tablet-rn/src/screens/CardsScreen.tsx
     - apps/tablet-rn/src/screens/CardStage.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2618,7 +2488,7 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D4，平板线索）屏 t24「更多」仍是旧界面
-    when: 按第三版设计稿 t24 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t24 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t24.webp 同尺寸并排看，布局、字级、颜色、构件一致：菜单贴着按钮打开，四件事：给大家、给一个人、贴黑板、放时间线。原有功能仍点得到：标为已看过和取消、收藏
     allowed_paths:
     - apps/tablet-rn/src/v2/CluesView.tsx
@@ -2626,7 +2496,6 @@ requirements:
     - apps/tablet-rn/src/v2/ClueCard.tsx
     - apps/tablet-rn/src/screens/CardsScreen.tsx
     - apps/tablet-rn/src/screens/CardStage.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2635,7 +2504,7 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D4，平板线索）屏 t25「谁提过它」仍是旧界面
-    when: 按第三版设计稿 t25 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t25 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t25.webp 同尺寸并排看，布局、字级、颜色、构件一致：卡挪到左边，右边写谁在哪提过它，还能给它记一笔。
     allowed_paths:
     - apps/tablet-rn/src/components/CardRelatedRecordsSheet.tsx
@@ -2644,7 +2513,6 @@ requirements:
     - apps/tablet-rn/src/v2/ClueCard.tsx
     - apps/tablet-rn/src/screens/CardsScreen.tsx
     - apps/tablet-rn/src/screens/CardStage.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2653,7 +2521,7 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D4，平板线索）屏 t26「并排」仍是旧界面
-    when: 按第三版设计稿 t26 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t26 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t26.webp 同尺寸并排看，布局、字级、颜色、构件一致：两张都放到最大，只留「换一张」。
     allowed_paths:
     - apps/tablet-rn/src/v2/CluesView.tsx
@@ -2661,7 +2529,6 @@ requirements:
     - apps/tablet-rn/src/v2/ClueCard.tsx
     - apps/tablet-rn/src/screens/CardsScreen.tsx
     - apps/tablet-rn/src/screens/CardStage.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2670,13 +2537,12 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D5，平板对话）屏 t27「对话」仍是旧界面
-    when: 按第三版设计稿 t27 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t27 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t27.webp 同尺寸并排看，布局、字级、颜色、构件一致：最新一句最大，这一环看哪几组就列在下面，点名字直接过去。嫌长就按「别念了」。原有功能仍点得到：搜索和筛选、回到最新、重发、撤回语音、停止和重播朗读、模型标志和名字
     allowed_paths:
     - apps/tablet-rn/src/screens/TalkScreen.tsx
     - apps/tablet-rn/src/v2-pages/TalkView.tsx
     - apps/tablet-rn/src/v2-pages/ChatCore.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2685,14 +2551,13 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D5，平板对话）屏 t28「对话里的卡」仍是旧界面
-    when: 按第三版设计稿 t28 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t28 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t28.webp 同尺寸并排看，布局、字级、颜色、构件一致：卡摊开放在话下面，点开放大。主持人只说平板上有的东西。
     allowed_paths:
     - apps/tablet-rn/src/screens/TalkScreen.tsx
     - apps/tablet-rn/src/v2-pages/TalkView.tsx
     - apps/tablet-rn/src/v2-pages/ChatCore.tsx
     - apps/tablet-rn/src/components/ChatMessageBlocks.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2701,14 +2566,13 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D5，平板对话）屏 t29「附卡」仍是旧界面
-    when: 按第三版设计稿 t29 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t29 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t29.webp 同尺寸并排看，布局、字级、颜色、构件一致：卡在输入框上方横着滑，选中的直接贴进要说的话。
     allowed_paths:
     - apps/tablet-rn/src/screens/TalkScreen.tsx
     - apps/tablet-rn/src/v2-pages/TalkView.tsx
     - apps/tablet-rn/src/v2-pages/ChatCore.tsx
     - apps/tablet-rn/src/components/ClueAttachmentControl.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2717,13 +2581,12 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D5，平板对话）屏 t30「要提示」仍是旧界面
-    when: 按第三版设计稿 t30 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t30 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t30.webp 同尺寸并排看，布局、字级、颜色、构件一致：先选卡在哪件事上，再选要多少。写明提示是说给全桌听的。
     allowed_paths:
     - apps/tablet-rn/src/screens/TalkScreen.tsx
     - apps/tablet-rn/src/v2-pages/TalkView.tsx
     - apps/tablet-rn/src/v2-pages/ChatCore.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2732,12 +2595,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D5，平板对话）屏 t31「写私密答案」仍是旧界面
-    when: 按第三版设计稿 t31 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t31 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t31.webp 同尺寸并排看，布局、字级、颜色、构件一致：一次一题，写明只有主持人看得到，没写完也会自动存着。原有功能仍点得到：多题左右翻、修改已交的答案、草稿自动存
     allowed_paths:
     - apps/tablet-rn/src/components/SecretSubmissionCard.tsx
     - apps/tablet-rn/src/v2-pages/SecretSubmissionOverlay.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2746,7 +2608,7 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D5，平板对话）屏 t32「按住说」仍是旧界面
-    when: 按第三版设计稿 t32 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t32 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t32.webp 同尺寸并排看，布局、字级、颜色、构件一致：听到的字随时写出来，也能直接发录音。几个人同时问就排队，写明前面是谁。原有功能仍点得到：点一下开始、再点一下结束的听写不变。新开发：排队时写明前面是谁
     allowed_paths:
     - apps/tablet-rn/src/screens/TalkScreen.tsx
@@ -2756,7 +2618,6 @@ requirements:
     - src/LocalDm.Tablet/TabletWebHost.cs
     - src/LocalDm.Core/Tablet/ITabletSpeech.cs
     - tests/LocalDm.Core.Tests/**
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2765,14 +2626,13 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D5，平板对话）屏 t33「一起翻卡」仍是旧界面
-    when: 按第三版设计稿 t33 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t33 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t33.webp 同尺寸并排看，布局、字级、颜色、构件一致：卡放大到能读，正反面在底下一个开关里切。
     allowed_paths:
     - apps/tablet-rn/src/components/ChatFanGalleryOverlay.tsx
     - apps/tablet-rn/src/screens/TalkScreen.tsx
     - apps/tablet-rn/src/v2-pages/TalkView.tsx
     - apps/tablet-rn/src/v2-pages/ChatCore.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2781,12 +2641,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D8，平板座位、带本、弹层）屏 t34「换头像」仍是旧界面
-    when: 按第三版设计稿 t34 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t34 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t34.webp 同尺寸并排看，布局、字级、颜色、构件一致：本子里的立绘排第一行，也能拍照或从相册选。
     allowed_paths:
     - apps/tablet-rn/src/components/AvatarPicker.tsx
     - apps/tablet-rn/src/v2-pages/AvatarPickerModal.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2795,12 +2654,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D5，平板对话）屏 t35「只给主持人」仍是旧界面
-    when: 按第三版设计稿 t35 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t35 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t35.webp 同尺寸并排看，布局、字级、颜色、构件一致：和对话同一个输入框，切到「只给主持人」，写着只有你看得见。原有功能仍点得到：逐字出现、失败重发
     allowed_paths:
     - apps/tablet-rn/src/screens/WhisperScreen.tsx
     - apps/tablet-rn/src/v2-pages/WhisperView.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2809,13 +2667,12 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D6，平板黑板）屏 t36「大家的黑板」仍是旧界面
-    when: 按第三版设计稿 t36 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t36 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t36.webp 同尺寸并排看，布局、字级、颜色、构件一致：卡、便签、手写和连线都在一块板上。右边和底下两根细条告诉你看到了哪里。原有功能仍点得到：套索、复制、跳回出处、按页列表、重试同步、撤销和重做
     allowed_paths:
     - apps/tablet-rn/src/screens/BoardScreen.tsx
     - apps/tablet-rn/src/components/SkiaBoardCanvas.tsx
     - apps/tablet-rn/src/components/SharedBoardCanvas.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2824,12 +2681,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D6，平板黑板）屏 t37「我的黑板」仍是旧界面
-    when: 按第三版设计稿 t37 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t37 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t37.webp 同尺寸并排看，布局、字级、颜色、构件一致：同一块板换成自己的，工具条居中。原有功能仍点得到：截取内容的出处
     allowed_paths:
     - apps/tablet-rn/src/components/PersonalBoardPanel.tsx
     - apps/tablet-rn/src/components/PersonalBoardCanvas.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2838,7 +2694,7 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D6，平板黑板）屏 t38「黑板更多」仍是旧界面
-    when: 按第三版设计稿 t38 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t38 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t38.webp 同尺寸并排看，布局、字级、颜色、构件一致：从工具条上方打开，清空放在最后。原有功能仍点得到：清空要确认
     allowed_paths:
     - apps/tablet-rn/src/screens/BoardScreen.tsx
@@ -2846,7 +2702,6 @@ requirements:
     - apps/tablet-rn/src/components/SharedBoardCanvas.tsx
     - apps/tablet-rn/src/components/PersonalBoardPanel.tsx
     - apps/tablet-rn/src/components/PersonalBoardCanvas.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2855,11 +2710,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D7，平板时间线）屏 t39「时间线」仍是旧界面
-    when: 按第三版设计稿 t39 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t39 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t39.webp 同尺寸并排看，布局、字级、颜色、构件一致：横着是时间，竖着是人，用笔直接写进格子，对不上的涂黄。原有功能仍点得到：增、删、改、移动泳道和时间，插入时间；框选贴共享黑板；拉长、挂到别人；末尾能一直往后加，加完自动滚过去；横竖都能滚；时间列不限个数
     allowed_paths:
     - apps/tablet-rn/src/screens/TimelineScreen.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2868,11 +2722,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D7，平板时间线）屏 t40「写一格」仍是旧界面
-    when: 按第三版设计稿 t40 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t40 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t40.webp 同尺寸并排看，布局、字级、颜色、构件一致：点一格就放大，直接用笔写，写完缩回去。原有功能仍点得到：写在格子里、看出处
     allowed_paths:
     - apps/tablet-rn/src/screens/TimelineScreen.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2881,11 +2734,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D8，平板座位、带本、弹层）屏 t41「带本」仍是旧界面
-    when: 按第三版设计稿 t41 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t41 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t41.webp 同尺寸并排看，布局、字级、颜色、构件一致：停朗读、配乐、倒计时、跳环节都能在平板上做，不用走到电脑边。原有功能仍点得到：纠错确认和忽略、复盘、公开真相、结束；非管理员只看环节
     allowed_paths:
     - apps/tablet-rn/src/v2-pages/PhaseDrawer.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2894,11 +2746,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D8，平板座位、带本、弹层）屏 t42「谁连着」仍是旧界面
-    when: 按第三版设计稿 t42 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t42 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t42.webp 同尺寸并排看，布局、字级、颜色、构件一致：一人一行，没拿平板的写明白，点人就能交管理员。原有功能仍点得到：设和撤管理员
     allowed_paths:
     - apps/tablet-rn/src/v2-pages/DevicesModal.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2907,12 +2758,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D8，平板座位、带本、弹层）屏 t43「我的座位」仍是旧界面
-    when: 按第三版设计稿 t43 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t43 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t43.webp 同尺寸并排看，布局、字级、颜色、构件一致：立绘在上，下面是本机的东西和离开座位。原有功能仍点得到：设置入口、离开座位
     allowed_paths:
     - apps/tablet-rn/src/v2-pages/RoleSeatModal.tsx
     - apps/tablet-rn/src/screens/Shell.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2921,11 +2771,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D3，平板读本其余）屏 t44「设置」仍是旧界面
-    when: 按第三版设计稿 t44 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t44 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t44.webp 同尺寸并排看，布局、字级、颜色、构件一致：本子留在左边，改什么左边马上变。能裁白边，四种纸面直接看样子。原有功能仍点得到：离线剧本管理、壁纸、体验记录、恢复默认（含清空本机笔迹）、悬浮按钮的玻璃档位、字号。新开发：白边开关
     allowed_paths:
     - apps/tablet-rn/src/v2-pages/ReadingSettingsModal.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2934,11 +2783,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D8，平板座位、带本、弹层）屏 t45「接管管理员」仍是旧界面
-    when: 按第三版设计稿 t45 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t45 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t45.webp 同尺寸并排看，布局、字级、颜色、构件一致：数字键摆好，写明码在电脑哪里看，六位输完自己过。原有功能仍点得到：输错次数和等待时间
     allowed_paths:
     - apps/tablet-rn/src/v2-pages/AdminTakeoverModal.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2947,11 +2795,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D8，平板座位、带本、弹层）屏 t46「换本」仍是旧界面
-    when: 按第三版设计稿 t46 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t46 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t46.webp 同尺寸并排看，布局、字级、颜色、构件一致：封面横着滑，写明这一局会停在哪，按住才换。
     allowed_paths:
     - apps/tablet-rn/src/v2-pages/StoryPickerModal.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2960,12 +2807,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D1，平板连接、下载、断线）屏 t47「换电脑」仍是旧界面
-    when: 按第三版设计稿 t47 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t47 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t47.webp 同尺寸并排看，布局、字级、颜色、构件一致：说清离开后角色会空出来，本机的笔记还在。原有功能仍点得到：接管席位
     allowed_paths:
     - apps/tablet-rn/src/v2-pages/DisconnectConfirmModal.tsx
     - apps/tablet-rn/src/screens/Shell.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2974,12 +2820,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D9，平板小游戏）屏 t48「小游戏」仍是旧界面
-    when: 按第三版设计稿 t48 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t48 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t48.webp 同尺寸并排看，布局、字级、颜色、构件一致：每个游戏露出棋盘的样子，写着上次玩到哪。原有功能仍点得到：联机邀请
     allowed_paths:
     - apps/tablet-rn/src/features/minigames/host/**
     - apps/tablet-rn/src/features/minigames/registry.ts
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2988,11 +2833,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D9，平板小游戏）屏 t49「数独」仍是旧界面
-    when: 按第三版设计稿 t49 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t49 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t49.webp 同尺寸并排看，布局、字级、颜色、构件一致：选中的格子涂黄，格线看得清，数字键在右手边。原有功能仍点得到：提示、撤销、难度
     allowed_paths:
     - apps/tablet-rn/src/features/minigames/games/**
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -3001,12 +2845,12 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
     given: （包 A3，平板角色本）屏 t10v「角色本 · 竖」仍是旧界面
-    when: 按第三版设计稿 t10v 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t10v 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t10v.webp 同尺寸并排看，布局、字级、颜色、构件一致：一页占满，底下只剩读、查、说，麦克风在右手边。原有功能仍点得到：拆到第几页、停读提示。新开发：裁白边（开关在 t44）
     allowed_paths:
     - apps/tablet-rn/src/screens/ReaderScreen.tsx
+    - apps/tablet-rn/src/screens/ReaderPort.tsx
     - apps/tablet-rn/src/v2-pages/ReaderView.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -3015,7 +2859,7 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D4，平板线索）屏 t20v「线索 · 竖」仍是旧界面
-    when: 按第三版设计稿 t20v 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t20v 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t20v.webp 同尺寸并排看，布局、字级、颜色、构件一致：两列摆齐，一叠叠在底下换。原有功能仍点得到：网格和横滑两种看法、已看过。新开发：专属卡写明是谁的
     allowed_paths:
     - apps/tablet-rn/src/v2/CluesView.tsx
@@ -3023,7 +2867,6 @@ requirements:
     - apps/tablet-rn/src/v2/ClueCard.tsx
     - apps/tablet-rn/src/screens/CardsScreen.tsx
     - apps/tablet-rn/src/screens/CardStage.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -3032,13 +2875,12 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D5，平板对话）屏 t27v「对话 · 竖」仍是旧界面
-    when: 按第三版设计稿 t27v 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t27v 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t27v.webp 同尺寸并排看，布局、字级、颜色、构件一致：新的话贴着输入框，拇指够得到。原有功能仍点得到：搜索和筛选、回到最新、重发、撤回语音、停止和重播朗读、模型标志和名字
     allowed_paths:
     - apps/tablet-rn/src/screens/TalkScreen.tsx
     - apps/tablet-rn/src/v2-pages/TalkView.tsx
     - apps/tablet-rn/src/v2-pages/ChatCore.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -3047,13 +2889,12 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D6，平板黑板）屏 t36v「黑板 · 竖」仍是旧界面
-    when: 按第三版设计稿 t36v 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t36v 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t36v.webp 同尺寸并排看，布局、字级、颜色、构件一致：工具条居中，底下三个入口不变。原有功能仍点得到：套索、复制、跳回出处、按页列表、重试同步、撤销和重做
     allowed_paths:
     - apps/tablet-rn/src/screens/BoardScreen.tsx
     - apps/tablet-rn/src/components/SkiaBoardCanvas.tsx
     - apps/tablet-rn/src/components/SharedBoardCanvas.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -3062,11 +2903,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D7，平板时间线）屏 t39v「时间线 · 竖」仍是旧界面
-    when: 按第三版设计稿 t39v 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t39v 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t39v.webp 同尺寸并排看，布局、字级、颜色、构件一致：三列时间六个人，一屏放下，左右滑看更早更晚。原有功能仍点得到：增、删、改、移动泳道和时间，插入时间；框选贴共享黑板；拉长、挂到别人；末尾能一直往后加，加完自动滚过去；横竖都能滚
     allowed_paths:
     - apps/tablet-rn/src/screens/TimelineScreen.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -3075,11 +2915,10 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D1，平板连接、下载、断线）屏 t50「断线」仍是旧界面
-    when: 按第三版设计稿 t50 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t50 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t50.webp 同尺寸并排看，布局、字级、颜色、构件一致：本子照样能翻，顶上写着正在重连，连上自己消失。原有功能仍点得到：材料整理中、重连失败后的手动重试
     allowed_paths:
     - apps/tablet-rn/src/screens/Shell.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -3088,12 +2927,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D1，平板连接、下载、断线）屏 t51「装不下」仍是旧界面
-    when: 按第三版设计稿 t51 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t51 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t51.webp 同尺寸并排看，布局、字级、颜色、构件一致：说清差多少、哪样下不了，清掉旧剧本就够。
     allowed_paths:
     - apps/tablet-rn/src/screens/DownloadScreen.tsx
     - apps/tablet-rn/src/v2-pages/DownloadView.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -3102,12 +2940,11 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D5，平板对话）屏 t52「给你的音频」仍是旧界面
-    when: 按第三版设计稿 t52 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t52 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t52.webp 同尺寸并排看，布局、字级、颜色、构件一致：放在「只给主持人」里，像一条语音，想什么时候听都行。原有功能仍点得到：补报送达回执、重听
     allowed_paths:
     - apps/tablet-rn/src/screens/WhisperScreen.tsx
     - apps/tablet-rn/src/v2-pages/WhisperView.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -3116,13 +2953,12 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D5，平板对话）屏 t53「主持人想进下一环」仍是旧界面
-    when: 按第三版设计稿 t53 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t53 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t53.webp 同尺寸并排看，布局、字级、颜色、构件一致：带本的人在平板上就能放行，不用跑去电脑边。原有功能仍点得到：提议可以忽略
     allowed_paths:
     - apps/tablet-rn/src/screens/TalkScreen.tsx
     - apps/tablet-rn/src/v2-pages/TalkView.tsx
     - apps/tablet-rn/src/v2-pages/ChatCore.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -3131,13 +2967,12 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D2，平板选角）屏 t54「换一本，选角」仍是旧界面
-    when: 按第三版设计稿 t54 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t54 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t54.webp 同尺寸并排看，布局、字级、颜色、构件一致：人物页是浅色海报，就当一张纸立在右边，不硬铺满。原有功能仍点得到：接管已离线的席位
     allowed_paths:
     - apps/tablet-rn/src/screens/RolePickScreen.tsx
     - apps/tablet-rn/src/v2/PickView.tsx
     - apps/tablet-rn/src/v2-pages/RoleSeatModal.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -3146,7 +2981,7 @@ requirements:
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
     given: （包 D4，平板线索）屏 t55「换一本，线索」仍是旧界面
-    when: 按第三版设计稿 t55 重做这一屏，包括它的正常、空、最多、出错、加载状态
+    when: 用验收方在 src/v3 写好的 t55 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/t55.webp 同尺寸并排看，布局、字级、颜色、构件一致：横卡按横的摆。每张都有主人，就按人分，自己的排最前。原有功能仍点得到：网格和横滑两种看法、已看过。新开发：专属卡写明是谁的
     allowed_paths:
     - apps/tablet-rn/src/v2/CluesView.tsx
@@ -3154,7 +2989,6 @@ requirements:
     - apps/tablet-rn/src/v2/ClueCard.tsx
     - apps/tablet-rn/src/screens/CardsScreen.tsx
     - apps/tablet-rn/src/screens/CardStage.tsx
-    - apps/tablet-rn/src/v3/**
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
