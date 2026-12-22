@@ -15,6 +15,7 @@ let mockVoiceOptions: any;
 
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
 jest.mock('../src/data/useVoiceRecorderController', () => ({
+  mergeVoiceDraftText: (before: string, added: string) => ({ after: before + added }),
   useVoiceRecorderController: (options: any) => { mockVoiceOptions = options; return mockVoice; },
 }));
 jest.mock('../src/data/api', () => ({ nextRecordingSequence: jest.fn(async () => 7) }));
@@ -111,17 +112,13 @@ describe('说给大家', () => {
     expect(talk.tip).toBeNull();
   });
 
-  test('断线、主持人在回、正在听写时不发，字都留着', async () => {
+  test('断线、正在听写时不发，字都留着', async () => {
     mockApp.online = false;
     await showTalk();
     await act(async () => talk.composer.onDraftChange('留着'));
     await act(async () => talk.composer.onSend());
     expect(talk.tip).toContain('离线');
-    mockApp.online = true; mockApp.hostBusy = true;
-    await showTalk();
-    await act(async () => talk.composer.onSend());
-    expect(talk.tip).toContain('主持人正在回应');
-    mockApp.hostBusy = false; mockVoice.voiceBusy = true;
+    mockApp.online = true; mockVoice.voiceBusy = true;
     await showTalk();
     await act(async () => talk.composer.onSend());
     expect(talk.tip).toContain('语音处理中');
@@ -133,16 +130,26 @@ describe('说给大家', () => {
     expect(mockApp.say).toHaveBeenCalledTimes(1);
   });
 
-  test('点名才回答时，主持人忙也能闲聊，点名要等', async () => {
-    Object.assign(mockApp, { hostBusy: true, hostMentionOnly: true });
+  test('主持人在回别人时照样能发，排上队就说一声', async () => {
+    mockApp.hostBusy = true;
+    mockApp.say.mockResolvedValueOnce({ ok: true, message: '已排队等待主持人回应' });
     await showTalk();
     await act(async () => talk.composer.onDraftChange('@主持人 这是什么'));
     await act(async () => talk.composer.onSend());
-    expect(mockApp.say).not.toHaveBeenCalled();
-    expect(talk.composer.draft).toBe('@主持人 这是什么');
-    await act(async () => talk.composer.onDraftChange('我们先看这张'));
-    await act(async () => talk.composer.onSend());
     expect(mockApp.say).toHaveBeenCalledTimes(1);
+    expect(talk.tip).toContain('排队');
+    expect(mockVoiceOptions.hostBusy).toBe(false);
+  });
+
+  test('按住说写好的话拿来改：接在草稿后面，原声跟着', async () => {
+    await showTalk();
+    await act(async () => talk.composer.onDraftChange('先说一句。'));
+    const identity = { api: mockApp.api, sessionId: 's1', generation: 1, roleId: 'r1', epoch: 0 };
+    mockApp.pendingComposerPrefill = { target: 'talk', text: '门是谁开的', voice: { identity, recordingId: 'v1', recordingSeq: 3 } };
+    await showTalk();
+    expect(talk.composer.draft).toBe('先说一句。门是谁开的');
+    await act(async () => talk.composer.onSend());
+    expect(mockApp.say).toHaveBeenCalledWith('先说一句。门是谁开的', expect.objectContaining({ recordingId: 'v1', recordingSeq: 3 }));
   });
 
   test('从线索页带卡来问：附上卡、点好名；重复的和第四张说清楚', async () => {
@@ -207,13 +214,6 @@ describe('说给大家', () => {
     await dictate(false);
     await act(async () => talk.composer.onSend());
     expect(mockApp.say.mock.lastCall[1].recordingId).toBeUndefined();
-  });
-
-  test('电脑没留下原声时，不当成有录音', async () => {
-    await showTalk();
-    expect(mockVoiceOptions.extractServerRecordingSaved({ recordingId: null })).toBe(false);
-    expect(mockVoiceOptions.extractServerRecordingSaved({ recordingId: 'x' })).toBe(true);
-    expect(mockVoiceOptions.extractServerRecordingSaved({})).toBe(true);
   });
 
   test('主持人在念时按话筒，先停念再录', async () => {

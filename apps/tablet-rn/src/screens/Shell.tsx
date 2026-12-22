@@ -32,6 +32,7 @@ import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
 import { GlassSurface } from '../components/GlassSurface';
 import { PhasePort } from './PhasePort';
+import { HoldToTalkProvider } from './HoldToTalk';
 import { useTabletControls } from './useTabletControls';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { exportRolePdf, shareRolePdfFile, verifyRolePdfAccess, type RolePdfExportErrorCode } from '../data/rolePdfExport';
@@ -102,7 +103,11 @@ function emptyConversationDrafts(identity: string): ConversationDrafts {
  * - 右上：导出 PDF / 设置 玻璃按钮
  * - 底部正中：液态玻璃胶囊导航（角色本 · 线索 · 手册 · 对话 · 私聊），带回弹滑块与新线索红点
  */
-export function Shell({ adminNotice = false }: { adminNotice?: boolean } = {}) {
+export function Shell(props: { adminNotice?: boolean }) {
+  return <HoldToTalkProvider><ShellBody {...props} /></HoldToTalkProvider>;
+}
+
+function ShellBody({ adminNotice = false }: { adminNotice?: boolean }) {
   useKeepAwake();
   const app = useAppState();
   const conversationIdentity = JSON.stringify([

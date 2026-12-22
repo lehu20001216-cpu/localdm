@@ -1966,7 +1966,7 @@ public static partial class TabletWebHost
             else
             {
                 var lastSeq = snapshot.Messages.Count > 0 ? snapshot.Messages[^1].Sequence : -1L;
-                var publicEtag = ComputeShortTag("pub", $"{snapshot.SessionId}|{liveIdentity.Generation}|{liveIdentity.TransitionEpoch}|{liveIdentity.InstanceId}|{snapshot.PhaseId}|{snapshot.PhaseTitle}|{after}|{snapshot.NextSequence}|{snapshot.Messages.Count}|{lastSeq}|{speechService.HostBusy}|{speechService.HostSpeaking}|{speechService.HostPaused}|{speechService.MentionOnly}|{state.CardViewsVersion}");
+                var publicEtag = ComputeShortTag("pub", $"{snapshot.SessionId}|{liveIdentity.Generation}|{liveIdentity.TransitionEpoch}|{liveIdentity.InstanceId}|{snapshot.PhaseId}|{snapshot.PhaseTitle}|{after}|{snapshot.NextSequence}|{snapshot.Messages.Count}|{lastSeq}|{speechService.HostBusy}|{speechService.HostSpeaking}|{speechService.HostPaused}|{speechService.MentionOnly}|{string.Join(',', speechService.Asking)}|{state.CardViewsVersion}");
                 if (TryReturnNotModified(context, publicEtag))
                 {
                     return Results.StatusCode(StatusCodes.Status304NotModified);
@@ -1990,7 +1990,7 @@ public static partial class TabletWebHost
                     m.Blocks,
                     m.HostModelLabel)),
                 nextSequence = snapshot.NextSequence,
-                host = new { busy = speechService.HostBusy, speaking = speechService.HostSpeaking, paused = speechService.HostPaused, mentionOnly = speechService.MentionOnly },
+                host = new { busy = speechService.HostBusy, speaking = speechService.HostSpeaking, paused = speechService.HostPaused, mentionOnly = speechService.MentionOnly, asking = speechService.Asking },
                 cardViews,
             }, UiJson);
         });

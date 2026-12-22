@@ -389,10 +389,11 @@ public sealed class TabletEventStream(
                     sequence = projection.NextSequence;
                 }
                 string current;
+                var asking = string.Join(',', speech.Asking);
                 var speedKey = speech.SpeechSpeed.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
                 if (projection is null)
                 {
-                    current = $"{state.ContentGeneration}:{state.StateVersion}:{speech.HostBusy}:{speech.HostSpeaking}:{speech.HostPaused}:{speech.MentionOnly}:{speedKey}";
+                    current = $"{state.ContentGeneration}:{state.StateVersion}:{speech.HostBusy}:{speech.HostSpeaking}:{speech.HostPaused}:{speech.MentionOnly}:{asking}:{speedKey}";
                 }
                 else
                 {
@@ -408,6 +409,7 @@ public sealed class TabletEventStream(
                         speech.HostSpeaking,
                         speech.HostPaused,
                         speech.MentionOnly,
+                        asking,
                         speedKey,
                         projection.SessionId,
                         projection.Revision,

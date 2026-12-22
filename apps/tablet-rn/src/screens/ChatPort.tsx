@@ -287,7 +287,7 @@ function useConversation(chrome: Chrome, available: readonly ClueCard[], source:
   const playback: TalkProps['playback'] = !mine ? 'idle' : app.hostPaused ? 'paused' : app.hostSpeaking ? 'speaking' : 'idle';
   const base = {
     ...cards, clueActions, onLongPressMessageText: handleLongPressMessageText,
-    frame, adminNotice: Boolean(chrome.adminNotice), roles: peers, meAvatar, hostAvatar, hostModelLabel,
+    frame, waiting: app.hostAsking?.slice(1), adminNotice: Boolean(chrome.adminNotice), roles: peers, meAvatar, hostAvatar, hostModelLabel,
     isAdmin: app.isAdmin, online: app.online,
     hostBusy: app.hostBusy && playback === 'idle', playback,
     onTogglePlayback: () => { if (app.myRoleId) void (app.hostPaused ? app.resumeSpeaking() : app.pauseSpeaking()); },
@@ -372,7 +372,7 @@ export function PrivateChatPort({ chrome, binding: b }: { chrome: Chrome; bindin
   return <>
     <Talk
       section="whisper"
-      {...base}
+      {...base} frame={{ ...base.frame, mic: null }}
       {...composer}
       sendLocked={pendingReply}
       focusMessageId={focusMessageId}
@@ -431,7 +431,7 @@ export function PublicChatPort({ chrome, binding: b }: { chrome: Chrome; binding
     app.consumePendingFocusMessage?.('talk');
   }, [app]);
   return <>
-    <Talk section="talk" {...base} {...b.composer} hostMentionOnly={app.hostMentionOnly} messages={messages}
+    <Talk section="talk" {...base} {...b.composer} frame={b.composer.voiceState === 'idle' ? base.frame : { ...base.frame, mic: null }} hostMentionOnly={app.hostMentionOnly} messages={messages}
       focusMessageId={focusMessageId}
       onFocusMessageHandled={handleFocusMessageHandled}
       question={React.cloneElement(b.question, {

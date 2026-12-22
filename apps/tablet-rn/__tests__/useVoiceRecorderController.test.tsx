@@ -2,6 +2,7 @@ import React, { act } from 'react';
 import {
   DEFAULT_VOICE_BACKGROUND_INTERRUPTED_MESSAGE,
   DEFAULT_VOICE_INACTIVE_INTERRUPTED_MESSAGE,
+  isRecordingSaved,
   isValidWavBuffer,
   mapVoiceTranscriptionHttpStatus,
   mergeVoiceDraftText,
@@ -159,6 +160,12 @@ describe('useVoiceRecorderController pure helpers', () => {
     expect(isValidWavBuffer(badWave)).toBe(false);
   });
 
+  test('电脑没留下原声时，不当成有录音', () => {
+    expect(isRecordingSaved({ recordingId: null })).toBe(false);
+    expect(isRecordingSaved({ recordingId: 'x' })).toBe(true);
+    expect(isRecordingSaved({})).toBe(true);
+  });
+
   test('mapVoiceTranscriptionHttpStatus maps 429/408/503/403/400/413 and fallback status', () => {
     expect(mapVoiceTranscriptionHttpStatus(429)).toBe('语音识别队列繁忙，请稍后重新录音');
     expect(mapVoiceTranscriptionHttpStatus(408)).toBe('语音识别等待超时，请重试');
@@ -277,6 +284,18 @@ describe('useVoiceRecorderController hook lifecycle', () => {
     expect(mockFileDelete).toHaveBeenCalled();
     expect(mockSetAudioMode).toHaveBeenLastCalledWith({ allowsRecording: false, playsInSilentMode: false });
     expect(getController().voiceMode).toBe('idle');
+  }));
+
+  test('要留原声时交给电脑识别，不走本机', withDom(async (root) => {
+    const uploadAudio = jest.fn(async () => ({ status: 200, text: async () => JSON.stringify({ text: '测试识别', recordingId: 'r' }) }));
+    const { Harness, getController, commits } = createHarness({ current: makeApp() }, { uploadAudio, extractServerRecordingSaved: isRecordingSaved, keepRecording: () => true });
+    await act(async () => { root.render(<Harness />); });
+    mockTranscribeWithFallback.mockClear();
+    await act(async () => { await getController().startVoice(); });
+    await act(async () => { await getController().stopVoice(); });
+    expect(mockTranscribeWithFallback).not.toHaveBeenCalled();
+    expect(uploadAudio).toHaveBeenCalledTimes(1);
+    expect(commits).toEqual([expect.objectContaining({ after: '测试识别', serverRecordingSaved: true })]);
   }));
 
   test('reports HTTP 400 and 413 status messages consistently via onError', withDom(async (root) => {
