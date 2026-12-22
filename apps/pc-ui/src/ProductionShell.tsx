@@ -3692,7 +3692,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                         title: w.builtBook?.title || w.title || '正在导入的剧本',
                         playerCount: w.builtBook?.playerCount ?? (w.playerCount > 0 ? w.playerCount : undefined),
                         progress,
-                        ready: w.step !== 'Extracting',
+                        ready: w.step !== 'Extracting' && !w.busy,
                         onReturn: () => setBackgroundImport(false),
                       }
                     })()

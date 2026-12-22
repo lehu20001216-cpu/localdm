@@ -54,7 +54,7 @@ internal sealed class PcShellSubscription : IDisposable
         _onAvailableVoicesChanged = (_, _) => _notifyChange(nameof(SetupViewModel.AvailableVoices));
         _onAvailableMicrophonesChanged = (_, _) => _notifyChange(nameof(SetupViewModel.AvailableMicrophones));
         _onTabletAddressesChanged = (_, _) => _notifyChange(nameof(TabletJoinViewModel.Addresses));
-        _onWizardCollectionChanged = (_, _) => _notifyChange("Import");
+        _onWizardCollectionChanged = (_, _) => _notifyChange("ImportItems");
         _onRouterStateChanged = prop => _notifyChange(prop);
         _onShellImportChanged = (_, e) =>
         {

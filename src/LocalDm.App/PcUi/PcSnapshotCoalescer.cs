@@ -27,6 +27,11 @@ public sealed class PcSnapshotCoalescer : IDisposable
         "DictationLevel",
         "MicTestLevel",
         "Status",
+        // 导入：读文字有缓存时一秒跳上百页，起草完又一条条往列表里加；逐条直推会把前端压到报错
+        "ImportItems",
+        "ProgressText",
+        "ExtractedPageCount",
+        "CurrentExtractPageLabel",
         "ConnectedDevices",
         "JoinedSummary",
         "BgmVolume",

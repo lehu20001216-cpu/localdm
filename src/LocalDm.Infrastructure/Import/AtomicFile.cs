@@ -10,6 +10,23 @@ public static class AtomicFile
 {
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
+    /// <summary>替换目标文件；别处正好在读（书架预览、预生成缩略图、杀毒软件）时稍等再试，不让整次保存白做。</summary>
+    internal static void MoveOver(string tempPath, string path)
+    {
+        for (var wait = 50; ; wait *= 2)
+        {
+            try
+            {
+                File.Move(tempPath, path, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && wait <= 800 && File.Exists(tempPath))
+            {
+                Thread.Sleep(wait);
+            }
+        }
+    }
+
     public static void WriteAllText(string path, string content)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -27,7 +44,7 @@ public static class AtomicFile
                 stream.Flush(flushToDisk: true);
             }
 
-            File.Move(tmpPath, path, overwrite: true);
+            MoveOver(tmpPath, path);
         }
         finally
         {
@@ -81,7 +98,7 @@ public static class AtomicFile
                 stream.Flush(flushToDisk: true);
             }
 
-            File.Move(tmpPath, path, overwrite: true);
+            MoveOver(tmpPath, path);
         }
         finally
         {

@@ -179,7 +179,7 @@ public sealed class MineruPageExtractor : IPageExtractor, IDisposable
             return new MineruDiagnosticReport(
                 Status: "error",
                 ErrorCode: "MINERU_TIMEOUT",
-                Summary: "MinerU 状态检查超时（>5s）",
+                Summary: "读文字的组件一直没反应",
                 Detail: "请检查 MinerU 进程是否卡死或重启本机 MinerU 服务后重试。",
                 ElapsedMs: sw.ElapsedMilliseconds,
                 Version: null,

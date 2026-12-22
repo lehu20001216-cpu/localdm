@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { ProductionWizardP2 } from './ProductionWizardP2'
 import { ProductionShell } from './ProductionShell'
 import type { PcShellSnapshot, PcActionRequest } from './pc-shell-contract'
 import type { PcLibraryRow, WebView2Adapter } from './webview2-adapter'
@@ -338,6 +339,39 @@ describe('生产壳 PC 导入向导 v3 (p16–p22)', () => {
     await waitFor(() => {
       expect(commands).toContainEqual({ command: 'wizard.finish', payload: {} })
     })
+  })
+
+  it('收入书架要等后端真的收完才算上架，收的时候能先回书架', async () => {
+    const at = (busy: boolean, status: string) => {
+      const next = makeSnapshot('Done')
+      next.wizard!.busy = busy
+      next.wizard!.status = status
+      next.wizard!.actions = [{ command: 'wizard.save-cards', label: '保存', enabled: !busy }]
+      next.wizard!.cards = [{
+        name: '线索卡', requiresGrant: false, flipped: false, roles: [],
+        sheets: [{ name: '1', rows: 1, columns: 1, mirrored: false, hasFace: true, imageUrl: SAMPLE_IMG, cells: [{ label: '01', present: true, recipient: '', imageUrl: SAMPLE_IMG }] }],
+      }]
+      return next
+    }
+    const onBackground = vi.fn()
+    const run = vi.fn(async () => true)
+    const page = (state: PcShellSnapshot) => <ProductionWizardP2 state={state} run={run} onBackground={onBackground} />
+    const view = render(page(at(false, '导入完成。')))
+    fireEvent.click(screen.getByRole('button', { name: '对，全部这样切' }))
+    fireEvent.click(screen.getByRole('button', { name: '收入书架' }))
+    // 命令收下了，但推来的还是旧状态：不能当成收完
+    await screen.findByRole('button', { name: '正在收' })
+    view.rerender(page(at(true, '')))
+    expect(screen.queryByText('上架了')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '回书架' }))
+    expect(onBackground).toHaveBeenCalledTimes(1)
+    view.rerender(page(at(false, '线索卡已确认，平板材料已重新准备。')))
+    await screen.findByText('上架了')
+    view.unmount()
+
+    // 在书架上等它收完再点回来，直接就是上架了
+    render(page(at(false, '线索卡已确认，平板材料已重新准备。')))
+    expect(screen.getByText('上架了')).toBeTruthy()
   })
 
   it('p22 Shelved：点击「先看看原件」回到书架并自动打开该剧目的 p07 原件抽屉', async () => {

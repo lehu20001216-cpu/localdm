@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Library } from './v3/Library'
 import type { Book, LibraryProps } from './v3/Library'
 import {
@@ -87,6 +87,9 @@ function parseExtractionProgress(wizard: PcWizardState): { done: number; total: 
   return { done: 0, total: groupTotal }
 }
 
+/** 后端收完卡片写的那句，见 ImportWizardViewModel.CardsSaved */
+const cardsSaved = (text: string) => text.startsWith('线索卡已确认')
+
 function isErrorStatus(text: string): boolean {
   return /(?:失败|没能|出错|未通过|被拦|停下|找不到|无效|超过|拒绝)/.test(text)
 }
@@ -130,6 +133,10 @@ function WizardV3Body({
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null)
   const [activePhaseId, setActivePhaseId] = useState<string | null>(null)
   const [shelving, setShelving] = useState(false)
+  // 点「收入书架」时的旧提示，和之后有没有真的忙起来过：靠这两样分清是收完了，还是还没开始收
+  const shelvingFrom = useRef({ status: '', started: false })
+  // 放到后台再回来时卡片可能已经收好，不用从裁切重新走
+  const savedOnOpen = useRef(cardsSaved(wizard.status))
   const [doneStage, setDoneStage] = useState<DoneStage>(initialDonePane === 'assign' ? 'give' : 'cut')
   const [groupIndex, setGroupIndex] = useState(0)
   const [sheetIndex, setSheetIndex] = useState(0)
@@ -152,7 +159,7 @@ function WizardV3Body({
     setGroupIndex(0)
     setSheetIndex(0)
     if (step === 'Done') {
-      if (!hasCards) {
+      if (!hasCards || savedOnOpen.current) {
         setDoneStage('shelved')
       } else {
         setDoneStage(initialDonePane === 'assign' ? 'give' : 'cut')
@@ -257,6 +264,8 @@ function WizardV3Body({
     return [folderNote, sortNote, readNote, flowNote, cutNote] as const
   }, [wizard.folderSelected, wizard.title, wizard.groups, wizard.flow.length, hasCards, cardGroups.length])
 
+  // 正在建包或收卡片时后端不让取消，退到书架让它接着做
+  const leavable = Boolean(onBackground) && (shelving || (wizard.busy && (isFlow || isDone)))
   const handleRequestQuit = useCallback(() => {
     if (isDone && doneStage === 'shelved') {
       if (onShelf) onShelf()
@@ -267,8 +276,12 @@ function WizardV3Body({
       void command('wizard.cancel')
       return
     }
+    if (leavable && onBackground) {
+      onBackground()
+      return
+    }
     setQuitOpen(true)
-  }, [isDone, doneStage, onShelf, command, isFolder, wizard.folderSelected])
+  }, [isDone, doneStage, onShelf, command, isFolder, leavable, onBackground, wizard.folderSelected])
 
   const handleConfirmQuit = useCallback(() => {
     setQuitOpen(false)
@@ -337,7 +350,12 @@ function WizardV3Body({
   // p21: 「收入书架」先保存卡片，失败则留在 p21，成功才进 p22
   // 命令收下不等于收好了：切卡、重出平板图在后台跑，跑完才算上架
   useEffect(() => {
-    if (!shelving || wizard.busy || !wizard.status) return
+    if (!shelving) return
+    if (wizard.busy) {
+      shelvingFrom.current.started = true
+      return
+    }
+    if (!wizard.status || (!shelvingFrom.current.started && wizard.status === shelvingFrom.current.status)) return
     setShelving(false)
     if (!isErrorStatus(wizard.status)) setDoneStage('shelved')
   }, [shelving, wizard.busy, wizard.status])
@@ -349,6 +367,7 @@ function WizardV3Body({
       return
     }
     if (saveCardsAction?.enabled) {
+      shelvingFrom.current = { status: wizard.status, started: false }
       const ok = await command('wizard.save-cards')
       if (!ok) {
         setLocalError(wizard.status || '保存卡片设置失败，请重试。')
@@ -1059,7 +1078,7 @@ function WizardV3Body({
       onImport={() => {}}
       page={renderPage()}
       onBack={handleRequestQuit}
-      backLabel={isDone && doneStage === 'shelved' ? '回书架' : '不导了'}
+      backLabel={(isDone && doneStage === 'shelved') || leavable ? '回书架' : '不导了'}
     >
       {quitOpen && (
         <QuitSheet

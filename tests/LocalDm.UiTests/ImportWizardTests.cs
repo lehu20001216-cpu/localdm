@@ -893,8 +893,15 @@ public sealed class ImportWizardTests
                     }
                 }
 
+                // 翻到完成页时卡片必须已经认好，否则界面会先闪一页「上架了」再跳回裁切。
+                var cardsWhenDone = -1;
+                wizard.PropertyChanged += (_, _) =>
+                {
+                    if (cardsWhenDone < 0 && wizard.IsDoneStep) cardsWhenDone = wizard.CardGroups.Count;
+                };
                 await wizard.BuildAsync();
                 Assert.True(wizard.IsDoneStep, wizard.Status);
+                Assert.True(cardsWhenDone > 0, $"完成页出现时有 {cardsWhenDone} 组卡");
                 // 整版没确认前：完成页要点名，不能只说「可以开局」。
                 Assert.Contains("整版还没确认", wizard.ReadinessText, StringComparison.Ordinal);
                 var group = Assert.Single(wizard.CardGroups, g => g.Name == "调查");

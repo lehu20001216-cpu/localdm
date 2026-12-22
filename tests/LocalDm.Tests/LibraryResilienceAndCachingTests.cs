@@ -208,6 +208,36 @@ public sealed class LibraryResilienceAndCachingTests : IDisposable
     }
 
     [Fact]
+    public async Task LibraryList_OnlyReportsBrokenPackages_NotCompanionFilesOrOlderVersions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Path.Combine(_root, "companions");
+        Directory.CreateDirectory(dir);
+        WritePackageJson(dir, "pkg-a-1.json", CreatePackage("pkg-a", "同一本"));
+        WritePackageJson(dir, "pkg-b-2.json", CreatePackage("pkg-b", "同一本") with { Version = "2" });
+        foreach (var companion in new[] { "pkg-a-1.flow.json", "pkg-a.tablet.json", "pkg-a.tablet.private.json", "pkg-a-1.json.clue-groups.json", "pkg-a-1.json.stop-points.json" })
+        {
+            File.WriteAllText(Path.Combine(dir, companion), "{}", Encoding.UTF8);
+        }
+        File.WriteAllText(Path.Combine(dir, "broken.json"), "{", Encoding.UTF8);
+
+        var vm = new LibraryViewModel(dir);
+        await vm.LoadAsync(ct);
+        var epoch = Guid.NewGuid();
+        var endpoint = new PcLibraryEndpoint(epoch, () => vm.Packages.ToArray(), quarantinedLookup: () => vm.QuarantinedPackages);
+        var reply = endpoint.Handle(PcIpcGuard.DocumentUri, PcIpcGuard.DocumentUri, 1, JsonSerializer.Serialize(new
+        {
+            version = 1, requestId = Guid.NewGuid(), epoch, revision = 1, command = "library.list", payload = new { },
+        }));
+
+        using var doc = JsonDocument.Parse(reply!);
+        Assert.Equal(1, doc.RootElement.GetProperty("data").GetArrayLength());
+        var broken = Assert.Single(doc.RootElement.GetProperty("quarantinedPackages").EnumerateArray());
+        Assert.Equal("broken.json", broken.GetProperty("fileName").GetString());
+        Assert.Equal(1, doc.RootElement.GetProperty("quarantinedCount").GetInt32());
+    }
+
+    [Fact]
     public async Task LoadAsync_FiftyPlusPackagesWithBrokenAssets_PrecomputesReadinessAndCachesTabletCatalog()
     {
         var ct = TestContext.Current.CancellationToken;
