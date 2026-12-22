@@ -10,15 +10,16 @@ export interface NarrationSizeOption {
   readonly value: NarrationSizeKey
   readonly px: NarrationSizePx
   readonly label: string
-  readonly settingsLabel: string
+  /** 主持画面大字放大几倍 */
+  readonly scale: number
   readonly cssVar: string
 }
 
 export const NARRATION_SIZE_OPTIONS: ReadonlyArray<NarrationSizeOption> = [
-  { value: 'compact', px: '16', label: '紧凑', settingsLabel: '紧凑 16px', cssVar: 'var(--fs-16)' },
-  { value: 'standard', px: '20', label: '标准', settingsLabel: '标准 20px', cssVar: 'var(--fs-20)' },
-  { value: 'comfort', px: '24', label: '舒适', settingsLabel: '舒适 24px', cssVar: 'var(--fs-24)' },
-  { value: 'theater', px: '30', label: '剧场', settingsLabel: '剧场 30px', cssVar: 'var(--fs-30)' },
+  { value: 'compact', px: '16', label: '小', scale: 0.82, cssVar: 'var(--fs-16)' },
+  { value: 'standard', px: '20', label: '中', scale: 1, cssVar: 'var(--fs-20)' },
+  { value: 'comfort', px: '24', label: '大', scale: 1.16, cssVar: 'var(--fs-24)' },
+  { value: 'theater', px: '30', label: '特大', scale: 1.34, cssVar: 'var(--fs-30)' },
 ]
 
 export const NARRATION_SIZE_PX: Readonly<Record<NarrationSizeKey, NarrationSizePx>> = {

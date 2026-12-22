@@ -566,7 +566,8 @@ describe('Issue 4: 设置页未选模型/音色时的通用偏好保存与失败
       </TooltipProvider>,
     )
 
-    // Status bar has direct link to Host tab
+    // 不在主持人那一页时，提示旁边直接带过去
+    fireEvent.click(screen.getByRole('button', { name: '外观' }))
     const gotoHost = screen.getByTestId('settings-goto-host')
     fireEvent.click(gotoHost)
     expect(screen.getByTestId('settings-speech-speed-slider')).toBeInTheDocument()
@@ -582,11 +583,11 @@ describe('Issue 4: 设置页未选模型/音色时的通用偏好保存与失败
 
     // Next change fails -> rolls back optimistic state and displays a single inline alert
     shouldFail = true
-    const wideBtn = screen.getByRole('button', { name: '宽' })
+    const wideBtn = screen.getByRole('button', { name: '125%' })
     fireEvent.click(wideBtn)
     await act(async () => { await Promise.resolve() })
-    expect(sent).toHaveLength(2)
-    expect(sent[1].command).toBe('settings.save-preferences')
+    // 换大小先让窗口立刻变，再存
+    expect(sent.map(item => item.command)).toEqual(['settings.save-preferences', 'window.zoom', 'settings.save-preferences'])
     const alerts = screen.getAllByRole('alert')
     expect(alerts).toHaveLength(1)
     expect(wideBtn).toHaveAttribute('aria-pressed', 'false')
@@ -640,7 +641,7 @@ describe('Issue 5: 统一宿主诊断管线与实时状态渲染', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: '诊断' }))
-    expect(screen.getByText(/4 项正常 · 1 项需关注/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '一处 要处理' })).toBeInTheDocument()
     expect(screen.getByText(/未检测到音色|请检查语音配置/)).toBeInTheDocument()
 
     // Click rerun -> ONLY settings.check-diagnostics is dispatched (never check-voices / refresh-microphones / refresh-models)
@@ -664,11 +665,11 @@ describe('Issue 5: 统一宿主诊断管线与实时状态渲染', () => {
         <ProductionSettings state={updated} run={run} />
       </TooltipProvider>,
     )
-    expect(screen.getByText(/5 项正常 · 0 项需关注/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '都正常' })).toBeInTheDocument()
     expect(screen.getByText(/可用 3 个音色/)).toBeInTheDocument()
   })
 
-  it('宿主侧诊断检查中时，文档识别与听写修复引导卡的重新检查按钮保持禁用', () => {
+  it('宿主侧诊断检查中时，要处理的两件仍看得到，重新检查按钮保持禁用', () => {
     const run = vi.fn(async () => true)
     const snap = makeHostSnapshot({
       page: 'settings',
@@ -692,10 +693,8 @@ describe('Issue 5: 统一宿主诊断管线与实时状态渲染', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: '诊断' }))
-    const mineruCard = screen.getByRole('region', { name: '文档识别组件引导修复' })
-    expect(within(mineruCard).getByRole('button', { name: '重新检查' })).toBeDisabled()
-    const dictationCard = screen.getByRole('region', { name: '本机语音识别引导修复' })
-    expect(within(dictationCard).getByRole('button', { name: '重新检查' })).toBeDisabled()
+    expect(screen.getByRole('region', { name: '读 PDF要处理' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '听写要处理' })).toBeInTheDocument()
     expect(screen.getByTestId('diagnostics-rerun')).toBeDisabled()
   })
 })

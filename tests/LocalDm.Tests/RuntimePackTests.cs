@@ -10,7 +10,7 @@ public sealed class RuntimePackTests
     [Fact]
     public void Registry_roundtrips_and_user_content_never_becomes_a_system_instruction()
     {
-        Assert.Equal(2, ExperiencePack.Presets.Count);
+        Assert.Equal(3, ExperiencePack.Presets.Count);
         foreach (var item in ExperiencePack.Presets)
         {
             Assert.Equal(item, ExperiencePack.Read(item.Export()));

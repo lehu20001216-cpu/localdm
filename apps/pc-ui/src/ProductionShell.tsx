@@ -22,6 +22,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from './compone
 import { TooltipProvider } from './components/primitives/tooltip'
 import { OverlayRootProvider } from './components/primitives/overlay-root'
 import { ProductionBoot } from './ProductionBoot'
+import './generated/v2-pc.css'
 import { P5Settings } from './P5Settings'
 import { NARRATION_SIZE_OPTIONS, useNarrationSize, type NarrationSizeKey } from './narration-size'
 import { groupPhases } from './phase-groups'
@@ -2791,6 +2792,7 @@ function ProductionHost({
         }}
         onWindow={command => { void run({ command, payload: {} }) }}
         speech={hostSpeech}
+        speechScale={NARRATION_SIZE_OPTIONS.find(option => option.value === narrationSize)?.scale}
         reading={hostReading}
         groups={hostGroups}
         seats={hostSeats}
@@ -3073,6 +3075,7 @@ function ProductionHost({
 
 
 export function ProductionSettings({
+  top,
   effort, onSelectEffort, onOpenQr,
   state,
   run,
@@ -3082,6 +3085,7 @@ export function ProductionSettings({
   onToggleUiSound,
   checkMineruReadiness,
 }: {
+  top?: React.ComponentProps<typeof P5Settings>['top']
   effort?: React.ComponentProps<typeof P5Settings>['effort']
   onSelectEffort?: React.ComponentProps<typeof P5Settings>['onSelectEffort']
   onOpenQr?: () => void
@@ -3301,6 +3305,7 @@ export function ProductionSettings({
 
   return (
     <P5Settings
+      top={top}
       effort={effort}
       onSelectEffort={onSelectEffort}
       onOpenQr={onOpenQr}
@@ -3846,7 +3851,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const showBackdropControl = !!(state && inActiveHost && !launchScreen && publicHostBackdropHash(state))
   const isV3HostStage = Boolean(state && inActiveHost && !launchScreen)
   const isV3Library = Boolean(state && effectivePage === 'library')
-  const isV3FullPage = isV3HostStage || isV3Library
+  const isV3FullPage = isV3HostStage || isV3Library || effectivePage === 'settings'
   const hasControls = !!state && hasStageControlContent(state)
   const showStageControlTrigger = inActiveHost && hasControls && narrowDrawer
   const showNarrowDrawerHandle = inActiveHost && hasControls && narrowDrawer && !logOpen
@@ -4160,6 +4165,16 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     ? `${cnCount(seatCount)}位到齐，空着的座位可以开局后再加入`
     : '同一个 Wi-Fi，平板扫左边的码加入'
 
+  const pageTop: React.ComponentProps<typeof P5Settings>['top'] = {
+    onPage: page => navigate(page),
+    onTablets: () => {
+      if (tabletDialogAvailable) openQrModal()
+      else fireShellLocked('tablet.toggle', () => run({ command: 'tablet.toggle', payload: {} }))
+    },
+    onLight: toggleTheme,
+    onWindow: command => { void run({ command, payload: {} }) },
+  }
+
   const navPage: string = effectivePage
 
   const motionAttr = (state.setup.motion === false || appReducedMotion) ? 'off' : 'on'
@@ -4469,6 +4484,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
             />
           ) : effectivePage === 'settings' ? (
             <ProductionSettings
+              top={pageTop}
               effort={selectedEffort}
               onSelectEffort={chooseEffort}
               onOpenQr={tabletDialogAvailable ? openQrModal : undefined}
@@ -4502,15 +4518,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                     }
                   : null
               }
-              top={{
-                onPage: page => navigate(page),
-                onTablets: () => {
-                  if (tabletDialogAvailable) openQrModal()
-                  else fireShellLocked('tablet.toggle', () => run({ command: 'tablet.toggle', payload: {} }))
-                },
-                onLight: toggleTheme,
-                onWindow: command => { void run({ command, payload: {} }) },
-              }}
+              top={pageTop}
             />
           )}
         </main>

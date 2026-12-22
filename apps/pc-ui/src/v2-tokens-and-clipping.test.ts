@@ -16,13 +16,11 @@ describe('PC v2 统一主题令牌与防裁切容器守卫', () => {
   const tokensCss = stripComments(readCss('styles/v2-tokens.css'))
   const pcCss = stripComments(readCss('generated/v2-pc.css'))
   const bootCss = stripComments(readCss('styles/v2-boot.css'))
-  const settingsCss = stripComments(readCss('styles/v2-settings.css'))
   const importCss = stripComments(readCss('styles/v2-import.css'))
 
   it('所有 PC v2 样式表均从单一共享 v2-tokens.css 继承，无冲突 --bg/--acc 覆盖块', () => {
     expect(pcCss).toContain("@import '../styles/v2-tokens.css'")
     expect(bootCss).toContain("@import './v2-tokens.css'")
-    expect(settingsCss).toContain("@import './v2-tokens.css'")
     expect(importCss).toContain("@import './v2-tokens.css'")
 
     // Canonical night & day selectors live in v2-tokens.css
@@ -37,7 +35,6 @@ describe('PC v2 统一主题令牌与防裁切容器守卫', () => {
     // No conflicting --bg or --acc token override blocks in sibling stylesheets
     expect(pcCss).not.toMatch(/#dm-v2(?:\.day|:not\(\.day\))?\s*\{[^}]*--(?:bg|acc)\s*:/)
     expect(bootCss).not.toMatch(/--(?:bg|acc)\s*:/)
-    expect(settingsCss).not.toMatch(/--(?:bg|acc)\s*:/)
     expect(importCss).not.toMatch(/--(?:bg|acc)\s*:/)
   })
 
@@ -45,7 +42,6 @@ describe('PC v2 统一主题令牌与防裁切容器守卫', () => {
     const files = [
       ['generated/v2-pc.css', pcCss],
       ['styles/v2-boot.css', bootCss],
-      ['styles/v2-settings.css', settingsCss],
       ['styles/v2-import.css', importCss],
     ] as const
 
@@ -77,13 +73,6 @@ describe('PC v2 统一主题令牌与防裁切容器守卫', () => {
     expect(pcCss).toMatch(/#dm-v2 \.ask\{[^}]*bottom:206px;height:auto;min-height:64px;max-height:100px/)
     expect(pcCss).toMatch(/#dm-v2 \.ask textarea\{[^}]*field-sizing:content[^}]*max-height:84px/)
     expect(pcCss).toMatch(/#dm-v2 \.tools\{left:88px;top:676px\}/)
-  })
-
-  it('设置页 .p5-validation 移除 30px 裁切上限，.voices 使用可读最小列宽与横向滚动提示', () => {
-    expect(settingsCss).not.toMatch(/\.p5-validation\{[^}]*max-height:\s*30px/)
-    expect(settingsCss).toMatch(/\.p5-validation\{[^}]*max-height:120px[^}]*white-space:pre-wrap/)
-    expect(settingsCss).not.toMatch(/\.voices\{[^}]*grid-auto-columns:\s*12\.5%/)
-    expect(settingsCss).toMatch(/\.voices\{[^}]*grid-auto-columns:minmax\(184px,1fr\)[^}]*scrollbar-width:thin/)
   })
 
   it('导入向导 .wz .msg 预留右侧响应式净空，避免与 .ft1 按钮重叠', () => {

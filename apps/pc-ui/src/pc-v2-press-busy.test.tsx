@@ -546,12 +546,11 @@ describe('PC v2 样式表按压反馈与忙碌态守卫', () => {
     'generated/v2-pc.css',
     'styles/v2-boot.css',
     'styles/v2-import.css',
-    'styles/v2-settings.css',
     'styles/live-dispatch.css',
     'styles/live-recap.css',
   ]
 
-  it('全部六份 PC v2 样式表均定义 :active、:disabled、[aria-busy="true"] 与 prefers-reduced-motion 规则', () => {
+  it('全部 PC v2 样式表均定义 :active、:disabled、[aria-busy="true"] 与 prefers-reduced-motion 规则', () => {
     for (const rel of v2Stylesheets) {
       const css = readFileSync(path.join(srcRoot, rel), 'utf8')
       expect(css, `${rel} 应包含 :active 按压规则`).toMatch(/:active\b/)
