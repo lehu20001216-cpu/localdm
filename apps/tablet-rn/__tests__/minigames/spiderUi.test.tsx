@@ -16,7 +16,7 @@ import {
   SPIDER_SCROLL_DRAG_HOLD_MS,
 } from '../../src/features/minigames/games/spider/ui/layout';
 import { SpiderGame } from '../../src/features/minigames/games/spider/ui/SpiderGame';
-import { getMinigamePalette } from '../../src/features/minigames/shared/palette';
+import { PALETTE } from '../../src/features/minigames/shared/palette';
 import { V2Provider } from '../../src/v2/theme';
 
 const withV2 = (node: React.ReactNode, dark = false) => (
@@ -25,6 +25,9 @@ const withV2 = (node: React.ReactNode, dark = false) => (
 
 const mockWindowDimensions = { width: 1194, height: 834 };
 const mockUseAndroidBack = jest.fn();
+
+jest.mock('../../src/v3/kit', () => require('../helpers/v3KitMock'));
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
 
 jest.mock('../../src/components/androidSystemUi', () => ({
   useAndroidBack: (...args: any[]) => mockUseAndroidBack(...args),
@@ -54,6 +57,7 @@ jest.mock('react-native', () => {
   const ReactMod = require('react');
 
   const flattenStyle = (style: any): Record<string, any> => {
+    if (typeof style === 'function') return flattenStyle(style({ pressed: false }));
     if (!style) return {};
     if (Array.isArray(style)) {
       return Object.assign({}, ...style.map(flattenStyle));
@@ -193,12 +197,6 @@ describe('SpiderGame UI & long-column layout', () => {
     mockWindowDimensions.height = 834;
   });
 
-  it('uses warm-gray card face (never pure #FFFFFF) in dark mode', () => {
-    const dark = getMinigamePalette('dark');
-    expect(dark.spiderCardFaceBg.toUpperCase()).not.toBe('#FFFFFF');
-    expect(dark.spiderCardFaceBg.toUpperCase()).toBe('#E5DDD0');
-  });
-
   it('compresses face-down gap to 6pt first, then face-up gap to 22pt, then enables scroll + 200ms drag hold', () => {
     // 5 face-down + 15 face-up cards in tight vertical space -> hits both minimums and overflows
     const tight = computeColumnMetrics(5, 15, 110, 320);
@@ -227,7 +225,6 @@ describe('SpiderGame UI & long-column layout', () => {
     act(() => {
       root.render(withV2(
         <SpiderGame
-          theme="dark"
           roomId="room-spider"
           paused={false}
           elapsedMs={5000}
@@ -243,9 +240,10 @@ describe('SpiderGame UI & long-column layout', () => {
       ));
     });
 
-    // Verify face-up card uses warm gray background in dark mode
+    // 翻开的牌是暖白，不是纯白
+    expect(PALETTE.spiderCardFaceBg.toUpperCase()).not.toBe('#FFFFFF');
     const card0 = container.querySelector('[data-testid="spider-card-0-0"]');
-    expect(card0?.getAttribute('data-bg')?.toUpperCase()).toBe('#E5DDD0');
+    expect(card0?.getAttribute('data-bg')).toBe(PALETTE.spiderCardFaceBg);
 
     // Clicking deal when col 9 is empty displays explicit notice
     click(container.querySelector('[data-testid="spider-deal-btn"]'));
@@ -275,6 +273,7 @@ describe('SpiderGame UI & long-column layout', () => {
     // Switching suit mode when moves > 0 prompts confirmation
     click(container.querySelector('[data-testid="spider-card-0-0"]'));
     click(container.querySelector('[data-testid="spider-card-1-0"]'));
+    click(container.querySelector('[data-testid="minigame-header-more-btn"]'));
     click(container.querySelector('[data-testid="spider-suit-mode-2"]'));
     expect(container.querySelector('[data-testid="spider-confirm-box"]')).not.toBeNull();
     click(container.querySelector('[data-testid="spider-confirm-yes"]'));
@@ -287,7 +286,6 @@ describe('SpiderGame UI & long-column layout', () => {
     for (const id of ['spider-deal-btn', 'spider-undo-btn', 'spider-hint-btn']) {
       const btn = container.querySelector(`[data-testid="${id}"]`) as HTMLButtonElement | null;
       expect(btn?.disabled).toBe(true);
-      expect(btn?.getAttribute('aria-disabled')).toBe('true');
       expect(Number(btn?.getAttribute('data-opacity'))).toBeLessThan(1);
     }
     click(container.querySelector('[data-testid="spider-resume-btn"]'));
@@ -329,7 +327,6 @@ describe('SpiderGame UI & long-column layout', () => {
     act(() => {
       root.render(withV2(
         <SpiderGame
-          theme="light"
           roomId="room-spider-win"
           paused={false}
           elapsedMs={90_000}

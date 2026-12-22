@@ -17,7 +17,7 @@ import type {
   MinesweeperState,
 } from '../../src/features/minigames/games/minesweeper/core/types';
 import { safeDispatch } from '../../src/features/minigames/host/safeDispatch';
-import { MINIGAME_PALETTE } from '../../src/features/minigames/shared/palette';
+import { PALETTE } from '../../src/features/minigames/shared/palette';
 
 function createSeededRng(seed: number): () => number {
   let s = seed >>> 0;
@@ -377,15 +377,10 @@ describe('minesweeperCore pure logic', () => {
     expect(errors.length).toBe(illegalCases.length);
   });
 
-  it('guarantees WCAG 2.1 >= 4.5:1 contrast for mine numbers 1-8 against revealed cell background in light and dark themes', () => {
-    for (const mode of ['light', 'dark'] as const) {
-      const palette = MINIGAME_PALETTE[mode];
-      expect(palette.mineNumbers.length).toBe(8);
-      for (let i = 0; i < palette.mineNumbers.length; i += 1) {
-        const fg = palette.mineNumbers[i]!;
-        const ratio = wcagContrastRatio(fg, palette.mineCellRevealedBg);
-        expect(ratio).toBeGreaterThanOrEqual(4.5);
-      }
+  it('keeps mine numbers 1-8 at >= 4.5:1 contrast on a revealed cell', () => {
+    expect(PALETTE.mineNumbers).toHaveLength(8);
+    for (const ink of PALETTE.mineNumbers) {
+      expect(wcagContrastRatio(ink, PALETTE.mineCellRevealedBg)).toBeGreaterThanOrEqual(4.5);
     }
   });
 });

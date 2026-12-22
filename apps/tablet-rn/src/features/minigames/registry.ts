@@ -1,4 +1,4 @@
-import type { GameId, GameMeta, RegisteredGame } from './types';
+import type { GameId, RegisteredGame } from './types';
 import { DevDummyGame } from './games/_devDummy/DevDummyGame';
 import { isValidDevDummyState, type DevDummyState } from './games/_devDummy/core/devDummyCore';
 import { isValidMinesweeperState } from './games/minesweeper/core/minesweeperCore';
@@ -11,11 +11,6 @@ import { Match3Game } from './games/match3/ui/Match3Game';
 import { deserializeSpiderState, type SerializedSpiderState } from './games/spider/core';
 import { SpiderGame } from './games/spider/ui/SpiderGame';
 
-/**
- * 尚未接入的内置离线小游戏占位（4 款首批游戏均已正式上架，此处为空）。
- */
-export const COMING_SOON_GAMES: readonly GameMeta[] = [];
-
 const MINESWEEPER_REGISTRATION: RegisteredGame<MinesweeperState> = {
   meta: {
     id: 'minesweeper',
@@ -25,6 +20,7 @@ const MINESWEEPER_REGISTRATION: RegisteredGame<MinesweeperState> = {
   },
   Component: MinesweeperGame,
   validateState: isValidMinesweeperState,
+  note: (s) => (s.status === 'playing' ? HALFWAY : null),
 };
 
 const SUDOKU_REGISTRATION: RegisteredGame<SudokuState> = {
@@ -36,6 +32,7 @@ const SUDOKU_REGISTRATION: RegisteredGame<SudokuState> = {
   },
   Component: SudokuGame,
   validateState: (raw: unknown): raw is SudokuState => deserializeSudokuState(raw) !== null,
+  note: (s) => (s.status === 'playing' && (s.undoStack.length > 0 || s.hintsUsed > 0) ? HALFWAY : null),
 };
 
 const MATCH3_REGISTRATION: RegisteredGame<Match3PersistedState> = {
@@ -47,6 +44,7 @@ const MATCH3_REGISTRATION: RegisteredGame<Match3PersistedState> = {
   },
   Component: Match3Game,
   validateState: (raw: unknown): raw is Match3PersistedState => deserializeMatch3State(raw) !== null,
+  note: (s) => (s.bestScore > 0 ? `最高 ${s.bestScore.toLocaleString('en-US')}` : null),
 };
 
 const SPIDER_REGISTRATION: RegisteredGame<SerializedSpiderState> = {
@@ -58,6 +56,7 @@ const SPIDER_REGISTRATION: RegisteredGame<SerializedSpiderState> = {
   },
   Component: SpiderGame,
   validateState: (raw: unknown): raw is SerializedSpiderState => deserializeSpiderState(raw) !== null,
+  note: (s) => (s.status === 'playing' && s.moves > 0 ? HALFWAY : null),
 };
 
 const DEV_DUMMY_REGISTRATION: RegisteredGame<DevDummyState> = {
@@ -73,14 +72,16 @@ const DEV_DUMMY_REGISTRATION: RegisteredGame<DevDummyState> = {
   validateState: isValidDevDummyState,
 };
 
+const HALFWAY = '上次玩到一半';
+
 function isDevRuntime(): boolean {
   return typeof __DEV__ !== 'undefined' && Boolean(__DEV__);
 }
 
 export function getRegisteredGames(isDev = isDevRuntime()): readonly RegisteredGame<any>[] {
   const prodGames: readonly RegisteredGame<any>[] = [
-    MINESWEEPER_REGISTRATION,
     SUDOKU_REGISTRATION,
+    MINESWEEPER_REGISTRATION,
     MATCH3_REGISTRATION,
     SPIDER_REGISTRATION,
   ];

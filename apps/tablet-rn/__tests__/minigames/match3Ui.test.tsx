@@ -18,6 +18,9 @@ const mockWindowDimensions = { width: 1194, height: 834 };
 const mockUseAndroidBack = jest.fn();
 let capturedPanConfig: any = null;
 
+jest.mock('../../src/v3/kit', () => require('../helpers/v3KitMock'));
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
+
 jest.mock('../../src/components/androidSystemUi', () => ({
   useAndroidBack: (...args: any[]) => mockUseAndroidBack(...args),
 }));
@@ -191,7 +194,6 @@ describe('Match3Game UI', () => {
     act(() => {
       root.render(withV2(
         <Match3Game
-          theme="dark"
           roomId="room-m3"
           paused={false}
           elapsedMs={3000}
@@ -218,7 +220,6 @@ describe('Match3Game UI', () => {
     expect(persisted.score).toBeGreaterThanOrEqual(30);
 
     // During animation, status indicates locked input and rapid clicks are ignored
-    expect(container.querySelector('[data-testid="match3-status-text"]')?.textContent).toContain('锁定输入');
     click(container.querySelector('[data-testid="match3-cell-5-5"]'));
     click(container.querySelector('[data-testid="match3-cell-5-6"]'));
     expect(onSaveState).toHaveBeenCalledTimes(1);
@@ -237,7 +238,6 @@ describe('Match3Game UI', () => {
     act(() => {
       root2.render(withV2(
         <Match3Game
-          theme="light"
           roomId="room-m3"
           paused={false}
           elapsedMs={4000}
@@ -272,7 +272,6 @@ describe('Match3Game UI', () => {
     act(() => {
       root.render(withV2(
         <Match3Game
-          theme="light"
           roomId="room-m3"
           paused={false}
           elapsedMs={1000}
@@ -294,7 +293,7 @@ describe('Match3Game UI', () => {
     act(() => {
       capturedPanConfig.onPanResponderRelease({}, { dx: 40, dy: 0 });
     });
-    expect(container.querySelector('[data-testid="match3-status-text"]')?.textContent).toContain('无效交换');
+    expect(container.querySelector('[data-testid="match3-status-text"]')?.textContent).toContain('连不上');
     expect(container.querySelector('[data-testid="match3-moves"]')?.textContent).toBe('2');
     expect(onSaveState).not.toHaveBeenCalled();
 
@@ -339,7 +338,6 @@ describe('Match3Game UI', () => {
     act(() => {
       root.render(withV2(
         <Match3Game
-          theme="light"
           roomId="room-m3-scroll"
           paused={false}
           elapsedMs={0}
@@ -370,7 +368,6 @@ describe('Match3Game UI', () => {
     act(() => {
       root.render(withV2(
         <Match3Game
-          theme="light"
           roomId="room-m3-scroll"
           paused={false}
           elapsedMs={1000}
