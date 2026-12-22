@@ -1,29 +1,23 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MutableRefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties, MutableRefObject } from 'react'
 import { playUiSound } from './ui-sound'
 import {
-  computeShelfLayout,
   libraryRowKey,
   pickPersistedSelection,
   readLocalLastPlayed,
+  readPersistedPeople,
   readPersistedSelection,
   recordLocalLastPlayed,
-  shelfCoverUrl as resolveDetailCoverUrl,
+  shelfCoverUrl,
   sortShelfRows,
+  writePersistedPeople,
   writePersistedSelection,
 } from './shelf-layout'
-
-// shortcut: 用户 12-19 决定书架一律用书名占位、不显示封面图；要恢复就改回 shelf-layout 的 shelfCoverUrl
-const shelfCoverUrl = (url: string | null | undefined): null => (void url, null)
-import {
-  coverThemeToCssVars,
-  deriveCoverSurfaceTheme,
-  sampleCoverHexFromImage,
-} from './coverTheme'
+import { Library } from './v3/Library'
+import type { Book, BookAction, LibraryProps } from './v3/Library'
 import { LibraryCoverPicker } from './LibraryCoverPicker'
 import { Dialog, DialogContent, DialogTitle } from './components/primitives/dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/primitives/tabs'
-import bootLogoUrl from './assets/paletale.ico?url'
 import type { PcIntroRoleReview, PcIntroSource, PcLibraryIntroReview, PcLibraryPreview, PcLibraryRow, PcRoleStagePlan } from './webview2-adapter'
 import type { WebView2Adapter } from './webview2-adapter'
 import type { PcActionRequest, PcQuarantinedPackage } from './pc-shell-contract'
@@ -52,8 +46,6 @@ function statusLabel(status: 'confirmed' | 'pending' | 'missing' | undefined) {
   return status === 'confirmed' ? '已公开' : status === 'pending' ? '待确认' : '待确认'
 }
 
-const normalizeSearch = (text: string) => text.normalize('NFKC').trim().toLowerCase()
-
 function V2Svg({ path, className = 'i li' }: { path: string; className?: string }) {
   return (
     <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
@@ -62,18 +54,18 @@ function V2Svg({ path, className = 'i li' }: { path: string; className?: string 
   )
 }
 
-const ICON_PLUS = '<path d="M5 12h14" /><path d="M12 5v14" />'
-const ICON_GRID = '<rect width="7" height="7" x="3" y="3" rx="1" /><rect width="7" height="7" x="14" y="3" rx="1" /><rect width="7" height="7" x="14" y="14" rx="1" /><rect width="7" height="7" x="3" y="14" rx="1" />'
-const ICON_BOOK = '<path d="M12 7v14" /><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" />'
 const ICON_X = '<path d="M18 6 6 18" /><path d="m6 6 12 12" />'
 const ICON_PRV = '<path d="m15 18-6-6 6-6" />'
 const ICON_NX2 = '<path d="m9 18 6-6-6-6" />'
 
-const CAROUSEL_OFFSET_RATIOS = [0, 0.845, 1.38, 1.82, 2.16] as const
-const CAROUSEL_SCALES = [1, 0.52, 0.42, 0.36, 0.3] as const
 const NO_ROWS: readonly PcLibraryRow[] = []
 export const CATALOG_LOAD_TIMEOUT_MS = 10_000
 export const PREVIEW_LOAD_TIMEOUT_MS = 10_000
+
+export type ProductionLibraryActiveSession = Readonly<{
+  title: string
+  phaseTitle: string
+}>
 
 export function ProductionLibrary({
   adapter,
@@ -81,27 +73,28 @@ export function ProductionLibrary({
   lastSelectedPackageId,
   lightTheme,
   resetDetailNonce,
+  top,
+  importing,
+  activeSession,
+  importingProgress,
 }: {
   adapter: WebView2Adapter
   run: Run
   lastSelectedPackageId?: string | null
   lightTheme?: boolean
   resetDetailNonce?: number
+  top?: LibraryProps['top']
+  importing?: boolean
+  activeSession?: ProductionLibraryActiveSession | null
+  importingProgress?: Readonly<Record<string, number>>
 }) {
   // null 表示还没收到有效目录；只有宿主成功返回 [] 才是空书架。
   const [catalog, setRows] = useState<readonly PcLibraryRow[] | null>(null)
   const rows = catalog ?? NO_ROWS
   const [selected, setSelected] = useState<PcLibraryRow | null>(null)
+  const [people, setPeople] = useState<number>(() => readPersistedPeople() ?? 0)
   const [failedCovers, setFailedCovers] = useState<Record<string, boolean>>({})
-  const [sampledAccents, setSampledAccents] = useState<Record<string, string | null>>({})
-  const allOpener = useRef<HTMLButtonElement | null>(null)
   const [allOpen, setAllOpen] = useState(false)
-  const [allQuery, setAllQuery] = useState('')
-  const [arrivalKey, setArrivalKey] = useState('')
-  const [arrivalFill, setArrivalFill] = useState(0)
-  const [arrivalProgress, setArrivalProgress] = useState(0)
-  const [arrivalComplete, setArrivalComplete] = useState(false)
-  const [arrivalSettled, setArrivalSettled] = useState(false)
   const [previewCache, setPreviewCache] = useState<Record<string, PcLibraryPreview>>({})
   const [introReviewCache, setIntroReviewCache] = useState<Record<string, PcLibraryIntroReview>>(() => getIntroReviewSnapshot())
   const [localLastPlayed, setLocalLastPlayed] = useState<Record<string, number>>(() => readLocalLastPlayed())
@@ -109,17 +102,10 @@ export function ProductionLibrary({
   const [avatarError, setAvatarError] = useState('')
   const [quarantinedCount, setQuarantinedCount] = useState(0)
   const [quarantinedPackages, setQuarantinedPackages] = useState<readonly PcQuarantinedPackage[]>([])
-  const [playerFilter, setPlayerFilter] = useState<number | null>(null)
-  const [readinessFilter, setReadinessFilter] = useState<'all' | 'ready' | 'pending'>('all')
-  const [sortMode, setSortMode] = useState<'recent' | 'title' | 'players'>('recent')
-  const [loadingCatalog, setLoadingCatalog] = useState(false)
-  const [catalogFailed, setCatalogFailed] = useState(false)
   const catalogReqRef = useRef(0)
   const catalogTimeoutRef = useRef<number | null>(null)
   const catalogRetryTimerRef = useRef<number | null>(null)
   const [previewError, setPreviewError] = useState('')
-  const [loadingPreview, setLoadingPreview] = useState(false)
-  const [previewFailed, setPreviewFailed] = useState(false)
   const previewReqRef = useRef(0)
   const previewTimeoutRef = useRef<number | null>(null)
   const previewRetryTimerRef = useRef<number | null>(null)
@@ -132,13 +118,8 @@ export function ProductionLibrary({
   const [roleId, setRoleId] = useState<string | null>(null)
   const [flowIndex, setFlowIndex] = useState(0)
 
-  const viewportRef = useRef<HTMLDivElement | null>(null)
+  const drawerHostRef = useRef<HTMLDivElement | null>(null)
   const bd1Ref = useRef<HTMLDivElement | null>(null)
-  const reelRef = useRef<HTMLDivElement | null>(null)
-  const bookRefs = useRef<Record<string, HTMLButtonElement | null>>({})
-  const prevDeltaRef = useRef<Record<string, number>>({})
-  const wheelAtRef = useRef(0)
-  const shelfSourceBtnRef = useRef<HTMLButtonElement | null>(null)
   const drawerCloseRef = useRef<HTMLButtonElement | null>(null)
   const drawerTriggerRef = useRef<HTMLElement | null>(null)
   const shouldFocusDrawerRef = useRef(false)
@@ -151,15 +132,6 @@ export function ProductionLibrary({
   const [sourceChip, setSourceChip] = useState<SourcePageEntry | null>(null)
   const closeLightboxRef = useRef<(() => void) | null>(null)
   const prevResetNonceRef = useRef(resetDetailNonce ?? 0)
-  const timersRef = useRef<number[]>([])
-
-  const schedule = useCallback((callback: () => void, delay: number) => {
-    const timer = window.setTimeout(callback, delay)
-    timersRef.current.push(timer)
-    return timer
-  }, [])
-
-  useEffect(() => () => { timersRef.current.forEach(window.clearTimeout) }, [])
 
   const clearCatalogTimers = useCallback(() => {
     if (catalogTimeoutRef.current !== null) {
@@ -192,47 +164,47 @@ export function ProductionLibrary({
     const seq = attempt === 0 ? ++catalogReqRef.current : catalogReqRef.current
     if (attempt === 0) {
       setError('')
-      setLoadingCatalog(true)
     }
     catalogTimeoutRef.current = window.setTimeout(() => {
       if (catalogReqRef.current !== seq) return
       catalogReqRef.current += 1
       catalogTimeoutRef.current = null
-      setLoadingCatalog(false)
-      setCatalogFailed(true)
       setError('目录读取超时，请重试。')
     }, CATALOG_LOAD_TIMEOUT_MS)
     void adapter.listLibrary().then(list => {
       if (catalogReqRef.current !== seq) return
       clearCatalogTimers()
-      const previousCountText = window.sessionStorage.getItem('paletale-pc-library-count')
-      const previousCount = previousCountText === null ? null : Number(previousCountText)
-      if (previousCount === 0 && list.length === 1) {
-        const arrival = (lastSelectedPackageId ? list.find(row => row.key.packageId === lastSelectedPackageId) : undefined) ?? list[0]
-        setArrivalKey(libraryRowKey(arrival.key))
-        setArrivalFill(0)
-        setArrivalProgress(0)
-        setArrivalComplete(false)
-        setArrivalSettled(false)
-      } else {
-        setArrivalKey('')
-      }
-      window.sessionStorage.setItem('paletale-pc-library-count', String(list.length))
+      const sorted = sortShelfRows(list, true, readLocalLastPlayed())
       setRows(list)
       setQuarantinedCount(typeof adapter.getQuarantinedCount === 'function' ? adapter.getQuarantinedCount() : 0)
       setQuarantinedPackages(typeof adapter.getQuarantinedPackages === 'function' ? adapter.getQuarantinedPackages() : [])
       setError('')
-      setCatalogFailed(false)
-      setLoadingCatalog(false)
-      if (list.length === 0) { setSelected(null); setDrawerOpen(false); return }
+      if (list.length === 0) {
+        setSelected(null)
+        setDrawerOpen(false)
+        return
+      }
+      const persistedPeople = readPersistedPeople() ?? 0
+      const effectivePeople = persistedPeople > 0 && sorted.some(row => row.playerCount === persistedPeople)
+        ? persistedPeople
+        : 0
+      if (effectivePeople !== persistedPeople) {
+        writePersistedPeople(effectivePeople)
+      }
+      setPeople(effectivePeople)
       setSelected(previous => {
+        let chosen: PcLibraryRow | null = null
         if (previous) {
-          const matched = list.find(row => libraryRowKey(row.key) === libraryRowKey(previous.key))
-          if (matched) return matched
+          chosen = sorted.find(row => libraryRowKey(row.key) === libraryRowKey(previous.key)) ?? null
         }
-        const picked = pickPersistedSelection(list, readPersistedSelection(), lastSelectedPackageId)
-        if (picked) writePersistedSelection(picked)
-        return picked
+        if (!chosen) {
+          chosen = pickPersistedSelection(sorted, readPersistedSelection(), lastSelectedPackageId)
+        }
+        if (effectivePeople > 0 && chosen && chosen.playerCount !== effectivePeople) {
+          chosen = sorted.find(row => row.playerCount === effectivePeople) ?? chosen
+        }
+        if (chosen) writePersistedSelection(chosen)
+        return chosen
       })
     }).catch((err: unknown) => {
       if (catalogReqRef.current !== seq) return
@@ -245,8 +217,6 @@ export function ProductionLibrary({
         }, 40)
         return
       }
-      setLoadingCatalog(false)
-      setCatalogFailed(true)
       setError(message === 'timeout' ? '目录读取超时，请重试。' : '目录读取失败，请重试。')
     })
   }, [adapter, clearCatalogTimers, lastSelectedPackageId])
@@ -258,15 +228,6 @@ export function ProductionLibrary({
       clearCatalogTimers()
     }
   }, [clearCatalogTimers, loadCatalog])
-
-  useEffect(() => {
-    if (!arrivalKey) return
-    const fill = schedule(() => setArrivalFill(100), 120)
-    const settled = schedule(() => { setArrivalComplete(true); playUiSound('land') }, 1750)
-    const progress = schedule(() => setArrivalProgress(72), 1950)
-    const done = schedule(() => playUiSound('done'), 4200)
-    return () => { window.clearTimeout(fill); window.clearTimeout(settled); window.clearTimeout(progress); window.clearTimeout(done) }
-  }, [arrivalKey, schedule])
 
   const selectedKey = selected ? libraryRowKey(selected.key) : ''
   const { isPending, fireLocked } = usePendingActions()
@@ -288,14 +249,11 @@ export function ProductionLibrary({
     const seq = attempt === 0 ? ++previewReqRef.current : previewReqRef.current
     if (attempt === 0) {
       setPreviewError('')
-      setLoadingPreview(true)
     }
     previewTimeoutRef.current = window.setTimeout(() => {
       if (previewReqRef.current !== seq) return
       previewReqRef.current += 1
       previewTimeoutRef.current = null
-      setLoadingPreview(false)
-      setPreviewFailed(true)
       setPreviewError('预览读取超时，请重试。')
     }, PREVIEW_LOAD_TIMEOUT_MS)
     void adapter.previewLibrary(row.key).then(data => {
@@ -306,8 +264,6 @@ export function ProductionLibrary({
       }
       setPreviewCache(prev => ({ ...prev, [key]: data }))
       setPreviewError('')
-      setPreviewFailed(false)
-      setLoadingPreview(false)
     }).catch((err: unknown) => {
       if (previewReqRef.current !== seq) return
       if (previewTimeoutRef.current !== null) {
@@ -322,8 +278,6 @@ export function ProductionLibrary({
         }, 40)
         return
       }
-      setLoadingPreview(false)
-      setPreviewFailed(true)
       setPreviewError(message === 'timeout' ? '预览读取超时，请重试。' : '预览读取失败，请重试。')
     })
   }, [adapter])
@@ -333,13 +287,10 @@ export function ProductionLibrary({
       previewReqRef.current += 1
       clearPreviewTimers()
       setPreviewError('')
-      setPreviewFailed(false)
-      setLoadingPreview(false)
       return
     }
     const key = libraryRowKey(selected.key)
     let live = true
-    setPreviewFailed(false)
     loadPreviewForRow(selected)
     const loadIntroReview = (attempt = 0) => {
       void adapter.getIntroReview(selected.key)
@@ -368,39 +319,11 @@ export function ProductionLibrary({
     }
   }, [adapter, clearPreviewTimers, loadPreviewForRow, selected])
 
-  const playerCounts = useMemo(() => {
-    const counts = new Set<number>()
-    for (const row of rows) {
-      if (row.playerCount > 0) counts.add(row.playerCount)
-    }
-    return [...counts].sort((a, b) => a - b)
-  }, [rows])
-
-  const hasActiveFilter = playerFilter !== null || readinessFilter !== 'all'
-
-  const displayedRows = useMemo(() => {
-    let list = sortShelfRows(rows, rows.length > 4, localLastPlayed)
-    if (playerFilter !== null) {
-      list = list.filter(row => row.playerCount === playerFilter)
-    }
-    if (readinessFilter === 'ready') {
-      list = list.filter(row => row.canStart)
-    } else if (readinessFilter === 'pending') {
-      list = list.filter(row => !row.canStart)
-    }
-    if (sortMode === 'title') {
-      list = [...list].sort((a, b) => a.title.localeCompare(b.title, 'zh-Hans-CN'))
-    } else if (sortMode === 'players') {
-      list = [...list].sort((a, b) => a.playerCount - b.playerCount || a.title.localeCompare(b.title, 'zh-Hans-CN'))
-    }
-    return list
-  }, [rows, localLastPlayed, playerFilter, readinessFilter, sortMode])
-  const empty = (rows.length === 0 && !hasActiveFilter) || (Boolean(arrivalKey) && !arrivalSettled)
-  const selIndex = useMemo(() => {
-    if (!selectedKey || displayedRows.length === 0) return 0
-    const idx = displayedRows.findIndex(r => libraryRowKey(r.key) === selectedKey)
-    return idx >= 0 ? idx : 0
-  }, [displayedRows, selectedKey])
+  const sortedRows = useMemo(
+    () => sortShelfRows(rows, true, localLastPlayed),
+    [rows, localLastPlayed],
+  )
+  const empty = catalog !== null && rows.length === 0
 
   const selectBook = useCallback((row: PcLibraryRow) => {
     setError('')
@@ -416,9 +339,22 @@ export function ProductionLibrary({
       setRoleId(null)
       setFlowIndex(0)
       writePersistedSelection(row)
-      void adapter.command({ command: 'library.select', payload: row.key }).catch(() => {})
+      if (typeof adapter.command === 'function') {
+        void adapter.command({ command: 'library.select', payload: row.key }).catch(() => {})
+      }
     }
   }, [adapter, selectedKey])
+
+  const handlePeopleChange = useCallback((next: number) => {
+    setPeople(next)
+    writePersistedPeople(next)
+    const firstMatch = next === 0
+      ? sortedRows[0]
+      : sortedRows.find(row => row.playerCount === next) ?? sortedRows[0]
+    if (firstMatch) {
+      selectBook(firstMatch)
+    }
+  }, [sortedRows, selectBook])
 
   const openDrawer = useCallback((trigger?: HTMLElement | null) => {
     drawerTriggerRef.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
@@ -426,14 +362,6 @@ export function ProductionLibrary({
     setDrawerOpen(true)
     playUiSound('tap')
   }, [])
-
-  function openArrivedBook(trigger?: HTMLElement | null) {
-    const row = rows.find(item => libraryRowKey(item.key) === arrivalKey)
-    if (!row) return
-    setArrivalSettled(true)
-    selectBook(row)
-    openDrawer(trigger)
-  }
 
   const closeDrawer = useCallback((returnFocus = true) => {
     pendingRoleFocusRef.current = null
@@ -553,18 +481,15 @@ export function ProductionLibrary({
     }
     if (!shouldReturnDrawerFocusRef.current) return
     shouldReturnDrawerFocusRef.current = false
-    const target = drawerTriggerRef.current
+    const rawTarget = drawerTriggerRef.current
     drawerTriggerRef.current = null
+    const target = rawTarget && rawTarget !== document.body && rawTarget.isConnected && !rawTarget.closest('[inert]')
+      ? rawTarget
+      : document.querySelector<HTMLElement>('.now1 button.tx')
     if (target && target.isConnected && !target.closest('[inert]')) {
       target.focus()
-      return
     }
-    if (shelfSourceBtnRef.current && shelfSourceBtnRef.current.isConnected) {
-      shelfSourceBtnRef.current.focus()
-      return
-    }
-    if (selectedKey) bookRefs.current[selectedKey]?.focus()
-  }, [drawerOpen, selectedKey])
+  }, [drawerOpen])
 
   useEffect(() => {
     if (!drawerOpen || view !== 'roles') return
@@ -580,13 +505,6 @@ export function ProductionLibrary({
       roleCardRefs.current[targetKey]?.focus()
     }
   }, [drawerOpen, view, roleId])
-
-  useEffect(() => {
-    if (!allOpen && allOpener.current) {
-      allOpener.current.focus({ preventScroll: true })
-      allOpener.current = null
-    }
-  }, [allOpen])
 
   useEffect(() => {
     const nextNonce = resetDetailNonce ?? 0
@@ -613,61 +531,7 @@ export function ProductionLibrary({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [empty, selected, drawerOpen, allOpen, view, roleId, closeRole, closeDrawer])
 
-  useEffect(() => {
-    const reel = reelRef.current
-    if (empty || !reel || allOpen || drawerOpen || displayedRows.length <= 1) return
-    const onWheel = (event: WheelEvent) => {
-      const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY)
-      if (!horizontal && !event.shiftKey) return
-      const delta = horizontal ? event.deltaX : event.deltaY
-      if (Math.abs(delta) < 8) return
-      event.preventDefault()
-      const now = performance.now()
-      if (now - wheelAtRef.current < 220) return
-      wheelAtRef.current = now
-      const n = displayedRows.length
-      const nextIdx = (selIndex + (delta > 0 ? 1 : n - 1)) % n
-      const next = displayedRows[nextIdx]
-      if (next) selectBook(next)
-    }
-    reel.addEventListener('wheel', onWheel, { passive: false })
-    return () => reel.removeEventListener('wheel', onWheel)
-  }, [empty, allOpen, drawerOpen, displayedRows, selIndex, selectBook])
-
-  function handleBookKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, index: number) {
-    const count = displayedRows.length
-    if (count === 0) return
-    if (event.key === 'Enter') {
-      event.preventDefault()
-      const current = displayedRows[index]
-      if (current) {
-        selectBook(current)
-        openDrawer(event.currentTarget)
-      }
-      return
-    }
-    // 新书架是单排；键盘仍按旧书架每排容量做上下跳转。
-    const stage = reelRef.current
-    const { per } = computeShelfLayout(stage?.clientWidth || 1200, stage?.clientHeight || 560, count, { topInset: 0, bottomInset: 0 })
-    const target = {
-      ArrowUp: index - per,
-      ArrowDown: index + per,
-      ArrowRight: Math.min(count - 1, index + 1),
-      ArrowLeft: Math.max(0, index - 1),
-      Home: 0,
-      End: count - 1,
-    }[event.key]
-    if (target === undefined || target === index || target < 0 || target >= count) return
-    event.preventDefault()
-    const next = displayedRows[target]
-    if (next) {
-      selectBook(next)
-      const key = libraryRowKey(next.key)
-      requestAnimationFrame(() => bookRefs.current[key]?.focus({ preventScroll: true }))
-    }
-  }
-
-  function startOrContinue(row: PcLibraryRow) {
+  const startOrContinue = useCallback((row: PcLibraryRow) => {
     if (!row.canStart) {
       fireLocked('library.start', () => run({ command: 'library.resume', payload: row.key }))
       return
@@ -676,11 +540,11 @@ export function ProductionLibrary({
       setLocalLastPlayed(recordLocalLastPlayed(row.key.packageId))
       return run({ command: 'library.open', payload: row.key })
     })
-  }
+  }, [fireLocked, run])
 
-  function renderCover(row: PcLibraryRow, allowDetailCover = false) {
+  function renderDetailCover(row: PcLibraryRow) {
     const key = libraryRowKey(row.key)
-    const url = allowDetailCover ? resolveDetailCoverUrl(row.coverUrl) : shelfCoverUrl(row.coverUrl)
+    const url = shelfCoverUrl(row.coverUrl)
     const accent = row.accentColor && /^#[a-f0-9]{6}$/i.test(row.accentColor) ? row.accentColor : null
     if (url && !failedCovers[key]) {
       return (
@@ -689,18 +553,6 @@ export function ProductionLibrary({
             src={url}
             alt=""
             draggable={false}
-            ref={el => {
-              if (el && el.complete && el.naturalWidth > 0 && !accent && sampledAccents[key] === undefined) {
-                const sampled = sampleCoverHexFromImage(el)
-                setSampledAccents(prev => (prev[key] === undefined ? { ...prev, [key]: sampled } : prev))
-              }
-            }}
-            onLoad={event => {
-              if (!accent && sampledAccents[key] === undefined) {
-                const sampled = sampleCoverHexFromImage(event.currentTarget)
-                setSampledAccents(prev => (prev[key] === undefined ? { ...prev, [key]: sampled } : prev))
-              }
-            }}
             onError={() => setFailedCovers(prev => ({ ...prev, [key]: true }))}
           />
         </span>
@@ -729,51 +581,121 @@ export function ProductionLibrary({
     )
   }
 
-  const arrivingRow = arrivalKey ? rows.find(item => libraryRowKey(item.key) === arrivalKey) ?? selected : selected
-  const activeAccent = selected?.accentColor && /^#[a-f0-9]{6}$/i.test(selected.accentColor) ? selected.accentColor : null
-  const selectedKeyForSurface = selected ? libraryRowKey(selected.key) : ''
-  const selectedCoverUrl = selected ? shelfCoverUrl(selected.coverUrl) : null
-  const selectedCoverFailed = Boolean(selectedCoverUrl && failedCovers[selectedKeyForSurface])
-  const sampledAccent = selectedKeyForSurface ? sampledAccents[selectedKeyForSurface] ?? null : null
-  const resolvedAccent = activeAccent ?? sampledAccent
-  // 无封面、封面加载失败或原画取不出有效主色时，统一回退到第二版默认语义底色，避免出现杂色/酒红光斑。
-  const useFallbackSurface = rows.length === 0 || !selected || selectedCoverFailed || !resolvedAccent
-  const isLightMode = lightTheme ?? (typeof document !== 'undefined'
-    && (document.documentElement.dataset.theme === 'light'
-      || Boolean(document.getElementById('dm-v2')?.classList.contains('day'))))
-  const coverTheme = !useFallbackSurface && resolvedAccent ? deriveCoverSurfaceTheme(resolvedAccent) : null
-  const coverCssVars = coverTheme ? coverThemeToCssVars(coverTheme, isLightMode) : null
-  const viewportStyle = (coverCssVars ?? (!useFallbackSurface && resolvedAccent ? { '--glow': resolvedAccent } : {})) as CSSProperties
-
-  useLayoutEffect(() => {
-    const shell = viewportRef.current?.closest('.app-shell') as HTMLElement | null
-    if (!shell) return
-    const frame = shell.closest('.v2-viewport-frame') as HTMLElement | null
-    const managedProps = ['--bg', '--pop', '--veil', '--glow', '--v2-cover-acc-night', '--v2-cover-acc-day', '--on'] as const
-    const activeVars = coverCssVars ?? (!useFallbackSurface && resolvedAccent ? { '--glow': resolvedAccent } : null)
-    for (const prop of managedProps) {
-      const val = activeVars?.[prop]
-      if (val) {
-        shell.style.setProperty(prop, val)
-        frame?.style.setProperty(prop, val)
-      } else {
-        shell.style.removeProperty(prop)
-        frame?.style.removeProperty(prop)
-      }
+  const matchedStoppedKey = useMemo(() => {
+    if (!activeSession || !activeSession.phaseTitle.trim()) return null
+    const matches = sortedRows.filter(row => row.title === activeSession.title)
+    if (matches.length === 1) return libraryRowKey(matches[0].key)
+    if (matches.length > 1 && lastSelectedPackageId) {
+      const exact = matches.find(row => row.key.packageId === lastSelectedPackageId)
+      if (exact) return libraryRowKey(exact.key)
     }
-    return () => {
-      for (const prop of managedProps) {
-        shell.style.removeProperty(prop)
-        frame?.style.removeProperty(prop)
-      }
-    }
-  }, [coverCssVars, useFallbackSurface, resolvedAccent])
+    return null
+  }, [activeSession, sortedRows, lastSelectedPackageId])
 
-  const needle = normalizeSearch(allQuery)
-  const allMatches = useMemo(
-    () => displayedRows.map((row, index) => ({ row, index })).filter(({ row }) => normalizeSearch(row.title).includes(needle)),
-    [displayedRows, needle],
-  )
+  const getRowProgress = useCallback((row: PcLibraryRow): number | undefined => {
+    if (!importingProgress) return undefined
+    const key = libraryRowKey(row.key)
+    const value = importingProgress[key] ?? importingProgress[row.key.packageId]
+    return typeof value === 'number' && Number.isFinite(value)
+      ? Math.max(0, Math.min(100, value))
+      : undefined
+  }, [importingProgress])
+
+  const v3Books: readonly Book[] | null = useMemo(() => {
+    if (catalog === null) return null
+    return sortedRows.map(row => {
+      const key = libraryRowKey(row.key)
+      const rowPreview = previewCache[key]
+      const rowIntro = introReviewCache[key]
+      const about = rowIntro?.synopsisText?.trim() || rowPreview?.synopsis?.trim() || undefined
+      const firstBlocker = rowPreview?.readinessBlockers?.find(item => item.trim().length > 0)?.trim()
+      const missing = row.canStart
+        ? undefined
+        : firstBlocker || row.readinessSummary?.trim() || '准备未完成'
+      const stopped = matchedStoppedKey === key && activeSession ? activeSession.phaseTitle.trim() : undefined
+      const progress = getRowProgress(row)
+      return {
+        id: key,
+        title: row.title,
+        players: row.playerCount,
+        cover: shelfCoverUrl(row.coverUrl),
+        tone: row.accentColor ?? null,
+        about,
+        stopped,
+        missing,
+        progress,
+      }
+    })
+  }, [catalog, sortedRows, previewCache, introReviewCache, matchedStoppedKey, activeSession, getRowProgress])
+
+  const selectedProgress = selected ? getRowProgress(selected) : undefined
+
+  const actions: readonly BookAction[] = useMemo(() => {
+    if (!selected) return []
+    if (selectedProgress !== undefined) {
+      return [{ label: '看原件', onPress: () => openDrawer() }]
+    }
+    return [
+      {
+        label: selected.canStart ? '开局' : '继续准备',
+        onPress: () => startOrContinue(selected),
+        busy: startPending,
+      },
+      {
+        label: '看原件',
+        onPress: () => openDrawer(),
+      },
+    ]
+  }, [selected, selectedProgress, startOrContinue, startPending, openDrawer])
+
+  const handleOpenBook = useMemo(() => {
+    if (!selected || selectedProgress !== undefined) return undefined
+    return (id: string) => {
+      const target = sortedRows.find(row => libraryRowKey(row.key) === id) ?? selected
+      if (!target || getRowProgress(target) !== undefined) return
+      startOrContinue(target)
+    }
+  }, [selected, selectedProgress, sortedRows, getRowProgress, startOrContinue])
+
+  const handlePickById = useCallback((id: string) => {
+    const row = sortedRows.find(item => libraryRowKey(item.key) === id)
+    if (row) selectBook(row)
+  }, [sortedRows, selectBook])
+
+  const handleImport = useCallback(() => {
+    fireLocked('wizard.open', () => run({ command: 'wizard.open', payload: {} }))
+  }, [fireLocked, run])
+
+  const handleDrop = useMemo(() => {
+    if (typeof adapter.supportsHostDropObjects !== 'function' || !adapter.supportsHostDropObjects()) {
+      return undefined
+    }
+    return (files: DataTransfer) => {
+      const dropped = Array.from(files.files ?? [])
+      if (dropped.length === 0) return
+      fireLocked('wizard.open', () => adapter.dropImportFolder(dropped).then(() => true, () => false))
+    }
+  }, [adapter, fireLocked])
+
+  const resolvedTop: LibraryProps['top'] = useMemo(() => top ?? {
+    onPage: () => {},
+    onTablets: () => {},
+    onLight: () => {},
+    onWindow: command => { void run({ command, payload: {} }) },
+  }, [top, run])
+
+  const libraryError: LibraryProps['error'] = useMemo(() => {
+    if (error) return { text: error, onRetry: () => loadCatalog() }
+    if (previewError) {
+      return selected
+        ? { text: previewError, onRetry: () => loadPreviewForRow(selected) }
+        : { text: previewError }
+    }
+    return undefined
+  }, [error, previewError, selected, loadCatalog, loadPreviewForRow])
+
+  const damagedCount = quarantinedCount || quarantinedPackages.length || undefined
+  const v3Tone: 'lit' | 'dim' = lightTheme === false ? 'dim' : 'lit'
 
   const readinessLabel = selected?.readinessSummary?.trim() || '准备未完成'
   const readinessBlockers = !selected || selected.canStart
@@ -790,386 +712,33 @@ export function ProductionLibrary({
         selected?.canStart ? null : readinessLabel,
       ].filter(Boolean).join('　')
 
-  const factsText = selected
-    ? selected.canStart
-      ? `${cnNumber(selected.playerCount)}人${preview?.phases.length ? `，${cnNumber(preview.phases.length)}环` : ''}`
-      : `${cnNumber(selected.playerCount)}人，${readinessLabel}`
-    : ''
-
   const currentPhase = preview?.phases[flowIndex] ?? preview?.phases[0] ?? null
   const synopsisSources = introReview?.synopsisSources ?? []
 
-  if (catalog === null) {
-    return (
-      <div ref={viewportRef} className="sc on v2-pc-viewport v2-boot" style={{ height: '100%' }} data-testid="production-library">
-        <div className="bd" aria-hidden="true" />
-        <div className="bt0" role={error ? 'alert' : 'status'}>
-          <div className="lg0"><img src={bootLogoUrl} alt="" /></div>
-          <h1>{error || '正在连接宿主服务'}</h1>
-          {(error || catalogFailed) && (
-            <button
-              type="button"
-              className="tx on"
-              disabled={loadingCatalog}
-              aria-busy={loadingCatalog || undefined}
-              onClick={() => loadCatalog()}
-            >
-              {loadingCatalog ? '正在读取…' : '重新读取目录'}
-            </button>
-          )}
-        </div>
-      </div>
-    )
-  }
-
   return (
-    <div
-      ref={viewportRef}
-      className={'sc on v2-pc-viewport' + (drawerOpen && !empty ? ' open' : '')}
-      data-gl={!empty && !useFallbackSurface ? String(selIndex % 7) : '0'}
-      data-fallback={useFallbackSurface ? 'true' : undefined}
-      style={viewportStyle}
-      data-testid="production-library"
+    <Library
+      tone={v3Tone}
+      top={resolvedTop}
+      books={v3Books}
+      picked={selectedKey}
+      onPick={handlePickById}
+      people={people}
+      onPeople={handlePeopleChange}
+      actions={actions}
+      onOpen={handleOpenBook}
+      all={{ open: allOpen, onToggle: setAllOpen }}
+      onImport={handleImport}
+      onDrop={handleDrop}
+      importing={Boolean(importing || openWizardPending)}
+      error={libraryError}
+      damaged={damagedCount}
     >
-      <div className="bd" aria-hidden="true" />
-      {(error || previewError || (previewFailed && loadingPreview)) && (
-        <div role={error || previewError ? 'alert' : 'status'} className="v2-lib-error">
-          <span>{error || previewError || '正在重新读取预览…'}</span>
-          {selected && (previewError || (previewFailed && loadingPreview)) && (
-            <button
-              type="button"
-              className="v2-lib-error-retry"
-              disabled={loadingPreview}
-              aria-busy={loadingPreview || undefined}
-              onClick={() => loadPreviewForRow(selected)}
-            >
-              {loadingPreview ? '正在读取…' : '重试'}
-            </button>
-          )}
-        </div>
-      )}
-      {(quarantinedCount > 0 || quarantinedPackages.length > 0) && (
-        <div role="status" className="v2-lib-error" data-testid="library-quarantined-banner">
-          <span>
-            已隔离 {quarantinedCount || quarantinedPackages.length} 个损坏或无法读取的剧本包（原文件未改动，请检查剧本包目录）。
-          </span>
-        </div>
-      )}
-
-        {empty ? (
-          <div className="none" data-testid="shelf-empty">
-            {arrivalKey ? (
-              <div className={'slot' + (arrivalComplete ? ' filled prog' : ' filling')} aria-hidden={false}>
-                <div
-                  className="book-body"
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`${arrivingRow?.title ?? '新剧本'}，打开剧本详情`}
-                  style={{ '--fh': `${arrivalFill}%` } as CSSProperties}
-                  onClick={event => openArrivedBook(event.currentTarget)}
-                  onKeyDown={event => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault()
-                      openArrivedBook(event.currentTarget)
-                    }
-                  }}
-                >
-                  <span className="bt">{arrivingRow?.title ?? '新剧本'}</span>
-                </div>
-                <div className="bprog"><i style={{ '--pw': `${arrivalProgress}%` } as CSSProperties} /></div>
-              </div>
-            ) : (
-              <div className="slot" aria-hidden="true">
-                <V2Svg path={ICON_PLUS} className="i li" />
-              </div>
-            )}
-            <h1 data-testid="shelf-empty-title">架上还空着</h1>
-            <button
-              type="button"
-              className="cta"
-              data-testid="shelf-empty-cta"
-              aria-label="导入剧本"
-              disabled={openWizardPending}
-              aria-busy={openWizardPending || undefined}
-              onClick={() => fireLocked('wizard.open', () => run({ command: 'wizard.open', payload: {} }))}
-            >
-              导入
-            </button>
-          </div>
-        ) : (
-          <>
-            {selected && (() => {
-              const titleChars = [...selected.title]
-              const ttlFs = Math.min(160, 490 / Math.max(1, titleChars.length) / 1.1)
-              return (
-                <div id="tt">
-                  <h1
-                    className="ttl"
-                    title={selected.title}
-                    style={{ fontSize: ttlFs }}
-                  >
-                    {titleChars.map((ch, k) => (
-                      <span key={`${selectedKey}-${k}`} style={{ animationDelay: `${k * 60}ms` }}>{ch}</span>
-                    ))}
-                  </h1>
-                </div>
-              )
-            })()}
-
-            {rows.length > 1 && (
-              <div
-                role="region"
-                aria-label="剧本筛选与排序"
-                data-testid="library-filter-bar"
-                style={{
-                  position: 'absolute',
-                  left: '50%',
-                  bottom: 24,
-                  transform: 'translateX(-50%)',
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 10,
-                  padding: '4px 12px',
-                  maxWidth: 'min(760px, calc(100% - 480px))',
-                  zIndex: 12,
-                }}
-              >
-                <div role="group" aria-label="按人数筛选" style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 8 }}>
-                  <button
-                    type="button"
-                    className={playerFilter === null ? 'tx on' : 'tx'}
-                    aria-pressed={playerFilter === null}
-                    onClick={() => setPlayerFilter(null)}
-                  >
-                    全部人数
-                  </button>
-                  {playerCounts.map(count => (
-                    <button
-                      key={count}
-                      type="button"
-                      className={playerFilter === count ? 'tx on' : 'tx'}
-                      aria-pressed={playerFilter === count}
-                      onClick={() => setPlayerFilter(prev => (prev === count ? null : count))}
-                    >
-                      {cnNumber(count)}人
-                    </button>
-                  ))}
-                </div>
-                <div role="group" aria-label="按就绪状态筛选" style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 8 }}>
-                  {([
-                    ['all', '全部状态'],
-                    ['ready', '可开局'],
-                    ['pending', '待准备'],
-                  ] as const).map(([value, label]) => (
-                    <button
-                      key={value}
-                      type="button"
-                      className={readinessFilter === value ? 'tx on' : 'tx'}
-                      aria-pressed={readinessFilter === value}
-                      onClick={() => setReadinessFilter(value)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
-                  <span>排序</span>
-                  <select
-                    aria-label="剧本排序"
-                    data-testid="library-sort-select"
-                    value={sortMode}
-                    onChange={event => setSortMode(event.target.value as 'recent' | 'title' | 'players')}
-                    style={{
-                      background: 'transparent',
-                      color: 'inherit',
-                      border: '1px solid currentColor',
-                      borderRadius: 6,
-                      padding: '2px 6px',
-                      fontSize: 13,
-                    }}
-                  >
-                    <option value="recent">最近游玩</option>
-                    <option value="title">按标题</option>
-                    <option value="players">按人数</option>
-                  </select>
-                </label>
-              </div>
-            )}
-
-            {displayedRows.length === 0 ? (
-              <div className="none" data-testid="shelf-filter-empty" role="status">
-                <p>没有符合筛选条件的剧本</p>
-                <button
-                  type="button"
-                  className="tx on"
-                  onClick={() => {
-                    setPlayerFilter(null)
-                    setReadinessFilter('all')
-                  }}
-                >
-                  重置筛选
-                </button>
-              </div>
-            ) : (
-            <div
-              ref={reelRef}
-              className="reel"
-              role="listbox"
-              aria-label="剧本架"
-              data-testid="shelf"
-            >
-              {displayedRows.map((row, index) => {
-                const key = libraryRowKey(row.key)
-                const isSelected = index === selIndex
-                const n = displayedRows.length
-                let d = index - selIndex
-                if (n >= 4) {
-                  d = ((d % n) + n) % n
-                  if (d > n / 2) d -= n
-                }
-                const prevD = prevDeltaRef.current[key] ?? d
-                prevDeltaRef.current[key] = d
-                const jump = Math.abs(prevD - d) > 3
-                const a = Math.min(4, Math.abs(d))
-                const offsetRatio = Math.sign(d) * CAROUSEL_OFFSET_RATIOS[a]
-                const sc = CAROUSEL_SCALES[a]
-                const url = shelfCoverUrl(row.coverUrl)
-                const accent = row.accentColor && /^#[a-f0-9]{6}$/i.test(row.accentColor) ? row.accentColor : null
-                const coverKind = url ? 'image' : accent ? 'accent' : 'tone'
-
-                return (
-                  <button
-                    key={key}
-                    ref={el => { bookRefs.current[key] = el }}
-                    type="button"
-                    role="option"
-                    aria-selected={isSelected}
-                    className={'cv book' + (isSelected ? ' on' : '')}
-                    data-testid={`shelf-book-${index + 1}`}
-                    data-package-id={row.key.packageId}
-                    data-cover={coverKind}
-                    data-book-tone={coverKind === 'tone' ? String(index % 6) : undefined}
-                    aria-label={`${row.title}，${row.playerCount} 人${row.canStart ? '' : '，准备未完成'}`}
-                    tabIndex={isSelected ? 0 : -1}
-                    style={{
-                      ...(url ? { '--book-cover-image': 'url("' + url + '")' } : accent ? { '--book-accent': accent } : {}),
-                      transform: `translateX(calc(${offsetRatio} * var(--v2-cv-w, 380px))) scale(${sc})`,
-                      opacity: a > 3 ? 0 : 1,
-                      pointerEvents: a > 3 ? 'none' : undefined,
-                      zIndex: 9 - a,
-                      transition: jump ? 'none' : undefined,
-                    }}
-                    onClick={() => selectBook(row)}
-                    onKeyDown={event => handleBookKeyDown(event, index)}
-                  >
-                    {renderCover(row)}
-                    <em>{row.title}</em>
-                  </button>
-                )
-              })}
-            </div>
-            )}
-
-            <div className="facts" id="ft" data-testid="shelf-scene-details">{factsText}</div>
-
-            {selected && (
-              <div className="go">
-                <button
-                  type="button"
-                  className="rg"
-                  aria-label="全部剧本"
-                  onClick={event => { allOpener.current = event.currentTarget; setAllQuery(''); setAllOpen(true); playUiSound('tap') }}
-                >
-                  <span className="o"><V2Svg path={ICON_GRID} /></span>
-                  全部
-                </button>
-                <button
-                  ref={shelfSourceBtnRef}
-                  type="button"
-                  className="rg"
-                  data-testid="shelf-detail-source"
-                  onClick={event => openDrawer(event.currentTarget)}
-                >
-                  <span className="o"><V2Svg path={ICON_BOOK} /></span>
-                  看详情
-                </button>
-                <button
-                  type="button"
-                  className="cta"
-                  id="gocta"
-                  data-testid="shelf-detail-cta"
-                  aria-label={selected.canStart ? '开局' : '继续准备'}
-                  disabled={startPending}
-                  aria-busy={startPending || undefined}
-                  onClick={() => startOrContinue(selected)}
-                >
-                  {selected.canStart ? '开局' : '继续'}
-                </button>
-              </div>
-            )}
-          </>
-        )}
-
-      <Dialog modal={false} open={allOpen} onOpenChange={open => { if (!open) setAllOpen(false) }}>
-        <DialogContent
-          unstyled
-          hideOverlay
-          showCloseButton={false}
-          container={viewportRef.current}
-          className="all"
-          aria-label="全部剧本"
-          aria-describedby={undefined}
-          onClick={event => { if (event.target === event.currentTarget) setAllOpen(false) }}
-        >
-          <DialogTitle className="sr-only">全部剧本</DialogTitle>
-          <div className="hd">
-            <input
-              id="fq"
-              type="search"
-              aria-label="找剧本"
-              placeholder="找剧本"
-              autoFocus
-              value={allQuery}
-              onChange={event => setAllQuery(event.target.value)}
-            />
-            <button
-              type="button"
-              className="rg"
-              aria-label="收起全部剧本"
-              onClick={() => setAllOpen(false)}
-            >
-              <span className="o"><V2Svg path={ICON_X} /></span>
-            </button>
-          </div>
-          {allMatches.length === 0 ? (
-            <p className="gd-empty" role="status">没找到符合条件的剧本</p>
-          ) : (
-            <ul className="gd" aria-label="剧本列表">
-              {allMatches.map(({ row }) => {
-                const key = libraryRowKey(row.key)
-                return (
-                  <li key={key}>
-                    <button
-                      type="button"
-                      data-n={row.title}
-                      aria-label={`${row.title}，${row.playerCount} 人${row.canStart ? '' : '，准备未完成'}`}
-                      aria-pressed={key === selectedKey}
-                      onClick={() => { selectBook(row); setAllOpen(false) }}
-                    >
-                      {renderCover(row)}
-                      {row.title}
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </DialogContent>
-      </Dialog>
-
       {!empty && selected && drawerOpen && (
+        <div
+          ref={drawerHostRef}
+          id="dm-v2"
+          className={'v2-pc-viewport open' + (lightTheme ? ' day' : '')}
+        >
         <div
           className="v2-dt-backdrop"
           data-state="open"
@@ -1186,7 +755,7 @@ export function ProductionLibrary({
                 onValueChange={next => { if (next) changeView(next as DrawerView) }}
               >
                 <div className="dt-aside">
-                  <div className="cover">{renderCover(selected, true)}</div>
+                  <div className="cover">{renderDetailCover(selected)}</div>
                   <h2 className="nm0" data-testid="shelf-detail-title" title={selected.title}>{selected.title}</h2>
                   <p className="fa" data-testid="shelf-detail-meta">{drawerSubtitle}</p>
                   {selected.canStart && (
@@ -1522,7 +1091,7 @@ export function ProductionLibrary({
                         packageKey={selectedKey}
                         pages={pages}
                         onPreview={previewSource}
-                        viewportEl={viewportRef.current}
+                        viewportEl={drawerHostRef.current}
                         closeLightboxRef={closeLightboxRef}
                         initial={sourceChip}
                         onReturn={closeSource}
@@ -1548,13 +1117,14 @@ export function ProductionLibrary({
                   open={errataOpen}
                   onOpenChange={setErrataOpen}
                   documents={preview.errataDocuments}
-                  container={viewportRef.current}
+                  container={drawerHostRef.current}
                 />
               )}
             </div>
         </div>
+        </div>
       )}
-    </div>
+    </Library>
   )
 }
 

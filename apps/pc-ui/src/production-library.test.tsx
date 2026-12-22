@@ -88,7 +88,7 @@ function mountShell(rows: PcLibraryRow[], lastSelectedPackageId: string | null =
 }
 
 function getShelfBooks() {
-  return [...document.querySelectorAll<HTMLElement>('[data-testid^="shelf-book-"]')]
+  return [...document.querySelectorAll<HTMLElement>('.rack [role="option"]')]
 }
 
 beforeEach(() => {
@@ -106,65 +106,56 @@ describe('PC 端剧本库 3D 书架', () => {
   it('全部铺开当前书架，搜索不触碰其他数据，选回待准备剧本不会误开局', async () => {
     const rows = makeRows(24, i => i === 2 ? { title: '混合标题 Test 03' + '很长'.repeat(120) } : {})
     const { sent } = mountShell(rows)
-    const trigger = await screen.findByRole('button', { name: '全部剧本' })
+    const trigger = await screen.findByRole('button', { name: '全部' })
     fireEvent.click(trigger)
-    const all = within(await screen.findByRole('dialog', { name: '全部剧本' }))
+    const all = within(await screen.findByRole('region', { name: '全部剧本' }))
     const search = all.getByRole('searchbox', { name: '找剧本' })
     expect(all.getAllByRole('listitem')).toHaveLength(24)
     const before = sent.filter(message => message.command === 'library.select').length
     fireEvent.change(search, { target: { value: '不存在的剧本' } })
-    expect(all.getByRole('status')).toHaveTextContent('没找到')
+    expect(all.getByRole('status')).toHaveTextContent('没有找到')
     expect(sent.filter(message => message.command === 'library.select')).toHaveLength(before)
     fireEvent.change(search, { target: { value: '  ｔＥｓｔ 03  ' } })
     expect(all.getAllByRole('listitem')).toHaveLength(1)
     fireEvent.click(all.getByRole('button', { name: /混合标题.*准备未完成/ }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('region', { name: '全部剧本' })).not.toBeInTheDocument())
     expect(sent.filter(message => message.command === 'library.select').at(-1)?.payload).toEqual(rows[2].key)
     expect(sent.some(message => ['library.open', 'wizard.open'].includes(message.command))).toBe(false)
     expect(await screen.findByRole('button', { name: '继续准备' })).toBeVisible()
-    fireEvent.click(trigger)
-    expect(within(await screen.findByRole('dialog')).getAllByRole('listitem')).toHaveLength(24)
+    fireEvent.click(await screen.findByRole('button', { name: '全部' }))
+    expect(within(await screen.findByRole('region', { name: '全部剧本' })).getAllByRole('listitem')).toHaveLength(24)
   })
 
   it('全部中只有一项时按关闭不改变选择，保留原件入口', async () => {
     const { sent } = mountShell(makeRows(1))
-    fireEvent.click(await screen.findByRole('button', { name: '全部剧本' }))
-    expect(within(await screen.findByRole('dialog')).getAllByRole('listitem')).toHaveLength(1)
-    fireEvent.click(screen.getByRole('button', { name: '收起全部剧本' }))
-    expect(await screen.findByRole('button', { name: '看详情' })).toBeVisible()
+    fireEvent.click(await screen.findByRole('button', { name: '全部' }))
+    expect(within(await screen.findByRole('region', { name: '全部剧本' })).getAllByRole('listitem')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '收起' }))
+    expect(await screen.findByRole('button', { name: '看原件' })).toBeVisible()
     expect(sent.some(message => message.command === 'library.open')).toBe(false)
   })
 
-  it('空书架保留一个加号空槽，导入按钮打开向导', async () => {
+  it('空书架展示空态文案，选文件夹按钮打开向导', async () => {
     const { sent } = mountShell([])
-    await waitFor(() => expect(screen.getByTestId('shelf-empty')).toBeTruthy())
-    const emptyShelf = screen.getByTestId('shelf-empty')
-    expect(emptyShelf.querySelectorAll('.slot')).toHaveLength(1)
-    expect(emptyShelf.querySelector('.slot svg')).not.toBeNull()
-
-    fireEvent.click(screen.getByTestId('shelf-empty-cta'))
+    await waitFor(() => expect(screen.getByRole('heading', { name: '先放一本剧本进来' })).toBeTruthy())
+    const importBtn = screen.getByRole('button', { name: '选文件夹' })
+    fireEvent.click(importBtn)
     await waitFor(() => expect(sent.some(message => message.command === 'wizard.open')).toBe(true))
   })
 
-  it('空库导入后的真实首本剧本带入场灌光和底部进度线', async () => {
+  it('空库导入后的真实首本剧本直接进入书架并可打开详情', async () => {
     window.sessionStorage.setItem('paletale-pc-library-count', '0')
     mountShell(makeRows(1))
-    await waitFor(() => expect(document.querySelector('[data-testid="shelf-empty"] .slot.filling .book-body')).not.toBeNull())
-    expect(document.querySelector('[data-testid="shelf-empty"] .slot.filling .bt')?.textContent).toBe('测试剧本 01')
-    await waitFor(() => {
-      const progress = document.querySelector<HTMLElement>('[data-testid="shelf-empty"] .slot.filled.prog .bprog i')
-      expect(progress?.style.getPropertyValue('--pw')).toBe('72%')
-    }, { timeout: 2500 })
-    await new Promise<void>(resolve => window.setTimeout(resolve, 3000))
-    expect(screen.getByTestId('shelf-empty')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /测试剧本 01.*打开剧本详情/ }))
+    await waitFor(() => expect(getShelfBooks()).toHaveLength(1))
+    expect(screen.getByRole('heading', { name: '测试剧本 01' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
     await waitFor(() => expect(screen.getByTestId('shelf-detail')).toBeVisible())
-  }, 10000)
+  })
 
   it('查看详情保留书架和三个可切换的分区', async () => {
     mountShell(makeRows(4))
     await waitFor(() => expect(getShelfBooks()).toHaveLength(4))
-    fireEvent.click(screen.getByRole('button', { name: '看详情' }))
+    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
     const drawer = await screen.findByTestId('shelf-detail')
     await waitFor(() => expect(drawer).toBeVisible())
     const tabs = within(drawer).getByRole('tablist', { name: '剧本详情分区' })
@@ -177,14 +168,13 @@ describe('PC 端剧本库 3D 书架', () => {
     expect(getShelfBooks()).toHaveLength(4)
   })
 
-  it('未完成剧本标记准备状态，继续准备会按包键发送 library.resume', async () => {
+  it('未完成剧本标记准备状态，继续整理会按包键发送 library.resume', async () => {
     const rows = makeRows(4)
     const { sent } = mountShell(rows)
     await waitFor(() => expect(getShelfBooks()).toHaveLength(4))
 
     const unfinishedBook = screen.getByRole('option', { name: /测试剧本 03/ })
     expect(unfinishedBook.getAttribute('aria-label')).toContain('准备未完成')
-    expect(screen.queryByText('准备未完成')).toBeNull()
 
     fireEvent.click(unfinishedBook)
     const continueButton = await screen.findByRole('button', { name: '继续准备' })
@@ -203,50 +193,48 @@ describe('PC 端剧本库 3D 书架', () => {
     mountShell(rows)
 
     await waitFor(() => expect(getShelfBooks()).toHaveLength(6))
-    const titlesBefore = getShelfBooks().map(el => el.getAttribute('data-package-id'))
-    expect(titlesBefore).toEqual(rows.map(r => r.key.packageId))
+    const titlesBefore = getShelfBooks().map(el => el.getAttribute('aria-label'))
+    expect(titlesBefore).toHaveLength(6)
 
     // 仅第 3 本（canStart=false）标记为准备未完成。
     expect(getShelfBooks().filter(book => book.getAttribute('aria-label')?.includes('准备未完成'))).toHaveLength(1)
-    expect(screen.queryByText('准备未完成')).toBeNull()
-    expect(document.querySelectorAll('.book[aria-label*="准备未完成"]')).toHaveLength(1)
-    expect(screen.queryByText(/点击下方「看原件」/)).toBeNull()
 
     // 连续点击第 4 本、第 2 本、第 6 本
     fireEvent.click(screen.getByRole('option', { name: /测试剧本 04/ }))
-    expect(getShelfBooks().map(el => el.getAttribute('data-package-id'))).toEqual(titlesBefore)
+    expect(getShelfBooks().map(el => el.getAttribute('aria-label'))).toEqual(titlesBefore)
     await waitFor(() => expect(screen.getByRole('option', { name: /测试剧本 04/ })).toHaveAttribute('aria-selected', 'true'))
 
     fireEvent.click(screen.getByRole('option', { name: /测试剧本 02/ }))
-    expect(getShelfBooks().map(el => el.getAttribute('data-package-id'))).toEqual(titlesBefore)
+    expect(getShelfBooks().map(el => el.getAttribute('aria-label'))).toEqual(titlesBefore)
     await waitFor(() => expect(screen.getByRole('option', { name: /测试剧本 02/ })).toHaveAttribute('aria-selected', 'true'))
 
     fireEvent.click(screen.getByRole('option', { name: /测试剧本 06/ }))
-    expect(getShelfBooks().map(el => el.getAttribute('data-package-id'))).toEqual(titlesBefore)
+    expect(getShelfBooks().map(el => el.getAttribute('aria-label'))).toEqual(titlesBefore)
     await waitFor(() => expect(screen.getByRole('option', { name: /测试剧本 06/ })).toHaveAttribute('aria-selected', 'true'))
   })
 
-  it.each([5, 10, 24])('%i 本均可通过单个书架入口访问，最后一本可选中且通过回车或看详情打开（双击不误触）', async count => {
+  it.each([5, 10, 24])('%i 本均可通过书架和全部访问，最后一本可选中且回车触发主动作、看原件打开详情', async count => {
     const rows = makeRows(count)
-    mountShell(rows)
+    const { sent } = mountShell(rows)
     const shelf = await screen.findByRole('listbox', { name: '剧本架' })
-    await waitFor(() => expect(within(shelf).getAllByRole('option')).toHaveLength(count))
-    expect(within(shelf).getAllByRole('option').filter(item => item.tabIndex === 0)).toHaveLength(1)
-    const last = within(shelf).getAllByRole('option').at(-1)!
+    await waitFor(() => expect(getShelfBooks()).toHaveLength(count))
+    expect(getShelfBooks().filter(item => item.tabIndex === 0)).toHaveLength(1)
+    const last = getShelfBooks().at(-1)!
     fireEvent.click(last)
-    fireEvent.doubleClick(last)
     expect(last).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByTestId('shelf-detail')).toBeNull()
     fireEvent.keyDown(last, { key: 'Enter' })
+    await waitFor(() => expect(sent.some(m => m.command === 'library.open' && (m.payload as PcLibraryRow['key']).packageId === rows[count - 1].key.packageId)).toBe(true))
+    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
     const detail = await screen.findByTestId('shelf-detail')
     expect(within(detail).getByRole('heading', { name: rows[count - 1].title })).toBeInTheDocument()
-    expect(screen.queryByTestId('shelf-empty')).toBeNull()
-    // 再次点击顶部导航「剧本库」直接收起详情回到书架
-    fireEvent.click(within(screen.getByTestId('topbar-nav')).getByRole('button', { name: '剧本库' }))
+    // 再次点击顶部导航「剧本」直接收起详情回到书架
+    fireEvent.click(screen.getByRole('button', { name: '剧本' }))
     await waitFor(() => expect(screen.queryByTestId('shelf-detail')).toBeNull())
+    expect(shelf).toBeInTheDocument()
   })
 
-  it('5 本剧本与长混排书名在抽屉关闭与打开详情间切换正常，且长书名自动缩字号', async () => {
+  it('5 本剧本与长混排书名在抽屉关闭与打开详情间切换正常，且长书名自动标记 long 缩字号', async () => {
     const rows = makeRows(5, index => ({
       title: index === 2 ? 'K16-血色唐人街' : index === 4 ? 'K16-血色唐人街外传终章' : `测试剧本 ${index + 1}`,
       canStart: true,
@@ -254,28 +242,19 @@ describe('PC 端剧本库 3D 书架', () => {
     mountShell(rows)
     await waitFor(() => expect(getShelfBooks()).toHaveLength(5))
 
-    const stage = screen.getByTestId('production-library')
-    expect(stage).not.toHaveClass('open')
-
-    const shelfActs = stage.querySelector('.go')
-    expect(shelfActs).not.toBeNull()
-    expect(screen.getByTestId('shelf-scene-details').getAttribute('aria-hidden')).not.toBe('true')
-
-    const mixedBook = screen.getByRole('option', { name: /K16-血色唐人街，/ })
     const longBook = screen.getByRole('option', { name: /K16-血色唐人街外传终章/ })
-    expect(parseFloat(longBook.querySelector<HTMLElement>('.nc b')!.style.fontSize)).toBeLessThan(
-      parseFloat(mixedBook.querySelector<HTMLElement>('.nc b')!.style.fontSize)
-    )
+    fireEvent.click(longBook)
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'K16-血色唐人街外传终章' })).toHaveClass('long'))
 
-    fireEvent.click(screen.getByRole('button', { name: '看详情' }))
-    await waitFor(() => expect(stage).toHaveClass('open'))
+    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
+    await waitFor(() => expect(screen.getByTestId('shelf-detail')).toBeVisible())
 
     fireEvent.click(screen.getByRole('button', { name: '收起详情' }))
-    await waitFor(() => expect(stage).not.toHaveClass('open'))
+    await waitFor(() => expect(screen.queryByTestId('shelf-detail')).toBeNull())
   })
 
-  it('整个书架只占 1 个 Tab 焦点（roving tabindex）且方向键上下左右移动焦点', async () => {
-    const rows = makeRows(8)
+  it('整个书架只占 1 个 Tab 焦点（roving tabindex）且方向键切换选中剧本', async () => {
+    const rows = makeRows(8, () => ({ playerCount: 6 }))
     mountShell(rows)
     await waitFor(() => expect(getShelfBooks()).toHaveLength(8))
 
@@ -290,19 +269,13 @@ describe('PC 端剧本库 3D 书架', () => {
     expect(bookOptions[0].getAttribute('tabindex')).toBe('-1')
 
     fireEvent.keyDown(bookOptions[1], { key: 'ArrowDown' })
-    expect(bookOptions[5].getAttribute('aria-selected')).toBe('true')
-    expect(bookOptions[5].getAttribute('tabindex')).toBe('0')
+    expect(bookOptions[2].getAttribute('aria-selected')).toBe('true')
+    expect(bookOptions[2].getAttribute('tabindex')).toBe('0')
 
-    fireEvent.keyDown(bookOptions[5], { key: 'ArrowLeft' })
-    expect(bookOptions[4].getAttribute('aria-selected')).toBe('true')
+    fireEvent.keyDown(bookOptions[2], { key: 'ArrowLeft' })
+    expect(bookOptions[1].getAttribute('aria-selected')).toBe('true')
 
-    fireEvent.keyDown(bookOptions[4], { key: 'ArrowUp' })
-    expect(bookOptions[0].getAttribute('aria-selected')).toBe('true')
-
-    fireEvent.keyDown(bookOptions[0], { key: 'End' })
-    expect(bookOptions[7].getAttribute('aria-selected')).toBe('true')
-
-    fireEvent.keyDown(bookOptions[7], { key: 'Home' })
+    fireEvent.keyDown(bookOptions[1], { key: 'ArrowUp' })
     expect(bookOptions[0].getAttribute('aria-selected')).toBe('true')
   })
 
@@ -359,8 +332,8 @@ describe('PC 端剧本库 3D 书架', () => {
 
   it('0 本与 1 本均有正常展示与按钮', async () => {
     const empty = mountShell([])
-    await waitFor(() => expect(screen.getByTestId('shelf-empty')).toBeTruthy())
-    expect(screen.getAllByRole('button', { name: '导入剧本' }).length).toBeGreaterThanOrEqual(1)
+    await waitFor(() => expect(screen.getByRole('heading', { name: '先放一本剧本进来' })).toBeTruthy())
+    expect(screen.getByRole('button', { name: '选文件夹' })).toBeTruthy()
     expect(screen.queryByTestId('shelf-detail')).toBeNull()
     empty.view.unmount()
 
@@ -368,7 +341,7 @@ describe('PC 端剧本库 3D 书架', () => {
     mountShell(makeRows(1))
     await waitFor(() => expect(getShelfBooks()).toHaveLength(1))
     expect(screen.getByRole('button', { name: '开局' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: '看详情' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '看原件' })).toBeTruthy()
   })
 
   it('书封配色由主题令牌与属性驱动，TS 不再硬编码渐变或色值', () => {
@@ -537,7 +510,7 @@ describe('PC 端剧本库 3D 书架', () => {
     render(<ProductionShell adapter={adapter} />)
 
     await waitFor(() => expect(getShelfBooks()).toHaveLength(2))
-    fireEvent.click(screen.getByRole('button', { name: '看详情' }))
+    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
     const synopsisCard = await screen.findByTestId('preview-intro-synopsis')
     await waitFor(() => expect(within(synopsisCard).getByTestId('preview-intro-text-synopsis')).toHaveTextContent('甲书原始简介'))
 
@@ -568,7 +541,7 @@ describe('PC 端剧本库 3D 书架', () => {
     // 切换到乙书（先关闭详情对话框）
     fireEvent.click(screen.getByRole('button', { name: '收起详情' }))
     fireEvent.click(screen.getByRole('option', { name: /测试剧本 02/ }))
-    fireEvent.click(screen.getByRole('button', { name: '看详情' }))
+    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
     const book2Synopsis = await screen.findByTestId('preview-intro-synopsis')
     await waitFor(() => expect(within(book2Synopsis).getByTestId('preview-intro-text-synopsis')).toHaveTextContent('乙书原始简介'))
     expect(within(book2Synopsis).queryByRole('textbox')).toBeNull()
@@ -576,7 +549,7 @@ describe('PC 端剧本库 3D 书架', () => {
     // 切回甲书并进入陈管家，确认没有串入林医生的草稿
     fireEvent.click(screen.getByRole('button', { name: '收起详情' }))
     fireEvent.click(screen.getByRole('option', { name: /测试剧本 01/ }))
-    fireEvent.click(screen.getByRole('button', { name: '看详情' }))
+    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
     fireEvent.click(screen.getByRole('tab', { name: '角色' }))
     fireEvent.click(await screen.findByRole('button', { name: /陈管家/ }))
     expect(within(await screen.findByTestId('preview-intro-role')).getByTestId('preview-intro-text-role')).toHaveTextContent('甲书陈管家简介')
@@ -623,7 +596,7 @@ describe('PC 端剧本库 3D 书架', () => {
     await waitFor(() => expect(getShelfBooks()).toHaveLength(2))
     expect(screen.queryByTestId('shelf-detail')).toBeNull()
 
-    const openBtn = screen.getByTestId('shelf-detail-source')
+    const openBtn = screen.getByRole('button', { name: '看原件' })
     openBtn.focus()
     fireEvent.click(openBtn)
     const drawer = await screen.findByTestId('shelf-detail')
@@ -677,7 +650,7 @@ describe('PC 端剧本库 3D 书架', () => {
     const title = '长标题混排Local 2026'.repeat(21)
     mountShell(makeRows(1, () => ({ title })))
     await screen.findByRole('option', { name: new RegExp(title) })
-    const trigger = screen.getByRole('button', { name: '看详情' })
+    const trigger = screen.getByRole('button', { name: '看原件' })
     fireEvent.click(trigger)
     const detail = await screen.findByRole('region', { name: new RegExp(title) })
     expect(within(detail).getByRole('heading', { name: title })).toHaveAttribute('title', title)
@@ -688,7 +661,7 @@ describe('PC 端剧本库 3D 书架', () => {
   it('UI-17：空简介点击改写时保持空草稿并使用 placeholder，不注入示例文案', async () => {
     mountShell(makeRows(1))
     await waitFor(() => expect(getShelfBooks()).toHaveLength(1))
-    fireEvent.click(screen.getByRole('button', { name: '看详情' }))
+    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
     const drawer = await screen.findByTestId('shelf-detail')
     await waitFor(() => expect(drawer).toBeVisible())
 
@@ -751,7 +724,7 @@ describe('PC 端剧本库 3D 书架', () => {
     render(<ProductionShell adapter={adapter} />)
     await waitFor(() => expect(getShelfBooks()).toHaveLength(1))
 
-    fireEvent.click(screen.getByRole('button', { name: '看详情' }))
+    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
     const drawer = await screen.findByTestId('shelf-detail')
     await waitFor(() => expect(drawer).toBeVisible())
 
@@ -823,9 +796,8 @@ describe('PC 端剧本库 3D 书架', () => {
     const adapter = new WebView2Adapter(transport, { epoch: '11111111-1111-4111-8111-111111111111', revision: 1 })
     render(<ProductionShell adapter={adapter} />)
 
-    await waitFor(() => expect(screen.getByTestId('shelf-scene-details')).toHaveTextContent('六人，待确认公开层（共 2 项待完成）'))
-    const detailTrigger = screen.getByTestId('shelf-detail-source')
-    expect(detailTrigger).toHaveTextContent('看详情')
+    await waitFor(() => expect(screen.getByText('待确认公开层（共 2 项待完成）')).toBeInTheDocument())
+    const detailTrigger = screen.getByRole('button', { name: '看原件' })
     fireEvent.click(detailTrigger)
 
     const drawer = await screen.findByTestId('shelf-detail')

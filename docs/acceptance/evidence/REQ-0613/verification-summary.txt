@@ -1,0 +1,38 @@
+Package C2 (REQ-0613, REQ-0614, REQ-0615, REQ-0616) Sandbox Verification Summary
+==============================================================================
+
+1. PC UI Typecheck & Lint:
+   - Command: pnpm --filter localdm-pc-ui run typecheck && pnpm --filter localdm-pc-ui run lint
+   - Result: PASS (0 TS errors, 0 ESLint warnings/errors)
+
+2. PC UI Unit Tests (Vitest):
+   - src/production-library-v3.test.tsx: 4/4 passed (REQ-0613 p03, REQ-0614 p04, REQ-0615 p05, REQ-0616 p06)
+   - src/production-library.test.tsx: 24/24 passed (2 pre-existing skipped)
+   - src/production-pairing-dialog.test.tsx, src/source-thumbnail-cache.test.tsx, src/production-library-inventory.test.tsx, src/pc-ui-a11y-fixes.test.tsx, src/pc-v2-press-busy.test.tsx, src/pc-v2-overlays-polish.test.tsx, src/production-timeout-retry.test.tsx: all passed
+
+3. PC UI Production Build:
+   - Command: pnpm --filter localdm-pc-ui run build
+   - Result: PASS (tsc + vite build + font bundle & check)
+
+4. Playwright E2E (Headless Chromium):
+   - Command: PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/google-chrome pnpm exec playwright test e2e/library-bookshelf.spec.ts e2e/library-detail-and-shelf.spec.ts --workers=1
+   - Result: 36/36 passed across desktop-1440x820, ipad-portrait-768x1024, ipad-landscape-1180x820
+
+5. Visual Verification Screenshots (1440x900):
+   - /tmp/c2-p03-shelf.png (p03 书架: single v3 topbar, people selector, hero cover, activeSession stopped mark, damaged count notice)
+   - /tmp/c2-p04-all-books.png (p04 全部剧本: searchbox, 4 sort modes, grid)
+   - /tmp/c2-p05-people-filter.png (p05 按人数筛选: 5人 selected, non-matching covers retreated and dimmed)
+   - /tmp/c2-p06-empty-shelf.png (p06 空书架: empty prompt + folder drop zone + button)
+
+6. .NET Solution Build:
+   - Command: dotnet /usr/lib/dotnet/sdk/10.0.115/dotnet.dll build LocalDm.slnx -p:EnableWindowsTargeting=true -p:SkipPcUiBuild=true -p:SkipPcUiCopy=true -m:1 --no-restore
+   - Result: Build succeeded (0 Warning(s), 0 Error(s))
+
+7. Repo Gates:
+   - git diff origin/main -- apps/pc-ui/src/v3/ apps/pc-ui/src/styles/v3.css: empty (0 changes)
+   - node scripts/check-app-source.mjs: PASS
+   - node scripts/check-e2e-antigaming.mjs: PASS (0 violations across 50 files)
+   - python3 scripts/invariants/mutate.py --check: PASS (27/27)
+
+Pending Real-Device Verification (Windows WebView2):
+   - WebView2 WebMessageReceived AdditionalObjects CoreWebView2File folder drop path extraction on real Windows desktop.

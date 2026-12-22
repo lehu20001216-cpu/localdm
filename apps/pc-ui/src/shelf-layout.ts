@@ -2,6 +2,7 @@ import type { PcLibraryRow, PcPackageKey } from './webview2-adapter'
 
 const SELECTED_STORAGE_KEY = 'paletale.library.selected.v1'
 const LAST_PLAYED_STORAGE_KEY = 'paletale.library.lastPlayed.v1'
+export const PEOPLE_STORAGE_KEY = 'paletale.library.people.v1'
 
 export type PersistedShelfSelection = Readonly<{
   key: string
@@ -36,6 +37,27 @@ export function writePersistedSelection(row: PcLibraryRow): void {
       packageId: row.key.packageId
     }
     window.localStorage.setItem(SELECTED_STORAGE_KEY, JSON.stringify(payload))
+  } catch {
+    // 隐私模式或存储受限时忽略，不影响界面交互
+  }
+}
+
+export function readPersistedPeople(): number | null {
+  try {
+    const raw = window.localStorage.getItem(PEOPLE_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as unknown
+    if (typeof parsed !== 'number' || !Number.isSafeInteger(parsed) || parsed < 0) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+export function writePersistedPeople(people: number): void {
+  if (!Number.isSafeInteger(people) || people < 0) return
+  try {
+    window.localStorage.setItem(PEOPLE_STORAGE_KEY, JSON.stringify(people))
   } catch {
     // 隐私模式或存储受限时忽略，不影响界面交互
   }

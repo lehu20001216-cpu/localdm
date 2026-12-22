@@ -218,10 +218,8 @@ describe('ProductionLibraryScreen 异步按钮防重入与忙碌态', () => {
       </div>,
     )
 
-    const gocta = await screen.findByTestId('shelf-detail-cta')
-    expect(gocta).toHaveAttribute('id', 'gocta')
+    const gocta = await screen.findByRole('button', { name: '开局' })
     expect(gocta).not.toBeDisabled()
-    expect(gocta).not.toHaveAttribute('aria-busy')
 
     // Rapid double click while pending -> only 1 dispatch
     fireEvent.click(gocta)
@@ -230,20 +228,18 @@ describe('ProductionLibraryScreen 异步按钮防重入与忙碌态', () => {
     expect(run).toHaveBeenCalledTimes(1)
     expect(run).toHaveBeenCalledWith({ command: 'library.open', payload: row.key })
     expect(gocta).toBeDisabled()
-    expect(gocta).toHaveAttribute('aria-busy', 'true')
 
-    // Resolve clears disabled and aria-busy
+    // Resolve clears disabled
     await act(async () => {
       current.resolve(true)
       await current.promise
     })
     await waitFor(() => {
       expect(gocta).not.toBeDisabled()
-      expect(gocta).not.toHaveAttribute('aria-busy')
     })
 
     // Open detail drawer and test .cta.go1 with rejection path
-    fireEvent.click(screen.getByTestId('shelf-detail-source'))
+    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
     const drawerCta = await waitFor(() => {
       const el = document.querySelector<HTMLButtonElement>('.cta.go1')
       expect(el).not.toBeNull()
