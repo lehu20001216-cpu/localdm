@@ -2373,7 +2373,7 @@ function ProductionHost({
           </div>
         )}
         {showThinking && host.isBusy && (
-          <button type="button" className="bt q" disabled={isPending('host.stop')}
+          <button type="button" className="bt q stop1" disabled={isPending('host.stop')}
             onClick={() => fireLocked('host.stop', () => run({ command: 'host.stop', payload: {} }))}>
             先别想了
           </button>
@@ -2521,7 +2521,8 @@ function ProductionHost({
             onSend={() => { void submitComposer() }}
             wait={4}
             blocked={host.canSend && model && model !== 'none' ? undefined
-              : !model || model === 'none' ? '还没选主持模型，先去选一个' : '主持人还没忙完，等它说完再发'}
+              : !model || model === 'none' ? '还没选主持模型' : '主持人还没忙完，等它说完再发'}
+            fix={model && model !== 'none' ? undefined : { label: '去选一个', onPress: () => { setPolishedText(''); setDictationUsed(host.inputText); closeOtherPanels('model'); modelPicker.setMenuOpen(true) } }}
             error={sendFailed ? '没发出去，再点一次' : undefined}
             busy={submitting}
             cancelling={isPending('voice.cancel')}

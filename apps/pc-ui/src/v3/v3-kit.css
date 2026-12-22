@@ -922,3 +922,5 @@
 .v3.nar.low .ask1 .big1,.v3.nar.low .point .say{font-size:32px}
 .v3.nar.low .point .beat{font-size:110px}
 @media(prefers-reduced-motion:reduce){.v3 .point .beat{animation:none}.v3 .ear .drain{display:none}}
+.v3 .hear .sub .bt{margin-left:20px;height:48px;border-radius:14px;padding:0 22px}
+.v3 .read .stop1{margin-top:26px}

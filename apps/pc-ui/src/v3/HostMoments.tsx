@@ -23,6 +23,8 @@ export interface ListeningProps {
   wait?: number
   /** 现在发不了的原因 */
   blocked?: string
+  /** 发不了时能去处理的地方，字留着 */
+  fix?: { label: string; onPress: () => void }
   error?: string
   busy?: boolean
   cancelling?: boolean
@@ -31,7 +33,7 @@ export interface ListeningProps {
   inputRef?: RefObject<HTMLTextAreaElement | null>
 }
 /** 听你说（p50）。写出来的字全桌都看得到，发之前能改。 */
-export function Listening({ step, text, level, held, onStop, onCancel, onChange, onSend, wait, blocked, error, busy, cancelling, clip, inputRef }: ListeningProps) {
+export function Listening({ step, text, level, held, onStop, onCancel, onChange, onSend, wait, blocked, fix, error, busy, cancelling, clip, inputRef }: ListeningProps) {
   const own = useRef<HTMLTextAreaElement>(null)
   const area = inputRef ?? own
   const words = useRef<HTMLParagraphElement>(null)
@@ -77,7 +79,7 @@ export function Listening({ step, text, level, held, onStop, onCancel, onChange,
       : <p className="say" ref={words} style={{ fontSize: sizeOf(text) }} aria-live="polite">
           {text ? <>{text.slice(0, cut)}<span className="un">{text.slice(cut)}</span></> : <span className="un">请说</span>}</p>}
     {review && clip}
-    {review && error ? <p className="err" role="alert">{error}</p> : review && blocked && <p className="t2 sub">{blocked}</p>}
+    {review && error ? <p className="err" role="alert">{error}</p> : review && blocked && <p className="t2 sub">{blocked}{fix && <button type="button" className="bt" onClick={fix.onPress}>{fix.label}</button>}</p>}
     <div className="con">
       {review
         ? <button type="button" className="ear" disabled={busy || Boolean(blocked) || !text.trim()} onClick={onSend}>
