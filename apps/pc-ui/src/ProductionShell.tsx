@@ -266,11 +266,11 @@ function modelMenuHint(label: string, provider: string) {
 }
 
 const effortLabels: Record<'default' | 'low' | 'medium' | 'high' | 'xhigh', string> = {
-  default: 'Default',
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
-  xhigh: 'Extra High'
+  default: '默认',
+  low: '快',
+  medium: '适中',
+  high: '慢想',
+  xhigh: '最慢'
 }
 
 function isEventAuthor(author: string) {
@@ -2453,7 +2453,7 @@ function ProductionHost({
   model, effort, modelPicker, spaceHeldRef, pendingStopRef, onOpenQr, onToggleTablets, tabletDialogAvailable,
   onNavigate, onToggleTheme, effectiveLight, pauseResumeAction, shellPaused, isShellPending, fireShellLocked,
   reducedMotion, enteredFromEmpty = false, qrOpen,
-  narrationSize, onNarrationSizeChange, truthConsole, setTruthConsole,
+  narrationSize, onNarrationSizeChange, truthConsole, setTruthConsole, sessionMenuOpen, setSessionMenuOpen,
 }: {
   state: PcShellSnapshot
   run: Run
@@ -2487,11 +2487,12 @@ function ProductionHost({
   onNarrationSizeChange: (next: NarrationSizeKey) => void
   truthConsole: boolean
   setTruthConsole: (next: boolean) => void
+  sessionMenuOpen: boolean
+  setSessionMenuOpen: (next: boolean) => void
 }) {
   const [phaseCatalogOpen, setPhaseCatalogOpen] = useState(false)
   const hostPhaseGroups = useMemo(() => buildHostPhaseGroups(state.session.phases), [state.session.phases])
   const hostActs = useMemo(() => buildHostTrackActs(state.session.phases), [state.session.phases])
-  const [sessionMenuOpen, setSessionMenuOpen] = useState(false)
   const [musicPopoverOpen, setMusicPopoverOpen] = useState(false)
   const [hostMenuOpen, setHostMenuOpen] = useState(false)
   const [advancePending, setAdvancePending] = useState(false)
@@ -5419,11 +5420,17 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     paletteKey ? JSON.parse(paletteKey) : undefined), [experience, effectiveLight, paletteKey])
   const isP2Wizard = effectivePage === 'wizard' && !!state?.wizard && ['Folder','Groups','Extracting','Extract','Flow','Done'].includes(state.wizard.step)
   const [truthConsole, setTruthConsole] = useState(false)
+  const [sessionMenuOpen, setSessionMenuOpen] = useState(false)
+  // 重开要在「这一局」里按住确认，别处的入口都带到那里
+  const askRestart = () => {
+    setSessionMenuOpen(true)
+    if (effectivePage !== 'host') navigate('host')
+  }
   const inActiveHost = !!state && effectivePage === 'host' && state.session.hasSession && state.session.state !== 'Prepared'
   const launchScreen = !!state && state.session.hasSession && state.session.state !== 'Prepared'
     && state.session.phases.find(phase => phase.isCurrent)?.number === 1 && !state.session.sessionClockRunning && state.session.label === '0:00' && !state.host.countdownStatus
   const showBackdropControl = !!(state && inActiveHost && !launchScreen && publicHostBackdropHash(state))
-  const showTruthTopbarReturn = !!(state && inActiveHost && !launchScreen && state.session.revealedText?.trim() && !truthConsole)
+  const showTruthTopbarReturn = !!(state && inActiveHost && !launchScreen && state.session.revealedText?.trim() && !truthConsole && !sessionMenuOpen)
   const isV3HostStage = Boolean(state && inActiveHost && !launchScreen && !showTruthTopbarReturn)
   const isV3Library = Boolean(state && effectivePage === 'library')
   const isV3FullPage = isV3HostStage || isV3Library
@@ -5816,9 +5823,8 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                   )}
                   {restartAction && isEmptyCommand(restartAction.command) && (
                     <button type="button" className="ib" title="重启本局" aria-label="重启本局" data-testid="topbar-restart-pill"
-                      disabled={!restartAction.enabled || isShellPending('session.restart')}
-                      aria-busy={isShellPending('session.restart') || undefined}
-                      onClick={() => fireShellLocked('session.restart', () => run({ command: 'session.restart', payload: {} }))}>
+                      disabled={!restartAction.enabled}
+                      onClick={askRestart}>
                       <V2Icon name="re" />
                     </button>
                   )}
@@ -5926,7 +5932,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                     aria-label="重启本局"
                     title="重启本局"
                     disabled={!restartAction.enabled}
-                    onClick={() => void run({ command: 'session.restart', payload: {} })}
+                    onClick={askRestart}
                   >
                     <RotateCcw size={13} aria-hidden="true" />
                     {!compactTopbar && <span>重启本局</span>}
@@ -6055,8 +6061,10 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               fireShellLocked={fireShellLocked}
               narrationSize={narrationSize}
               onNarrationSizeChange={setNarrationSize}
-              truthConsole={truthConsole}
+              truthConsole={truthConsole || sessionMenuOpen}
               setTruthConsole={setTruthConsole}
+              sessionMenuOpen={sessionMenuOpen}
+              setSessionMenuOpen={setSessionMenuOpen}
             />
           ) : effectivePage === 'settings' ? (
             <ProductionSettings
@@ -6088,12 +6096,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                       phaseTitle: state.session.phaseTitle.trim(),
                       onContinue: () => navigate('host'),
                       onRestart: restartAction?.enabled
-                        // 确认窗在主持台上；先切页会让命令过期，所以收下后再切
-                        ? () => fireShellLocked('session.restart', async () => {
-                            const accepted = await run({ command: 'session.restart', payload: {} })
-                            if (accepted) navigate('host')
-                            return accepted
-                          })
+                        ? askRestart
                         : undefined,
                     }
                   : null

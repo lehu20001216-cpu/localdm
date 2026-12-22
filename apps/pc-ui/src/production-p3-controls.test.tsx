@@ -192,19 +192,19 @@ describe('生产主持台 P3', () => {
     expect(screen.getByRole('button', { name: '全部环节目录' })).toBeVisible()
   })
 
-  it('模型菜单默认选 Medium 并保留手动档位选择', () => {
+  it('模型菜单默认选「适中」并保留手动档位选择', () => {
     const snapshot = makeSnapshot()
     renderHost(snapshot)
 
     fireEvent.click(screen.getByRole('button', { name: /主持模型/ }))
     const menu = screen.getByRole('dialog', { name: '主持模型' })
     const effortGroup = within(menu).getByRole('group', { name: '想多久再开口' })
-    expect(within(effortGroup).getByRole('button', { name: 'Medium' })).toHaveAttribute('aria-pressed', 'true')
-    fireEvent.click(within(effortGroup).getByRole('button', { name: 'High' }))
+    expect(within(effortGroup).getByRole('button', { name: '适中' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(within(effortGroup).getByRole('button', { name: '慢想' }))
 
-    expect(within(effortGroup).getByRole('button', { name: 'High' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(effortGroup).getByRole('button', { name: '慢想' })).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(within(menu).getByRole('button', { name: /Opus 4.6/ }))
-    expect(within(effortGroup).getByRole('button', { name: 'High' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(effortGroup).getByRole('button', { name: '慢想' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('未手动调整时，主持 IPC 发送 Medium 档位', async () => {
@@ -226,8 +226,8 @@ describe('生产主持台 P3', () => {
     fireEvent.click(screen.getByRole('button', { name: /主持模型/ }))
     const menu = screen.getByRole('dialog', { name: '主持模型' })
     expect(within(menu).getByRole('status')).toHaveTextContent('档位能力未知')
-    expect(within(menu).getByRole('button', { name: 'Default' })).toBeEnabled()
-    expect(within(menu).getByRole('button', { name: 'Medium' })).toBeDisabled()
+    expect(within(menu).getByRole('button', { name: '默认' })).toBeEnabled()
+    expect(within(menu).getByRole('button', { name: '适中' })).toBeDisabled()
 
     cleanup()
     const unsupported = makeSnapshot()
