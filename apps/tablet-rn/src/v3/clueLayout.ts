@@ -65,7 +65,7 @@ export interface FanLayout {
   /** 互相压着；不压着时只略歪一点 */
   overlap: boolean;
 }
-/** 横屏一行，竖屏两行。先靠压得更紧来放下，压到只露四成多还放不下才改成左右拨。 */
+/** 横屏一行，竖屏两行。先靠压得更紧来放下，压到只剩一半还放不下才改成左右拨。 */
 export function fan(ratios: readonly number[], box: { width: number; height: number }, tall: boolean): FanLayout {
   const half = tall && ratios.length > 2 ? Math.ceil(ratios.length / 2) : ratios.length;
   const rows = [ratios.slice(0, half), ratios.slice(half)].filter(row => row.length);
@@ -76,7 +76,7 @@ export function fan(ratios: readonly number[], box: { width: number; height: num
     return { steps, ends: (row[0]! + row.at(-1)!) / 2 * height };
   });
   const fit = Math.min(loose, ...room.map(({ steps, ends }) => steps ? (box.width - ends) / steps : loose));
-  const step = fit < 0.44 ? 0.62 : fit;
+  const step = fit < 0.5 ? 0.62 : fit;
   const lengths = room.map(({ steps, ends }) => ends + steps * step);
   const max = Math.max(0, ...lengths.map(length => length - box.width));
   const spots = rows.flatMap((row, q) => {

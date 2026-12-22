@@ -580,8 +580,6 @@ export interface CardRelatedMessage {
   sequence: number;
   text: string;
   createdAt: Date;
-  /** 说话的人；自己说的不带 */
-  speaker?: { roleId: string | null; name: string };
 }
 
 export { formatQuotedComposerDraft } from './readerNotes';
@@ -4414,8 +4412,7 @@ export class AppState {
     }
   }
 
-  /** 附过这张卡的消息。everyone 时连别人在公聊里说的一起给，私聊始终只有自己的。 */
-  relatedMessagesForCard(cardId: string, everyone = false): CardRelatedMessage[] {
+  relatedMessagesForCard(cardId: string): CardRelatedMessage[] {
     const trimmed = cardId.trim();
     if (!trimmed) return [];
     const mine = this.catalog.mine ?? this.myRoleId;
@@ -4430,15 +4427,13 @@ export class AppState {
           mine,
           online: this.online,
         });
-        const me = speaker.side === 'me';
-        if (!(me || (everyone && speaker.speakerName)) || !hasCardBlock(msg.blocks)) continue;
+        if (speaker.side !== 'me' || !hasCardBlock(msg.blocks)) continue;
         out.push({
           id: `talk:${msg.messageId ?? msg.sequence}`,
           channel: 'talk',
           sequence: msg.sequence,
-          text: speaker.displayText,
+          text: msg.text,
           createdAt: msg.createdAt,
-          ...(me ? null : { speaker: { roleId: speaker.roleId, name: speaker.speakerName! } }),
         });
       }
     }
