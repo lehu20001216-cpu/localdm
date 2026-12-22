@@ -14,6 +14,7 @@ import {
 } from './shelf-layout'
 import { groupPhases } from './phase-groups'
 import { Library } from './v3/Library'
+import { fitScreen } from './v3/kit'
 import type { Book, BookAction, LibraryProps } from './v3/Library'
 import {
   ErrataSheet,
@@ -211,10 +212,10 @@ export function ProductionLibrary({
   const [playingTrackOrder, setPlayingTrackOrder] = useState<number | null>(null)
   const [musicError, setMusicError] = useState('')
 
-  const [narrow, setNarrow] = useState(() => (typeof window !== 'undefined' ? window.innerWidth < 1000 : false))
+  const [narrow, setNarrow] = useState(() => (typeof window !== 'undefined' ? fitScreen(window.innerWidth, window.innerHeight).narrow : false))
   useEffect(() => {
     if (typeof window === 'undefined') return
-    const onResize = () => setNarrow(window.innerWidth < 1000)
+    const onResize = () => setNarrow(fitScreen(window.innerWidth, window.innerHeight).narrow)
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [])
@@ -774,8 +775,10 @@ export function ProductionLibrary({
 
     const roleRecords: OriginalPageRecord[] = []
     if (introReview?.roleBookSources && introReview.roleBookSources.length > 0) {
+      const nameOf = new Map(introReview.roles.map(role => [role.roleId, role.displayName]))
       for (const source of introReview.roleBookSources) {
-        const groupName = source.groupName?.trim() || source.fileName
+        const role = source.groupName?.trim() // 宿主给的是角色编号
+        const groupName = role ? nameOf.get(role) ?? role : source.fileName
         const id = `roles:${groupName}:${source.fileId}:${source.pageNumber}`
         roleRecords.push(register({
           id,

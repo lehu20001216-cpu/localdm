@@ -50,8 +50,8 @@ internal sealed class LibraryClueSources
             var thumbUrl = string.IsNullOrWhiteSpace(front.ContentHash)
                 ? null
                 : SourceThumbnailCache.TryGetExistingUrl(front.ContentHash, 1, ClueThumbnailMaxLongEdge);
-            sources.Add(new PcIntroSource(id, $"{sources.Count + 1} · {item.GroupName} · {item.Label}", 1, thumbUrl,
-                string.IsNullOrWhiteSpace(item.GroupName) ? null : item.GroupName));
+            sources.Add(new PcIntroSource(id, $"{sources.Count + 1} · {item.GroupDisplayName ?? item.GroupName} · {item.Label}", 1, thumbUrl,
+                string.IsNullOrWhiteSpace(item.GroupDisplayName) ? null : item.GroupDisplayName));
         }
         Sources = sources;
     }

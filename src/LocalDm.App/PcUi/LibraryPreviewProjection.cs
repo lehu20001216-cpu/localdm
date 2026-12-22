@@ -446,7 +446,6 @@ public static class LibraryPreviewProjection
 
         var filesById = package.SourceFiles.ToDictionary(f => f.FileId, StringComparer.Ordinal);
         var spans = package.Spans.ToDictionary(s => s.SpanId, StringComparer.Ordinal);
-        var spanLookup = package.Spans.ToLookup(s => (s.FileId, s.PageNumber));
 
         var rolePages = package.Roles
             .SelectMany(r => r.SourceSpanIds)
@@ -523,8 +522,6 @@ public static class LibraryPreviewProjection
             }
         }
 
-        // 若包内尚无 Span 映射但手册在 SourceFiles 中且被 spanLookup 忽略，保持空集合不猜测。
-        _ = spanLookup;
         return (handbook, truth, roleBooks);
     }
 

@@ -141,6 +141,7 @@ function makeIntroReview(overrides?: Partial<PcLibraryIntroReview>): PcLibraryIn
 
 beforeEach(() => {
   clearSourceThumbnailCache()
+  window.innerWidth = 1600
   localStorage.clear()
   sessionStorage.clear()
 })

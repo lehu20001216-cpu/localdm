@@ -11,7 +11,7 @@
 ## 沙盒已执行命令与结果
 - `pnpm --filter localdm-pc-ui run typecheck`：PASS（0 errors）
 - `pnpm --filter localdm-pc-ui run lint`：PASS（0 warnings, 0 errors）
-- `pnpm --filter localdm-pc-ui run test`：PASS（全量 69 个测试文件通过，含新增 `src/production-originals-v3.test.tsx` 6/6 与 9 个剧本库/适配器核心测试套 76/76）
+- `pnpm --filter localdm-pc-ui run test`：PASS（全量 69 个测试文件通过，含新增 `apps/pc-ui/src/production-originals-v3.test.tsx` 6/6 与 9 个剧本库/适配器核心测试套 76/76）
 - `pnpm --filter localdm-pc-ui run build`：PASS（含字体打包与产物校验）
 - `dotnet /usr/lib/dotnet/sdk/10.0.115/dotnet.dll build LocalDm.slnx -p:EnableWindowsTargeting=true -p:SkipPcUiBuild=true -p:SkipPcUiCopy=true -m:1`：PASS（0 Warning(s), 0 Error(s)）
 - `node scripts/check-app-source.mjs`：PASS
