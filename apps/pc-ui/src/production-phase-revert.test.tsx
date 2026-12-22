@@ -53,9 +53,8 @@ describe('退回上一环按住确认', () => {
     } as unknown as WebView2Adapter
 
     render(<ProductionShell adapter={adapter} />)
-    const currentNode = screen.getByTestId('catalog-pill')
-    fireEvent.pointerDown(currentNode, { button: 0, pointerId: 3 })
-    act(() => vi.advanceTimersByTime(900))
+    fireEvent.click(screen.getByRole('button', { name: '全部环节目录' }))
+    fireEvent.click(screen.getByTestId('flow-revert-btn'))
     const hold = screen.getByRole('button', { name: '按住退回' })
 
     fireEvent.pointerDown(hold, { button: 0, pointerId: 1 })
@@ -73,7 +72,7 @@ describe('退回上一环按住确认', () => {
     expect(sent.some(request => request.command === 'session.revert')).toBe(true)
   })
 
-  it('底栏提供肉眼可见的「退回上一环」按钮，点击即可打开防误触确认弹窗', () => {
+  it('全部环节目录提供肉眼可见的「退回上一环」按钮，点击即可打开防误触确认弹窗', () => {
     const snapshot: PcShellSnapshot = {
       page: 'host',
       session: {
@@ -110,6 +109,7 @@ describe('退回上一环按住确认', () => {
     } as unknown as WebView2Adapter
 
     render(<ProductionShell adapter={adapter} />)
+    fireEvent.click(screen.getByRole('button', { name: '全部环节目录' }))
     const revertBtn = screen.getByTestId('flow-revert-btn')
     expect(revertBtn).toBeEnabled()
     expect(revertBtn).toHaveAccessibleName(/退回上一环/)

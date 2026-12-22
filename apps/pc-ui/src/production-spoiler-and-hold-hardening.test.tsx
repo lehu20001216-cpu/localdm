@@ -137,12 +137,14 @@ function renderActiveHost(
 }
 
 function unlockEmergencyDm() {
+  fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
   fireEvent.click(screen.getByTestId('emergency-dm-toggle'))
   const lockedPanel = screen.getByTestId('emergency-dm-locked')
   expect(lockedPanel).toHaveTextContent('应急主持抽屉已锁定')
   expect(lockedPanel).toHaveTextContent('解锁后将在当前大屏显示私发线索、推理进度与提示议题等主持人私密信息')
   fireEvent.click(screen.getByTestId('emergency-dm-unlock'))
   expect(screen.getByTestId('emergency-dm-unlocked')).toBeInTheDocument()
+  fireEvent.keyDown(document, { key: 'Escape' })
 }
 
 describe('PC 客厅大屏防剧透与应急主持锁', () => {
@@ -159,44 +161,44 @@ describe('PC 客厅大屏防剧透与应急主持锁', () => {
     expect(document.body.textContent).not.toContain('已锁定真凶动机')
     expect(document.body.textContent).not.toContain('真凶作案动机')
 
-    // 2. 应急主持默认处于锁定状态
-    expect(screen.getByTestId('emergency-dm-lock-banner')).toHaveTextContent('应急主持已锁定')
-    expect(screen.getByTestId('emergency-dm-toggle')).toHaveAttribute('aria-label', '应急主持抽屉（已锁定）')
-
-    // 3. 更多菜单默认不显示「推理进度」，点击「要一条提示」也不弹出隐藏 HintTopics
-    const composer = within(screen.getByTestId('composer'))
-    fireEvent.keyDown(composer.getByRole('button', { name: '更多主持操作' }), { key: 'Enter' })
-    const moreMenu = screen.getByRole('menu')
-    expect(within(moreMenu).queryByRole('menuitem', { name: '推理进度' })).toBeNull()
-    fireEvent.click(within(moreMenu).getByRole('menuitem', { name: '要一条提示' }))
+    // 2. 更多菜单默认应急主持已锁定、不显示「推理进度」，点击「要一条提示」也不弹出隐藏 HintTopics
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+    const moreMenu = screen.getByTestId('more-menu')
+    expect(within(moreMenu).getByTestId('emergency-dm-toggle')).toHaveTextContent('应急主持（已锁定）')
+    expect(within(moreMenu).queryByRole('button', { name: '推理进度' })).toBeNull()
+    expect(within(moreMenu).queryByRole('button', { name: '私发线索' })).toBeNull()
+    fireEvent.click(within(moreMenu).getByRole('button', { name: '要一条提示' }))
     expect(screen.queryByRole('dialog', { name: '哪一项卡住了？' })).toBeNull()
     expect(sent).toContainEqual({ command: 'host.request-hint', payload: {} })
 
-    // 4. 明确解锁应急主持抽屉后，私发线索、推理进度与提示议题可用
+    // 3. 明确解锁应急主持抽屉后，私发线索、推理进度与提示议题可用
     unlockEmergencyDm()
-    expect(screen.queryByTestId('emergency-dm-lock-banner')).toBeNull()
-    expect(screen.getByRole('button', { name: '私发线索' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '推理进度' })).toBeInTheDocument()
 
     // 公开席位条上依然不显示「已私发线索」角标
     expect(document.querySelector('[title="已私发线索"]')).toBeNull()
 
     // 打开推理进度可见隐藏节点
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '推理进度' }))
     expect(screen.getByText('已锁定真凶动机')).toBeInTheDocument()
+    fireEvent.keyDown(document, { key: 'Escape' })
 
     // 打开私发线索可见私发卡片与回执
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
     expect(screen.getByTestId('private-clue-section')).toBeInTheDocument()
     expect(screen.getByTestId('private-clue-receipts')).toHaveTextContent('凶手密信')
 
     // 关闭私发弹窗，再打开应急主持重新锁定后立即隐藏所有私密入口
     fireEvent.click(screen.getByRole('button', { name: '关闭私发线索' }))
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByTestId('emergency-dm-toggle'))
     fireEvent.click(screen.getByTestId('emergency-dm-lock'))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     expect(screen.queryByRole('button', { name: '私发线索' })).toBeNull()
     expect(screen.queryByRole('button', { name: '推理进度' })).toBeNull()
-    expect(screen.getByTestId('emergency-dm-lock-banner')).toBeInTheDocument()
+    expect(screen.getByTestId('emergency-dm-toggle')).toHaveTextContent('应急主持（已锁定）')
   })
 
   it('会话回到 Prepared 状态时自动重新锁定应急主持并关闭已打开的应急/私密侧栏', () => {
@@ -204,6 +206,7 @@ describe('PC 客厅大屏防剧透与应急主持锁', () => {
     const { updateSnapshot } = renderActiveHost(initial)
 
     unlockEmergencyDm()
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '推理进度' }))
     expect(screen.getByText('已锁定真凶动机')).toBeInTheDocument()
 
@@ -218,9 +221,10 @@ describe('PC 客厅大屏防剧透与应急主持锁', () => {
       ...initial,
       session: { ...initial.session, state: 'Playing', revision: 6 },
     })
-    expect(screen.getByTestId('emergency-dm-lock-banner')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '推理进度' })).toBeNull()
     expect(screen.queryByText('已锁定真凶动机')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+    expect(screen.getByTestId('emergency-dm-toggle')).toHaveTextContent('应急主持（已锁定）')
+    expect(screen.queryByRole('button', { name: '推理进度' })).toBeNull()
   })
 })
 
@@ -230,23 +234,23 @@ describe('PC 破坏性操作 900ms 长按确认', () => {
     const { sent } = renderActiveHost()
 
     // 1. session.reveal (公开真相)
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     const revealBtn = screen.getByTestId('ctrl-reveal')
     expect(revealBtn).toHaveTextContent('公开真相')
     fireEvent.click(revealBtn)
     expect(sent.some(c => c.command === 'session.reveal')).toBe(false)
-    // Escape 取消二次确认 armed 状态
     fireEvent.keyDown(revealBtn, { key: 'Escape' })
-    // 按住未满 900ms 松开不触发
     fireEvent.pointerDown(revealBtn, { button: 0, pointerId: 1 })
     act(() => { vi.advanceTimersByTime(899) })
     fireEvent.pointerUp(revealBtn, { button: 0, pointerId: 1 })
     expect(sent.some(c => c.command === 'session.reveal')).toBe(false)
-    // 按满 900ms 触发
     fireEvent.pointerDown(revealBtn, { button: 0, pointerId: 2 })
     await act(async () => { vi.advanceTimersByTime(900) })
     expect(sent.filter(c => c.command === 'session.reveal')).toHaveLength(1)
+    fireEvent.keyDown(document, { key: 'Escape' })
 
     // 2. session.complete (结束本局)
+    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
     const completeBtn = screen.getByTestId('end-cta')
     expect(completeBtn).toHaveTextContent('结束本局')
     fireEvent.click(completeBtn)
@@ -255,8 +259,10 @@ describe('PC 破坏性操作 900ms 长按确认', () => {
     fireEvent.pointerDown(completeBtn, { button: 0, pointerId: 3 })
     await act(async () => { vi.advanceTimersByTime(900) })
     expect(sent.filter(c => c.command === 'session.complete')).toHaveLength(1)
+    fireEvent.keyDown(document, { key: 'Escape' })
 
     // 3. clear-admins (撤销全部管理员)
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '专属卡授权' }))
     const clearAdminsBtn = screen.getByTestId('ctrl-clear-admins')
     expect(clearAdminsBtn).toHaveTextContent('撤销全部管理员（2）')
@@ -270,6 +276,7 @@ describe('PC 破坏性操作 900ms 长按确认', () => {
 
   it('破坏性操作支持无障碍键盘两步确认与 Escape 取消', async () => {
     const { sent } = renderActiveHost()
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     const revealBtn = screen.getByTestId('ctrl-reveal')
 
     // 第一次激活进入 armed 状态但不发指令
@@ -306,21 +313,26 @@ describe('PC 破坏性操作 900ms 长按确认', () => {
       })
     }
 
-    // 1. ctrl-reveal: 第一次 accepted: true 后按钮仍在 DOM，可再次长按触发
+    // 1. ctrl-reveal
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     await holdToComplete(() => screen.getByTestId('ctrl-reveal'), 10)
     expect(sent.filter(c => c.command === 'session.reveal')).toHaveLength(1)
     expect(screen.getByTestId('ctrl-reveal')).not.toHaveClass('is-done')
     await holdToComplete(() => screen.getByTestId('ctrl-reveal'), 11)
     expect(sent.filter(c => c.command === 'session.reveal')).toHaveLength(2)
+    fireEvent.keyDown(document, { key: 'Escape' })
 
-    // 2. end-cta: 第一次 accepted: true 后按钮仍在 DOM，可再次长按触发
+    // 2. end-cta
+    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
     await holdToComplete(() => screen.getByTestId('end-cta'), 12)
     expect(sent.filter(c => c.command === 'session.complete')).toHaveLength(1)
     expect(screen.getByTestId('end-cta')).not.toHaveClass('is-done')
     await holdToComplete(() => screen.getByTestId('end-cta'), 13)
     expect(sent.filter(c => c.command === 'session.complete')).toHaveLength(2)
+    fireEvent.keyDown(document, { key: 'Escape' })
 
-    // 3. ctrl-clear-admins: 第一次 accepted: true 后按钮仍在 DOM，可再次长按触发
+    // 3. ctrl-clear-admins
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '专属卡授权' }))
     await holdToComplete(() => screen.getByTestId('ctrl-clear-admins'), 14)
     expect(sent.filter(c => c.command === 'tablet.edit' && c.payload.operation === 'clear-admins')).toHaveLength(1)
@@ -349,21 +361,26 @@ describe('PC 破坏性操作 900ms 长按确认', () => {
       })
     }
 
-    // 1. ctrl-reveal: 第一次 reject，第二次成功重试
+    // 1. ctrl-reveal
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     await holdToComplete(() => screen.getByTestId('ctrl-reveal'), 20)
     expect(sent.filter(c => c.command === 'session.reveal')).toHaveLength(1)
     expect(screen.getByTestId('ctrl-reveal')).not.toHaveClass('is-done')
     await holdToComplete(() => screen.getByTestId('ctrl-reveal'), 21)
     expect(sent.filter(c => c.command === 'session.reveal')).toHaveLength(2)
+    fireEvent.keyDown(document, { key: 'Escape' })
 
-    // 2. end-cta: 第一次 reject，第二次成功重试
+    // 2. end-cta
+    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
     await holdToComplete(() => screen.getByTestId('end-cta'), 22)
     expect(sent.filter(c => c.command === 'session.complete')).toHaveLength(1)
     expect(screen.getByTestId('end-cta')).not.toHaveClass('is-done')
     await holdToComplete(() => screen.getByTestId('end-cta'), 23)
     expect(sent.filter(c => c.command === 'session.complete')).toHaveLength(2)
+    fireEvent.keyDown(document, { key: 'Escape' })
 
-    // 3. ctrl-clear-admins: 第一次 reject，第二次成功重试
+    // 3. ctrl-clear-admins
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '专属卡授权' }))
     await holdToComplete(() => screen.getByTestId('ctrl-clear-admins'), 24)
     expect(sent.filter(c => c.command === 'tablet.edit' && c.payload.operation === 'clear-admins')).toHaveLength(1)

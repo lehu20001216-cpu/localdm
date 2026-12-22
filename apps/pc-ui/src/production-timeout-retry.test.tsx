@@ -312,11 +312,20 @@ describe('PC v2 timeout & retry recovery', () => {
       .mockRejectedValueOnce(new Error('timeout'))
       .mockResolvedValueOnce({ accepted: true, command: 'session.advance' })
 
-    const { adapter } = createMockAdapter(makeHostSnapshot(), { command })
+    const snapWithNext = makeHostSnapshot()
+    snapWithNext.session.phases = [
+      { number: 1, title: '搜证阶段', isCurrent: true, isPast: false, status: '' },
+      { number: 2, title: '公开讨论', isCurrent: false, isPast: false, status: '' },
+    ]
+    const { adapter } = createMockAdapter(snapWithNext, { command })
     render(<ProductionShell adapter={adapter} />)
 
-    fireEvent.click(screen.getByRole('button', { name: /推进.*进入下一环/ }))
-    await act(async () => { await Promise.resolve() })
+    const holdBtn = screen.getByRole('button', { name: /按住进入/ })
+    fireEvent.pointerDown(holdBtn, { button: 0, pointerId: 1 })
+    await act(async () => {
+      vi.advanceTimersByTime(900)
+      await Promise.resolve()
+    })
 
     const errBanner = screen.getByTestId('production-error')
     expect(errBanner).toHaveAttribute('role', 'alert')
@@ -346,7 +355,7 @@ describe('PC v2 timeout & retry recovery', () => {
     const { adapter } = createMockAdapter(snap, { command })
     render(<ProductionShell adapter={adapter} />)
 
-    fireEvent.click(screen.getByRole('button', { name: '开始听写' }))
+    fireEvent.click(screen.getByRole('button', { name: '语音输入' }))
     await act(async () => { await Promise.resolve() })
 
     expect(command).toHaveBeenCalledTimes(1)

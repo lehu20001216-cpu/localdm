@@ -144,19 +144,13 @@ function renderWithInteractiveMock(initial: PcShellSnapshot) {
   return { sent, getSnapshot: () => current }
 }
 
-describe('主持页顶栏「重启本局」按钮', () => {
-  it.each(['Playing', 'Paused'])('%s 状态下顶栏重启先展示确认条，取消不重启', async state => {
+describe('主持页「这一局」菜单中的「重启本局」按钮', () => {
+  it.each(['Playing', 'Paused'])('%s 状态下重启先展示确认条，取消不重启', async state => {
     const { sent } = renderWithInteractiveMock(makeSnapshot({ session: { state } }))
 
-    const topbar = screen.getByTestId('topbar')
-    const pauseBtn = within(topbar).getByTestId('topbar-pause-pill')
-    const restartBtn = within(topbar).getByTestId('topbar-restart-pill')
-
-    expect(restartBtn).toHaveClass('ib')
-    expect(restartBtn).toHaveAttribute('aria-label', '重启本局')
-    expect(restartBtn).toHaveAttribute('title', '重启本局')
+    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+    const restartBtn = screen.getByTestId('topbar-restart-pill')
     expect(restartBtn).toBeEnabled()
-    expect(pauseBtn.compareDocumentPosition(restartBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     await act(async () => {
       fireEvent.click(restartBtn)
@@ -188,7 +182,6 @@ describe('主持页顶栏「重启本局」按钮', () => {
     expect(sent.map(r => r.command)).toEqual(['session.restart', 'session.cancel-restart'])
     expect(sent.some(r => r.command === 'session.confirm-restart')).toBe(false)
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(within(topbar).getByTestId('topbar-restart-pill')).toBeVisible()
   })
 
   it('按住 900ms 确认重开并支持保留座位重玩与完全重置模式', async () => {
@@ -197,8 +190,9 @@ describe('主持页顶栏「重启本局」按钮', () => {
       const { sent } = renderWithInteractiveMock(makeSnapshot({
         session: { seatedCount: 3, unsealedPagesCount: 7, messageCount: 12 },
       }))
+      fireEvent.click(screen.getByRole('button', { name: '这一局' }))
       await act(async () => {
-        fireEvent.click(within(screen.getByTestId('topbar')).getByTestId('topbar-restart-pill'))
+        fireEvent.click(screen.getByTestId('topbar-restart-pill'))
       })
       const alertBar = screen.getByRole('alert')
       expect(within(alertBar).getByTestId('restart-live-counts')).toHaveTextContent('已入座 3 位 · 已解封 7 页 · 对话 12 条')
@@ -231,7 +225,8 @@ describe('主持页顶栏「重启本局」按钮', () => {
       }),
     )
 
-    const restartBtn = within(screen.getByTestId('topbar')).getByTestId('topbar-restart-pill')
+    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+    const restartBtn = screen.getByTestId('topbar-restart-pill')
     expect(restartBtn).toBeDisabled()
     await act(async () => {
       fireEvent.click(restartBtn)
@@ -239,7 +234,7 @@ describe('主持页顶栏「重启本局」按钮', () => {
     expect(sent).toEqual([])
   })
 
-  it('缺少 session.restart 或处于 Prepared / 开局准备屏 / 非主持页时不显示顶栏按钮', () => {
+  it('缺少 session.restart 或处于 Prepared / 开局准备屏 / 非主持页时不显示重启按钮', () => {
     const cases: Array<Parameters<typeof makeSnapshot>[0]> = [
       {
         session: {
@@ -273,34 +268,23 @@ describe('主持页顶栏「重启本局」按钮', () => {
     for (const override of cases) {
       cleanup()
       renderWithInteractiveMock(makeSnapshot(override))
-      expect(within(screen.getByTestId('topbar')).queryByTestId('topbar-restart-pill')).toBeNull()
+      const more = screen.queryByRole('button', { name: '这一局' })
+      if (more) fireEvent.click(more)
+      expect(screen.queryByTestId('topbar-restart-pill')).toBeNull()
     }
   })
 
-  it('窄屏下仅保留图标与中文 aria/title，避免顶栏文字过长重叠', () => {
-    vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => ({
-      matches: query === '(max-width: 680px)',
-      media: query,
-      onchange: null,
-      addListener: () => {},
-      removeListener: () => {},
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      dispatchEvent: () => false,
-    }))
-
-    renderWithInteractiveMock(makeSnapshot())
-    const restartBtn = within(screen.getByTestId('topbar')).getByTestId('topbar-restart-pill')
-    expect(restartBtn).toHaveAttribute('aria-label', '重启本局')
-    expect(restartBtn).toHaveAttribute('title', '重启本局')
-    expect(restartBtn).toHaveTextContent('')
-  })
-
-  it('保留原输入框更多菜单内的「重新开始」入口', () => {
-    renderWithInteractiveMock(makeSnapshot())
-    const composer = screen.getByTestId('composer')
-    const moreBtn = within(composer).getByRole('button', { name: '更多主持操作' })
-    fireEvent.click(moreBtn)
-    expect(screen.getByRole('menuitem', { name: '重新开始' })).toBeEnabled()
+  it('窄屏下重启入口保留在「这一局」菜单中，不挤压顶栏', () => {
+    const prevWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { value: 960, configurable: true })
+    try {
+      renderWithInteractiveMock(makeSnapshot())
+      fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+      const restartBtn = screen.getByTestId('topbar-restart-pill')
+      expect(restartBtn).toBeEnabled()
+      expect(restartBtn).toHaveTextContent('重新开始')
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: prevWidth, configurable: true })
+    }
   })
 })

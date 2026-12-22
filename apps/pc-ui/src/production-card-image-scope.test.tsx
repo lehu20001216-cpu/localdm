@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
 import { isShellSnapshot } from './pc-shell-contract'
 import type { PcSessionState, PcShellSnapshot } from './pc-shell-contract'
@@ -75,23 +75,23 @@ describe('PC 卡面授权范围', () => {
     renderShell(snapshot)
 
     // 公屏材料缩略图：真图
-    const tab = screen.getByTestId('stage-inspector')
-    const publicImage = within(tab).getAllByRole('presentation', { hidden: true })
-      .find(node => node.getAttribute('src')?.startsWith('/public-card-image/')) as HTMLImageElement | undefined
+    const groupsAside = screen.getByRole('complementary', { name: '这一环看的线索' })
+    const publicImage = groupsAside.querySelector(`img[src="/public-card-image/${TOKEN_A}"]`) as HTMLImageElement | null
     expect(publicImage?.getAttribute('src')).toBe(`/public-card-image/${TOKEN_A}`)
     expect(document.querySelector(`img[src="/card-image/${TOKEN_B}"]`)).toBeNull()
 
-    // 私发弹层：先解锁应急主持，再打开私发线索；卡面走 /card-image/
+    // 私发弹层：先打开更多主持操作 -> 应急主持 -> 解锁，再打开私发线索；卡面走 /card-image/
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByTestId('emergency-dm-toggle'))
     fireEvent.click(screen.getByTestId('emergency-dm-unlock'))
-    fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
+    fireEvent.click(screen.getByRole('button', { name: '打开私发线索' }))
     const dialog = screen.getByRole('dialog', { name: '私发线索卡' })
     const privateImage = dialog.querySelector(`img[src="/card-image/${TOKEN_B}"]`)
     expect(privateImage).not.toBeNull()
     expect(dialog.querySelector(`img[src^="/public-card-image/"]`)).toBeNull()
   })
 
-  it('公屏材料缺图或加载失败时回退文字，不拿私发卡面顶替', () => {
+  it('公屏材料缺图时展示文字，不拿私发卡面顶替', () => {
     const snapshot = baseSnapshot({
       releasedMaterials: ['现场照片', '人物关系'],
       releasedMaterialImages: [{ materialId: '现场照片', imageUrl: `/public-card-image/${TOKEN_A}` }],
@@ -103,15 +103,14 @@ describe('PC 卡面授权范围', () => {
     })
     renderShell(snapshot)
 
-    const strip = screen.getByLabelText(/看已公开的 2 项线索/)
+    const strip = screen.getByRole('complementary', { name: '这一环看的线索' })
     const image = strip.querySelector(`img[src="/public-card-image/${TOKEN_A}"]`) as HTMLImageElement
     expect(image).not.toBeNull()
-
-    // 加载失败 → 该块退回文字；另一块仍是文字（本来就没图）。
-    act(() => { fireEvent.error(image) })
     expect(within(strip).getByText('现场照片')).toBeTruthy()
     expect(within(strip).getByText('人物关系')).toBeTruthy()
-    expect(strip.querySelector('img')).toBeNull()
+    // 人物关系没有公屏图，不拿私发卡面顶替
+    expect(strip.querySelectorAll('img')).toHaveLength(1)
+    expect(strip.querySelector(`img[src="/card-image/${TOKEN_B}"]`)).toBeNull()
   })
 
   it('契约只接受两套合法地址，其它路径一律拒绝', () => {

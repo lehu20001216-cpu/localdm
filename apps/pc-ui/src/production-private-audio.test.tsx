@@ -71,8 +71,10 @@ function renderHost(snapshot: PcShellSnapshot) {
 }
 
 function unlockEmergencyDm() {
+  fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
   fireEvent.click(screen.getByTestId('emergency-dm-toggle'))
   fireEvent.click(screen.getByTestId('emergency-dm-unlock'))
+  fireEvent.keyDown(document, { key: 'Escape' })
 }
 
 function dragSetup(locked = false) {
@@ -84,6 +86,7 @@ function dragSetup(locked = false) {
   ]
   const { sent } = renderHost(snapshot)
   unlockEmergencyDm()
+  fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
   fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
   const source = () => screen.getByRole('button', { name: /第一组第1张，卡片一/ })
   const dest = (label: string) => screen.getByRole('button', { name: '私发目标：' + label })
@@ -135,6 +138,7 @@ describe('生产主持台本幕专属音频', () => {
       '只给甲的录音：已听完 0/1',
     ))
 
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '私密音频' }))
     expect(screen.getByTestId('private-audio-progress').textContent).toContain('已播放 0/1')
     const button = screen.getByRole('button', { name: /分发.*发本幕专属音频/ })
@@ -155,6 +159,7 @@ describe('生产主持台本幕专属音频', () => {
       '森田木果（该角色进暗室时播放。）：已送达 · 已听完 0/1；小野可可（该角色进暗室时播放。）：已送达 · 已听完 1/1',
     ))
 
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '私密音频' }))
     expect(screen.getByTestId('private-audio-node-1').textContent).toContain('森田木果')
     expect(screen.getByTestId('private-audio-node-2').textContent).toContain('小野可可')
@@ -168,6 +173,7 @@ describe('生产主持台本幕专属音频', () => {
     ]
     const { sent } = renderHost(snapshot)
     unlockEmergencyDm()
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
     const group = screen.getByRole('region', { name: '私发线索卡' })
     expect(group).toHaveTextContent('仅可私发给二号位')
@@ -198,6 +204,7 @@ describe('生产主持台本幕专属音频', () => {
     const { sent } = renderHost(snapshot)
 
     unlockEmergencyDm()
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
     expect(screen.getByTestId('private-clue-receipts').textContent).toContain('小野可可 · 小野可可')
     const cardSelect = screen.getByLabelText('选择私发线索卡') as HTMLSelectElement

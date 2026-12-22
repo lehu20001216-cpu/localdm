@@ -86,17 +86,15 @@ describe('生产主持台单行语音胶囊', () => {
       id, author: '主持', text: '合成测试文本 ' + id, speechState: 'Failed',
       speechNote: '语音暂不可用', canReplay: true,
     }))))
-    const subtitle = screen.getByTestId('current-subtitle')
-    expect(subtitle).toHaveClass('caption-fallback')
-    expect(subtitle).toHaveTextContent('合成测试文本 b')
-    expect(within(subtitle).getByRole('status')).toHaveTextContent('语音暂不可用，请看字幕')
+    const stage = screen.getByTestId('v3-host')
+    expect(stage).toHaveTextContent('合成测试文本 b')
+    expect(screen.getByTestId('speech-fallback-note')).toHaveTextContent('语音暂不可用，请看字幕')
     expect(screen.getAllByText('语音暂不可用，请看字幕')).toHaveLength(1)
-    const replayButtons = screen.getAllByRole('button', { name: '重播这一段' })
-    fireEvent.click(replayButtons[replayButtons.length - 1])
+    fireEvent.click(screen.getByRole('button', { name: '重播这一句' }))
     expect(sent).toContainEqual({ command: 'host.replay', payload: { text: 'b' } })
   })
 
-  it('主持回复在对话流中只保留单枚 24px 音控图标，点击即可重播同一条', () => {
+  it('主持回复在播控栏保留重播按钮，点击即可重播同一条', () => {
     const { sent } = renderHost(createHostSnapshot([
       {
         id: 'm1',
@@ -109,13 +107,13 @@ describe('生产主持台单行语音胶囊', () => {
       },
     ]))
 
-    const replayBtn = screen.getByRole('button', { name: '重播这一段' })
+    const replayBtn = screen.getByRole('button', { name: '重播这一句' })
     expect(replayBtn).toBeVisible()
     fireEvent.click(replayBtn)
     expect(sent).toContainEqual({ command: 'host.replay', payload: { text: 'm1' } })
   })
 
-  it('玩家原声在对话流气泡内渲染真实音频胶囊：带时长刻度、播放不触发宿主指令', () => {
+  it('玩家原声在本局记录气泡内渲染真实音频胶囊：带时长刻度、播放不触发宿主指令', () => {
     const play = vi.spyOn(window.HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve())
     const messages: PcHostMessage[] = [
       {
@@ -129,8 +127,10 @@ describe('生产主持台单行语音胶囊', () => {
       },
     ]
     const { sent } = renderHost(createHostSnapshot(messages))
+    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+    fireEvent.click(screen.getByRole('button', { name: '本局记录' }))
 
-    const pill = screen.getByTestId('msg-audio-m2')
+    const pill = screen.getByTestId('log-audio-m2')
     expect(pill.textContent).toContain('甲 的原声')
     expect(pill.textContent).toContain('0:13')
     expect(pill.querySelectorAll('.vc-row i').length).toBeGreaterThan(0)
@@ -141,14 +141,16 @@ describe('生产主持台单行语音胶囊', () => {
     play.mockRestore()
   })
 
-  it('对话流内无法回放玩家原声时显示原因', async () => {
+  it('本局记录内无法回放玩家原声时显示原因', async () => {
     const play = vi.spyOn(window.HTMLMediaElement.prototype, 'play').mockRejectedValue(new Error('Unavailable'))
     try {
       renderHost(createHostSnapshot([{
         id: 'expired', author: '玩家', text: '公屏发言', speechState: 'Idle', speechNote: '', canReplay: false,
         audio: { kind: 'recording', label: '玩家原声', url: '/audio/recording/expired', durationSeconds: 3 },
       }]))
-      const pill = within(screen.getByTestId('msg-audio-expired'))
+      fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+      fireEvent.click(screen.getByRole('button', { name: '本局记录' }))
+      const pill = within(screen.getByTestId('log-audio-expired'))
       fireEvent.click(pill.getByRole('button', { name: '播放这段语音' }))
       expect(await pill.findByText('语音已过期')).toBeVisible()
     } finally {
@@ -156,17 +158,15 @@ describe('生产主持台单行语音胶囊', () => {
     }
   })
 
-  it('输入栏上方的听写胶囊可试听、可移除，且不影响直接打字发送', async () => {
+  it('舞台提示区的听写胶囊可试听、可移除，且不影响直接打字发送', async () => {
     const { sent } = renderHost(createHostSnapshot([], {
       id: 'clip-1',
       url: '/audio/dictation/clip-1',
       durationSeconds: 7,
     }))
 
-    const composer = within(screen.getByTestId('composer'))
     const clip = screen.getByTestId('dictation-clip')
-    // 语音胶囊在设计稿里挂在输入条外侧（.fy-composer-dock 里、.composer 之外），所以不再从 composer 里取。
-    expect(screen.getByTestId('dictation-clip')).toBeVisible()
+    expect(clip).toBeVisible()
     expect(clip.textContent).toContain('刚录好的语音')
     expect(clip.textContent).toContain('0:07')
     expect(within(clip).getByRole('button', { name: '播放这段语音' })).toBeVisible()
@@ -174,7 +174,7 @@ describe('生产主持台单行语音胶囊', () => {
     fireEvent.click(within(clip).getByRole('button', { name: '移除这段语音' }))
     expect(sent).toContainEqual({ command: 'voice.discard-clip', payload: {} })
 
-    const input = composer.getByRole('textbox', { name: '主持输入' })
+    const input = screen.getByRole('textbox', { name: '对主持人说' })
     fireEvent.change(input, { target: { value: '照着念也行' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(input).toHaveValue(''))

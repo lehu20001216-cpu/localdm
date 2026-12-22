@@ -174,6 +174,7 @@ function makeMutableAdapter(initial: PcShellSnapshot) {
 
 describe('PC v2 overlays & chat log polish', () => {
   it('HostChatLogPane preserves scroll position on prepend instead of jumping to bottom', () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1440 })
     const initialMessages: PcHostMessage[] = [
       { id: 'm-3', author: '主持', text: '第三条记录', speechState: 'Idle', speechNote: '', canReplay: false },
       { id: 'm-4', author: '玩家', text: '第四条记录', speechState: 'Idle', speechNote: '', canReplay: false },
@@ -230,6 +231,7 @@ describe('PC v2 overlays & chat log polish', () => {
   })
 
   it('HostChatLogPane renders empty state, supports Escape & outside-click/backdrop dismiss, and returns focus to trigger', () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1440 })
     const base = makeSnapshot({
       host: {
         ...makeSnapshot().host,
@@ -240,39 +242,38 @@ describe('PC v2 overlays & chat log polish', () => {
     render(<ProductionShell adapter={adapter} />)
 
     const trigger = screen.getByRole('button', { name: '本局记录' })
-    const pane = screen.getByTestId('log-pane')
 
-    // Closed initially via class/aria-hidden rather than abrupt unmount
-    expect(pane).not.toHaveClass('is-open')
-    expect(pane).toHaveAttribute('aria-hidden', 'true')
-    expect(pane).toHaveAttribute('inert')
+    // Closed initially (mounted on demand inside Dialog so it does not intrude into HostStage grid)
+    expect(screen.queryByTestId('log-pane')).not.toBeInTheDocument()
+    expect(trigger).toHaveAttribute('aria-pressed', 'false')
     expect(trigger).toHaveAttribute('aria-expanded', 'false')
 
     // Open and verify empty state
     trigger.focus()
     fireEvent.click(trigger)
+    const pane = screen.getByTestId('log-pane')
     expect(pane).toHaveClass('is-open')
     expect(pane).toHaveAttribute('aria-hidden', 'false')
-    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(trigger).toHaveAttribute('aria-pressed', 'true')
     expect(within(pane).getByTestId('log-empty')).toHaveTextContent('本局还没有对话记录')
 
     // Escape dismisses and returns focus to trigger
     fireEvent.keyDown(window, { key: 'Escape' })
-    expect(pane).not.toHaveClass('is-open')
+    expect(screen.queryByTestId('log-pane')).not.toBeInTheDocument()
     expect(document.activeElement).toBe(trigger)
 
     // Reopen and dismiss via backdrop click -> returns focus
     fireEvent.click(trigger)
-    expect(pane).toHaveClass('is-open')
+    expect(screen.getByTestId('log-pane')).toHaveClass('is-open')
     fireEvent.click(screen.getByTestId('log-backdrop'))
-    expect(pane).not.toHaveClass('is-open')
+    expect(screen.queryByTestId('log-pane')).not.toBeInTheDocument()
     expect(document.activeElement).toBe(trigger)
 
     // Reopen and dismiss via outside pointerdown -> returns focus
     fireEvent.click(trigger)
-    expect(pane).toHaveClass('is-open')
+    expect(screen.getByTestId('log-pane')).toHaveClass('is-open')
     fireEvent.pointerDown(document.body)
-    expect(pane).not.toHaveClass('is-open')
+    expect(screen.queryByTestId('log-pane')).not.toBeInTheDocument()
     expect(document.activeElement).toBe(trigger)
   })
 

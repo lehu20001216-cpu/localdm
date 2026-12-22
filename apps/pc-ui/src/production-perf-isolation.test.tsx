@@ -104,37 +104,35 @@ describe('PC 端 ProductionShell 热点子树隔离与流畅度回归测试', ()
 
     render(<ProductionShell adapter={adapter} />)
 
-    const chatScroll = screen.getByTestId('chat-scroll')
-    const flowRail = screen.getByTestId('catalog-pill')
-    const subtitleEl = screen.getByTestId('current-subtitle')
-    const ctrlPane = screen.getByTestId('stage-inspector')
+    const trackBtn = screen.getByRole('button', { name: '全部环节目录' })
+    const speechEl = document.querySelector('[data-testid="v3-host"] .say') as HTMLElement
+    const seatsEl = screen.getByRole('list', { name: '在座的人' })
+    expect(speechEl).not.toBeNull()
 
     const callsBeforeTyping = groupPhasesSpy.mock.calls.length
     const mutationsOutsideComposer: string[] = []
     const observer = new MutationObserver((records) => {
       for (const r of records) {
         const target = r.target instanceof Element ? r.target : r.target.parentElement
-        if (target && !target.closest('.ask')) {
+        if (target && !target.closest('.inp')) {
           mutationsOutsideComposer.push(target.className || target.tagName)
         }
       }
     })
-    observer.observe(chatScroll, { childList: true, subtree: true, characterData: true, attributes: true })
-    observer.observe(flowRail, { childList: true, subtree: true, characterData: true, attributes: true })
-    observer.observe(subtitleEl, { childList: true, subtree: true, characterData: true, attributes: true })
-    observer.observe(ctrlPane, { childList: true, subtree: true, characterData: true, attributes: true })
+    observer.observe(trackBtn, { childList: true, subtree: true, characterData: true, attributes: true })
+    observer.observe(speechEl, { childList: true, subtree: true, characterData: true, attributes: true })
+    observer.observe(seatsEl, { childList: true, subtree: true, characterData: true, attributes: true })
 
-    const textarea = screen.getByLabelText('主持输入') as HTMLTextAreaElement
+    const textarea = screen.getByLabelText('对主持人说') as HTMLTextAreaElement
     for (let i = 1; i <= 10; i++) {
       fireEvent.change(textarea, { target: { value: '主持连续打字隔离测试'.slice(0, i) } })
     }
 
     expect(textarea.value).toBe('主持连续打字隔离测试')
     expect(groupPhasesSpy.mock.calls.length - callsBeforeTyping).toBe(0)
-    expect(screen.getByTestId('chat-scroll')).toBe(chatScroll)
-    expect(screen.getByTestId('catalog-pill')).toBe(flowRail)
-    expect(screen.getByTestId('current-subtitle')).toBe(subtitleEl)
-    expect(screen.getByTestId('stage-inspector')).toBe(ctrlPane)
+    expect(screen.getByRole('button', { name: '全部环节目录' })).toBe(trackBtn)
+    expect(document.querySelector('[data-testid="v3-host"] .say')).toBe(speechEl)
+    expect(screen.getByRole('list', { name: '在座的人' })).toBe(seatsEl)
     expect(mutationsOutsideComposer).toEqual([])
     observer.disconnect()
   })

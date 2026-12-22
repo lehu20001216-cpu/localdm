@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0664",
+  "claims": [
+    {
+      "statement": "已接入 v3 HostStage 长台词排版（p54）：当主持台词超过阈值时自动切换 .stage.long，将当前朗读句居中放大并以上下余句辅助阅读，配合真实句级游标推进高亮。沙盒单测与 1920x1032 截图已通过，待 Windows 真机带真本复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0635/vitest-and-build.txt"
+      ],
+      "commit": "bfb2c91561be8f0d6e0953749aea078afcf2d161",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

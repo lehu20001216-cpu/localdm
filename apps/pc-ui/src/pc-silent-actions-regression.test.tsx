@@ -120,6 +120,7 @@ describe('PC UI 无静默吞操作回归', () => {
     }))
     render(<ProductionShell adapter={adapter} />)
 
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '私密音频' }))
     const dispatchBtn = screen.getByRole('button', { name: /分发.*发本幕专属音频/ })
     await act(async () => {

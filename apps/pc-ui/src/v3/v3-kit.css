@@ -50,12 +50,22 @@
 
 /* 主持页：画面淡入，左侧压暗保证字读得清 */
 .v3 .art{transition:opacity .5s}
+.v3 .art.poster{filter:blur(18px);transform:scale(1.08)}
 .v3 .art:after{background:linear-gradient(90deg,var(--bg) 20%,rgba(26,36,32,.8) 52%,rgba(26,36,32,.34)),linear-gradient(0deg,var(--bg) 8%,transparent 42%,transparent 78%,rgba(26,36,32,.78))}
 .v3 .stage{position:absolute;left:64px;top:158px;width:min(900px,56%)}
 .v3 .stage .say{font-size:var(--say,64px);text-wrap:pretty;overflow-wrap:anywhere}
 .v3 .stage .say span{transition:opacity .45s}
 .v3 .stage .say .ln{display:block}
 .v3 .stage.long .say .ln{display:inline-block}
+.v3 .note{display:flex;flex-direction:column;align-items:flex-start;gap:14px;margin-top:34px;font-size:19px;line-height:1.6;color:var(--fg)}
+.v3 .note>div{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;max-width:100%}
+.v3 .note .tx{font-size:17px}
+.v3 .note .prop small{display:block;font-size:16px;color:var(--fg2)}
+.v3 .note .tx:not(.on){padding:0 18px;border-radius:14px;color:var(--fg);box-shadow:inset 0 0 0 1.5px var(--ln2)}
+.v3 .note .tx.on{padding:0 22px;border-radius:14px;background:var(--btn);color:var(--btnf);font-weight:600}
+.v3 .stage.long+.note{position:absolute;z-index:5;left:52px;bottom:200px;max-width:min(880px,55%);margin:0;padding:12px 20px;border-radius:18px;background:var(--sf);box-shadow:var(--sh)}
+.v3.nar .stage.long+.note{left:24px;right:24px;bottom:470px;max-width:none}
+.v3 .stage.long+.note:not(:has(>:not(.sr-only))){background:none;box-shadow:none}
 .v3 .stage .before{font-size:24px;margin-bottom:22px;color:var(--fg3)}
 .v3 .stage.long{top:112px;bottom:206px;width:min(880px,55%);overflow:auto;scrollbar-width:none;padding:44px 0 60px;-webkit-mask:linear-gradient(180deg,transparent,#000 12%,#000 82%,transparent);mask:linear-gradient(180deg,transparent,#000 12%,#000 82%,transparent)}
 .v3 .stage.long p{transition:font-size .4s cubic-bezier(.2,.8,.3,1),opacity .4s}
@@ -69,6 +79,8 @@
 .v3 .look .stack>*{position:absolute;inset:0;width:100%;height:100%}
 .v3 .look .stack .bk:nth-child(1){transform:rotate(-5deg)}
 .v3 .look .stack .bk:nth-child(2){transform:rotate(4deg)}
+/* 扫描件四边常留白，往里收一圈 */
+.v3 .look .cd{object-position:center;clip-path:inset(5% round 9px);transform:scale(1.11)}
 .v3 .look li>b{display:block;text-align:center;margin-top:24px;font-size:22px;font-family:var(--song);line-height:1.35}
 .v3 .look.many ul{gap:26px;flex-wrap:wrap}
 .v3 .look.many li{width:112px}
@@ -91,15 +103,17 @@
 .v3.nar .stage .say{font-size:var(--say,44px)}
 .v3.nar .stage .say .ln{display:inline-block}
 .v3.nar .stage.long{bottom:auto;height:calc(100% - 560px);padding:30px 0 40px}
+.v3.nar .stage.long:has(+.note>:not(.sr-only)){height:calc(100% - 630px)}
 .v3.nar .stage.long .say{font-size:36px}
 .v3.nar .look{left:0;right:0;top:auto;bottom:258px;max-width:none}
 .v3.nar .look>p{display:none}
-.v3.nar .look ul{gap:16px;flex-wrap:nowrap;overflow:auto;scrollbar-width:none;padding:20px 42px 44px}
-.v3.nar .look li{width:270px;display:flex;align-items:center;gap:20px}
-.v3.nar .look .stack{width:112px;height:157px;flex:none}
-.v3.nar .look li>b{margin:0;text-align:left}
-.v3.nar .seats{left:36px;right:36px;bottom:222px;gap:16px}
-.v3.nar .seats .who{display:none}
+.v3.nar .look ul{gap:34px;flex-wrap:nowrap;overflow:auto;scrollbar-width:none;padding:20px 42px 12px;-webkit-mask:linear-gradient(90deg,#000 94%,transparent);mask:linear-gradient(90deg,#000 94%,transparent)}
+.v3.nar .look li{width:112px}
+.v3.nar .look .stack{height:157px}
+.v3.nar .look li>b{margin-top:14px;font-size:18px}
+.v3.nar .seats{left:36px;right:36px;bottom:204px;gap:16px;flex-wrap:nowrap}
+.v3.nar .seats li,.v3.nar .seats button{min-width:0;gap:8px}
+.v3.nar .seats .fc{flex:none}
 .v3.nar .con{left:24px;right:24px;bottom:22px;flex-wrap:wrap}
 .v3.nar .con .inp{order:-1;flex:1 0 100%}
 .v3.nar .con .bx{flex:1}

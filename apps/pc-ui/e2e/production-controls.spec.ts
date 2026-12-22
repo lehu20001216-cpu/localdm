@@ -249,67 +249,77 @@ async function bootProductionHost(page: Page) {
   await page.goto('https://paletale.local/index.html')
   await page.evaluate(() => document.fonts.ready)
   await expect(page.getByTestId('production-app')).toBeVisible()
-  await expect(page.getByTestId('topbar-timer')).toContainText('第一轮搜证')
+  await expect(page.getByTestId('v3-host')).toBeVisible()
+  await expect(page.getByRole('button', { name: '全部环节目录' })).toContainText('第一轮搜证')
+}
+
+async function openHostLog(page: Page) {
+  const direct = page.locator('[data-testid="v3-host"] > header.top button[aria-label="本局记录"]')
+  if (await direct.isVisible()) {
+    await direct.click()
+    return
+  }
+  await page.locator('[data-testid="v3-host"] > header.top button[aria-label="这一局"]').click()
+  await page.getByTestId('host-session-menu').getByRole('button', { name: '本局记录' }).click()
+}
+
+async function navigateFromHost(page: Page, label: '剧本库' | '设置') {
+  await page.locator('[data-testid="v3-host"] > header.top button[aria-label="这一局"]').click()
+  await page.getByTestId('host-session-menu').getByRole('button', { name: label }).click()
+}
+
+async function holdAdvance(page: Page, expectedCount: number) {
+  const btn = page.locator('[data-testid="v3-host"] button.hold')
+  await expect(btn).toBeVisible()
+  const box = (await btn.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  try {
+    await expect.poll(async () => page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands().filter(c => c === 'session.advance').length), { timeout: 3000 }).toBe(expectedCount)
+  } finally {
+    await page.mouse.up()
+  }
 }
 
 test('P0-1: 960x640 高缩放窄屏下提供场控抽屉入口且能查看已公开材料并推进自动公开下一环材料', async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 640 })
   await bootProductionHost(page)
 
-  // 窄屏下右侧常驻主持状态栏收起，出现侧边场控抽屉把手
-  await expect(page.getByRole('complementary', { name: '主持状态栏' })).toHaveCount(0)
-  const edgeBtn = page.getByTestId('host-control-edge')
-  await expect(edgeBtn).toBeVisible()
+  // 窄屏下通过「更多主持操作」可查看已公开材料详情
+  const moreBtn = page.getByRole('button', { name: '更多主持操作' })
+  await expect(moreBtn).toBeVisible()
+  await moreBtn.click()
+  const menu = page.getByTestId('more-menu')
+  await expect(menu).toBeVisible()
+  await menu.getByRole('button', { name: /已公开线索/ }).click()
+  await expect(page.getByText('现场线索甲组', { exact: true }).first()).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
 
-  await edgeBtn.click()
-  const sheet = page.getByTestId('host-control-drawer')
-  await expect(sheet).toBeVisible()
-  // 线下玩法精简后（155c2c8a）进环自动公开本环材料，不再提供手动 session.release；验证当前已公开材料入口与详情均可用
-  await sheet.getByRole('button', { name: '看已公开的 1 项线索' }).click()
-  await expect(sheet.getByRole('heading', { name: '已公开的线索' })).toBeVisible()
-  await expect(sheet.getByText('现场线索甲组', { exact: true })).toBeVisible()
-  await sheet.getByRole('button', { name: '收起' }).click()
-  await expect(sheet.getByText('先发完本环全部材料再推进。', { exact: true })).toBeVisible()
+  await holdAdvance(page, 1)
+  await expect(page.getByRole('button', { name: '全部环节目录' })).toContainText('公开情报集中讨论')
 
-  await sheet.getByRole('button', { name: '收起' }).click()
-  await expect(sheet).toBeHidden()
-
-  await page.getByRole('button', { name: '进入公开情报集中讨论' }).click()
-  await expect(page.getByTestId('topbar-timer')).toContainText('公开情报集中讨论')
-  const sent = await page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())
-  expect(sent).toContain('session.advance')
-
-  // 推进后重新打开场控抽屉，确认下一环材料已自动公开
-  await edgeBtn.click()
-  await expect(sheet).toBeVisible()
-  await expect(sheet.getByRole('button', { name: '看已公开的 2 项线索' })).toBeVisible()
-  await expect(sheet.getByText('公开情报卷宗', { exact: true })).toBeVisible()
+  // 推进后确认下一环材料已自动公开
+  await expect(page.locator('[data-testid="v3-host"] aside.look')).toContainText('公开情报卷宗')
 })
 
 test('P0-1: 打开本局记录时保持抽屉打开仍可推进环节并查看新公开材料', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await bootProductionHost(page)
 
-  // 宽屏未开记录时右侧主持状态栏常驻可见且展示已公开材料
-  const inspector = page.getByRole('complementary', { name: '主持状态栏' })
-  await expect(inspector).toBeVisible()
-  await expect(inspector.getByRole('button', { name: '看已公开的 1 项线索' })).toBeVisible()
+  // 宽屏下舞台直接展示已公开材料
+  await expect(page.locator('[data-testid="v3-host"] aside.look')).toContainText('现场线索甲组')
 
-  await page.getByRole('button', { name: '本局记录', exact: true }).click()
-  const logDrawer = page.getByRole('complementary', { name: '本局记录' })
+  await openHostLog(page)
+  const logDrawer = page.getByTestId('log-pane')
   await expect(logDrawer).toBeVisible()
-
-  // 不关闭本局记录抽屉，直接在主区推进到下一环
-  await page.getByRole('button', { name: '进入公开情报集中讨论' }).click()
-  await expect(page.getByTestId('topbar-timer')).toContainText('公开情报集中讨论')
-  await expect(logDrawer).toBeVisible()
-  const sent = await page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())
-  expect(sent).toContain('session.advance')
 
   await page.getByRole('button', { name: '关闭本局记录' }).click()
-  await expect(logDrawer).toBeHidden()
-  await expect(inspector.getByRole('button', { name: '看已公开的 2 项线索' })).toBeVisible()
-  await expect(inspector.getByText('公开情报卷宗', { exact: true })).toBeVisible()
+  await expect(logDrawer).toHaveCount(0)
+
+  await holdAdvance(page, 1)
+  await expect(page.getByRole('button', { name: '全部环节目录' })).toContainText('公开情报集中讨论')
+  await expect(page.locator('[data-testid="v3-host"] aside.look')).toContainText('公开情报卷宗')
 })
 
 test('P1-2: 空格提前松键待停止补发、失焦与离页停止录音，及 host.status 告警展示', async ({ page }) => {
@@ -352,7 +362,7 @@ test('P1-2: 空格提前松键待停止补发、失焦与离页停止录音，�
     b.clearCommands()
     b.setIsListening(true)
   })
-  await page.getByRole('button', { name: '剧本库', exact: true }).click()
+  await navigateFromHost(page, '剧本库')
   await expect.poll(async () => page.evaluate(() => {
     const b = (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge
     return b.commands().filter(c => c === 'voice.toggle').length
@@ -360,7 +370,7 @@ test('P1-2: 空格提前松键待停止补发、失焦与离页停止录音，�
 
   // 4. host.status 独立渲染且失败状态使用 --warn（不与 session.status 混淆）
   await page.getByRole('button', { name: '主持', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '第一轮搜证' })).toBeVisible()
+  await expect(page.getByTestId('v3-host')).toBeVisible()
 
   await page.evaluate(() => {
     const b = (window as unknown as { __testBridge: { setHostStatus: (t: string) => void; setSessionStatus: (t: string, ok: boolean) => void } }).__testBridge
@@ -378,12 +388,12 @@ test('命令撞上版本号变化被宿主丢弃时，不静默重发非幂等�
   await page.setViewportSize({ width: 1440, height: 900 })
   await bootProductionHost(page)
   await page.evaluate(() => (window as unknown as { __testBridge: { dropNextAsStale: (c: string) => void } }).__testBridge.dropNextAsStale('session.advance'))
-  await page.getByRole('button', { name: '进入公开情报集中讨论' }).click()
+  await holdAdvance(page, 1)
   await expect(page.getByText('状态已更新，请核对当前环节。如果还没推进，再点一次。')).toBeVisible()
   const sentBeforeRetry = await page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())
   expect(sentBeforeRetry.filter(c => c === 'session.advance')).toHaveLength(1)
-  await page.getByRole('button', { name: '进入公开情报集中讨论' }).click()
-  await expect(page.getByTestId('topbar-timer')).toContainText('公开情报集中讨论')
+  await holdAdvance(page, 2)
+  await expect(page.getByRole('button', { name: '全部环节目录' })).toContainText('公开情报集中讨论')
   const sent = await page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())
   expect(sent.filter(c => c === 'session.advance')).toHaveLength(2)
 })
@@ -392,37 +402,39 @@ test('顶栏支持左键拖动、双击最大化且交互按钮排除在外', as
   await page.setViewportSize({ width: 1280, height: 720 })
   await bootProductionHost(page)
 
-  const topbar = page.getByTestId('topbar')
-  await expect(topbar).toBeVisible()
-
-  const headerStyles = await page.evaluate(() => {
-    const header = document.querySelector('[data-testid="topbar"]')!
-    const navBtn = header.querySelector('[data-testid="topbar-nav"] button')!
-    const winControls = header.querySelector('.win')!
+  // 验证 v3 主持舞台顶栏的 app-region 拖动与按钮排除规则
+  const v3HeaderStyles = await page.evaluate(() => {
+    const header = document.querySelector('[data-testid="v3-host"] > header.top')!
+    const trackBtn = header.querySelector('button.trk')!
+    const winBtn = header.querySelector('.win button')!
     const getRegion = (el: Element) => {
       const s = getComputedStyle(el)
       return s.getPropertyValue('app-region') || s.getPropertyValue('-webkit-app-region')
     }
     return {
       header: getRegion(header),
-      navBtn: getRegion(navBtn),
-      winControls: getRegion(winControls)
+      trackBtn: getRegion(trackBtn),
+      winBtn: getRegion(winBtn),
     }
   })
-  expect(headerStyles.header).toBe('drag')
-  expect(headerStyles.navBtn).toBe('no-drag')
-  expect(headerStyles.winControls).toBe('no-drag')
+  expect(v3HeaderStyles.header).toBe('drag')
+  expect(v3HeaderStyles.trackBtn).toBe('no-drag')
+  expect(v3HeaderStyles.winBtn).toBe('no-drag')
+
+  // 切到剧本库页验证外壳顶栏的左键拖动与双击最大化命令分发
+  await navigateFromHost(page, '剧本库')
+  const topbar = page.getByTestId('topbar')
+  await expect(topbar).toBeVisible()
 
   await page.evaluate(() => (window as unknown as { __testBridge: { clearCommands: () => void } }).__testBridge.clearCommands())
-  await page.getByRole('button', { name: '本局记录', exact: true }).click()
+  await page.getByRole('button', { name: '设置', exact: true }).click()
   const afterButtonClick = await page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())
   expect(afterButtonClick).not.toContain('window.drag')
-  await page.getByRole('button', { name: '关闭本局记录' }).click()
 
   const headerBox = (await topbar.boundingBox())!
   const lastNavBox = (await page.getByRole('button', { name: '设置', exact: true }).boundingBox())!
-  const metaBox = (await page.getByTestId('topbar-timer').boundingBox())!
-  const dragX = Math.round((lastNavBox.x + lastNavBox.width + metaBox.x) / 2)
+  const winBox = (await topbar.locator('.win').boundingBox())!
+  const dragX = Math.round((lastNavBox.x + lastNavBox.width + winBox.x) / 2)
   const dragY = Math.round(headerBox.y + headerBox.height / 2)
 
   await page.mouse.move(dragX, dragY)
@@ -462,8 +474,8 @@ test('对话页唤起虚拟键盘时将输入栏抬升至键盘上方可见区',
   await page.setViewportSize({ width: 1280, height: 720 })
   await bootProductionHost(page)
 
-  const composer = page.getByTestId('composer')
-  await composer.getByRole('textbox', { name: '主持输入' }).focus()
+  const composer = page.locator('[data-testid="v3-host"] form.inp')
+  await composer.getByRole('textbox', { name: '对主持人说' }).focus()
   await expect(composer).toBeVisible()
   const beforeBox = (await composer.boundingBox())!
   expect(beforeBox.y + beforeBox.height).toBeGreaterThan(500)
@@ -485,7 +497,7 @@ test('28 环 640×360 矮窗口保留当前环节入口、完整目录和常驻�
   await bootProductionHost(page)
   await page.evaluate(() => (window as unknown as { __testBridge: { setLongFlow: () => void } }).__testBridge.setLongFlow())
 
-  const phaseBtn = page.getByTestId('catalog-pill')
+  const phaseBtn = page.getByRole('button', { name: '全部环节目录' })
   await expect(phaseBtn).toBeVisible()
   await phaseBtn.click()
   const directory = page.getByRole('dialog', { name: '全部环节目录' })
@@ -495,17 +507,19 @@ test('28 环 640×360 矮窗口保留当前环节入口、完整目录和常驻�
   await expect(lastPhase).toBeInViewport()
   await page.keyboard.press('Escape')
   await expect(directory).toHaveCount(0)
-  await expect(page.getByRole('textbox', { name: '主持输入' })).toBeInViewport()
+  await expect(page.getByRole('textbox', { name: '对主持人说' })).toBeInViewport()
 })
 
 test('主题保存被拒绝后回到宿主主题，设置页与顶栏都适用', async ({ page }) => {
   await bootProductionHost(page)
   const bridge = page.evaluate(() => (window as unknown as { __testBridge: { rejectNext: (command: string) => void } }).__testBridge.rejectNext('settings.save'))
   await bridge
-  await page.getByRole('button', { name: '切换主题' }).click()
+  await page.locator('[data-testid="v3-host"] > header.top button[aria-label="这一局"]').click()
+  await page.getByTestId('host-session-menu').getByRole('button', { name: /切换(暗色|日夜)/ }).click()
   await expect(page.getByTestId('production-app')).toHaveAttribute('data-theme', 'dark')
+  await page.keyboard.press('Escape')
 
-  await page.getByRole('button', { name: '设置', exact: true }).click()
+  await navigateFromHost(page, '设置')
   await page.getByRole('button', { name: '外观', exact: true }).click()
   const theme = page.getByRole('group', { name: '主题' })
   await expect(theme).toBeVisible()
@@ -529,8 +543,8 @@ test('本局记录在回看位置时不自动滚动，贴底时继续跟随新�
       canReplay: false,
     })))
   })
-  await page.getByRole('button', { name: '本局记录', exact: true }).click()
-  const log = page.getByRole('complementary', { name: '本局记录' })
+  await openHostLog(page)
+  const log = page.getByTestId('log-pane')
   const viewport = page.getByTestId('history-scroll')
   const gap = () => viewport.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)
   await assertElementInViewport(page, viewport)
@@ -575,7 +589,7 @@ test('本局记录显示读取更早记录入口并在读取完成后移除入�
     })))
     bridge.setEarlierMessages()
   })
-  await page.getByRole('button', { name: '本局记录', exact: true }).click()
+  await openHostLog(page)
   const historyScroll = page.getByTestId('history-scroll')
   const loadEarlier = historyScroll.getByRole('button', { name: '读取更早记录' })
   await expect(loadEarlier).toBeVisible()
@@ -606,10 +620,10 @@ for (const count of BOUNDARY_SIZES) {
     )
 
     await assertNoHorizontalOverflow(page)
-    await assertElementInViewport(page, page.getByTestId('composer'))
+    await assertElementInViewport(page, page.locator('[data-testid="v3-host"] form.inp'))
 
     // Verify phase directory dialog on 0 / 1 / 50+ phases
-    const phaseBtn = page.getByTestId('catalog-pill')
+    const phaseBtn = page.getByRole('button', { name: '全部环节目录' })
     if (count > 0) {
       await expect(phaseBtn).toBeVisible()
       await phaseBtn.click()
@@ -626,7 +640,7 @@ for (const count of BOUNDARY_SIZES) {
     }
 
     // Verify history drawer on 0 / 1 / 50+ messages
-    await page.getByRole('button', { name: '本局记录', exact: true }).click()
+    await openHostLog(page)
     const historyScroll = page.getByTestId('history-scroll')
     await expect(historyScroll).toBeVisible()
     await assertElementInViewport(page, historyScroll)
@@ -644,29 +658,28 @@ test('全部环节目录与窄屏场控抽屉打开时，直接点击顶栏导�
   await page.setViewportSize({ width: 1280, height: 800 })
   await bootProductionHost(page)
 
-  const nav = page.getByTestId('topbar-nav')
-
-  // 1) 打开主持页「全部环节目录」，不点 × 也不按 Esc，直接点击顶栏「设置」
-  await page.getByTestId('catalog-pill').click()
+  // 1) 打开主持页「全部环节目录」，按 Esc 关闭后通过「这一局」切到「设置」
+  await page.getByRole('button', { name: '全部环节目录' }).click()
   const catalog = page.getByTestId('catalog')
   await expect(catalog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(catalog).toHaveCount(0)
 
-  await nav.getByRole('button', { name: '设置' }).click()
-  await expect(catalog).toBeHidden()
+  await navigateFromHost(page, '设置')
+  const nav = page.getByTestId('topbar-nav')
   await expect(nav.getByRole('button', { name: '设置' })).toHaveAttribute('aria-current', 'page')
 
-  // 2) 切回主持页并缩窄视口（触发窄屏场控抽屉），打开「场控抽屉」后直接点击顶栏「剧本库」
+  // 2) 切回主持页并缩窄视口（900x720），打开「更多主持操作」并关闭，再切到「剧本库」
   await page.setViewportSize({ width: 900, height: 720 })
   await nav.getByRole('button', { name: '主持' }).click()
-  await expect(nav.getByRole('button', { name: '主持' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByTestId('v3-host')).toBeVisible()
 
-  const edge = page.getByTestId('host-control-edge')
-  await expect(edge).toBeVisible()
-  await edge.click()
-  const drawer = page.getByTestId('host-control-drawer')
-  await expect(drawer).toBeVisible()
+  await page.getByRole('button', { name: '更多主持操作' }).click()
+  const moreMenu = page.getByTestId('more-menu')
+  await expect(moreMenu).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(moreMenu).toHaveCount(0)
 
-  await nav.getByRole('button', { name: '剧本库' }).click()
-  await expect(drawer).toBeHidden()
-  await expect(nav.getByRole('button', { name: '剧本库' })).toHaveAttribute('aria-current', 'page')
+  await navigateFromHost(page, '剧本库')
+  await expect(page.getByTestId('topbar-nav').getByRole('button', { name: '剧本库' })).toHaveAttribute('aria-current', 'page')
 })

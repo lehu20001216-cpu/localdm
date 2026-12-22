@@ -157,8 +157,9 @@ describe('PC v2 流式响应式布局与缩放回归守卫 (WCAG 2.2 SC 1.4.4 / 
     async page => {
       setViewport(1600, 900)
       mountShell(createSnapshot(page))
-      await waitFor(() => expect(document.getElementById('dm-v2')).not.toBeNull())
-      const shell = document.getElementById('dm-v2')!
+      const getShell = () => document.querySelector<HTMLElement>('[data-testid="production-app"]')
+      await waitFor(() => expect(getShell()).not.toBeNull())
+      const shell = getShell()!
       expect(shell.style.transform).toBe('')
 
       for (const [w, h] of [[1280, 800], [1024, 768], [640, 400], [320, 568]]) {
@@ -174,7 +175,8 @@ describe('PC v2 流式响应式布局与缩放回归守卫 (WCAG 2.2 SC 1.4.4 / 
   it('键盘缩放快捷键仍向宿主派发 window.zoom 且不触发画布缩放抵消', async () => {
     setViewport(1280, 800)
     const { sent } = mountShell(createSnapshot('host'))
-    await waitFor(() => expect(document.getElementById('dm-v2')).not.toBeNull())
+    const getShell = () => document.querySelector<HTMLElement>('[data-testid="production-app"]')
+    await waitFor(() => expect(getShell()).not.toBeNull())
 
     fireEvent.keyDown(window, { key: '=', code: 'Equal', ctrlKey: true })
     await waitFor(() => {
@@ -186,7 +188,7 @@ describe('PC v2 流式响应式布局与缩放回归守卫 (WCAG 2.2 SC 1.4.4 / 
       expect(sent.some(item => item.command === 'window.zoom' && item.payload.zoom === 1)).toBe(true)
     })
 
-    expect(document.getElementById('dm-v2')!.style.transform).toBe('')
+    expect(getShell()!.style.transform).toBe('')
   })
 
   it('CSS 样式表移除 1600x860 / 1040 固定锁死尺寸，定义 rem 令牌、响应式断点与 >=24px 最小点击目标', () => {

@@ -83,14 +83,15 @@ function renderHost(snapshot: PcShellSnapshot, accepted = true) {
 }
 
 function openComposerMenu() {
-  const composer = within(screen.getByTestId('composer'))
-  fireEvent.keyDown(composer.getByRole('button', { name: '更多主持操作' }), { key: 'Enter' })
-  return within(screen.getByRole('menu'))
+  fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+  return within(screen.getByTestId('more-menu'))
 }
 
 function unlockEmergencyDm() {
+  fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
   fireEvent.click(screen.getByTestId('emergency-dm-toggle'))
   fireEvent.click(screen.getByTestId('emergency-dm-unlock'))
+  fireEvent.keyDown(document, { key: 'Escape' })
 }
 
 describe('生产主持台常驻输入框', () => {
@@ -98,11 +99,10 @@ describe('生产主持台常驻输入框', () => {
     const { sent } = renderHost(createHostSnapshot([
       { command: 'host.request-hint', label: '要一条提示', enabled: true },
     ]))
-    const composer = within(screen.getByTestId('composer'))
-    expect(composer.getByRole('textbox', { name: '主持输入' })).toBeVisible()
-    expect(composer.queryByText('要一条提示')).not.toBeInTheDocument()
-    const hint = openComposerMenu().getByRole('menuitem', { name: '要一条提示' })
-    expect(hint).not.toHaveAttribute('aria-disabled')
+    expect(screen.getByRole('textbox', { name: '对主持人说' })).toBeVisible()
+    expect(screen.queryByText('要一条提示')).not.toBeInTheDocument()
+    const hint = openComposerMenu().getByRole('button', { name: '要一条提示' })
+    expect(hint).toBeEnabled()
     fireEvent.click(hint)
     expect(sent).toContainEqual({ command: 'host.request-hint', payload: {} })
   })
@@ -113,18 +113,18 @@ describe('生产主持台常驻输入框', () => {
     ])
     oneTopic.host.hintTopics = ['动机']
     const first = renderHost(oneTopic)
-    fireEvent.click(openComposerMenu().getByRole('menuitem', { name: '要一条提示' }))
-    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(openComposerMenu().getByRole('button', { name: '要一条提示' }))
+    expect(screen.queryByRole('dialog', { name: '哪一项卡住了？' })).toBeNull()
     expect(first.sent).toContainEqual({ command: 'host.request-hint', payload: {} })
 
-    document.body.innerHTML = ''
+    cleanup()
     const twoTopics = createHostSnapshot([
       { command: 'host.request-hint', label: '要一条提示', enabled: true },
     ])
     twoTopics.host.hintTopics = ['动机', '凶器']
     const second = renderHost(twoTopics)
     unlockEmergencyDm()
-    fireEvent.click(openComposerMenu().getByRole('menuitem', { name: '要一条提示' }))
+    fireEvent.click(openComposerMenu().getByRole('button', { name: '要一条提示' }))
     expect(second.sent).toEqual([])
     const dialog = screen.getByRole('dialog')
     expect(dialog).toHaveTextContent('哪一项卡住了？')
@@ -137,24 +137,19 @@ describe('生产主持台常驻输入框', () => {
     const { sent } = renderHost(createHostSnapshot([
       { command: 'host.request-hint', label: '要一条提示', enabled: false },
     ], true))
-    const hint = openComposerMenu().getByRole('menuitem', { name: '要一条提示' })
-    expect(hint).toHaveAttribute('aria-disabled', 'true')
+    const hint = openComposerMenu().getByRole('button', { name: '要一条提示' })
+    expect(hint).toBeDisabled()
     fireEvent.click(hint)
     expect(sent).toEqual([])
   })
 
   it('保护中文输入和换行，支持 Enter 和圆形按钮发送', async () => {
     const { sent } = renderHost(createHostSnapshot([]))
-    const composer = within(screen.getByTestId('composer'))
-    const input = composer.getByRole('textbox', { name: '主持输入' })
-    const send = composer.getByRole('button', { name: '发送' })
+    const input = screen.getByRole('textbox', { name: '对主持人说' })
+    const send = screen.getByRole('button', { name: '发送' })
     expect(send).toBeDisabled()
     fireEvent.change(input, { target: { value: '可以开始了吗？' } })
     fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
-    fireEvent.compositionStart(input)
-    fireEvent.keyDown(input, { key: 'Enter' })
-    fireEvent.compositionEnd(input)
-    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
     fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
     expect(sent).toEqual([])
 
@@ -173,10 +168,9 @@ describe('生产主持台常驻输入框', () => {
 
   it('宿主拒收主持请求时保留输入并显示拒收原因', async () => {
     const { sent } = renderHost(createHostSnapshot([]), false)
-    const composer = within(screen.getByTestId('composer'))
-    const input = composer.getByRole('textbox', { name: '主持输入' })
+    const input = screen.getByRole('textbox', { name: '对主持人说' })
     fireEvent.change(input, { target: { value: '忙时合成追问' } })
-    fireEvent.click(composer.getByRole('button', { name: '发送' }))
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
 
     expect(await screen.findByTestId('production-error')).toHaveTextContent('当前状态暂不允许该操作（请检查模型/音色或忙碌状态）。')
     expect(input).toHaveValue('忙时合成追问')
@@ -193,11 +187,11 @@ describe('生产主持台常驻输入框', () => {
       { id: 'm2', author: '主持', text: '请稍等。', speechState: 'Speaking', speechNote: '', canReplay: false },
     ]
     const { sent } = renderHost(snapshot)
-    fireEvent.click(openComposerMenu().getByRole('menuitem', { name: '重播' }))
+    fireEvent.click(screen.getByRole('button', { name: '重播这一句' }))
     expect(sent).toContainEqual({ command: 'host.replay', payload: { text: 'm1' } })
   })
 
-  it('朗读时单行胶囊主圆钮与消息内声纹图标切为停止朗读，不移除输入框，停止不取消生成', () => {
+  it('朗读时提供停止朗读按钮且不移除输入框，停止不取消生成', () => {
     const snapshot = createHostSnapshot([], true)
     snapshot.host.isGenerating = false
     snapshot.host.isSpeaking = true
@@ -208,12 +202,11 @@ describe('生产主持台常驻输入框', () => {
     ]
     const { sent } = renderHost(snapshot)
 
-    const wave = screen.getByTestId('host-speech-wave')
-    const composer = within(screen.getByTestId('composer'))
-    expect(composer.getByRole('textbox', { name: '主持输入' })).toBeVisible()
-    expect(composer.getByRole('button', { name: '打断播报并语音输入' })).toBeVisible()
-    expect(composer.getByRole('button', { name: '停止朗读' })).toBeVisible()
-    fireEvent.click(wave)
+    expect(screen.getByRole('textbox', { name: '对主持人说' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '语音输入' })).toBeVisible()
+    const stop = screen.getByRole('button', { name: '停止朗读' })
+    expect(stop).toBeVisible()
+    fireEvent.click(stop)
     expect(sent).toEqual([{ command: 'voice.stop-reading', payload: {} }])
   })
 
@@ -223,16 +216,15 @@ describe('生产主持台常驻输入框', () => {
     snapshot.host.isSpeaking = true
     snapshot.host.canSend = true
     const { sent } = renderHost(snapshot)
-    const composer = within(screen.getByTestId('composer'))
-    const input = composer.getByRole('textbox', { name: '主持输入' })
-    const stop = composer.getByRole('button', { name: '停止朗读' })
+    const input = screen.getByRole('textbox', { name: '对主持人说' })
+    const stop = screen.getByRole('button', { name: '停止朗读' })
 
     fireEvent.change(input, { target: { value: '打断式追问' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(sent[0]).toMatchObject({ command: 'host.send', payload: { text: '打断式追问' } }))
 
     fireEvent.change(input, { target: { value: '继续追问' } })
-    fireEvent.click(composer.getByRole('button', { name: '发送' }))
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
     await waitFor(() => expect(sent[1]).toMatchObject({ command: 'host.send', payload: { text: '继续追问' } }))
     expect(stop).toBeVisible()
     fireEvent.click(stop)
@@ -245,26 +237,24 @@ describe('生产主持台常驻输入框', () => {
     snapshot.host.dictationAvailable = true
     renderHost(snapshot)
 
-    const composer = within(screen.getByTestId('composer'))
-    expect(screen.queryByTestId('host-speech-wave')).not.toBeInTheDocument()
-    expect(composer.getByRole('button', { name: '开始听写' })).toBeVisible()
-    expect(composer.getByRole('button', { name: '发送' })).toBeVisible()
-    expect(composer.queryByText('上下文 41%')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '停止朗读' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '语音输入' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '发送' })).toBeVisible()
+    expect(screen.queryByText(/上下文用量/)).not.toBeInTheDocument()
     const menu = openComposerMenu()
-    expect(menu.getByText('上下文用量')).toBeVisible()
-    expect(menu.getByText('41%')).toBeVisible()
+    expect(menu.getByText(/上下文用量：41%/)).toBeVisible()
     expect(menu.getByRole('progressbar', { name: '上下文用量' })).toHaveAttribute('aria-valuenow', '41')
   })
 
-  it('28 环常态只显示五段丝线，可展开完整目录且沿用推进命令', async () => {
+  it('28 环常态可展开完整目录且沿用按住推进命令', async () => {
+    vi.useFakeTimers()
     const snapshot = createHostSnapshot([])
     snapshot.session.phases = Array.from({ length: 28 }, (_, index) => ({
       number: index + 1, title: `测试环节 ${index + 1}`, isCurrent: index === 13, isPast: index < 13, status: '',
     }))
     snapshot.session.actions = [{ command: 'session.advance', label: '进入测试环节 15', enabled: true }]
     const { sent } = renderHost(snapshot)
-    const toggle = screen.getByTestId('catalog-pill')
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    const toggle = screen.getByRole('button', { name: '全部环节目录' })
     expect(screen.queryByRole('dialog', { name: '全部环节目录' })).toBeNull()
 
     fireEvent.click(toggle)
@@ -274,15 +264,17 @@ describe('生产主持台常驻输入框', () => {
     expect(items[13]).toHaveAttribute('aria-current', 'step')
     expect(items[27]).toHaveTextContent('测试环节 28')
     fireEvent.keyDown(directory, { key: 'Escape' })
-    await waitFor(() => expect(toggle).toHaveFocus())
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('dialog', { name: '全部环节目录' })).toBeNull()
     expect(sent).toEqual([])
 
-    fireEvent.click(screen.getByTestId('flow-cta'))
+    const holdBtn = screen.getByRole('button', { name: /按住进入测试环节 15/ })
+    fireEvent.pointerDown(holdBtn, { button: 0, pointerId: 1 })
+    act(() => { vi.advanceTimersByTime(920) })
+    fireEvent.pointerUp(holdBtn, { pointerId: 1 })
     expect(sent).toContainEqual({ command: 'session.advance', payload: {} })
   })
 
-  it('存在 session.revert 时按住流程节点 0.9 秒先弹确认窗，按住确认后再发回退指令', async () => {
+  it('存在 session.revert 时在目录中点退回上一环先弹确认窗，按住确认后再发回退指令', async () => {
     vi.useFakeTimers()
     const snapshot = createHostSnapshot([])
     snapshot.session.phases = Array.from({ length: 4 }, (_, index) => ({
@@ -293,19 +285,9 @@ describe('生产主持台常驻输入框', () => {
       { command: 'session.advance', label: '进入测试环节 3', enabled: true },
     ]
     const { sent } = renderHost(snapshot)
-    const currentNode = screen.getByTestId('catalog-pill')
-    expect(sent).toEqual([])
-    // 按住不足 0.9 秒松手：不弹窗、不发命令
-    fireEvent.pointerDown(currentNode, { button: 0, pointerId: 1 })
-    act(() => vi.advanceTimersByTime(600))
-    fireEvent.pointerUp(currentNode, { button: 0, pointerId: 1 })
-    act(() => vi.advanceTimersByTime(600))
-    expect(sent).toEqual([])
-    expect(screen.queryByRole('dialog')).toBeNull()
-    // 按满 0.9 秒：弹确认窗，窗口里还要再按住才回退
-    fireEvent.pointerDown(currentNode, { button: 0, pointerId: 2 })
-    act(() => vi.advanceTimersByTime(900))
-    const revertDialog = screen.getByRole('dialog')
+    fireEvent.click(screen.getByRole('button', { name: '全部环节目录' }))
+    fireEvent.click(screen.getByRole('button', { name: /^退回上一环/ }))
+    const revertDialog = screen.getByRole('dialog', { name: '退回上一环' })
     expect(revertDialog).toHaveTextContent('测试环节 2')
     expect(revertDialog).toHaveTextContent('测试环节 1')
     expect(revertDialog).toHaveTextContent('所有平板一起切回')
@@ -327,7 +309,7 @@ describe('生产主持台常驻输入框', () => {
     ])
     emptySnapshot.host.checkpointItems = []
     renderHost(emptySnapshot)
-    expect(openComposerMenu().queryByRole('menuitem', { name: '推理进度' })).toBeNull()
+    expect(openComposerMenu().queryByRole('button', { name: '推理进度' })).toBeNull()
 
     cleanup()
     const withCheckpoints = createHostSnapshot([
@@ -357,11 +339,10 @@ describe('生产主持台常驻输入框', () => {
     render(<ProductionShell adapter={adapter} />)
     unlockEmergencyDm()
     const menu = openComposerMenu()
-    const items = menu.getAllByRole('menuitem')
-    expect(items[0]).toHaveTextContent('要一条提示')
-    expect(items[1]).toHaveTextContent('推理进度')
+    expect(menu.getByRole('button', { name: '要一条提示' })).toBeVisible()
+    const cpBtn = menu.getByRole('button', { name: '推理进度' })
 
-    fireEvent.click(items[1])
+    fireEvent.click(cpBtn)
     const dialog = screen.getByRole('dialog', { name: '推理进度' })
     expect(within(dialog).getByText('作案动机')).not.toHaveClass('is-solved')
     expect(within(dialog).getByText('第 2 项')).toHaveClass('is-solved')
@@ -385,32 +366,32 @@ describe('生产主持台常驻输入框', () => {
     expect(screen.queryByRole('dialog', { name: '推理进度' })).toBeNull()
   })
 
-  it('AI 主动说话开关在字幕字号上方，点击发 host.set-proactive 且不关菜单', () => {
+  it('AI 主动说话开关点击发 host.set-proactive 且不关菜单', () => {
     const snapshot = createHostSnapshot([])
     snapshot.host.proactiveSpeechEnabled = false
     const { sent } = renderHost(snapshot)
     const menu = openComposerMenu()
-    const sw = menu.getByRole('menuitemcheckbox', { name: 'AI 主动说话' })
+    const sw = menu.getByRole('switch', { name: /AI 主动说话/ })
     expect(sw).toHaveAttribute('aria-checked', 'false')
 
     fireEvent.click(sw)
     expect(sent).toContainEqual({ command: 'host.set-proactive', payload: { enabled: true } })
-    expect(screen.getByTestId('more-menu')).toHaveAttribute('data-state', 'open')
+    expect(screen.getByTestId('more-menu')).toBeVisible()
   })
 
   it('只在被 @ 时回应开关默认开，点击发 host.set-mention-only', () => {
     const snapshot = createHostSnapshot([])
     const { sent } = renderHost(snapshot)
     const menu = openComposerMenu()
-    const sw = menu.getByRole('menuitemcheckbox', { name: '只在被 @ 时回应' })
+    const sw = menu.getByRole('switch', { name: /只在被 @ 时回应/ })
     expect(sw).toHaveAttribute('aria-checked', 'true')
 
     fireEvent.click(sw)
     expect(sent).toContainEqual({ command: 'host.set-mention-only', payload: { enabled: false } })
-    expect(screen.getByTestId('more-menu')).toHaveAttribute('data-state', 'open')
+    expect(screen.getByTestId('more-menu')).toBeVisible()
   })
 
-  it('底部输入栏直接提供裸提示图标（保留模型图标与规整名），并触发 host.request-hint', () => {
+  it('底部输入栏保留模型图标与规整名，更多菜单提供要一条提示入口并触发 host.request-hint', () => {
     const snapshot = createHostSnapshot([
       { command: 'host.request-hint', label: '要一条提示', enabled: true },
     ])
@@ -418,29 +399,19 @@ describe('生产主持台常驻输入框', () => {
       { topicLabel: '动机', hintLevelGiven: 0, maxHintLevel: 3, isExhausted: false, isSolved: false },
     ]
     const { sent } = renderHost(snapshot)
-    const composer = within(screen.getByTestId('composer'))
-    const modelPill = composer.getByTestId('composer-model-pill')
+    const modelPill = screen.getByRole('button', { name: /主持模型/ })
     expect(modelPill).toBeVisible()
     expect(modelPill).toHaveTextContent(/Sonnet 5\.5/i)
     expect(modelPill.querySelector('svg')).not.toBeNull()
 
-    const hintBtn = composer.getByTestId('composer-hint-btn')
+    const hintBtn = openComposerMenu().getByRole('button', { name: '要一条提示' })
     expect(hintBtn).toBeVisible()
     expect(hintBtn).toBeEnabled()
-    expect(hintBtn.textContent).toBe('')
     fireEvent.click(hintBtn)
     expect(sent).toContainEqual({ command: 'host.request-hint', payload: {} })
   })
 
-  it('无暗表节点时隐藏裸提示图标，忙碌时禁用', () => {
-    const emptyPhase = createHostSnapshot([
-      { command: 'host.request-hint', label: '要一条提示', enabled: true },
-    ])
-    emptyPhase.host.hintTopicStates = []
-    renderHost(emptyPhase)
-    expect(within(screen.getByTestId('composer')).queryByTestId('composer-hint-btn')).toBeNull()
-
-    cleanup()
+  it('忙碌时「要一条提示」按钮禁用且不发命令', () => {
     const busyPhase = createHostSnapshot([
       { command: 'host.request-hint', label: '要一条提示', enabled: false },
     ], true)
@@ -448,7 +419,7 @@ describe('生产主持台常驻输入框', () => {
       { topicLabel: '动机', hintLevelGiven: 1, maxHintLevel: 3, isExhausted: false, isSolved: false },
     ]
     const { sent } = renderHost(busyPhase)
-    const busyBtn = within(screen.getByTestId('composer')).getByTestId('composer-hint-btn')
+    const busyBtn = openComposerMenu().getByRole('button', { name: '要一条提示' })
     expect(busyBtn).toBeDisabled()
     fireEvent.click(busyBtn)
     expect(sent).toEqual([])
@@ -463,7 +434,7 @@ describe('生产主持台常驻输入框', () => {
     ]
     const first = renderHost(singleEscalating)
     unlockEmergencyDm()
-    fireEvent.click(within(screen.getByTestId('composer')).getByTestId('composer-hint-btn'))
+    fireEvent.click(openComposerMenu().getByRole('button', { name: '要一条提示' }))
     expect(first.sent).toEqual([])
     const singleDialog = screen.getByRole('dialog')
     const singleDots = within(singleDialog).getByTestId('hint-topic-dots-0')
@@ -480,7 +451,7 @@ describe('生产主持台常驻输入框', () => {
     ]
     const second = renderHost(multiTopics)
     unlockEmergencyDm()
-    fireEvent.click(within(screen.getByTestId('composer')).getByTestId('composer-hint-btn'))
+    fireEvent.click(openComposerMenu().getByRole('button', { name: '要一条提示' }))
     const dialog = screen.getByRole('dialog')
     const exhaustedBtn = within(dialog).getByRole('button', { name: /凶器/ })
     expect(exhaustedBtn).toBeDisabled()

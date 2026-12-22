@@ -1,12 +1,13 @@
 import '@testing-library/jest-dom/vitest'
-import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
 import type { PcActionRequest, PcShellSnapshot } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
 })
 
 function makePhaseSnapshot(options: {
@@ -99,60 +100,60 @@ function makeAdapter(snapshot: PcShellSnapshot, commands: PcActionRequest[]): We
 }
 
 describe('推理节点门禁阻断与确认强行推进', () => {
-  it('节点未达标时显示阻断说明，取消确认不发送命令，确认后发送 overrideCheckpointGate=true 且不泄露暗表项', async () => {
+  it('节点未达标时显示阻断说明，提前松手不发送命令，按满 900ms 发送 overrideCheckpointGate=true 且不泄露暗表项', async () => {
+    vi.useFakeTimers()
     const commands: PcActionRequest[] = []
     const snapshot = makePhaseSnapshot({ checkpointGateBlocked: true, advanceEnabled: false })
 
-    render(<ProductionShell adapter={makeAdapter(snapshot, commands)} />)
+    const { container } = render(<ProductionShell adapter={makeAdapter(snapshot, commands)} />)
 
     // 明确显示门禁阻断原因，且不暴露隐藏的 checkpointItems
-    expect(screen.getByTestId('checkpoint-gate-blocked-note')).toBeVisible()
+    const gateNote = container.querySelector('#v3-gate')
+    expect(gateNote).not.toBeNull()
+    expect(gateNote!.textContent).toContain('推理节点未达标')
     expect(screen.queryByText('隐藏节点 A')).toBeNull()
 
-    const dial = screen.getByTestId('flow-cta') as HTMLButtonElement
-    expect(dial.disabled).toBe(false)
-    expect(dial).toHaveAttribute('data-checkpoint-blocked', 'true')
+    const holdBtn = screen.getByRole('button', { name: /还没到时候，按住硬进/ }) as HTMLButtonElement
+    expect(holdBtn.disabled).toBe(false)
+    expect(holdBtn.getAttribute('aria-describedby')).toBe('v3-gate')
 
-    // 点击推进按钮打开确认弹窗，此时尚未发送任何命令
-    fireEvent.click(dial)
-    expect(screen.getByTestId('checkpoint-override-dialog')).toBeVisible()
+    // 单击或未按满松手不发送命令
+    fireEvent.pointerDown(holdBtn, { button: 0, pointerId: 1 })
+    act(() => vi.advanceTimersByTime(500))
+    fireEvent.pointerUp(holdBtn, { button: 0, pointerId: 1 })
     expect(commands).toHaveLength(0)
 
-    // 取消确认：关闭弹窗、不发送命令
-    fireEvent.click(screen.getByTestId('checkpoint-override-cancel'))
-    await waitFor(() => expect(screen.queryByTestId('checkpoint-override-dialog')).toBeNull())
-    expect(commands).toHaveLength(0)
-
-    // 再次打开并确认强行推进：发送 overrideCheckpointGate: true
-    fireEvent.click(dial)
-    expect(screen.getByTestId('checkpoint-override-dialog')).toBeVisible()
-    fireEvent.click(screen.getByTestId('checkpoint-override-confirm'))
-    await waitFor(() => {
-      expect(commands).toContainEqual({
-        command: 'session.advance',
-        payload: { overrideCheckpointGate: true },
-      })
+    // 按满 900ms 强行推进：发送 overrideCheckpointGate: true
+    fireEvent.pointerDown(holdBtn, { button: 0, pointerId: 2 })
+    await act(async () => {
+      vi.advanceTimersByTime(900)
+      await Promise.resolve()
+    })
+    expect(commands).toContainEqual({
+      command: 'session.advance',
+      payload: { overrideCheckpointGate: true },
     })
   })
 
-  it('节点未阻断时保持单击直接推进且不弹出确认框', async () => {
+  it('节点未阻断时按住直接推进且不显示阻断原因', async () => {
+    vi.useFakeTimers()
     const commands: PcActionRequest[] = []
     const snapshot = makePhaseSnapshot({ checkpointGateBlocked: false, advanceEnabled: true })
 
-    render(<ProductionShell adapter={makeAdapter(snapshot, commands)} />)
+    const { container } = render(<ProductionShell adapter={makeAdapter(snapshot, commands)} />)
 
-    expect(screen.queryByTestId('checkpoint-gate-blocked-note')).toBeNull()
-    const dial = screen.getByTestId('flow-cta') as HTMLButtonElement
-    expect(dial.disabled).toBe(false)
-    expect(dial).not.toHaveAttribute('data-checkpoint-blocked')
+    expect(container.querySelector('#v3-gate')).toBeNull()
+    const holdBtn = screen.getByRole('button', { name: /按住进入/ }) as HTMLButtonElement
+    expect(holdBtn.disabled).toBe(false)
 
-    fireEvent.click(dial)
-    expect(screen.queryByTestId('checkpoint-override-dialog')).toBeNull()
-    await waitFor(() => {
-      expect(commands).toContainEqual({
-        command: 'session.advance',
-        payload: {},
-      })
+    fireEvent.pointerDown(holdBtn, { button: 0, pointerId: 1 })
+    await act(async () => {
+      vi.advanceTimersByTime(900)
+      await Promise.resolve()
+    })
+    expect(commands).toContainEqual({
+      command: 'session.advance',
+      payload: {},
     })
   })
 })

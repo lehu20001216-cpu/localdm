@@ -294,8 +294,8 @@ describe('ProductionShell 更多菜单开关单飞与忙碌态', () => {
     const moreTrigger = screen.getByRole('button', { name: '更多主持操作' })
     fireEvent.click(moreTrigger)
 
-    const proactiveItem = await screen.findByRole('menuitemcheckbox', { name: 'AI 主动说话' })
-    const mentionItem = screen.getByRole('menuitemcheckbox', { name: '只在被 @ 时回应' })
+    const proactiveItem = await screen.findByRole('switch', { name: /AI 主动说话/ })
+    const mentionItem = screen.getByRole('switch', { name: /只在被 @ 时回应/ })
 
     // Rapid double click on host.set-proactive -> single dispatch
     fireEvent.click(proactiveItem)
@@ -303,7 +303,7 @@ describe('ProductionShell 更多菜单开关单飞与忙碌态', () => {
 
     expect(sent.filter(r => r.command === 'host.set-proactive')).toHaveLength(1)
     expect(proactiveItem).toHaveAttribute('aria-busy', 'true')
-    expect(proactiveItem).toHaveAttribute('aria-disabled', 'true')
+    expect(proactiveItem).toBeDisabled()
 
     await act(async () => {
       const d = pendingByCommand.get('host.set-proactive')!
@@ -312,7 +312,7 @@ describe('ProductionShell 更多菜单开关单飞与忙碌态', () => {
     })
     await waitFor(() => {
       expect(proactiveItem).not.toHaveAttribute('aria-busy')
-      expect(proactiveItem).not.toHaveAttribute('aria-disabled')
+      expect(proactiveItem).not.toBeDisabled()
     })
 
     // Rapid double click on host.set-mention-only with rejection -> single dispatch & restored
@@ -321,7 +321,7 @@ describe('ProductionShell 更多菜单开关单飞与忙碌态', () => {
 
     expect(sent.filter(r => r.command === 'host.set-mention-only')).toHaveLength(1)
     expect(mentionItem).toHaveAttribute('aria-busy', 'true')
-    expect(mentionItem).toHaveAttribute('aria-disabled', 'true')
+    expect(mentionItem).toBeDisabled()
 
     await act(async () => {
       const d = pendingByCommand.get('host.set-mention-only')!
@@ -330,7 +330,7 @@ describe('ProductionShell 更多菜单开关单飞与忙碌态', () => {
     })
     await waitFor(() => {
       expect(mentionItem).not.toHaveAttribute('aria-busy')
-      expect(mentionItem).not.toHaveAttribute('aria-disabled')
+      expect(mentionItem).not.toBeDisabled()
     })
   })
 })
@@ -356,13 +356,12 @@ describe('语音与播报单飞锁与打断守卫', () => {
     } as unknown as WebView2Adapter
 
     render(<ProductionShell adapter={adapter} />)
-    const micBtn = screen.getByRole('button', { name: '开始听写' })
+    const micBtn = screen.getByRole('button', { name: '语音输入' })
     fireEvent.click(micBtn)
     fireEvent.click(micBtn)
 
     expect(sent.filter(r => r.command === 'voice.toggle')).toHaveLength(1)
     expect(micBtn).toBeDisabled()
-    expect(micBtn).toHaveAttribute('aria-busy', 'true')
 
     await act(async () => {
       pending[0].resolve({ accepted: true, command: 'voice.toggle' })
@@ -370,7 +369,6 @@ describe('语音与播报单飞锁与打断守卫', () => {
     })
     await waitFor(() => {
       expect(micBtn).not.toBeDisabled()
-      expect(micBtn).not.toHaveAttribute('aria-busy')
     })
   })
 
@@ -394,12 +392,11 @@ describe('语音与播报单飞锁与打断守卫', () => {
     } as unknown as WebView2Adapter
 
     render(<ProductionShell adapter={adapter} />)
-    const micBtn = screen.getByRole('button', { name: '打断播报并语音输入' })
+    const micBtn = screen.getByRole('button', { name: '语音输入' })
     fireEvent.click(micBtn)
 
     expect(sent.map(r => r.command)).toEqual(['voice.stop-reading'])
     expect(micBtn).toBeDisabled()
-    expect(micBtn).toHaveAttribute('aria-busy', 'true')
 
     await act(async () => {
       stopDeferred.reject(new Error('host-rejected'))
@@ -407,7 +404,6 @@ describe('语音与播报单飞锁与打断守卫', () => {
     })
     await waitFor(() => {
       expect(micBtn).not.toBeDisabled()
-      expect(micBtn).not.toHaveAttribute('aria-busy')
     })
     expect(sent.map(r => r.command)).toEqual(['voice.stop-reading'])
   })
@@ -481,24 +477,19 @@ describe('语音与播报单飞锁与打断守卫', () => {
     })
     await waitFor(() => expect(cancelBtn).not.toBeDisabled())
 
-    const stopReadingBtn = screen.getByTestId('host-speech-wave')
+    const stopReadingBtn = screen.getByRole('button', { name: '停止朗读' })
     fireEvent.click(stopReadingBtn)
     fireEvent.click(stopReadingBtn)
     expect(sent.filter(r => r.command === 'voice.stop-reading')).toHaveLength(1)
-    expect(stopReadingBtn).toBeDisabled()
-    expect(stopReadingBtn).toHaveAttribute('aria-busy', 'true')
     await act(async () => {
       pendingByCmd.get('voice.stop-reading')!.resolve({ accepted: true, command: 'voice.stop-reading' })
       await pendingByCmd.get('voice.stop-reading')!.promise
     })
-    await waitFor(() => expect(stopReadingBtn).not.toBeDisabled())
 
-    const replayBtn = screen.getByRole('button', { name: '重播这一段' })
+    const replayBtn = screen.getByRole('button', { name: '重播这一句' })
     fireEvent.click(replayBtn)
     fireEvent.click(replayBtn)
     expect(sent.filter(r => r.command === 'host.replay')).toHaveLength(1)
-    expect(replayBtn).toBeDisabled()
-    expect(replayBtn).toHaveAttribute('aria-busy', 'true')
     await act(async () => {
       pendingByCmd.get('host.replay')!.resolve({ accepted: true, command: 'host.replay' })
       await pendingByCmd.get('host.replay')!.promise

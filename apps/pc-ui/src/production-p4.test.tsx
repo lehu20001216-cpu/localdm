@@ -101,12 +101,14 @@ function setViewport(narrow: boolean) {
 }
 
 describe('主持台 p4 场景', () => {
-  it('p4s1 听写时同时显示实时声纹与取消入口', async () => {
+  it('p4s1 听写时同时显示实时状态与取消入口', async () => {
     const snapshot = createSnapshot()
     snapshot.host = { ...snapshot.host, isListening: true, dictationPartial: '先把地点甲发给三号位' }
     renderHost(snapshot)
 
-    expect(await screen.findByRole('img', { name: '实时声纹' })).toBeVisible()
+    const status = await screen.findByTestId('dictation-status')
+    expect(status).toBeVisible()
+    expect(status).toHaveTextContent('先把地点甲发给三号位')
     expect(screen.getByRole('button', { name: '取消' })).toBeVisible()
   })
 
@@ -115,24 +117,25 @@ describe('主持台 p4 场景', () => {
     snapshot.host = { ...snapshot.host, isListening: true, dictationPartial: '把地点甲的线索卡发给三号位' }
     const host = renderHost(snapshot)
     await screen.findByTestId('dictation-status')
-    // 设计稿 at(2750) 只撤 listen、换 polish，不清 `.cmp-txt`：碎片留在原地被虚化。
     host.publish({ ...snapshot, host: { ...snapshot.host, isListening: false, dictationProcessing: true, inputText: '把地点甲的线索卡发给三号位' } })
 
     const dictation = await screen.findByTestId('dictation-status')
     expect(dictation).toHaveTextContent('整理中')
-    expect(screen.getByTestId('dictation-wave')).toHaveClass('s')
     expect(screen.queryByRole('button', { name: '填入听写结果' })).toBeNull()
   })
 
-  it('p4s2 对话流中的真实录音显示声纹柱并保留播放控制', async () => {
+  it('p4s2 本局记录中的真实录音显示声纹柱并保留播放控制', async () => {
     const snapshot = createSnapshot()
     snapshot.host.messages = [{
       id: 'voice-1', author: '玩家', text: '我先去钟楼。', speechState: 'Idle', speechNote: '', canReplay: false,
       audio: { kind: 'recording', label: '玩家原声', url: '/audio/recording/voice-1', durationSeconds: 13 },
     }]
     renderHost(snapshot)
+    await screen.findByTestId('v3-host')
+    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+    fireEvent.click(screen.getByRole('button', { name: '本局记录' }))
 
-    const capsule = await screen.findByTestId('msg-audio-voice-1')
+    const capsule = await screen.findByTestId('log-audio-voice-1')
     expect(within(capsule).getByRole('img', { name: '语音声纹' })).toBeVisible()
     expect(within(capsule).getByRole('button', { name: '播放这段语音' })).toBeVisible()
   })
@@ -145,10 +148,12 @@ describe('主持台 p4 场景', () => {
       audio: { kind: 'recording', label: '玩家原声', url: '/audio/recording/expired', durationSeconds: 13 },
     }]
     renderHost(snapshot)
+    await screen.findByTestId('v3-host')
+    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+    fireEvent.click(screen.getByRole('button', { name: '本局记录' }))
 
-    const capsule = await screen.findByTestId('msg-audio-expired-voice')
+    const capsule = await screen.findByTestId('log-audio-expired-voice')
     fireEvent.click(within(capsule).getByRole('button', { name: '播放这段语音' }))
-    // 设计稿 #p4s2 .vc.exp：声纹换成虚线，右侧直接写「语音已过期」。
     expect(await within(capsule).findByText('语音已过期')).toBeVisible()
     expect(capsule).toHaveClass('exp')
   })
@@ -179,6 +184,7 @@ describe('主持台 p4 场景', () => {
     }
     const { sent } = renderHost(snapshot)
 
+    fireEvent.click(await screen.findByRole('button', { name: '更多主持操作' }))
     fireEvent.click(await screen.findByRole('button', { name: '专属卡授权' }))
     const toggle = await screen.findByRole('switch', { name: '陈默的 iPad 专属卡授权' })
     expect(screen.queryByRole('region', {name:'发言队列'})).toBeNull()
@@ -190,23 +196,29 @@ describe('主持台 p4 场景', () => {
 
   })
 
-  it('p4s5 窄窗口能查看已公开材料并收起抽屉', async () => {
-    setViewport(true)
-    const snapshot = createSnapshot()
-    snapshot.session.releasedMaterials = ['地点甲 · 3 张']
-    snapshot.tablet = {
-      running: true, summary: '5 / 6', status: '', error: null, localUrl: '', joinedRoles: ['一号位'],
-      addresses: [], selectedAddress: null, roles: [], grantStatus: '', adminCount: 0,
-      qrCodeDataUrl: null, devices: [],
-    }
-    renderHost(snapshot)
+  it('p4s5 窄窗口能查看已公开材料并关闭弹窗', async () => {
+    const prevWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { value: 960, configurable: true })
+    try {
+      const snapshot = createSnapshot()
+      snapshot.session.releasedMaterials = ['地点甲 · 3 张']
+      snapshot.tablet = {
+        running: true, summary: '5 / 6', status: '', error: null, localUrl: '', joinedRoles: ['一号位'],
+        addresses: [], selectedAddress: null, roles: [], grantStatus: '', adminCount: 0,
+        qrCodeDataUrl: null, devices: [],
+      }
+      renderHost(snapshot)
 
-    fireEvent.click(await screen.findByRole('button', { name: '展开场控抽屉' }))
-    const drawer = await screen.findByTestId('host-control-drawer')
-    expect(drawer).toBeVisible()
-    expect(within(drawer).getByText('地点甲 · 3 张')).toBeVisible()
-    fireEvent.click(within(drawer).getByRole('button', { name: '收起' }))
-    await waitFor(() => expect(screen.queryByTestId('host-control-drawer')).toBeNull())
+      fireEvent.click(await screen.findByRole('button', { name: '更多主持操作' }))
+      fireEvent.click(await screen.findByRole('button', { name: /已公开线索（1）/ }))
+      const dialog = await screen.findByTestId('host-side-dialog')
+      expect(dialog).toBeVisible()
+      expect(within(dialog).getByText('地点甲 · 3 张')).toBeVisible()
+      fireEvent.keyDown(window, { key: 'Escape' })
+      await waitFor(() => expect(screen.queryByTestId('host-side-dialog')).toBeNull())
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: prevWidth, configurable: true })
+    }
   })
 
   it('p4s6 逐个回填六人提交并在收齐后开放揭晓', async () => {
@@ -219,6 +231,7 @@ describe('主持台 p4 场景', () => {
     snapshot.session.submissionProgress = [initial]
     const { publish } = renderHost(snapshot)
 
+    fireEvent.click(await screen.findByRole('button', { name: '更多主持操作' }))
     fireEvent.click(await screen.findByRole('button', { name: '私密提交' }))
     const row = await screen.findByRole('group', { name: '暗号，已提交 0 / 6 人' })
     expect(within(row).getAllByTestId('submission-dot')).toHaveLength(6)
@@ -244,6 +257,7 @@ describe('主持台 p4 场景', () => {
     snapshot.session.submissionProgress = [progress]
     const { sent, publish } = renderHost(snapshot)
 
+    fireEvent.click(await screen.findByRole('button', { name: '更多主持操作' }))
     fireEvent.click(await screen.findByRole('button', { name: '私密提交' }))
     const row = await screen.findByRole('group', { name: '暗号，已提交 6 / 6 人' })
     expect(within(row).queryByTestId('submission-passcodes')).toBeNull()
@@ -266,6 +280,7 @@ describe('主持台 p4 场景', () => {
     snapshot.session.privateAudio = '只给一号位的录音：已送达 · 已听完 0/1；只给三号位的录音：已送达 · 已听完 1/1'
     const { publish } = renderHost(snapshot)
 
+    fireEvent.click(await screen.findByRole('button', { name: '更多主持操作' }))
     fireEvent.click(await screen.findByRole('button', { name: '私密音频' }))
     const graph = await screen.findByRole('group', { name: '私密音频送达进度' })
     const nodes = within(graph).getAllByRole('listitem')

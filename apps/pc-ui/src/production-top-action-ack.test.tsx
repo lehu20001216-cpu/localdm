@@ -5,15 +5,21 @@ import { ProductionShell } from './ProductionShell'
 import type { PcActionRequest, PcShellSnapshot } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
 
-afterEach(cleanup)
+afterEach(() => {
+  vi.useRealTimers()
+  cleanup()
+})
 
 function mount(onCommand: (request: PcActionRequest) => Promise<void>) {
   let state: PcShellSnapshot = {
     page: 'host',
     session: {
       hasSession: true, sessionId: 'local', revision: 1, state: 'Playing', label: '0:20',
-      title: '', phaseTitle: '', guidance: '', status: '', statusIsSuccess: true,
-      phases: [{ number: 1, title: '', isCurrent: true, isPast: false, status: '' }],
+      title: '', phaseTitle: '第一环', guidance: '', status: '', statusIsSuccess: true,
+      phases: [
+        { number: 1, title: '第一环', isCurrent: true, isPast: false, status: '' },
+        { number: 2, title: '第二环', isCurrent: false, isPast: false, status: '' },
+      ],
       conditions: [], pendingMaterials: [], releasedMaterials: [], revealedText: null,
       restartWarning: null, actions: [{ command: 'session.advance', label: '进入下一环', enabled: true }],
     },
@@ -54,6 +60,7 @@ function mount(onCommand: (request: PcActionRequest) => Promise<void>) {
 it('回到书库前等待宿主确认页面，再读取一次书单', async () => {
   const sent = vi.fn(async () => {})
   const ui = mount(sent)
+  fireEvent.click(screen.getByRole('button', { name: '这一局' }))
   fireEvent.click(screen.getByRole('button', { name: '剧本库' }))
   expect(sent).toHaveBeenCalledWith({ command: 'nav.library', payload: {} })
   expect(ui.list).not.toHaveBeenCalled()
@@ -61,46 +68,51 @@ it('回到书库前等待宿主确认页面，再读取一次书单', async () =
   await waitFor(() => expect(ui.list).toHaveBeenCalledTimes(1))
 })
 
-it('推进得到结果之前，用户连点不会送出第二次推进', async () => {
+it('推进得到结果之前，用户重复按住不会送出第二次推进', async () => {
+  vi.useFakeTimers()
   let finish!: () => void
   const done = new Promise<void>(resolve => { finish = resolve })
   const sent = vi.fn(() => done)
   mount(sent)
-  const next = screen.getByRole('button', { name: /推进.*进入下一环/ })
-  fireEvent.click(next)
-  fireEvent.click(next)
+  const next = screen.getByRole('button', { name: /按住进入第二环/ })
+  fireEvent.pointerDown(next, { button: 0, pointerId: 1 })
+  act(() => { vi.advanceTimersByTime(920) })
+  fireEvent.pointerUp(next, { pointerId: 1 })
+  expect(sent).toHaveBeenCalledTimes(1)
+  expect(next).toBeDisabled()
+  fireEvent.pointerDown(next, { button: 0, pointerId: 1 })
+  act(() => { vi.advanceTimersByTime(920) })
   expect(sent).toHaveBeenCalledTimes(1)
   await act(async () => { finish(); await done })
   expect(next).toBeEnabled()
 })
 
 it('推进遇到状态切换只提醒核对，不自动再走一环', async () => {
+  vi.useFakeTimers()
   const sent = vi.fn(async () => { throw new Error('context-changed') })
   mount(sent)
-  fireEvent.click(screen.getByRole('button', { name: /推进.*进入下一环/ }))
+  const next = screen.getByRole('button', { name: /按住进入第二环/ })
+  fireEvent.pointerDown(next, { button: 0, pointerId: 1 })
+  await act(async () => { vi.advanceTimersByTime(920); await Promise.resolve() })
+  fireEvent.pointerUp(next, { pointerId: 1 })
+  vi.useRealTimers()
   await waitFor(() => expect(screen.getByRole('alert')).toBeVisible())
   expect(sent).toHaveBeenCalledTimes(1)
 })
-it('窄窗抽屉和窄窗指引都可用退出键关闭，并把焦点还给各自入口', async () => {
-  vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: query.includes('max-width'),
-    addEventListener() {},
-    removeEventListener() {},
-  }))
+
+it('窄窗下主持指引与本局记录均可在菜单中打开并用 Escape 关闭', async () => {
+  const prevWidth = window.innerWidth
+  Object.defineProperty(window, 'innerWidth', { value: 960, configurable: true })
   try {
     mount(async () => {})
-    for (const label of ['展开场控抽屉', '指引']) {
-      const opener = screen.getByRole('button', { name: label })
-      opener.focus()
-      fireEvent.click(opener)
-      const panel = screen.getByTestId('host-control-drawer')
-      expect(panel).toBeVisible()
-      expect(panel).toHaveTextContent('本环暂无指引')
-      fireEvent.keyDown(window, { key: 'Escape' })
-      await waitFor(() => expect(screen.queryByTestId('host-control-drawer')).toBeNull())
-      expect(screen.getByRole('button', { name: label })).toHaveFocus()
-    }
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+    fireEvent.click(screen.getByRole('button', { name: '主持指引' }))
+    const dialog = screen.getByRole('dialog', { name: '指引' })
+    expect(dialog).toBeVisible()
+    expect(dialog).toHaveTextContent('本环暂无指引')
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '指引' })).toBeNull())
   } finally {
-    vi.unstubAllGlobals()
+    Object.defineProperty(window, 'innerWidth', { value: prevWidth, configurable: true })
   }
 })

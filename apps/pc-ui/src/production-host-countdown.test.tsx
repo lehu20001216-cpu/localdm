@@ -82,9 +82,8 @@ describe('生产主持台倒计时', () => {
     expect(screen.getByTestId('countdown-timer').textContent).toBe('00:25')
     expect(screen.getByTestId('countdown-title').textContent).toBe('搜证')
     // 旁白与重播按钮同时保持挂载可见
-    expect(screen.getByTestId('current-subtitle')).toBeVisible()
-    expect(screen.getByTestId('current-subtitle')).toHaveTextContent('各位请先翻开第一幕剧本。')
-    const replayBtn = screen.getByRole('button', { name: '重播这一段' }) as HTMLButtonElement
+    expect(screen.getByTestId('v3-host')).toHaveTextContent('各位请先翻开第一幕剧本。')
+    const replayBtn = screen.getByRole('button', { name: '重播这一句' }) as HTMLButtonElement
     expect(replayBtn).toBeVisible()
     expect(replayBtn.disabled).toBe(false)
     fireEvent.click(replayBtn)
@@ -95,9 +94,8 @@ describe('生产主持台倒计时', () => {
     snapshot = makeHostSnapshot({ countdownStatus: '倒计时结束' })
     listeners.forEach(listener => listener())
     await waitFor(() => expect(screen.getByTestId('countdown-timeup').textContent).toBe('阅读时间到'))
-    expect(screen.getByTestId('current-subtitle')).toBeVisible()
-    expect(screen.getByTestId('current-subtitle')).toHaveTextContent('各位请先翻开第一幕剧本。')
-    expect(screen.getByRole('button', { name: '重播这一段' })).toBeVisible()
+    expect(screen.getByTestId('v3-host')).toHaveTextContent('各位请先翻开第一幕剧本。')
+    expect(screen.getByRole('button', { name: '重播这一句' })).toBeVisible()
   })
 
   it('实时席位条支持点击在线席位授予管理员、900ms 长按撤销管理员，离线席位禁用', async () => {
@@ -138,16 +136,13 @@ describe('生产主持台倒计时', () => {
 
     render(<ProductionShell adapter={adapter} />)
 
-    // 离线席位禁用且标明离线，不触发命令
-    const offlineSeat = screen.getByTestId('ctrl-seat-3') as HTMLButtonElement
-    expect(offlineSeat.disabled).toBe(true)
-    expect(offlineSeat.textContent).toContain('离线')
+    // 离线席位标明离线，点击不打开浮层也不触发命令
+    const offlineSeat = screen.getByRole('button', { name: '三号位，平板离线' })
     fireEvent.click(offlineSeat)
     expect(screen.queryByTestId('seat-admin-popover')).toBeNull()
 
     // 在线非管理员席位：点击打开浮层并一键设为管理员
-    const seat1 = screen.getByTestId('ctrl-seat-1') as HTMLButtonElement
-    expect(seat1.disabled).toBe(false)
+    const seat1 = screen.getByRole('button', { name: '一号位' })
     fireEvent.click(seat1)
     expect(screen.getByTestId('seat-admin-popover')).toBeVisible()
     fireEvent.click(screen.getByTestId('seat-admin-grant'))
@@ -168,7 +163,7 @@ describe('生产主持台倒计时', () => {
 
     // 在线管理员席位：必须按住满 900ms 才撤销管理员
     vi.useFakeTimers()
-    const seat2 = screen.getByTestId('ctrl-seat-2') as HTMLButtonElement
+    const seat2 = screen.getByRole('button', { name: '二号位' })
     fireEvent.click(seat2)
     const revokeBtn = screen.getByTestId('seat-admin-revoke')
     expect(revokeBtn).toBeVisible()
@@ -223,23 +218,23 @@ describe('生产主持台倒计时', () => {
     render(<ProductionShell adapter={adapter} />)
 
     // 1. 打开在线席位气泡
-    fireEvent.click(screen.getByTestId('ctrl-seat-1'))
+    fireEvent.click(screen.getByRole('button', { name: '一号位' }))
     expect(screen.getByTestId('seat-admin-popover')).toBeVisible()
 
     // 2. 模拟该席位突然离线：气泡消失，且此时按 Esc 不会被 preventDefault() 拦截
     snapshot = makeHostSnapshot({ tablet: makeTablet(false) })
     act(() => { listeners.forEach(listener => listener()) })
     await waitFor(() => expect(screen.queryByTestId('seat-admin-popover')).toBeNull())
-    expect((screen.getByTestId('ctrl-seat-1') as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: '一号位，平板离线' })).toBeInTheDocument()
 
     const escEvent = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })
     window.dispatchEvent(escEvent)
     expect(escEvent.defaultPrevented).toBe(false)
 
-    // 3. 模拟该席位重新上线：按钮恢复可用，但气泡不会自动幽灵重弹
+    // 3. 模拟该席位重新上线：按钮恢复在线，但气泡不会自动幽灵重弹
     snapshot = makeHostSnapshot({ tablet: makeTablet(true) })
     act(() => { listeners.forEach(listener => listener()) })
-    await waitFor(() => expect((screen.getByTestId('ctrl-seat-1') as HTMLButtonElement).disabled).toBe(false))
+    await waitFor(() => expect(screen.getByRole('button', { name: '一号位' })).toBeInTheDocument())
     expect(screen.queryByTestId('seat-admin-popover')).toBeNull()
   })
 
@@ -273,7 +268,7 @@ describe('生产主持台倒计时', () => {
 
     render(<ProductionShell adapter={adapter} />)
 
-    const seat1 = screen.getByTestId('ctrl-seat-1')
+    const seat1 = screen.getByRole('button', { name: '一号位' })
     fireEvent.click(seat1)
     expect(screen.getByTestId('seat-admin-popover')).toBeVisible()
     fireEvent.resize(window)
@@ -311,9 +306,7 @@ describe('生产主持台倒计时', () => {
 
     render(<ProductionShell adapter={adapter} />)
 
-    // 朗读期间倒计时栏保持可见、带 subdued 样式、stage 保持 data-countdown="true"
-    const stageSection = screen.getByTestId('host-reading-column')
-    expect(stageSection).toHaveAttribute('data-countdown', 'true')
+    // 朗读期间倒计时栏保持可见、带 subdued 样式
     const banner = screen.getByTestId('countdown-ring')
     expect(banner).toBeVisible()
     expect(banner.classList.contains('is-subdued')).toBe(true)
@@ -321,7 +314,8 @@ describe('生产主持台倒计时', () => {
     expect(screen.getByTestId('countdown-timer')).toHaveTextContent('04:32')
     expect(screen.getByText('不足五分钟')).toBeVisible()
 
-    // 右侧预设条显示倒计时进行中，且 5/10/15 分钟按钮禁用不触发 host.countdown-start
+    // 更多主持操作里的预设条显示倒计时进行中，且 5/10/15 分钟按钮禁用不触发 host.countdown-start
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     expect(screen.getByTestId('countdown-presets-active')).toHaveTextContent('倒计时进行中')
     for (const mins of [5, 10, 15]) {
       const btn = screen.getByTestId(`countdown-preset-${mins}`) as HTMLButtonElement
