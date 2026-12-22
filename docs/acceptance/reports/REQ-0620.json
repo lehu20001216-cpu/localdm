@@ -1,0 +1,21 @@
+{
+  "requirement": "REQ-0620",
+  "claims": [
+    {
+      "statement": "电脑端原件页（p10）已接入第三版 PagesTab，按角色本、线索卡、手册、真相四类展示并保留线索卡分组；后端 LibraryPreviewProjection 已补列组织者手册、真相与角色本整本页，且在保持 PublicIntroService.IsAllowedSource 不放宽的前提下提供包内只读渲染，图片走 library.preview-source 懒加载。沙盒单测、.NET 编译、仓库门禁与 1600x860 截图已验证，待 Windows 真机对照设计稿并实测 PDF 原件渲染。",
+      "status": "待真机",
+      "evidence": [
+        "src/LocalDm.App/PcUi/LibraryPreviewProjection.cs",
+        "src/LocalDm.App/PcUi/LibraryClueSources.cs",
+        "tests/LocalDm.Tests/PcRebuildLibraryPreviewTests.cs",
+        "apps/pc-ui/src/webview2-adapter.ts",
+        "apps/pc-ui/src/ProductionLibraryScreen.tsx",
+        "apps/pc-ui/src/source-thumbnail-cache.test.tsx",
+        "docs/acceptance/evidence/REQ-0620/sandbox-verify.md"
+      ],
+      "commit": "d362aaf793505346c36f1099a9cc788c7406f17a",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

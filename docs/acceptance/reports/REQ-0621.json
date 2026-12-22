@@ -1,0 +1,23 @@
+{
+  "requirement": "REQ-0621",
+  "claims": [
+    {
+      "statement": "电脑端音乐页（p11）已接入第三版 MusicTab，后端 PcAudioResource 新增同源只读路由 /audio/library/{packageId}/{identity}/{trackOrder}（仅认 ImportInventory 登记音频并校验 dataRoot 边界与 SHA-256），前端支持单曲试听、切曲互斥与切页签停播，缺音频曲目写明原因且不传补上回调。沙盒单测、.NET 编译、仓库门禁与 1600x860 截图已验证，待 Windows 真机实测 WebView2 真实音频试听。",
+      "status": "待真机",
+      "evidence": [
+        "src/LocalDm.App/PcUi/PcAudioResource.cs",
+        "src/LocalDm.App/PcUi/LibraryPreviewProjection.cs",
+        "tests/LocalDm.Tests/PcRebuildLibraryPreviewTests.cs",
+        "apps/pc-ui/src/webview2-adapter.ts",
+        "apps/pc-ui/src/webview2-adapter.test.ts",
+        "apps/pc-ui/src/ProductionLibraryScreen.tsx",
+        "apps/pc-ui/src/production-originals-v3.test.tsx",
+        "apps/pc-ui/src/production-library-inventory.test.tsx",
+        "docs/acceptance/evidence/REQ-0621/sandbox-verify.md"
+      ],
+      "commit": "d362aaf793505346c36f1099a9cc788c7406f17a",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

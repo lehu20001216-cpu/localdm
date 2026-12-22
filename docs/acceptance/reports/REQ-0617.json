@@ -1,0 +1,18 @@
+{
+  "requirement": "REQ-0617",
+  "claims": [
+    {
+      "statement": "电脑端剧本详情概览页（p07）已接入第三版 Originals 与 OverviewTab，移除旧 #dm-v2 抽屉与旧样式导入；简介加载中传入 undefined 避免闪烁「没有简介」，保存失败保留草稿；未完成剧本展示缺失项与「接着整理」（走 library.resume），点四类原件卡片可跳转对应原件分类。沙盒单测、.NET 编译、仓库门禁与 1600x860 截图已验证，待 Windows 真机对照设计稿目视验收。",
+      "status": "待真机",
+      "evidence": [
+        "apps/pc-ui/src/ProductionLibraryScreen.tsx",
+        "apps/pc-ui/src/production-originals-v3.test.tsx",
+        "apps/pc-ui/src/production-library.test.tsx",
+        "docs/acceptance/evidence/REQ-0617/sandbox-verify.md"
+      ],
+      "commit": "d362aaf793505346c36f1099a9cc788c7406f17a",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

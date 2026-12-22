@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0618",
+  "claims": [
+    {
+      "statement": "电脑端角色页（p08）已接入第三版 RolesTab 与 RoleSheet，名字位于立绘下方、简介点一下即可编辑保存（confirmIntro），RoleSheet 保留角色停读阶段与页码保存（saveStopPoints）、重新识别（reanalyzeStopPoints）、换图（replaceRoleAvatar）及平板可见开关。沙盒单测、.NET 编译、仓库门禁与 1600x860 截图已验证，待 Windows 真机对照设计稿目视验收。",
+      "status": "待真机",
+      "evidence": [
+        "apps/pc-ui/src/ProductionLibraryScreen.tsx",
+        "apps/pc-ui/src/production-originals-v3.test.tsx",
+        "docs/acceptance/evidence/REQ-0618/sandbox-verify.md"
+      ],
+      "commit": "d362aaf793505346c36f1099a9cc788c7406f17a",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

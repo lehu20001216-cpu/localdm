@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0622",
+  "claims": [
+    {
+      "statement": "电脑端清单页（p12）已接入第三版 FilesTab，基于 importInventory.entries 按 disposition 分组，同类待定或未用上文件合并为单条展示并可展开查看文件名，不传批量处理回调，旧包无清单时展示诚实说明。沙盒单测、.NET 编译、仓库门禁与 1600x860 截图已验证，待 Windows 真机对照设计稿目视验收。",
+      "status": "待真机",
+      "evidence": [
+        "apps/pc-ui/src/ProductionLibraryScreen.tsx",
+        "apps/pc-ui/src/production-library-inventory.test.tsx",
+        "docs/acceptance/evidence/REQ-0622/sandbox-verify.md"
+      ],
+      "commit": "d362aaf793505346c36f1099a9cc788c7406f17a",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

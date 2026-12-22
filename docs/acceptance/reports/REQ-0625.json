@@ -1,0 +1,19 @@
+{
+  "requirement": "REQ-0625",
+  "claims": [
+    {
+      "statement": "电脑端选封面页（p15）已基于第三版 CoverPage 重写，采用 onNeed 按需取图、确认应用前先通过 browse(at) 获取最新票据再调用 apply、本地图片走 pick+apply、恢复默认底色走 reset，且对局进行中（external: true）通过 locked 锁定禁止换封面。沙盒单测、.NET 编译、仓库门禁与 1600x860 截图已验证，待 Windows 真机实测本机选图与应用封面。",
+      "status": "待真机",
+      "evidence": [
+        "apps/pc-ui/src/LibraryCoverPicker.tsx",
+        "apps/pc-ui/src/LibraryCoverPicker.test.tsx",
+        "apps/pc-ui/src/ProductionLibraryScreen.tsx",
+        "apps/pc-ui/src/production-originals-v3.test.tsx",
+        "docs/acceptance/evidence/REQ-0625/sandbox-verify.md"
+      ],
+      "commit": "d362aaf793505346c36f1099a9cc788c7406f17a",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

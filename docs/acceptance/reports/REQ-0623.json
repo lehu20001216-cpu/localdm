@@ -1,0 +1,18 @@
+{
+  "requirement": "REQ-0623",
+  "claims": [
+    {
+      "statement": "电脑端勘误阅读层（p13）已接入第三版 ErrataSheet，仅当存在官方勘误文档时显示入口，正文支持点击页码引用并跳转到手册指定页双页阅读。沙盒单测、.NET 编译、仓库门禁与 1600x860 截图已验证，待 Windows 真机对照设计稿目视验收。",
+      "status": "待真机",
+      "evidence": [
+        "apps/pc-ui/src/ProductionLibraryScreen.tsx",
+        "apps/pc-ui/src/production-originals-v3.test.tsx",
+        "apps/pc-ui/src/production-library-inventory.test.tsx",
+        "docs/acceptance/evidence/REQ-0623/sandbox-verify.md"
+      ],
+      "commit": "d362aaf793505346c36f1099a9cc788c7406f17a",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}
