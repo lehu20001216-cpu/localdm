@@ -193,6 +193,7 @@ jest.mock('react-native', () => {
         React.createElement('img', { 'data-testid': testID, src: source?.uri ?? '' }),
       { resolveAssetSource: (s: unknown) => s },
     ),
+    KeyboardAvoidingView: ({ children }: { children?: React.ReactNode }) => children,
     Pressable: ({ children, onPress, onPressIn, onPressOut, disabled, accessibilityLabel, testID }: Record<string, any>) =>
       React.createElement(
         'button',

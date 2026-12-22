@@ -6,16 +6,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from 'react';
-import {
-  Image,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  StyleSheet,
-} from 'react-native';
-import { CardRelatedRecordsSheet } from '../components/CardRelatedRecordsSheet';
-import { WebDialogContainer } from '../components/WebDialogContainer';
+import { Image, Platform } from 'react-native';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import { cardFaceAspectRatio } from '../data/models';
@@ -28,10 +19,9 @@ import {
 import { validateSourceJumpBack } from '../data/personalBoardStore';
 import type { TimelineEvent, TimelineRangeExport } from '../data/personalTimelineStore';
 import { resolveClueGroupLabel } from '../utils/clueIndex';
-import { MODAL_ORIENTATIONS } from '../utils/modalOrientations';
-import { V2_LAYERS } from '../v2/layers';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
+import { PersonNotes } from '../v3/ClueViewer';
 import type { Clue, ClueImage } from '../v3/clueLayout';
 import { Timeline, type TimelinePerson, type TimelineProps } from '../v3/Timeline';
 import { useSessionFrame } from './ReaderPort';
@@ -307,50 +297,19 @@ function TimelineScreenContent({
     <>
       <RoleSeatModal {...seatModal} />
       {notesRoleId && (
-        <Modal supportedOrientations={MODAL_ORIENTATIONS}
-          visible
-          transparent
-          animationType="fade"
-          statusBarTranslucent
-          onRequestClose={() => setNotesRoleId(null)}
-        >
-          <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-            style={StyleSheet.absoluteFill}
-            pointerEvents="box-none"
-          >
-            <WebDialogContainer
-              testID="timeline-role-notes-overlay"
-              accessibilityLabel={`关于 ${notesPersonName} 的笔记`}
-              onClose={() => setNotesRoleId(null)}
-              pointerEvents="box-none"
-              style={[StyleSheet.absoluteFill, { zIndex: V2_LAYERS.modal }]}
-            >
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="关闭人物笔记"
-                onPress={() => setNotesRoleId(null)}
-                style={StyleSheet.absoluteFill}
-              />
-              <CardRelatedRecordsSheet
-                title={`关于 ${notesPersonName} 的笔记`}
-                showMessagesSection={false}
-                notesSectionTitle="笔记"
-                messages={[]}
-                notes={app.readerNotes?.entriesForRole?.(notesRoleId) ?? []}
-                onJumpToChannel={() => {}}
-                onAddNote={(text) => {
-                  const entry = app.readerNotes?.addRoleNote?.(notesRoleId, text, {
-                    phaseTitle: app.ui?.phaseTitle ?? null,
-                    speakerName: notesPersonName,
-                  });
-                  return Boolean(entry);
-                }}
-                onClose={() => setNotesRoleId(null)}
-              />
-            </WebDialogContainer>
-          </KeyboardAvoidingView>
-        </Modal>
+        <PersonNotes
+          name={notesPersonName}
+          notes={(app.readerNotes?.entriesForRole?.(notesRoleId) ?? []).filter((entry) => entry.text.trim())}
+          onNote={(text) =>
+            Boolean(
+              app.readerNotes?.addRoleNote?.(notesRoleId, text, {
+                phaseTitle: app.ui?.phaseTitle ?? null,
+                speakerName: notesPersonName,
+              }),
+            )
+          }
+          onClose={() => setNotesRoleId(null)}
+        />
       )}
       <ReadingSettingsModal {...controls.settings} />
     </>

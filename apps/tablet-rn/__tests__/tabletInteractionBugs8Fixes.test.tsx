@@ -82,6 +82,7 @@ jest.mock('react-native', () => {
     BackHandler: { addEventListener: () => ({ remove: () => {} }) },
     View: mk('div'),
     Text: mk('span'),
+    KeyboardAvoidingView: ({ children }: { children?: React.ReactNode }) => children,
     Pressable: mk('button'),
     TouchableOpacity: mk('button'),
     ScrollView: mk('div'),
