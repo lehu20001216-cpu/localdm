@@ -29,13 +29,25 @@ public sealed class PcWebViewWindow : Window
     private readonly Func<IReadOnlyDictionary<string, long>>? _lastPlayedLookup;
     private readonly Func<string, PcAudioPayload?>? _audio;
     private PcLibraryEndpoint? _endpoint;
-    /// <summary>设计终稿 .bt0.no 的 WPF 等效失败页：左对齐、标题 56、正文 22/1.9、命令等宽，补充原生重试入口。</summary>
+    /// <summary>第三版 p02「打不开」的 WPF 原生兜底失败页：浅色纸面、左下对齐、真实原因与三个操作按钮。</summary>
     private readonly Grid _failureView = new();
     private readonly StackPanel _failureBody = new();
+    private TextBlock? _failureMessage;
     private Button? _retryButton;
+    private Button? _openLogsButton;
+    private Button? _copyErrorButton;
     private TextBlock? _failureStatus;
+    private string _lastFailureText = DefaultFailureText;
+    private const string DefaultFailureText = "主持服务启动失败，请重试。已存进度不受影响。";
     private const double FailureWidePadding = 96;
-    private const double FailureNarrowPadding = 40;
+    private const double FailureNarrowPadding = 36;
+    private const double FailureWideBottomPadding = 96;
+    private const double FailureNarrowBottomPadding = 60;
+    private static readonly SolidColorBrush FailureBgBrush = CreateFrozenBrush(Color.FromRgb(0xDF, 0xE4, 0xDD));
+    private static readonly SolidColorBrush FailureFgBrush = CreateFrozenBrush(Color.FromRgb(0x17, 0x20, 0x1C));
+    private static readonly SolidColorBrush FailureFg2Brush = CreateFrozenBrush(Color.FromRgb(0x4A, 0x57, 0x51));
+    private static readonly SolidColorBrush FailureBtnFgBrush = CreateFrozenBrush(Color.FromRgb(0xF3, 0xF5, 0xEF));
+    private static readonly SolidColorBrush FailureBorderBrush = CreateFrozenBrush(Color.FromArgb(0x57, 0x17, 0x20, 0x1C));
     private TaskCompletionSource _ready = CreateReadySource();
     private long _readyGeneration;
     private long _activeNavigationGeneration;
@@ -43,8 +55,17 @@ public sealed class PcWebViewWindow : Window
     private Task? _initialization;
     private Func<Task>? _beforeFirstSnapshot;
     internal Func<Func<Task>?, Task>? InitializeCoreOverrideForTest { get; set; }
+    internal Action<string>? OpenLogsFolderOverrideForTest { get; set; }
+    internal Action<string>? ClipboardWriterOverrideForTest { get; set; }
     internal long CurrentReadyGenerationForTest => _readyGeneration;
     internal Visibility FailureViewVisibilityForTest => _failureView.Visibility;
+
+    private static SolidColorBrush CreateFrozenBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
 
     private static TaskCompletionSource CreateReadySource()
     {
@@ -121,7 +142,7 @@ public sealed class PcWebViewWindow : Window
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition());
-        _fallbackChrome = new DockPanel { Background = ThemeBrush("Paper"), LastChildFill = true, Visibility = Visibility.Collapsed, Height = 32 };
+        _fallbackChrome = new DockPanel { Background = FailureBgBrush, LastChildFill = true, Visibility = Visibility.Collapsed, Height = 32 };
         var controls = new StackPanel { Orientation = Orientation.Horizontal };
         DockPanel.SetDock(controls, Dock.Right);
         AddChromeButton(controls, "—", "最小化", () => WindowState = WindowState.Minimized);
@@ -133,7 +154,7 @@ public sealed class PcWebViewWindow : Window
             Content = "绘合 Paletale",
             Padding = new Thickness(12, 0, 12, 0),
             HorizontalAlignment = HorizontalAlignment.Left,
-            Foreground = ThemeBrush("Ink"),
+            Foreground = FailureFgBrush,
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
         };
@@ -303,7 +324,7 @@ public sealed class PcWebViewWindow : Window
             ToolTip = name,
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
-            Foreground = ThemeBrush("InkSoft"),
+            Foreground = FailureFg2Brush,
             FontFamily = new FontFamily("Segoe UI Symbol, Segoe UI"),
         };
         System.Windows.Automation.AutomationProperties.SetName(button, name);
@@ -468,7 +489,7 @@ public sealed class PcWebViewWindow : Window
     internal void SimulateNavigationFailedForTest(long? expectedGeneration = null)
     {
         if (expectedGeneration is { } gen && gen != _readyGeneration) return;
-        ShowFailure();
+        ShowFailure("页面加载失败，请重试。已存进度不受影响。");
         _ready.TrySetException(new InvalidOperationException("PC 页面加载失败。"));
     }
 
@@ -479,7 +500,7 @@ public sealed class PcWebViewWindow : Window
         _coreReady = false;
         _coreEventsWired = false;
         _contextScriptId = null;
-        ShowFailure();
+        ShowFailure("浏览器进程意外退出，请重试。已存进度不受影响。");
         _ready.TrySetException(new InvalidOperationException("PC 浏览器进程失败。"));
     }
 
@@ -496,7 +517,8 @@ public sealed class PcWebViewWindow : Window
     {
         if (_closed || _retrying) return false;
         _retrying = true;
-        SetRetryUiState(busy: true, statusText: "正在重新初始化 PC 界面…");
+        ResetCopyErrorButton();
+        SetRetryUiState(busy: true, statusText: "正在重新启动主持界面…");
         var readyTcs = CreateReadySource();
         var attemptGeneration = ++_readyGeneration;
         _ready = readyTcs;
@@ -516,7 +538,7 @@ public sealed class PcWebViewWindow : Window
             if (HasInitializationError || readyTcs.Task.IsFaulted || _readyGeneration != attemptGeneration)
             {
                 ShowFailure();
-                SetRetryUiState(busy: false, statusText: "重试未成功，请确认 WebView2 与前端资源后重试。");
+                SetRetryUiState(busy: false, statusText: "重试未成功，可以打开日志文件夹查看或复制错误信息。");
                 return false;
             }
             HideFailure();
@@ -532,8 +554,8 @@ public sealed class PcWebViewWindow : Window
             else
             {
                 readyTcs.TrySetException(ex);
-                ShowFailure();
-                SetRetryUiState(busy: false, statusText: "重试未成功，请确认 WebView2 与前端资源后重试。");
+                ShowFailure(FormatFailureReason(ex));
+                SetRetryUiState(busy: false, statusText: "重试未成功，可以打开日志文件夹查看或复制错误信息。");
             }
             return false;
         }
@@ -764,11 +786,14 @@ public sealed class PcWebViewWindow : Window
                     }
                     else
                     {
-                        ShowFailure();
+                        var reason = e.WebErrorStatus != CoreWebView2WebErrorStatus.Unknown
+                            ? $"页面加载失败（{e.WebErrorStatus}）。已存进度不受影响。"
+                            : "页面加载失败，请重试。已存进度不受影响。";
+                        ShowFailure(reason);
                         currentReady.TrySetException(new InvalidOperationException("PC 页面加载失败。"));
                     }
                 };
-                core.ProcessFailed += (_, _) =>
+                core.ProcessFailed += (_, e) =>
                 {
                     if (_closed) return;
                     _documentLoaded = false;
@@ -776,7 +801,7 @@ public sealed class PcWebViewWindow : Window
                     _coreEventsWired = false;
                     _contextScriptId = null;
                     _activeNavigationId = null;
-                    ShowFailure();
+                    ShowFailure($"浏览器进程意外退出（{e.ProcessFailedKind}），请重试。已存进度不受影响。");
                     _ready.TrySetException(new InvalidOperationException("PC 浏览器进程失败。"));
                 };
             }
@@ -793,7 +818,7 @@ public sealed class PcWebViewWindow : Window
             else
             {
                 startReady.TrySetException(ex);
-                ShowFailure();
+                ShowFailure(FormatFailureReason(ex));
             }
             throw;
         }
@@ -888,74 +913,53 @@ public sealed class PcWebViewWindow : Window
     }
 
     /// <summary>
-    /// 设计终稿（第二版-电脑全部.html:453 boot() 失败分支 + :221-222 .bt0.no 规则）的等效实现：
-    /// 左上对齐、左右 96px、段间距 22px；标题 56/600、正文 22/1.9 且最宽 900px、命令 20px 等宽。
-    /// 终稿无 letter-spacing 的 WPF 对应物、TextBlock 无文本选择，故命令另以 HelpText 暴露给读屏与复制。
+    /// 第三版设计稿 p02「打不开」的 WPF 原生兜底失败页：
+    /// 浅色纸面底色（#dfe4dd）、左下对齐、标题「主持服务没起来」、真实失败原因说明，
+    /// 以及「重试」「打开日志文件夹」「复制错误信息」三个操作按钮。
     /// </summary>
     private FrameworkElement CreateFailureView()
     {
         var song = new FontFamily("Noto Serif SC, Source Han Serif SC, Songti SC, STSong, SimSun");
-        var mono = new FontFamily("Cascadia Code, Consolas, Courier New");
+        var hei = new FontFamily("Noto Sans SC, Microsoft YaHei, Segoe UI");
 
         var title = new TextBlock
         {
-            Text = "无法启动 PC 界面",
+            Text = "主持服务没起来",
             FontFamily = song,
-            FontSize = 56,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = ThemeBrush("Ink"),
+            FontSize = 54,
+            FontWeight = FontWeights.Bold,
+            Foreground = FailureFgBrush,
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 22),
+            Margin = new Thickness(0, 0, 0, 20),
         };
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
 
-        var first = new TextBlock
+        _failureMessage = new TextBlock
         {
-            FontFamily = song,
-            FontSize = 22,
-            LineHeight = 22 * 1.9,
-            Foreground = ThemeBrush("InkSoft"),
+            FontFamily = hei,
+            FontSize = 19,
+            LineHeight = 19 * 1.75,
+            Foreground = FailureFg2Brush,
             TextWrapping = TextWrapping.Wrap,
-            MaxWidth = 900,
-            Text = "请确认 Microsoft Edge WebView2 Evergreen Runtime 已安装，并重新安装或构建 PC 前端资源。不会回退到模拟界面。",
-            Margin = new Thickness(0, 0, 0, 22),
+            MaxWidth = 760,
+            Text = _lastFailureText,
+            Margin = new Thickness(0, 0, 0, 36),
         };
-
-        var second = new TextBlock
-        {
-            FontFamily = song,
-            FontSize = 22,
-            LineHeight = 22 * 1.9,
-            Foreground = ThemeBrush("InkSoft"),
-            TextWrapping = TextWrapping.Wrap,
-            MaxWidth = 900,
-        };
-        second.Inlines.Add(new Run("需要恢复旧版界面时，关闭本窗口并用 "));
-        second.Inlines.Add(new Run("LocalDm.exe --legacy-wpf")
-        {
-            FontFamily = mono,
-            FontSize = 20,
-            Foreground = ThemeBrush("Ink"),
-        });
-        second.Inlines.Add(new Run(" 重新启动。"));
-        AutomationProperties.SetHelpText(second, "LocalDm.exe --legacy-wpf");
 
         _retryButton = new Button
         {
-            Content = "重试启动",
-            FontFamily = song,
-            FontSize = 18,
+            Content = "重试",
+            FontFamily = hei,
+            FontSize = 17,
             FontWeight = FontWeights.SemiBold,
-            Foreground = ThemeBrush("Ink"),
-            Background = Brushes.Transparent,
-            BorderBrush = ThemeBrush("InkSoft"),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(28, 10, 28, 10),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Margin = new Thickness(0, 28, 0, 0),
+            Foreground = FailureBtnFgBrush,
+            Background = FailureFgBrush,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(26, 12, 26, 12),
+            Margin = new Thickness(0, 0, 18, 8),
             Cursor = Cursors.Hand,
         };
-        AutomationProperties.SetName(_retryButton, "重试启动");
+        AutomationProperties.SetName(_retryButton, "重试");
         _retryButton.Click += async (_, _) =>
         {
             try
@@ -968,13 +972,59 @@ public sealed class PcWebViewWindow : Window
             }
         };
 
+        _openLogsButton = new Button
+        {
+            Content = "打开日志文件夹",
+            FontFamily = hei,
+            FontSize = 16,
+            FontWeight = FontWeights.Medium,
+            Foreground = FailureFg2Brush,
+            Background = Brushes.Transparent,
+            BorderBrush = FailureBorderBrush,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(20, 11, 20, 11),
+            Margin = new Thickness(0, 0, 18, 8),
+            Cursor = Cursors.Hand,
+        };
+        AutomationProperties.SetName(_openLogsButton, "打开日志文件夹");
+        _openLogsButton.Click += (_, _) =>
+        {
+            PcShellCommandRouter.TryOpenLogsFolder(launcher: OpenLogsFolderOverrideForTest);
+        };
+
+        _copyErrorButton = new Button
+        {
+            Content = "复制错误信息",
+            FontFamily = hei,
+            FontSize = 16,
+            FontWeight = FontWeights.Medium,
+            Foreground = FailureFg2Brush,
+            Background = Brushes.Transparent,
+            BorderBrush = FailureBorderBrush,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(20, 11, 20, 11),
+            Margin = new Thickness(0, 0, 0, 8),
+            Cursor = Cursors.Hand,
+        };
+        AutomationProperties.SetName(_copyErrorButton, "复制错误信息");
+        _copyErrorButton.Click += (_, _) => TryCopyFailureError();
+
+        var actions = new WrapPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        actions.Children.Add(_retryButton);
+        actions.Children.Add(_openLogsButton);
+        actions.Children.Add(_copyErrorButton);
+
         _failureStatus = new TextBlock
         {
-            FontFamily = song,
-            FontSize = 18,
-            Foreground = ThemeBrush("InkSoft"),
+            FontFamily = hei,
+            FontSize = 16,
+            Foreground = FailureFg2Brush,
             TextWrapping = TextWrapping.Wrap,
-            MaxWidth = 900,
+            MaxWidth = 760,
             Margin = new Thickness(0, 14, 0, 0),
             Visibility = Visibility.Collapsed,
         };
@@ -982,75 +1032,82 @@ public sealed class PcWebViewWindow : Window
 
         _failureBody.Orientation = Orientation.Vertical;
         _failureBody.HorizontalAlignment = HorizontalAlignment.Left;
-        _failureBody.Margin = new Thickness(FailureWidePadding, 0, FailureWidePadding, 0);
+        _failureBody.VerticalAlignment = VerticalAlignment.Bottom;
+        _failureBody.MaxWidth = 760;
         _failureBody.Children.Add(title);
-        _failureBody.Children.Add(first);
-        _failureBody.Children.Add(second);
-        _failureBody.Children.Add(_retryButton);
+        _failureBody.Children.Add(_failureMessage);
+        _failureBody.Children.Add(actions);
         _failureBody.Children.Add(_failureStatus);
 
-        // 原稿 :17–19 的两层静态环境光。未选本遵循 V5，宿主主题缺失时仍有完整的夜间底色。
-        var day = ThemeBrush("Paper") is SolidColorBrush paper
-            && paper.Color.R + paper.Color.G + paper.Color.B > 3 * 127;
-        var palette = day ? AtmosphereTokens.Light : AtmosphereTokens.Dark;
-        var glow = (Color)ColorConverter.ConvertFromString(palette.High);
-        var strength = day ? .15 : .72;
-        _failureView.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(palette.Bg));
-        _failureView.Children.Add(FailureLight(glow, new Point(.04, 1), .40, .60, strength * .42));
-        _failureView.Children.Add(FailureLight(glow, new Point(.62, .34), .58, .78, strength));
-
-        // 终稿 .bt0.no 是 place-items:start + align-content:center：整块水平靠左、垂直居中。
-        _failureBody.VerticalAlignment = VerticalAlignment.Center;
+        _failureView.Background = FailureBgBrush;
         _failureView.Children.Add(_failureBody);
         _failureView.Focusable = true;
 
-        AutomationProperties.SetName(_failureView, "无法启动 PC 界面");
+        AutomationProperties.SetName(_failureView, "主持服务没起来");
         AutomationProperties.SetLiveSetting(_failureView, AutomationLiveSetting.Assertive);
         _failureView.SizeChanged += (_, _) => ApplyFailurePadding();
         ApplyFailurePadding();
         return _failureView;
     }
 
-    private static Border FailureLight(Color glow, Point center, double rx, double ry, double strength)
+    internal bool TryCopyFailureError()
     {
-        var edge = glow;
-        edge.A = 0;
-        var light = new RadialGradientBrush(glow, edge)
+        try
         {
-            Center = center,
-            GradientOrigin = center,
-            RadiusX = rx,
-            RadiusY = ry,
-            Opacity = strength,
-        };
-        light.Freeze();
-        return new Border { Background = light, Focusable = false, IsHitTestVisible = false };
+            var payload = string.IsNullOrWhiteSpace(_lastFailureText) ? DefaultFailureText : _lastFailureText;
+            if (ClipboardWriterOverrideForTest is not null)
+                ClipboardWriterOverrideForTest(payload);
+            else
+                Clipboard.SetText(payload);
+
+            if (_copyErrorButton is not null)
+            {
+                _copyErrorButton.Content = "复制好了";
+                AutomationProperties.SetName(_copyErrorButton, "复制好了");
+            }
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
-    /// <summary>终稿是 1600 宽画布定值 96px；窄窗按同一视觉尺度降到 40px，避免正文被挤成一列两三个字。</summary>
+    private void ResetCopyErrorButton()
+    {
+        if (_copyErrorButton is not null)
+        {
+            _copyErrorButton.Content = "复制错误信息";
+            AutomationProperties.SetName(_copyErrorButton, "复制错误信息");
+        }
+    }
+
+    private static string FormatFailureReason(Exception ex)
+    {
+        var message = ex.Message?.Trim();
+        if (string.IsNullOrWhiteSpace(message)) return DefaultFailureText;
+        if (message.Contains("进度", StringComparison.Ordinal)) return message;
+        var needsStop = message[^1] is not ('。' or '！' or '？' or '.' or '!' or '?');
+        return $"{message}{(needsStop ? "。" : "")}已存进度不受影响。";
+    }
+
+    /// <summary>第三版 p02 宽窗左/底 96px，窄窗（&lt;1180px）左 36px、底 60px。</summary>
     private void ApplyFailurePadding() => ApplyFailurePadding(_failureView.ActualWidth);
 
     internal void ApplyFailurePadding(double width)
     {
-        var pad = width is > 0 and < 1100 ? FailureNarrowPadding : FailureWidePadding;
-        _failureBody.Margin = new Thickness(pad, 24, pad, 24);
+        var narrow = width is > 0 and < 1180;
+        var side = narrow ? FailureNarrowPadding : FailureWidePadding;
+        var bottom = narrow ? FailureNarrowBottomPadding : FailureWideBottomPadding;
+        _failureBody.Margin = new Thickness(side, 72, side, bottom);
     }
-
-    /// <summary>优先用宿主主题；词典缺失时回退到设计终稿色值，保证失败页始终可读。</summary>
-    private Brush ThemeBrush(string key) =>
-        TryFindResource(key) as Brush ?? key switch
-        {
-            "Ink" => new SolidColorBrush(Color.FromRgb(0xF4, 0xEC, 0xE1)),
-            "InkSoft" => new SolidColorBrush(Color.FromRgb(0xBD, 0xB0, 0xA5)),
-            _ => new SolidColorBrush(Color.FromRgb(0x09, 0x0C, 0x0B)),
-        };
 
     private void SetRetryUiState(bool busy, string? statusText)
     {
         if (_retryButton is not null)
         {
             _retryButton.IsEnabled = !busy;
-            _retryButton.Content = busy ? "正在重试…" : "重试启动";
+            _retryButton.Content = busy ? "正在重试…" : "重试";
         }
         if (_failureStatus is not null)
         {
@@ -1067,8 +1124,15 @@ public sealed class PcWebViewWindow : Window
         Browser.Visibility = Visibility.Visible;
     }
 
-    private void ShowFailure()
+    private void ShowFailure(string? reason = null)
     {
+        if (!string.IsNullOrWhiteSpace(reason))
+        {
+            _lastFailureText = reason.Trim();
+            if (_failureMessage is not null)
+                _failureMessage.Text = _lastFailureText;
+        }
+        ResetCopyErrorButton();
         HasInitializationError = true;
         _fallbackChrome.Visibility = Visibility.Visible;
         Browser.Visibility = Visibility.Collapsed;
