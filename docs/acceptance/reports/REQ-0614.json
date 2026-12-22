@@ -1,0 +1,18 @@
+{
+  "requirement": "REQ-0614",
+  "claims": [
+    {
+      "statement": "电脑书架 p04 全部剧本已接入第三版 AllBooks，支持搜书名与清空恢复、最近玩的/按名字/按人数/能开局的四种排序、点选剧本关闭并选中且不误开局、收起与 Esc 返回书架，沙盒自动测试与截图已验证，待 Windows 真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "apps/pc-ui/src/ProductionLibraryScreen.tsx",
+        "apps/pc-ui/src/production-library-v3.test.tsx",
+        "apps/pc-ui/e2e/library-bookshelf.spec.ts",
+        "docs/acceptance/evidence/REQ-0613/verification-summary.txt"
+      ],
+      "commit": "f5792b23a028e8251793ace2a3d4fe8217e8e819",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "requirement": "REQ-0616",
+  "claims": [
+    {
+      "statement": "电脑书架 p06 空书架已接入第三版空态与安全文件夹拖放：选文件夹发 wizard.open；仅在 WebView2 postMessageWithAdditionalObjects 可用时开启 onDrop 并发送空对象 payload 的 wizard.drop-folder，宿主端从 WebMessageReceived AdditionalObjects 提取 CoreWebView2File 校验目录后送入导入向导；无对象通道时诚实退化文案。沙盒自动测试、.NET 编译与截图已验证，待 Windows 真机实测 WebView2 拖放文件夹。",
+      "status": "待真机",
+      "evidence": [
+        "apps/pc-ui/src/webview2-adapter.ts",
+        "src/LocalDm.App/PcUi/PcIpcGuard.cs",
+        "src/LocalDm.App/PcUi/PcShellCommandRouter.cs",
+        "src/LocalDm.App/PcUi/PcWebViewWindow.cs",
+        "tests/LocalDm.Tests/PcRebuildShellCommandTests.cs",
+        "docs/acceptance/evidence/REQ-0613/verification-summary.txt"
+      ],
+      "commit": "f5792b23a028e8251793ace2a3d4fe8217e8e819",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}
