@@ -12,8 +12,15 @@ import { ExtraIcon, type ExtraIconName } from '../v2-pages/icons';
 import { HEI, INK, MARK, SONG, useV3 } from './theme';
 
 // ---------- 图标：沿用两套旧图标，iPad 上是 SF Symbols ----------
-const OWN = { shrink: 'M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7' } as const;
-const BASE = ['grid', 'x', 'more', 'set', 'dev', 'find', 'undo', 'redo'] as const satisfies readonly V2Icon[];
+const OWN = {
+  shrink: 'M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7',
+  talk: 'M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2zM18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1',
+  send: 'M22 2 11 13M22 2l-7 20-4-9-9-4z',
+  note: 'M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8zM15 3v4a2 2 0 0 0 2 2h4',
+  line: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2M8 14h6M10 18h6',
+  eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6',
+} as const;
+const BASE = ['grid', 'x', 'more', 'set', 'dev', 'find', 'undo', 'redo', 'star', 'starFill', 'cols', 're', 'flip'] as const satisfies readonly V2Icon[];
 type Extra = Extract<ExtraIconName, 'pen' | 'share' | 'mic' | 'crop' | 'hl' | 'rub' | 'trash' | 'textBox' | 'bookmark' | 'bookmarkFill'>;
 export type IconName = keyof typeof OWN | (typeof BASE)[number] | Extra;
 

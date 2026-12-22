@@ -6,7 +6,7 @@ import { V2_PEN } from '../v2/theme';
 import { Button, Dialog, Hold, Icon, IconButton, Panel, Seg, Switch, T, Tap, TextTap, type IconName } from './kit';
 import { HEI, MARK, useV3 } from './theme';
 
-function Field({ style, ...rest }: V2TextInputProps) {
+export function Field({ style, ...rest }: V2TextInputProps) {
   const { c } = useV3();
   return <V2TextInput placeholderTextColor={c.fg3} focusRingColor={MARK} focusRingRadius={14} {...rest}
     style={[{ flex: 1, minHeight: 50, paddingHorizontal: 16, fontFamily: HEI, fontSize: 17, color: c.fg }, style]} />;
