@@ -1,0 +1,22 @@
+{
+  "requirement": "REQ-0628",
+  "claims": [
+    {
+      "statement": "电脑端导入向导读文字页（p18）已接入第三版 ReadStep：按真实提取页数同步 done 与 total，经令牌化只读地址提供预览页列，支持放到后台返回书架并在完成后播放 done 提示音，支持 wizard.cancel 停下来与失败重试。沙盒单测、E2E、.NET 编译及 Windows CI dotnet 测试已通过，待 Windows 真机对照设计稿目视验收。",
+      "status": "待真机",
+      "evidence": [
+        "apps/pc-ui/src/ProductionWizardP2.tsx",
+        "apps/pc-ui/src/ProductionShell.tsx",
+        "apps/pc-ui/src/ProductionLibraryScreen.tsx",
+        "src/LocalDm.App/PcUi/PcShellCommandRouter.cs",
+        "src/LocalDm.App/ViewModels/ImportWizardViewModel.cs",
+        "apps/pc-ui/src/production-extraction.test.tsx",
+        "apps/pc-ui/src/production-wizard-p2.test.tsx",
+        "apps/pc-ui/e2e/production-wizard-p2.spec.ts"
+      ],
+      "commit": "a538d3301abf5d7a385a6b4d7f2c090d7d39e7bf",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "requirement": "REQ-0629",
+  "claims": [
+    {
+      "statement": "电脑端导入向导航程核对页（p19）已接入第三版 FlowStep 与 MatchSheet：保留环节增删改与跨格连续 flow-move，展示 doubt 与 locked 标记、依据页只读预览、draft-page 选页后 wizard.redraft 重认、blocked 缺项说明，以及角色海报、背景音乐与公开材料审核入口。沙盒单测、E2E、.NET 编译及 Windows CI dotnet 测试已通过，待 Windows 真机对照设计稿目视验收。",
+      "status": "待真机",
+      "evidence": [
+        "apps/pc-ui/src/ProductionWizardP2.tsx",
+        "apps/pc-ui/src/pc-shell-contract.ts",
+        "src/LocalDm.App/PcUi/PcShellCommandRouter.cs",
+        "src/LocalDm.App/ViewModels/ImportWizardViewModel.cs",
+        "apps/pc-ui/src/production-wizard-p2.test.tsx",
+        "apps/pc-ui/e2e/production-wizard-p2.spec.ts",
+        "tests/LocalDm.Tests/PcWizardV3Tests.cs"
+      ],
+      "commit": "a538d3301abf5d7a385a6b4d7f2c090d7d39e7bf",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}
