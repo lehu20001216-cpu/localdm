@@ -1578,6 +1578,12 @@ describe('V2 真实入口接入（ClueZoom + ChatCore）与边界稳健性', () 
     const related = state.relatedMessagesForCard('card-1');
     expect(related.map((m) => m.id)).toEqual(['talk:pub-me']);
 
+    // 第三版「谁提过这张卡」：连别人在公聊里说的一起给，每条带说话的人；自己的不带
+    const everyone = state.relatedMessagesForCard('card-1', true);
+    expect(everyone.map((m) => m.id)).toContain('talk:pub-me');
+    expect(everyone.find((m) => m.id === 'talk:pub-other')?.speaker).toEqual({ roleId: 'r-gu', name: '顾先生' });
+    expect(everyone.find((m) => m.id === 'talk:pub-me')?.speaker).toBeUndefined();
+
     // 当 mine 为空（即便离线）时，不得把任何公聊消息算作「我附过这张卡的消息」
     state.myRoleId = null;
     state.catalog = { ...state.catalog, mine: null };

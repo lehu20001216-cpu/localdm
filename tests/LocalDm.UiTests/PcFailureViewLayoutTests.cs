@@ -2,7 +2,6 @@ using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using LocalDm.App.PcUi;
@@ -11,9 +10,8 @@ using LocalDm.App.ViewModels;
 namespace LocalDm.UiTests;
 
 /// <summary>
-/// 设计终稿（第二版-电脑全部.html:453 boot() 失败分支、:107-108 .bt0.no）的 WPF 等效失败页。
-/// 这些断言锁住稿面里的关键量：标题 56/600、正文 22 且行高 1.9、正文最宽 900、命令等宽 20、
-/// 段间距 22、左右 96（窄窗 40），以及 role="alert" 对应的读屏即时播报与标题层级。
+/// 第三版 p02「打不开」的 WPF 兜底页：浅色纸面、靠左下、标题 54、原因说明最宽 760，
+/// 三个按钮，左右 96（窄窗 36），以及 role="alert" 对应的读屏即时播报与标题层级。
 /// </summary>
 public sealed class PcFailureViewLayoutTests
 {
@@ -45,25 +43,17 @@ public sealed class PcFailureViewLayoutTests
                         await window.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
                         var texts = Descendants<TextBlock>(window).ToArray();
-                        var title = texts.Single(t => t.Text == "无法启动 PC 界面");
-                        Assert.Equal(56, title.FontSize);
-                        Assert.Equal(FontWeights.SemiBold, title.FontWeight);
-                        Assert.Equal(22, title.Margin.Bottom);
+                        var title = texts.Single(t => t.Text == "主持服务没起来");
+                        Assert.Equal(54, title.FontSize);
+                        Assert.Equal(FontWeights.Bold, title.FontWeight);
                         Assert.Equal(AutomationHeadingLevel.Level1, AutomationProperties.GetHeadingLevel(title));
 
-                        var paragraphs = texts.Where(t => t.FontSize == 22).ToArray();
-                        Assert.Equal(2, paragraphs.Length);
-                        Assert.All(paragraphs, p =>
-                        {
-                            Assert.Equal(22 * 1.9, p.LineHeight, 3);
-                            Assert.Equal(900, p.MaxWidth);
-                            Assert.Equal(TextWrapping.Wrap, p.TextWrapping);
-                        });
-
-                        var code = paragraphs[1].Inlines.OfType<Run>()
-                            .Single(r => r.Text.Contains("--legacy-wpf", StringComparison.Ordinal));
-                        Assert.Equal(20, code.FontSize);
-                        Assert.Contains("Cascadia", code.FontFamily.Source, StringComparison.Ordinal);
+                        var reason = texts.Single(t => t.Text.Contains("已存进度不受影响", StringComparison.Ordinal));
+                        Assert.Equal(19, reason.FontSize);
+                        Assert.Equal(760, reason.MaxWidth);
+                        Assert.Equal(TextWrapping.Wrap, reason.TextWrapping);
+                        foreach (var name in new[] { "重试", "打开日志文件夹", "复制错误信息" })
+                            Assert.Single(Descendants<Button>(window), b => AutomationProperties.GetName(b) == name);
 
                         var targetWidth = wide ? 1600d : 1040d;
                         // 在 1024x768 虚拟桌面（如 GitHub Actions Windows runner）上，Win32 WM_GETMINMAXINFO
@@ -74,15 +64,15 @@ public sealed class PcFailureViewLayoutTests
                         }
 
                         var host = Descendants<StackPanel>(window).Single(p => p.Children.Contains(title));
-                        var expected = wide ? 96 : 40;
+                        var expected = wide ? 96 : 36;
                         Assert.Equal(expected, host.Margin.Left);
                         Assert.Equal(expected, host.Margin.Right);
-                        Assert.Equal(22, ((TextBlock)host.Children[0]).Margin.Bottom);
+                        Assert.Equal(VerticalAlignment.Bottom, host.VerticalAlignment);
 
                         var alert = Descendants<Grid>(window)
                             .Single(g => AutomationProperties.GetLiveSetting(g) == AutomationLiveSetting.Assertive);
                         Assert.Equal(Visibility.Visible, alert.Visibility);
-                        Assert.Equal("无法启动 PC 界面", AutomationProperties.GetName(alert));
+                        Assert.Equal("主持服务没起来", AutomationProperties.GetName(alert));
 
                         if (!string.IsNullOrWhiteSpace(shotDir))
                         {
@@ -123,16 +113,16 @@ public sealed class PcFailureViewLayoutTests
                     window.UpdateLayout();
 
                     var retryButton = Descendants<Button>(window)
-                        .Single(b => AutomationProperties.GetName(b) == "重试启动");
+                        .Single(b => AutomationProperties.GetName(b) == "重试");
                     Assert.True(retryButton.IsEnabled);
-                    Assert.Equal("重试启动", retryButton.Content);
+                    Assert.Equal("重试", retryButton.Content);
 
                     // 缺失资源时重试应返回 false，按钮恢复可点击并展示明确提示
                     var ok = await window.RetryInitializeAsync();
                     Assert.False(ok);
                     Assert.True(window.HasInitializationError);
                     Assert.True(retryButton.IsEnabled);
-                    Assert.Equal("重试启动", retryButton.Content);
+                    Assert.Equal("重试", retryButton.Content);
                     Assert.Contains(Descendants<TextBlock>(window), t =>
                         t.Visibility == Visibility.Visible && t.Text.Contains("重试未成功", StringComparison.Ordinal));
                 }

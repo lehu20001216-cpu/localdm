@@ -257,11 +257,14 @@ export function useV3ClueActions(
       },
       records: (id: string) => {
         const out: ClueRecord[] = [];
-        for (const item of app.relatedMessagesForCard?.(id) ?? []) {
+        for (const item of app.relatedMessagesForCard?.(id, true) ?? []) {
+          const { speaker } = item;
           out.push({
             key: item.id,
-            who: meWho,
-            text: item.text,
+            who: speaker
+              ? { name: speaker.name, face: faceOf(catalogRoles?.find((r) => r.roleId === speaker.roleId)?.seatImage) }
+              : meWho,
+            text: item.text.trim() || '发了这张卡',
             from: item.channel === 'whisper' ? '私聊' : '对话',
             onPress:
               typeof app.jumpToMessage === 'function'
