@@ -22,7 +22,8 @@ public sealed record CardAttachmentValidationResult(
 
 /// <summary>
 /// 服务端富内容消息块权限裁决与元数据补齐器：
-/// - 丢弃不存在/未就绪、未发放、公屏专属卡、私聊非当前角色的专属卡；
+/// - 玩家可以引用还没发放的公开卡（线索卡对所有平板开放），主持回复里的未发放卡仍丢弃；
+/// - 丢弃不存在/未就绪、公屏专属卡、私聊非当前角色的专属卡；
 /// - 对合法卡补齐权威 label / hasBack 元数据；
 /// - 阻止 action_card 流入私聊。
 /// </summary>
@@ -80,10 +81,12 @@ public static class ChatBlockSanitizer
                 []);
         }
 
+        // 不带 Session 就不查发放状态；专属卡的归属照查。
+        var playerContext = context with { Session = null };
         var validatedCards = new List<ClueCardRef>(normalized.Count);
         foreach (var cardId in normalized)
         {
-            var (status, card) = ValidateCard(cardId, context);
+            var (status, card) = ValidateCard(cardId, playerContext);
             if (status != CardValidationStatus.Allowed || card is null)
             {
                 return status switch
@@ -93,12 +96,6 @@ public static class ChatBlockSanitizer
                         400,
                         "INVALID_CARD",
                         "引用的线索卡不存在或暂不可用。",
-                        []),
-                    CardValidationStatus.Unreleased => new CardAttachmentValidationResult(
-                        false,
-                        403,
-                        "CARD_FORBIDDEN",
-                        "这张线索卡尚未发放，不能引用。",
                         []),
                     _ => new CardAttachmentValidationResult(
                         false,

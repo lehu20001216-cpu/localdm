@@ -480,8 +480,7 @@ public sealed class HistoricalBugPropertyTests(ITestOutputHelper output)
 
             bool IsForbidden(string id) => id switch
             {
-                "card-pub-unrel" or "card-own-unrel" => true,
-                "card-own-rel" => !isPrivate,
+                "card-own-rel" or "card-own-unrel" => !isPrivate,
                 "card-other-rel" => true,
                 _ => false,
             };
@@ -491,7 +490,7 @@ public sealed class HistoricalBugPropertyTests(ITestOutputHelper output)
             {
                 var expectedStatus = firstBad == "card-missing" ? 400 : 403;
                 AssertTrue(!result.Ok && result.HttpStatus == expectedStatus && result.Cards.Count == 0,
-                    seed, requested, $"含非法/未发/越权卡 {firstBad} (isPrivate={isPrivate}) 未整条原子拒绝为 {expectedStatus}，实际={result.HttpStatus}");
+                    seed, requested, $"含非法/越权卡 {firstBad} (isPrivate={isPrivate}) 未整条原子拒绝为 {expectedStatus}，实际={result.HttpStatus}");
                 continue;
             }
 
