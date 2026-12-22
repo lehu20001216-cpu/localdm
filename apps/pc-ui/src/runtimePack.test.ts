@@ -7,7 +7,7 @@ describe('runtime pack', () => {
   it('uses the production presets, keeps the two palettes independent and restores existing variables', () => {
     const root = document.createElement('div')
     root.style.setProperty('--ink','currentColor','important')
-    expect(list).toHaveLength(2)
+    expect(list).toHaveLength(3)
     for (const p of list) {
       expect(readPack(JSON.stringify(p))).toEqual(p)
       for (const light of [false,true]) {

@@ -157,11 +157,10 @@ describe('PC UI 无静默吞操作回归', () => {
 
       // 切到提示词页 -> 展开主持提示词 -> 点击复制触发剪贴板不可用降级提示
       fireEvent.click(screen.getByRole('button', { name: '提示词' }))
-      fireEvent.click(screen.getByRole('button', { name: /主持开场与控场/ }))
       await act(async () => {
         fireEvent.click(screen.getByRole('button', { name: /复制/ }))
       })
-      expect(screen.getByText('当前环境不支持自动复制，请手动复制。')).toBeTruthy()
+      expect(screen.getByText('这里不能自动复制，请手动选中再复制。')).toBeTruthy()
     } finally {
       Object.defineProperty(navigator, 'clipboard', { value: originalClipboard, configurable: true })
     }

@@ -3,7 +3,7 @@ import { Face, Hold, Icon, IconButton, ModelMark, Screen, TopBar, Track, Wave, t
 import { Reading, type ReadingProps } from './HostClock'
 
 export interface HostGroup { id: string; name: string; image: string | null; landscape?: boolean }
-export interface HostSeat { id: string; name: string; face: string | null; active: boolean; offline?: boolean }
+export interface HostSeat { id: string; name: string; face: string | null; active: boolean; offline?: boolean; note?: string }
 
 /** 主持页（p25、p26、p35、p54、p55）。只管画面，数据和命令全部从外面给。 */
 export interface HostStageProps {
@@ -19,6 +19,8 @@ export interface HostStageProps {
   }
   onWindow: (command: 'window.minimize' | 'window.maximize' | 'window.close') => void
   /** 主持人正在说的话，按句切好。current 是念到第几句；全部念完传最后一句。before 是上一段话。 */
+  /** 字幕大小，1 是标准 */
+  speechScale?: number
   speech: { before?: string; sentences: readonly string[]; current: number; reading: boolean }
   /** 读本的环节传这个，大字、线索和座位换成大倒计时和每个人的进度条 */
   reading?: ReadingProps
@@ -74,7 +76,15 @@ export function clauses(sentence: string): string[] {
 }
 
 /** 字数决定字号；超过三行大字就改成长话排法，只放大正在念的那句。 */
-export function speechLayout(sentences: readonly string[]) {
+export function speechLayout(sentences: readonly string[], scale = 1) {
+  const base = plainLayout(sentences)
+  const size = Math.round(base.size * scale)
+  if (base.long || scale <= 1) return { long: base.long, size }
+  // 调大以后一行放不下就会折行，折得太高也改成长话排法
+  const rows = sentences.flatMap(clauses).reduce((sum, line) => sum + Math.ceil([...line].length * size / 900), 0)
+  return rows * size * 1.48 > 430 ? { long: true, size: Math.round(52 * scale) } : { long: false, size }
+}
+function plainLayout(sentences: readonly string[]) {
   const lines = sentences.flatMap(clauses)
   const longest = Math.max(0, ...lines.map(line => [...line].length))
   if (lines.length > 5 || longest > 22) return { long: true, size: 52 }
@@ -82,8 +92,8 @@ export function speechLayout(sentences: readonly string[]) {
   return { long: false, size: lines.length > 3 || longest > 13 ? 56 : 64 }
 }
 
-function Speech({ before, sentences, current, reading, notice, narrow }: HostStageProps['speech'] & { notice?: ReactNode; narrow: boolean }) {
-  const layout = speechLayout(sentences)
+function Speech({ before, sentences, current, reading, notice, narrow, scale }: HostStageProps['speech'] & { notice?: ReactNode; narrow: boolean; scale?: number }) {
+  const layout = speechLayout(sentences, scale)
   const now = useRef<HTMLParagraphElement>(null)
   const box = useRef<HTMLDivElement>(null)
   // 念到哪句，哪句就停在同一个高度，眼睛不用追
@@ -93,7 +103,7 @@ function Speech({ before, sentences, current, reading, notice, narrow }: HostSta
     box.current.scrollTo?.({ top: Math.max(0, now.current.offsetTop - 90), behavior: smooth ? 'smooth' : 'auto' })
   }, [current, layout.long, sentences])
   if (layout.long) {
-    return <><div className="stage long" ref={box} tabIndex={0} role="region" aria-label="主持人的话">
+    return <><div className="stage long" ref={box} tabIndex={0} role="region" aria-label="主持人的话" style={{ ['--sz' as string]: scale ?? 1 }}>
       {current > 0 && <p className="s rest">{sentences.slice(0, current).join('')}</p>}
       <p className="say" ref={now} aria-current={reading || undefined}>
         {clauses(sentences[current] ?? '').map((line, n) => <span key={n} className="ln">{line}</span>)}
@@ -193,13 +203,13 @@ export function HostStage(p: HostStageProps) {
     </TopBar>
     {p.scene ? <main>{p.scene}</main> : <main>
       {p.reading && !p.proposal ? <Reading {...p.reading} notice={p.notice} /> : <>
-      {p.proposal ?? <Speech {...p.speech} notice={p.notice} narrow={narrow} />}
+      {p.proposal ?? <Speech {...p.speech} notice={p.notice} narrow={narrow} scale={p.speechScale} />}
       {!p.proposal && <Groups groups={p.groups} />}
       <ul className="seats" aria-label="在座的人">{p.seats.map(seat => {
-        const body = <><Face src={seat.face} name={seat.name} /><span className="who">{seat.name}</span></>
+        const body = <><Face src={seat.face} name={seat.name} /><span className="who">{seat.name}{seat.note && <small className="t2">{seat.note}</small>}</span></>
         const name = `${seat.active ? 'on' : ''}${seat.offline ? ' off' : ''}`
         return <li key={seat.id} className={name || undefined} title={seat.name}>
-          {p.onSeat ? <button type="button" aria-label={`${seat.name}${seat.offline ? '，平板离线' : ''}`} onClick={() => p.onSeat?.(seat.id)}>{body}</button> : body}
+          {p.onSeat ? <button type="button" aria-label={`${seat.name}${seat.note ? `，${seat.note}` : ''}${seat.offline ? '，平板离线' : ''}`} onClick={() => p.onSeat?.(seat.id)}>{body}</button> : body}
         </li>
       })}</ul>
       </>}

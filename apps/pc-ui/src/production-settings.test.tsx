@@ -59,15 +59,15 @@ describe('生产设置页即时生效与二维码展示', () => {
   it('only enables enrollment after explicit consent, and consumes each consent once', () => {
     const run = vi.fn(async () => true)
     render(<TooltipProvider><ProductionSettings state={createSnapshot({feedback:false})} run={run}/></TooltipProvider>)
-    fireEvent.click(screen.getByRole('button', { name: /你的声音/ }))
-    const record = screen.getByRole('button', { name: '录音' }) as HTMLButtonElement
+    fireEvent.click(screen.getByRole('button', { name: /自己的声音/ }))
+    const record = screen.getByRole('button', { name: '开始录' }) as HTMLButtonElement
     expect(record.disabled).toBe(true)
     fireEvent.click(screen.getByRole('checkbox', { name: /这是我本人的声音/ }))
     fireEvent.click(record)
     expect(run).toHaveBeenLastCalledWith({command:'settings.enroll',payload:{consent:true}})
     expect(record.disabled).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: '不录了' }))
-    fireEvent.click(screen.getByRole('switch',{name:'等待提示音'}))
+    fireEvent.click(screen.getByRole('switch',{name:'等太久响一声'}))
     expect(run).toHaveBeenLastCalledWith({command:'settings.toggle-feedback',payload:{}})
   })
 
@@ -77,7 +77,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     render(<TooltipProvider><ProductionSettings state={snapshot} run={run}/></TooltipProvider>)
     expect(screen.getByRole('region', { name: '录音朗读稿' }).textContent).toContain('今天的天气很好')
     expect(screen.getByText('正在录音')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: '录音' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '开始录' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '取消录音' }))
     expect(run).toHaveBeenLastCalledWith({ command: 'settings.cancel-enrollment', payload: {} })
   })
@@ -87,55 +87,65 @@ describe('生产设置页即时生效与二维码展示', () => {
     const page = (state: PcShellSnapshot) => <TooltipProvider><ProductionSettings state={state} run={run}/></TooltipProvider>
     const old = createSnapshot({feedback:false, ownVoice:true, voiceStep:'正在审核'})
     const {rerender} = render(page(old))
-    fireEvent.click(screen.getByRole('button', { name: /你的声音/ }))
-    fireEvent.click(screen.getByRole('button', { name: '启用' }))
+    fireEvent.click(screen.getByRole('button', { name: /自己的声音/ }))
+    fireEvent.click(screen.getByRole('button', { name: '用这个声音' }))
     expect(run).toHaveBeenLastCalledWith({command:'settings.refresh-enrollment',payload:{}})
     const voiceId = 'dashscope:cosyvoice-v3.5-plus-ld01234567-0123456789abcdef'
     const ready = createSnapshot({feedback:false, ownVoice:true, voiceId, voices:[{id:voiceId,label:'本机音色'}]})
     for (const phase of ['Playing','Paused'] as const) {
       rerender(page({...ready, session:{...ready.session, state:phase}}))
-      expect((screen.getByRole('button', { name: /局后删除云端音色/ }) as HTMLButtonElement).disabled).toBe(true)
+      expect((screen.getByRole('button', { name: '按住删除云端的声音' }) as HTMLButtonElement).disabled).toBe(true)
     }
     fireEvent.click(screen.getByRole('button', { name: '返回设置' }))
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^试听/ })) })
     expect(run).toHaveBeenLastCalledWith({command:'settings.preview-selected-voice',payload:{text:voiceId}})
     fireEvent.click(screen.getByRole('button', { name: /^停止试听/ }))
     rerender(page(ready))
-    fireEvent.click(screen.getByRole('button', { name: /你的声音/ }))
+    fireEvent.click(screen.getByRole('button', { name: /自己的声音/ }))
     vi.useFakeTimers()
-    fireEvent.pointerDown(screen.getByRole('button', { name: /局后删除云端音色/ }))
+    fireEvent.pointerDown(screen.getByRole('button', { name: '按住删除云端的声音' }), { button: 0 })
     await act(async () => { await vi.advanceTimersByTimeAsync(900) })
     vi.useRealTimers()
     expect(run).toHaveBeenLastCalledWith({command:'settings.delete-enrollment',payload:{}})
     rerender(page(createSnapshot({feedback:false,ownVoice:false})))
-    expect(screen.queryByRole('button', { name: /局后删除云端音色/ })).toBeNull()
-    expect((screen.getByRole('button', { name: '录音' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: '按住删除云端的声音' })).toBeNull()
+    expect((screen.getByRole('button', { name: '开始录' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('keeps the light color pair on the appearance reveal layer that shadows root variables', () => {
-    const preset = JSON.parse(readFileSync('../../design/tokens/runtime-presets.json','utf8'))[0]
-    const experienceJson = JSON.stringify(preset)
+  it('点一张预设整套换上，下面几行改了立刻生效，调过能恢复原样', async () => {
+    const presets = JSON.parse(readFileSync('../../design/tokens/runtime-presets.json','utf8')).map((p:unknown)=>JSON.stringify(p)) as string[]
     const run = vi.fn(async () => true)
-    const state = createSnapshot({lightTheme:true,experienceJson,presets:[experienceJson]})
-    const {container} = render(<TooltipProvider><ProductionSettings state={state} run={run}/></TooltipProvider>)
-    fireEvent.click(screen.getByRole('button',{name:'外观'}))
-    const layer = container.querySelector<HTMLElement>('.sc-main[data-local="day"]')
-    expect(layer?.style.getPropertyValue('--bg')).toBe(preset.themes.light.bg)
-    expect(layer?.style.getPropertyValue('--ink')).toBe(preset.themes.light.ink)
-  })
-
-  it('applies a pack from appearance and keeps tuning inside advanced settings', async () => {
-    const presets = JSON.parse(readFileSync('../../design/tokens/runtime-presets.json','utf8')).map((p:unknown)=>JSON.stringify(p))
-    const run = vi.fn(async () => true)
-    render(<TooltipProvider><ProductionSettings state={createSnapshot({presets})} run={run}/></TooltipProvider>)
-    fireEvent.click(screen.getByRole('button',{name:'外观'}))
-    expect(screen.queryByRole('button',{name:'应用预设'})).toBeNull()
-    await act(async () => { fireEvent.click(screen.getByRole('button',{name:'潮汐'})) })
+    const page = (experienceJson: string | null) => <TooltipProvider><ProductionSettings state={createSnapshot({presets, experienceJson})} run={run}/></TooltipProvider>
+    const { rerender } = render(page(null))
+    fireEvent.click(screen.getByRole('button',{name:'预设'}))
+    expect(screen.queryByRole('group', { name: '语气' })).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByRole('button',{name:/^沉浸/})) })
     expect(run).toHaveBeenLastCalledWith({command:'settings.experience',payload:{text:presets[0]}})
-    fireEvent.click(screen.getByRole('button', { name: '高级设置' }))
-    fireEvent.click(within(screen.getByRole('group', { name: '语气' })).getByRole('button', { name: '亲切' }))
-    await act(async () => {fireEvent.click(screen.getByRole('button',{name:'应用预设'}))})
-    expect(run).toHaveBeenLastCalledWith({command:'settings.experience',payload:{text:presets[0].replace('calm','warm')}})
+    rerender(page(presets[0]))
+    await act(async () => { fireEvent.click(within(screen.getByRole('group', { name: '语气' })).getByRole('button', { name: '亲切' })) })
+    const warm = presets[0].replace('calm','warm')
+    expect(run).toHaveBeenLastCalledWith({command:'settings.experience',payload:{text:warm}})
+    rerender(page(warm))
+    await act(async () => { fireEvent.click(screen.getByRole('button',{name:'恢复这套原样'})) })
+    expect(run).toHaveBeenLastCalledWith({command:'settings.experience',payload:{text:presets[0]}})
+    await act(async () => { fireEvent.click(screen.getByRole('button',{name:'不用预设'})) })
+    expect(run).toHaveBeenLastCalledWith({command:'settings.experience',payload:{text:'default'}})
+  })
+
+  it('背景音量松手才存；导入的文件不是预设就什么都不改', async () => {
+    const presets = JSON.parse(readFileSync('../../design/tokens/runtime-presets.json','utf8')).map((p:unknown)=>JSON.stringify(p)) as string[]
+    const run = vi.fn(async () => true)
+    render(<TooltipProvider><ProductionSettings state={createSnapshot({presets, experienceJson: presets[0]})} run={run}/></TooltipProvider>)
+    fireEvent.click(screen.getByRole('button',{name:'预设'}))
+    const volume = screen.getByRole('slider', { name: '背景音量' })
+    fireEvent.change(volume, { target: { value: '77' } })
+    expect(run).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.pointerUp(volume) })
+    expect(run).toHaveBeenLastCalledWith({command:'settings.experience',payload:{text:presets[0].replace('"volume":30','"volume":77')}})
+    run.mockClear()
+    await act(async () => { fireEvent.change(screen.getByLabelText('选择预设文件'), { target: { files: [new File(['{}'], 'x.json')] } }) })
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', expect.stringContaining('不是预设'))
+    expect(run).not.toHaveBeenCalled()
   })
 
   it('通过设置页生产 IPC 发起或取消更新检查并显示宿主状态', () => {
@@ -189,21 +199,18 @@ describe('生产设置页即时生效与二维码展示', () => {
 
     expect(screen.queryByRole('button', { name: '保存设置' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '平板' }))
-    expect(screen.getByText('已连平板 · 0')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: '还没有平板连上' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '外观' }))
-    expect(document.querySelectorAll('.th')).toHaveLength(2)
-
-    fireEvent.click(screen.getByRole('button', { name: /日场/ }))
+    fireEvent.click(screen.getByRole('button', { name: '开局自动熄灯' }))
     expect(onThemePreview).toHaveBeenCalledWith(true)
     expect(sent.at(-1)).toMatchObject({ command: 'settings.save', payload: { lightTheme: true } })
-    await waitFor(() => expect(document.querySelector('.sc-under')).toBeNull())
 
-    fireEvent.click(screen.getByRole('button', { name: '语音听写' }))
-    fireEvent.change(screen.getByLabelText('停顿分段阈值（毫秒）'), { target: { value: '1250' } })
-    fireEvent.blur(screen.getByLabelText('停顿分段阈值（毫秒）'))
+    fireEvent.click(screen.getByRole('button', { name: '听写' }))
+    fireEvent.change(screen.getByLabelText('停多久算说完'), { target: { value: '1250' } })
+    fireEvent.blur(screen.getByLabelText('停多久算说完'))
     fireEvent.click(screen.getByRole('button', { name: '按住说话' }))
-    fireEvent.click(screen.getByRole('button', { name: '刷新' }))
-    fireEvent.click(screen.getByRole('button', { name: /试音.*测试麦克风/ }))
+    fireEvent.click(screen.getByRole('button', { name: '重新找麦克风' }))
+    fireEvent.click(screen.getByRole('button', { name: '测试麦克风' }))
 
     expect(sent).toContainEqual({ command: 'settings.refresh-microphones', payload: {} })
     expect(sent).toContainEqual({ command: 'settings.toggle-mic-test', payload: { device: '系统默认' } })
@@ -238,11 +245,33 @@ describe('生产设置页即时生效与二维码展示', () => {
       </TooltipProvider>
     )
 
-    fireEvent.click(screen.getByRole('button', { name: '语音听写' }))
-    fireEvent.change(screen.getByLabelText('停顿分段阈值（毫秒）'), { target: { value: '200' } })
-    fireEvent.blur(screen.getByLabelText('停顿分段阈值（毫秒）'))
-    expect(screen.getByLabelText('停顿分段阈值（毫秒）').getAttribute('min')).toBe('300')
+    fireEvent.click(screen.getByRole('button', { name: '听写' }))
+    fireEvent.change(screen.getByLabelText('停多久算说完'), { target: { value: '200' } })
+    fireEvent.blur(screen.getByLabelText('停多久算说完'))
+    expect(screen.getByLabelText('停多久算说完').getAttribute('min')).toBe('300')
     expect(sent).toContainEqual(expect.objectContaining({ command: 'settings.save', payload: expect.objectContaining({ dictationVadSilenceMs: 300 }) }))
+  })
+
+  it('手机卡一次给全部人，坐错的人按住才离座', async () => {
+    const sent: PcActionRequest[] = []
+    const run = vi.fn(async (req: PcActionRequest) => { sent.push(req); return true })
+    const snapshot = createSnapshot()
+    snapshot.tablet = {
+      running: true, summary: '', status: '', error: null, localUrl: '', joinedRoles: ['甲', '乙'],
+      roles: [{ label: '甲', admin: false, cards: [{ label: '手机', granted: true }] }, { label: '乙', admin: false, cards: [{ label: '手机', granted: false }, { label: '相册', granted: false }] }],
+    }
+    render(<TooltipProvider><ProductionSettings state={snapshot} run={run} /></TooltipProvider>)
+    fireEvent.click(screen.getByTestId('settings-nav-tablet'))
+    const cards = screen.getByRole('group', { name: '允许看解锁后的手机卡' })
+    expect(within(cards).getByRole('button', { name: '逐个定' }).getAttribute('aria-pressed')).toBe('true')
+    await act(async () => { fireEvent.click(within(cards).getByRole('button', { name: '全部' })) })
+    expect(sent.map(req => req.payload)).toEqual([{ operation: 'grant', row: 1, column: 0, desired: true }, { operation: 'grant', row: 1, column: 1, desired: true }])
+    fireEvent.click(screen.getByRole('button', { name: '选人' }))
+    vi.useFakeTimers()
+    fireEvent.pointerDown(screen.getByRole('button', { name: '按住让乙离座' }), { button: 0 })
+    await act(async () => { await vi.advanceTimersByTimeAsync(900) })
+    vi.useRealTimers()
+    expect(sent.at(-1)).toEqual({ command: 'tablet.edit', payload: { operation: 'release-role', row: 1, column: 0, desired: true } })
   })
 
   it('没有管理员时电脑仍可明确授权首台在线平板', () => {
@@ -272,7 +301,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: '平板' }))
-    fireEvent.click(screen.getByRole('button', { name: '设为管理员' }))
+    fireEvent.click(screen.getByRole('button', { name: /设为管理员/ }))
     expect(sent).toContainEqual({
       command: 'tablet.edit',
       payload: { operation: 'device-admin', row: 0, column: 0, desired: true },
@@ -317,21 +346,21 @@ describe('生产设置页即时生效与二维码展示', () => {
     expect(screen.getByText('平板 B')).toBeTruthy()
     expect(screen.getByText('还没选角色')).toBeTruthy()
     expect(screen.getByText('平板 C')).toBeTruthy()
-    expect(screen.getByText('离线')).toBeTruthy()
+    expect(screen.getByText('断开了')).toBeTruthy()
 
     // 旧角色管理员 Toggle 不再渲染
     expect(screen.queryByRole('switch', { name: '管理员' })).toBeNull()
 
     // 在线非管理员有「设为管理员」，在线管理员须按住撤销，离线管理员没有操作按钮。
-    fireEvent.click(screen.getByRole('button', { name: '设为管理员' }))
+    fireEvent.click(screen.getByRole('button', { name: /设为管理员/ }))
     expect(sent).toContainEqual({
       command: 'tablet.edit',
       payload: { operation: 'device-admin', row: 1, column: 0, desired: true },
     })
 
-    const hold = screen.getByRole('button', { name: '按住撤销' })
+    const hold = screen.getByRole('button', { name: /按住撤下/ })
     vi.useFakeTimers()
-    fireEvent.pointerDown(hold)
+    fireEvent.pointerDown(hold, { button: 0 })
     await act(async () => { vi.advanceTimersByTime(899) })
     expect(sent.some(req => req.command === 'tablet.edit' && req.payload.operation === 'device-admin' && req.payload.desired === false)).toBe(false)
     await act(async () => { vi.advanceTimersByTime(1) })
@@ -342,7 +371,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     vi.useRealTimers()
   })
 
-  it('按分区导航切换到固定提示词查看器，展开后可复制行号源码', async () => {
+  it('提示词页直接看到原文，可以整段复制', async () => {
     const run = vi.fn(async () => true)
     const snapshot = createSnapshot({ hostPrompt: '主持人第一行\n主持人第二行' })
     const writeText = vi.fn(async () => {})
@@ -354,11 +383,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: '提示词' }))
-    const prompt = screen.getByRole('button', { name: /主持开场与控场/ })
-    expect(prompt.getAttribute('aria-expanded')).toBe('false')
-    fireEvent.click(prompt)
     expect(screen.getByText('主持人第一行')).toBeTruthy()
-    expect(screen.getByText('01')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '复制' }))
     expect(await screen.findByRole('button', { name: '已复制' })).toBeTruthy()
     expect(writeText).toHaveBeenCalledWith('主持人第一行\n主持人第二行')
@@ -383,16 +408,16 @@ describe('生产设置页即时生效与二维码展示', () => {
       models: [{ id: 'codex/gpt-6.2-sol', provider: 'OpenAI', label: 'gpt-6.2-sol', availability: 'Available', supportedReasoningEfforts: ['medium'] }],
     })
     render(<TooltipProvider><ProductionSettings state={snapshot} run={run} /></TooltipProvider>)
-    const trigger = screen.getByRole('button', { name: /模型选择/ })
-    expect(trigger.textContent).toContain('当前不可用')
+    const trigger = screen.getByRole('button', { name: /换模型/ })
+    expect(trigger.textContent).toContain('用不了')
     expect(trigger.textContent).not.toContain('private-id')
     fireEvent.click(trigger)
-    expect((screen.getByRole('option', { name: /当前不可用/ }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('option', { name: /现在用不了/ }) as HTMLButtonElement).disabled).toBe(true)
     const option = screen.getByRole('option', { name: 'GPT 6.2 Sol' })
-    expect(option.querySelector('.host-model-mark svg[aria-hidden="true"]')).toBeTruthy()
+    expect(option.querySelector('svg[aria-hidden="true"]')).toBeTruthy()
     fireEvent.click(option)
     expect(trigger.textContent).toContain('GPT 6.2 Sol')
-    expect(trigger.querySelector('.host-model-mark svg[aria-hidden="true"]')).toBeTruthy()
+    expect(trigger.querySelector('svg[aria-hidden="true"]')).toBeTruthy()
     expect(run).toHaveBeenCalledWith(expect.objectContaining({
       command: 'settings.save', payload: expect.objectContaining({ modelId: 'codex/gpt-6.2-sol' }),
     }))
@@ -416,10 +441,11 @@ describe('生产设置页即时生效与二维码展示', () => {
       </TooltipProvider>
     )
 
-    const trigger = screen.getByRole('button', { name: /模型选择/ })
+    const trigger = screen.getByRole('button', { name: /换模型/ })
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByRole('listbox', { name: '模型列表' })).toBeNull()
 
+    trigger.focus()
     fireEvent.click(trigger)
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
     const listbox = screen.getByRole('listbox', { name: '模型列表' })
@@ -432,7 +458,7 @@ describe('生产设置页即时生效与二维码展示', () => {
       expect(document.activeElement).toBe(trigger)
     })
 
-    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+    fireEvent.click(trigger)
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
     fireEvent.click(screen.getByRole('option', { name: 'Claude Opus 4.6' }))
     expect(sent).toContainEqual(expect.objectContaining({ command: 'settings.save', payload: expect.objectContaining({ modelId: 'claude/opus-4.6' }) }))
@@ -451,15 +477,14 @@ describe('生产设置页即时生效与二维码展示', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '诊断' }))
     fireEvent.click(screen.getByRole('button', { name: '全部检查' }))
-    expect(screen.getByRole('button', { name: '检查中…' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '检查中' })).toBeTruthy()
 
     await act(async () => { await vi.advanceTimersByTimeAsync(2200) })
     expect(screen.getByRole('button', { name: '重新检查' })).toBeTruthy()
-    expect(screen.getByText('4 项正常 · 1 项需关注')).toBeTruthy()
-    expect(screen.getAllByText('正常')).toHaveLength(4)
-    expect(screen.getAllByText('未就绪')).toHaveLength(1)
-    expect(screen.getByText(/MinerU 默认路径可用/)).toBeTruthy()
-    expect(screen.getByText(/宿主报告当前不可用/)).toBeTruthy()
+    expect(screen.getByRole('heading', { name: '一处 要处理' })).toBeTruthy()
+    expect(screen.getAllByTestId('diagnostics-ok')).toHaveLength(4)
+    expect(screen.getByText(/MinerU 可用/)).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: '听写要处理' })).getByText(/缺少 Qwen3-ASR/)).toBeTruthy()
     vi.useRealTimers()
   })
 
@@ -475,23 +500,23 @@ describe('生产设置页即时生效与二维码展示', () => {
       </TooltipProvider>
     )
 
-    fireEvent.click(screen.getByRole('switch', { name: '自动朗读' }))
+    fireEvent.click(screen.getByRole('switch', { name: '写好就念' }))
     expect(sent).toContainEqual({
       command: 'settings.save-preferences',
       payload: expect.objectContaining({ autoRead: true }),
     })
 
     fireEvent.click(screen.getByRole('button', { name: '外观' }))
-    expect(screen.queryByRole('heading', { name: '语音听写' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: '听写' })).toBeNull()
     expect(screen.queryByTestId('dictation-mic-test')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: '全宽' }))
+    fireEvent.click(screen.getByRole('button', { name: '开局自动熄灯' }))
     expect(sent).toContainEqual({
       command: 'settings.save-preferences',
-      payload: expect.objectContaining({ chatWidth: 'Full' }),
+      payload: expect.objectContaining({ lightTheme: true, chatWidth: 'Wide' }),
     })
 
-    fireEvent.click(screen.getByRole('button', { name: '语音听写' }))
+    fireEvent.click(screen.getByRole('button', { name: '听写' }))
     fireEvent.click(screen.getByRole('button', { name: '按住说话' }))
     expect(sent).toContainEqual({
       command: 'settings.save-preferences',
@@ -527,17 +552,15 @@ describe('生产设置页即时生效与二维码展示', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: '外观' }))
-    const theaterBtn = screen.getByTestId('appearance-narration-30')
+    const theaterBtn = screen.getByRole('button', { name: '特大' })
     fireEvent.click(theaterBtn)
     expect(localStorage.getItem('localdm.pc.narrationSize')).toBe('theater')
     expect(onNarrationSize).toHaveBeenCalledTimes(1)
     expect((onNarrationSize.mock.calls[0][0] as CustomEvent).detail).toBe('theater')
-    expect(theaterBtn.className).toContain('gz-30')
-    expect(theaterBtn.className).toContain('on')
     expect(theaterBtn.getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByText('第一轮搜证开始。').className).toContain('preview-fs-30')
+    expect(document.querySelector<HTMLElement>('.prev .say')!.style.fontSize).toBe('62px')
 
-    fireEvent.click(screen.getByTestId('appearance-zoom-125'))
+    fireEvent.click(screen.getByRole('button', { name: '125%' }))
     expect(sent).toContainEqual({ command: 'window.zoom', payload: { zoom: 1.25 } })
     expect(sent).toContainEqual({
       command: 'settings.save-preferences',
@@ -567,20 +590,20 @@ describe('生产设置页即时生效与二维码展示', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: '外观' }))
-    expect(screen.getByTestId('appearance-narration-24').getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByText('第一轮搜证开始。').className).toContain('preview-fs-24')
+    expect(screen.getByRole('button', { name: '大' }).getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector<HTMLElement>('.prev .say')!.style.fontSize).toBe('53px')
 
     act(() => {
       window.dispatchEvent(new CustomEvent('localdm:narration-size', { detail: 'compact' }))
     })
-    expect(screen.getByTestId('appearance-narration-16').getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByText('第一轮搜证开始。').className).toContain('preview-fs-16')
+    expect(screen.getByRole('button', { name: '小' }).getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector<HTMLElement>('.prev .say')!.style.fontSize).toBe('38px')
 
     act(() => {
       window.dispatchEvent(new StorageEvent('storage', { key: 'localdm.pc.narrationSize', newValue: '30' }))
     })
-    expect(screen.getByTestId('appearance-narration-30').getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByText('第一轮搜证开始。').className).toContain('preview-fs-30')
+    expect(screen.getByRole('button', { name: '特大' }).getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector<HTMLElement>('.prev .say')!.style.fontSize).toBe('62px')
 
     unmount()
     localStorage.setItem('localdm.pc.narrationSize', 'comfort')
@@ -590,8 +613,8 @@ describe('生产设置页即时生效与二维码展示', () => {
       </TooltipProvider>
     )
     fireEvent.click(screen.getByRole('button', { name: '外观' }))
-    expect(screen.getByTestId('appearance-narration-24').getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByText('第一轮搜证开始。').className).toContain('preview-fs-24')
+    expect(screen.getByRole('button', { name: '大' }).getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector<HTMLElement>('.prev .say')!.style.fontSize).toBe('53px')
   })
 
   it('提示词仅保留真实宿主项且 HoldButton 撤销失败后可重新按住重试', async () => {
@@ -624,19 +647,19 @@ describe('生产设置页即时生效与二维码展示', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: '提示词' }))
-    expect(screen.getByText('主持开场与控场')).toBeTruthy()
+    expect(screen.getByText('开场与控场')).toBeTruthy()
     expect(screen.getByText('流程推进与纠偏')).toBeTruthy()
     expect(screen.queryByText('线索分发与播报')).toBeNull()
     expect(screen.queryByText('揭秘与复盘总结')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: '平板' }))
     vi.useFakeTimers()
-    fireEvent.pointerDown(screen.getByRole('button', { name: '按住撤销' }))
+    fireEvent.pointerDown(screen.getByRole('button', { name: /按住撤下/ }), { button: 0 })
     await act(async () => { await vi.advanceTimersByTimeAsync(900) })
     expect(attempt).toBe(1)
 
     // 失败后按钮复位，允许第二次按住重试
-    fireEvent.pointerDown(screen.getByRole('button', { name: '按住撤销' }))
+    fireEvent.pointerDown(screen.getByRole('button', { name: /按住撤下/ }), { button: 0 })
     await act(async () => { await vi.advanceTimersByTimeAsync(900) })
     expect(attempt).toBe(2)
     vi.useRealTimers()
@@ -673,7 +696,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     fireEvent.click(screen.getByRole('button', { name: '全部检查' }))
     await act(async () => { await vi.advanceTimersByTimeAsync(400) })
     await act(async () => { await vi.advanceTimersByTimeAsync(1800) })
-    expect(screen.getByText('5 项正常 · 0 项需关注')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: '都正常' })).toBeTruthy()
     vi.useRealTimers()
   })
 
@@ -746,14 +769,13 @@ describe('生产设置页即时生效与二维码展示', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: '诊断' }))
-    const card = screen.getByRole('region', { name: '文档识别组件引导修复' })
-    expect(card.querySelector('strong')?.textContent).toBe('文档识别组件修复指引')
-    expect(card.querySelector('strong')?.textContent).not.toContain('MinerU 4.0.1')
+    const card = screen.getByRole('region', { name: '读 PDF要处理' })
+    expect(card.querySelector('b')?.textContent).toBe('PDF 读不了')
 
     const details = card.querySelector('details')
     expect(details).not.toBeNull()
     expect(details?.open).toBe(false)
-    expect(details?.querySelector('summary')?.textContent).toBe('查看技术详情与修复命令')
+    expect(details?.querySelector('summary')?.textContent).toBe('怎么装')
     expect(details?.textContent).toContain('MINERU_MISSING')
     expect(details?.querySelector('code')?.textContent).toBe('pip install mineru==4.0.1')
   })
@@ -776,10 +798,9 @@ describe('生产设置页即时生效与二维码展示', () => {
       fireEvent.click(screen.getByTestId('diagnostics-rerun'))
     })
 
-    const details = screen.getAllByTestId('diagnostics-check-detail').map(el => el.textContent ?? '')
-    expect(details[0]).toContain('宿主诊断未完成')
-    expect(details[1]).toContain('宿主诊断未完成')
-    expect(screen.getByText('0 项正常 · 5 项需关注')).toBeTruthy()
+    expect(screen.queryByTestId('diagnostics-ok')).toBeNull()
+    expect(screen.getAllByText(/这次没检查成/)).toHaveLength(5)
+    expect(screen.getByRole('heading', { name: '五处 要处理' })).toBeTruthy()
   })
 
   it('runDiagnostics 调用 checkMineruReadiness：实时 ready 标绿，unavailable 与 unverified 标为需关注', async () => {
@@ -807,7 +828,7 @@ describe('生产设置页即时生效与二维码展示', () => {
     })
     expect(liveReady).toHaveBeenCalledTimes(1)
     expect(screen.getAllByTestId('diagnostics-check-detail')[1].textContent).toContain('MinerU 实时探测可用')
-    expect(screen.getByText('5 项正常 · 0 项需关注')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: '都正常' })).toBeTruthy()
 
     // 2. Unverified -> warn (4 项正常 · 1 项需关注)
     const unverified = vi.fn(async () => ({
@@ -827,8 +848,8 @@ describe('生产设置页即时生效与二维码展示', () => {
       fireEvent.click(screen.getByTestId('diagnostics-rerun'))
     })
     expect(unverified).toHaveBeenCalledTimes(1)
-    expect(screen.getAllByTestId('diagnostics-check-detail')[1].textContent).toContain('未验证')
-    expect(screen.getByText('4 项正常 · 1 项需关注')).toBeTruthy()
+    expect(screen.getByRole('region', { name: '读 PDF要处理' }).textContent).toContain('未验证')
+    expect(screen.getByRole('heading', { name: '一处 要处理' })).toBeTruthy()
 
     // 3. Unavailable -> warn (4 项正常 · 1 项需关注)
     const unavailable = vi.fn(async () => ({
@@ -849,8 +870,8 @@ describe('生产设置页即时生效与二维码展示', () => {
       fireEvent.click(screen.getByTestId('diagnostics-rerun'))
     })
     expect(unavailable).toHaveBeenCalledTimes(1)
-    expect(screen.getAllByTestId('diagnostics-check-detail')[1].textContent).toContain('MINERU_MISSING')
-    expect(screen.getByText('4 项正常 · 1 项需关注')).toBeTruthy()
+    expect(screen.getByRole('region', { name: '读 PDF要处理' }).textContent).toContain('MINERU_MISSING')
+    expect(screen.getByRole('heading', { name: '一处 要处理' })).toBeTruthy()
   })
 
   it('在平板设置页展示管理员接管码与 Windows 防火墙状态并派发全部 tablet.edit 操作', () => {
@@ -898,9 +919,15 @@ describe('生产设置页即时生效与二维码展示', () => {
         <ProductionSettings state={state} run={run} />
       </TooltipProvider>,
     )
-    fireEvent.click(screen.getByRole('button', { name: /平板/ }))
+    fireEvent.click(screen.getByTestId('settings-nav-tablet'))
 
-    expect(screen.getByTestId('settings-takeover-pin').textContent).toBe('482910')
+    // 大屏幕对着所有人：按住才显示，松手就藏
+    const pin = screen.getByTestId('settings-takeover-pin')
+    expect(document.body.textContent).not.toContain('482910')
+    fireEvent.pointerDown(pin)
+    expect(pin.textContent).toBe('482910')
+    fireEvent.pointerUp(pin)
+    expect(document.body.textContent).not.toContain('482910')
     expect(screen.getByTestId('settings-takeover-countdown').textContent).toContain('02:55')
     expect(screen.getByTestId('settings-firewall-status').textContent).toContain('5188')
     expect(screen.getByTestId('settings-firewall-command').textContent).toContain('netsh advfirewall')

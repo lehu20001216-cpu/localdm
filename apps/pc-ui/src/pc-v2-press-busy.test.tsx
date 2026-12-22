@@ -453,7 +453,7 @@ describe('语音与播报单飞锁与打断守卫', () => {
 
     render(<ProductionShell adapter={adapter} />)
 
-    const cancelBtn = screen.getByRole('button', { name: '取消' })
+    const cancelBtn = screen.getByRole('button', { name: '不发了' })
     fireEvent.click(cancelBtn)
     fireEvent.click(cancelBtn)
     expect(sent.filter(r => r.command === 'voice.cancel')).toHaveLength(1)
@@ -465,6 +465,10 @@ describe('语音与播报单飞锁与打断守卫', () => {
     })
     await waitFor(() => expect(cancelBtn).not.toBeDisabled())
 
+    // 听写时整个中间都换掉了，朗读按钮要等听写结束才在
+    cleanup()
+    snapshot.host.isListening = false
+    render(<ProductionShell adapter={adapter} />)
     const stopReadingBtn = screen.getByRole('button', { name: '停止朗读' })
     fireEvent.click(stopReadingBtn)
     fireEvent.click(stopReadingBtn)
@@ -542,12 +546,11 @@ describe('PC v2 样式表按压反馈与忙碌态守卫', () => {
     'generated/v2-pc.css',
     'styles/v2-boot.css',
     'styles/v2-import.css',
-    'styles/v2-settings.css',
     'styles/live-dispatch.css',
     'styles/live-recap.css',
   ]
 
-  it('全部六份 PC v2 样式表均定义 :active、:disabled、[aria-busy="true"] 与 prefers-reduced-motion 规则', () => {
+  it('全部 PC v2 样式表均定义 :active、:disabled、[aria-busy="true"] 与 prefers-reduced-motion 规则', () => {
     for (const rel of v2Stylesheets) {
       const css = readFileSync(path.join(srcRoot, rel), 'utf8')
       expect(css, `${rel} 应包含 :active 按压规则`).toMatch(/:active\b/)
