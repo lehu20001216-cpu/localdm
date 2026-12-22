@@ -1,4 +1,16 @@
 {
-  "requirement": "REQ-0603",
-  "claims": []
+  "requirement": "REQ-0680",
+  "claims": [
+    {
+      "statement": "跳页总览（t14）已接入 v3 ReaderPage 与 Jump：按章分组展示缩略图，支持页码与已拆开正文搜索、只看写过字的页、只看收藏页、书签切换与文字便签入口，未拆页不参与搜索。已在沙盒通过单测验证，待真机截图验收。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/screens/ReaderPort.tsx",
+        "apps/tablet-rn/__tests__/readerJump.test.tsx"
+      ],
+      "commit": "a742231796e7ff6bfb85f51632770898d17db16e",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
 }

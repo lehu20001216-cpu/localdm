@@ -1,4 +1,17 @@
 {
-  "requirement": "REQ-0603",
-  "claims": []
+  "requirement": "REQ-0715",
+  "claims": [
+    {
+      "statement": "竖屏角色本（t10v）已接入 v3 ReaderPage：竖屏自动单页占满、支持裁白边、保留拆页进度与停读提示，复用统一 v3 壳层与底栏导航。已在沙盒通过单测验证，待真机竖屏实拍并排验收。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/screens/ReaderScreen.tsx",
+        "apps/tablet-rn/src/screens/ReaderPort.tsx",
+        "apps/tablet-rn/src/data/appState.ts"
+      ],
+      "commit": "a742231796e7ff6bfb85f51632770898d17db16e",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
 }

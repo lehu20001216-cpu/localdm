@@ -1,4 +1,16 @@
 {
-  "requirement": "REQ-0603",
-  "claims": []
+  "requirement": "REQ-0682",
+  "claims": [
+    {
+      "statement": "角色本 PDF 导出（t17）已接入 v3 ReaderPage 的 Export 面板：左侧展示真实封面，默认导出整本全部页（遵守底线 R2），打开「带上我写的字」后仅含已拆开页并叠加批注，接通进度、取消、失败重试与系统分享，删去旧版 PdfExportModal。已在沙盒通过单测验证，待真机导出实测与截图验收。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/screens/ReaderPort.tsx",
+        "apps/tablet-rn/__tests__/v2ReaderView.test.tsx"
+      ],
+      "commit": "a742231796e7ff6bfb85f51632770898d17db16e",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
 }

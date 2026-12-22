@@ -1,4 +1,18 @@
 {
-  "requirement": "REQ-0603",
-  "claims": []
+  "requirement": "REQ-0709",
+  "claims": [
+    {
+      "statement": "阅读设置（t44）已通过 ReadingSettingsModal 接入 v3 Settings：接通一页/两页（旧适宽按一页迁移）、像书一样翻/直接换页、点边翻页、裁白边、四种纸色（熄灯默认柔光）、手指写字、动效开关、亮灯/熄灯、玻璃档位、离线剧本、壁纸、体验记录、小游戏入口与恢复默认，改动即时生效并持久化。已在沙盒通过单测验证，待真机实测与截图验收。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/v2-pages/ReadingSettingsModal.tsx",
+        "apps/tablet-rn/src/screens/useTabletControls.ts",
+        "apps/tablet-rn/src/data/appState.ts",
+        "apps/tablet-rn/src/theme/motion.ts"
+      ],
+      "commit": "a742231796e7ff6bfb85f51632770898d17db16e",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
 }

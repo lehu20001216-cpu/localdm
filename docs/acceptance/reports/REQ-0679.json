@@ -1,4 +1,17 @@
 {
-  "requirement": "REQ-0603",
-  "claims": []
+  "requirement": "REQ-0679",
+  "claims": [
+    {
+      "statement": "拆开动效（t13）已接入 v3 ReaderPage 的 SealOff 揭页流程与 UnsealFx 流星效果，拆封成功后随 opened 递增触发揭页。已在沙盒通过单测验证，待真机实测动效与截图验收。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/screens/ReaderScreen.tsx",
+        "apps/tablet-rn/src/screens/ReaderPort.tsx",
+        "apps/tablet-rn/src/components/unseal/UnsealFx.tsx"
+      ],
+      "commit": "a742231796e7ff6bfb85f51632770898d17db16e",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
 }

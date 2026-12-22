@@ -1,4 +1,17 @@
 {
-  "requirement": "REQ-0603",
-  "claims": []
+  "requirement": "REQ-0678",
+  "claims": [
+    {
+      "statement": "放大读（t12）已接入 v3 ReaderPage 与 Zoom：支持双击放大、放大后翻页保持缩放与点空白退出，接通截取后贴共享黑板、贴我的黑板、私聊问、记笔记与手指书写开关，删去旧版 ReaderCaptureOverlay。已在沙盒通过单测验证，待真机实测与截图验收。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/screens/ReaderPort.tsx",
+        "apps/tablet-rn/src/data/readerCapture.ts",
+        "apps/tablet-rn/src/components/NativePencilCanvas.tsx"
+      ],
+      "commit": "a742231796e7ff6bfb85f51632770898d17db16e",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
 }

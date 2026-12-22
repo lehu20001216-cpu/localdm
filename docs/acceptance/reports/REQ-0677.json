@@ -1,4 +1,17 @@
 {
-  "requirement": "REQ-0603",
-  "claims": []
+  "requirement": "REQ-0677",
+  "claims": [
+    {
+      "statement": "未拆页（t11）已接入 v3 ReaderPage 与 Seal：支持按住拆一页、按住一口气拆到本阶段停读页及流星彩蛋，拆封防重入且未拆页不请求原图、不透出正文。已在沙盒通过单测验证，待真机实测与截图验收。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/screens/ReaderScreen.tsx",
+        "apps/tablet-rn/src/screens/ReaderPort.tsx",
+        "apps/tablet-rn/src/components/unseal/UnsealFx.tsx"
+      ],
+      "commit": "a742231796e7ff6bfb85f51632770898d17db16e",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
 }

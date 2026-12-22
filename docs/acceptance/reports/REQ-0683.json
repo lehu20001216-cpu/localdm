@@ -1,4 +1,17 @@
 {
-  "requirement": "REQ-0603",
-  "claims": []
+  "requirement": "REQ-0683",
+  "claims": [
+    {
+      "statement": "组织者手册（t18）已接入 v3 ReaderPage：与角色本共用翻页、跳页搜索、书签、便签与手写批注（含负数页键撤销/重做/清空），手册末尾挂载官方勘误页，全部页默认可读不拆封。已在沙盒通过单测验证，待真机截图验收。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/screens/ReaderScreen.tsx",
+        "apps/tablet-rn/src/screens/ReaderPort.tsx",
+        "apps/tablet-rn/__tests__/handbookReaderVisual.test.tsx"
+      ],
+      "commit": "a742231796e7ff6bfb85f51632770898d17db16e",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
 }

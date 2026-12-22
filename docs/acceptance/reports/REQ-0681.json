@@ -1,4 +1,17 @@
 {
-  "requirement": "REQ-0603",
-  "claims": []
+  "requirement": "REQ-0681",
+  "claims": [
+    {
+      "statement": "拿笔写（t15）已接入 v3 ReaderPage 与 PenBar：接通钢笔/荧光笔/橡皮、颜色、细中粗三档笔粗、撤销/重做、按住清空本页、手指书写开关与文字便签入口，双页模式下两页独立落墨，支持透明 NativePencilCanvas 与非 PencilKit 透明 StylusInkOverlay，并删去旧版 PenToolbar 与 PensBar。已在沙盒通过单测验证，待真机手写实测与截图验收。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/screens/ReaderPort.tsx",
+        "apps/tablet-rn/src/components/NativePencilCanvas.tsx",
+        "apps/tablet-rn/__tests__/v2NonPencilKitHandwriting.test.tsx"
+      ],
+      "commit": "a742231796e7ff6bfb85f51632770898d17db16e",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
 }

@@ -1,4 +1,16 @@
 {
-  "requirement": "REQ-0603",
-  "claims": []
+  "requirement": "REQ-0684",
+  "claims": [
+    {
+      "statement": "真相（t19）已接入 v3 ReaderPage：排在读组手册旁随时可翻，与角色本和手册共用翻页、跳页搜索、便签与手写批注。已在沙盒通过单测验证，待真机截图验收。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/screens/ReaderScreen.tsx",
+        "apps/tablet-rn/src/screens/ReaderPort.tsx"
+      ],
+      "commit": "a742231796e7ff6bfb85f51632770898d17db16e",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
 }

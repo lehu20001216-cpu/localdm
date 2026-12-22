@@ -1,4 +1,17 @@
 {
-  "requirement": "REQ-0603",
-  "claims": []
+  "requirement": "REQ-0676",
+  "claims": [
+    {
+      "statement": "角色本（t10）已接入 v3 ReaderPage：横屏默认双页、竖屏自动单页，接通清单 contentBox 裁白边与四种纸色（熄灯默认柔光），删去旧版 ReaderView 与读本分屏黑板残留，保留拆页进度与停读提示。已在沙盒通过 TypeScript、ESLint 及全部 168 个 Android Jest 套件，待真机实拍并排验收。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/screens/ReaderScreen.tsx",
+        "apps/tablet-rn/src/screens/ReaderPort.tsx",
+        "apps/tablet-rn/src/data/appState.ts"
+      ],
+      "commit": "a742231796e7ff6bfb85f51632770898d17db16e",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
 }
