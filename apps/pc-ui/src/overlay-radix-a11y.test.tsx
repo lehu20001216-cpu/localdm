@@ -185,46 +185,30 @@ describe('Radix UI overlay keyboard navigation, focus management, and ARIA struc
     expect(commands).toContainEqual({ command: 'host.select-bgm', payload: { trackId: 'bgm-3' } })
   })
 
-  it('ProductionWizardP2 category menu supports keyboard navigation, Escape focus return, and restores focus after reclassifying a group', async () => {
+  it('ProductionWizardP2 SortStep radiogroup reclassifies group and QuitSheet modal supports Escape dismiss inside production-app', async () => {
     const { commands } = renderWithMockAdapter(makeWizardGroupsSnapshot())
     const appRoot = screen.getByTestId('production-app')
-    const groupBtn = screen.getByRole('button', { name: /未命名 07\.pdf/ })
 
-    groupBtn.focus()
-    fireEvent.keyDown(groupBtn, { key: 'Enter' })
-
-    const menu = screen.getByRole('menu', { name: /未命名 07\.pdf/ })
-    expect(appRoot.contains(menu)).toBe(true)
-
-    const items = within(menu).getAllByRole('menuitemradio')
-    expect(items).toHaveLength(4)
-    expect(items[3]).toHaveAttribute('aria-checked', 'true')
-
-    await waitFor(() => expect(menu.contains(document.activeElement)).toBe(true))
-
-    fireEvent.keyDown(document.activeElement as Element, { key: 'Home' })
-    await waitFor(() => expect(items[0]).toHaveFocus())
-    fireEvent.keyDown(items[0], { key: 'ArrowDown' })
-    await waitFor(() => expect(items[1]).toHaveFocus())
-
-    // Escape closes menu and restores focus to triggering group button
-    fireEvent.keyDown(items[1], { key: 'Escape' })
-    expect(screen.queryByRole('menu', { name: /未命名 07\.pdf/ })).toBeNull()
-    await waitFor(() => expect(groupBtn).toHaveFocus())
-
-    // Reopen, select 线索卡, and verify focus returns to the reclassified group button
-    fireEvent.keyDown(groupBtn, { key: 'ArrowDown' })
-    const reopened = screen.getByRole('menu', { name: /未命名 07\.pdf/ })
-    fireEvent.click(within(reopened).getByRole('menuitemradio', { name: '线索卡' }))
+    // 未归类材料展示在 SortStep 的问句队列中
+    expect(screen.getByText('未命名 07.pdf')).toBeTruthy()
+    const clueBtn = screen.getByRole('button', { name: '线索卡' })
+    fireEvent.click(clueBtn)
 
     await waitFor(() => {
       expect(commands).toContainEqual({
         command: 'wizard.edit',
         payload: { operation: 'group-kind', value: 'Clue', row: 0, column: 0, cell: 0 },
       })
-      const movedGroupBtn = screen.getByRole('button', { name: /未命名 07\.pdf/ })
-      expect(movedGroupBtn).toHaveFocus()
     })
+
+    // 点击顶栏「不导了」弹出 QuitSheet 模态框，Escape 关闭
+    fireEvent.click(screen.getByRole('button', { name: '不导了' }))
+    const quitDialog = screen.getByRole('dialog', { name: '不导了' })
+    expect(quitDialog).toHaveAttribute('aria-modal', 'true')
+    expect(appRoot.contains(quitDialog)).toBe(true)
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: '不导了' })).toBeNull()
   })
 
   it('PhaseIndex modal dialog opens from 全部环节目录, shows phases, and closes on Escape', async () => {

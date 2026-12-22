@@ -12,7 +12,7 @@ export const emptyCommands=[
 export type EmptyCommand=typeof emptyCommands[number]
 export type PcSettingsInput={modelId:string;voiceId:string;autoRead:boolean;lightTheme:boolean;zoom:number;contextTokens:number;chatWidth?:'Standard'|'Wide'|'Full';dictationMode?:'Vad'|'PushToTalk';dictationVadSilenceMs?:number;dictationDevice?:string;motion?:boolean}
 export type PcPreferencesInput=Omit<PcSettingsInput,'modelId'|'voiceId'>
-export type PcWizardEdit={operation:'title'|'players'|'group-kind'|'flow-title'|'flow-kind'|'flow-hint'|'flow-conditions'|'flow-material'|'flow-delete'|'flow-move'|'layer'|'draft-page'|'blank-confirm'|'role-poster'|'bgm-tracklist-ocr'|'bgm-usage-ocr'|'bgm-track-audio'|'card-grant'|'card-flip'|'card-rows'|'card-columns'|'card-mirror'|'card-present'|'card-recipient';row:number;column:number;cell:number;value:string}
+export type PcWizardEdit={operation:'title'|'players'|'folder-path'|'group-kind'|'flow-title'|'flow-kind'|'flow-hint'|'flow-conditions'|'flow-material'|'flow-delete'|'flow-move'|'layer'|'draft-page'|'blank-confirm'|'role-poster'|'bgm-tracklist-ocr'|'bgm-usage-ocr'|'bgm-track-audio'|'card-grant'|'card-flip'|'card-rows'|'card-columns'|'card-mirror'|'card-present'|'card-recipient';row:number;column:number;cell:number;value:string}
 export type PcActionRequest=
   |{command:EmptyCommand;payload:Record<string,never>}
   |{command:'library.select'|'library.open'|'library.resume';payload:PcPackageKey}
@@ -69,13 +69,15 @@ export type PcDiagnosticsState={checking:boolean;checkedAt?:string|null;mineru?:
 export type PcSetupState=PcSettingsInput&{busy:boolean;discovering:boolean;status:string;models:PcModel[];voices:PcVoice[];mineruExecutable?:string;ocrPythonPath?:string;mineruAvailable?:boolean;hostPrompt?:string;flowPrompt?:string;canExportLogs?:boolean;dictationAvailable?:boolean;microphones?:string[];micTesting?:boolean;micLevel?:number;lastSelectedPackageId?:string|null;cloudVoiceNote?:string|null;voiceStep?:string;recordingVoice?:boolean;ownVoice?:boolean;feedback?:boolean;experienceJson?:string|null;experienceStatus?:string;presets?:string[];updateStatus?:string;updateCheckBusy?:boolean;diagnostics?:PcDiagnosticsState|null;speechSpeed?:number}
 type PcChoice={value:string;label:string}
 type PcCheckedRow={label:string;checked:boolean}
-type PcWizardGroup={name:string;pageCount:number;kind:string;options?:PcChoice[]}
-type PcWizardFlow={title:string;kind:string;hint:string;editable:boolean;conditions?:string;conditionsRemoved?:boolean;canDelete?:boolean;options?:PcChoice[];materials?:PcCheckedRow[]}
-type PcCardGroup={name:string;requiresGrant:boolean;flipped:boolean;roles:string[];sheets:{name:string;rows:number;columns:number;mirrored:boolean;hasFace:boolean;cells:{label:string;present:boolean;recipient:string}[]}[]}
-export type PcWizardRolePoster={relativePath:string;fileName:string;assignedRoleId:string|null;roleOptions:string[]}
+type PcWizardGroup={name:string;pageCount:number;kind:string;options?:PcChoice[];imageUrl?:string|null;note?:string|null}
+type PcWizardFlow={title:string;kind:string;hint:string;editable:boolean;conditions?:string;conditionsRemoved?:boolean;canDelete?:boolean;options?:PcChoice[];materials?:PcCheckedRow[];sourceRef?:string|null;sourceImageUrl?:string|null}
+type PcCardGroup={name:string;requiresGrant:boolean;flipped:boolean;roles:string[];sheets:{name:string;rows:number;columns:number;mirrored:boolean;hasFace:boolean;imageUrl?:string|null;cells:{label:string;present:boolean;recipient:string;imageUrl?:string|null}[]}[]}
+export type PcWizardRolePoster={relativePath:string;fileName:string;assignedRoleId:string|null;roleOptions:string[];imageUrl?:string|null}
 export type PcWizardBgmTrack={order:number;title:string;artist:string|null;matchedAudioPath:string|null}
 export type PcWizardBgmReview={tracklistOcrText:string|null;usageOcrText:string|null;tracks:PcWizardBgmTrack[];audioOptions:string[]}
-export type PcWizardState={step:string;label:string;folderSelected:boolean;title:string;playerCount:number;status:string;progress:string;readiness:string;busy:boolean;groups:PcWizardGroup[];flow:PcWizardFlow[];actions:PcAction[];layers?:{label:string;value:string;options:string[]}[];draftPages?:PcCheckedRow[];cards?:PcCardGroup[];hasBlankFiles?:boolean;blankFilesConfirmed?:boolean;publicLayerReviewConfirmed?:boolean;preflight?:PcDiagnosticItem|null;rolePosters?:PcWizardRolePoster[]|null;bgmReview?:PcWizardBgmReview|null}
+export type PcWizardPreviewPage={id:string;label:string;imageUrl:string|null;now:boolean}
+export type PcWizardBuiltBook={packageId:string;packageVersion:string;identity:string;title:string;playerCount:number;coverUrl:string|null;tone:string|null;canStart:boolean;lacks:string[];note:string}
+export type PcWizardState={step:string;label:string;folderSelected:boolean;title:string;playerCount:number;status:string;progress:string;readiness:string;busy:boolean;groups:PcWizardGroup[];flow:PcWizardFlow[];actions:PcAction[];layers?:{label:string;value:string;options:string[]}[];draftPages?:PcCheckedRow[];cards?:PcCardGroup[];hasBlankFiles?:boolean;blankFilesConfirmed?:boolean;publicLayerReviewConfirmed?:boolean;preflight?:PcDiagnosticItem|null;rolePosters?:PcWizardRolePoster[]|null;bgmReview?:PcWizardBgmReview|null;donePages?:number|null;totalPages?:number|null;estimatedRemaining?:string|null;failedPagesText?:string|null;previewPages?:PcWizardPreviewPage[]|null;builtBook?:PcWizardBuiltBook|null}
 export type PcTabletDevice={id:string;label:string;roleName:string;admin:boolean;online:boolean}
 export type PcTabletAddressKind='wifi'|'ethernet'|'virtual'|'other'
 export type PcTabletAddress={url:string;kind:PcTabletAddressKind;adapterName:string;hasGateway:boolean;rank:number;recommended:boolean}
@@ -198,30 +200,40 @@ const setup:Validator=v=>{
 }
 const wizardFields={step:str,label:str,folderSelected:bool,title:str,playerCount:int,status:str,progress:str,readiness:str,busy:bool,actions:array(action)}
 const choice=object({value:str,label:str}),checked=object({label:str,checked:bool})
-const card=object({name:str,requiresGrant:bool,flipped:bool,roles:array(str),sheets:array(object({name:str,rows:int,columns:int,mirrored:bool,hasFace:bool,cells:array(object({label:str,present:bool,recipient:str}))}))})
-const wizardRolePoster=object({relativePath:str,fileName:str,assignedRoleId:nullable(str),roleOptions:array(str)})
+const wizardImageUrl:Validator=v=>typeof v==='string'&&/^\/wizard-image\/[a-f0-9]{64}$/.test(v)
+const wizardCardCell=strictObject({label:str,present:bool,recipient:str},{imageUrl:nullable(wizardImageUrl)})
+const wizardCardSheet=strictObject({name:str,rows:int,columns:int,mirrored:bool,hasFace:bool,cells:array(wizardCardCell)},{imageUrl:nullable(wizardImageUrl)})
+const card=object({name:str,requiresGrant:bool,flipped:bool,roles:array(str),sheets:array(wizardCardSheet)})
+const wizardRolePoster=strictObject({relativePath:str,fileName:str,assignedRoleId:nullable(str),roleOptions:array(str)},{imageUrl:nullable(wizardImageUrl)})
 const wizardBgmTrack=object({order:int,title:str,artist:nullable(str),matchedAudioPath:nullable(str)})
 const wizardBgmReview=object({tracklistOcrText:nullable(str),usageOcrText:nullable(str),tracks:array(wizardBgmTrack),audioOptions:array(str)})
+const wizardPreviewPage=object({id:str,label:str,imageUrl:nullable(wizardImageUrl),now:bool})
+const wizardBuiltBook=object({packageId:str,packageVersion:str,identity:str,title:str,playerCount:int,coverUrl:nullable(wizardImageUrl),tone:nullable(str),canStart:bool,lacks:array(str),note:str})
+const wizardGroupLegacy=strictObject({name:str,pageCount:int,kind:str},{imageUrl:nullable(wizardImageUrl),note:nullable(str)})
+const wizardGroupExtended=strictObject({name:str,pageCount:int,kind:str,options:array(choice)},{imageUrl:nullable(wizardImageUrl),note:nullable(str)})
+const wizardFlowLegacy=strictObject({title:str,kind:str,hint:str,editable:bool},{sourceRef:nullable(str),sourceImageUrl:nullable(wizardImageUrl)})
+const wizardFlowExtended=strictObject({title:str,kind:str,hint:str,editable:bool,conditions:str,conditionsRemoved:bool,canDelete:bool,options:array(choice),materials:array(checked)},{sourceRef:nullable(str),sourceImageUrl:nullable(wizardImageUrl)})
 const wizard:Validator=v=>{
   if(!isRecord(v))return false
   let rest=v
-  if(Object.hasOwn(rest,'preflight')){
-    const {preflight,...withoutPreflight}=rest
-    if(!nullable(diagnosticItem)(preflight))return false
-    rest=withoutPreflight
+  const stripOptional=(key:string,validator:Validator)=>{
+    if(!Object.hasOwn(rest,key))return true
+    const {[key]:val,...without}=rest
+    if(!validator(val))return false
+    rest=without
+    return true
   }
-  if(Object.hasOwn(rest,'rolePosters')){
-    const {rolePosters,...withoutRolePosters}=rest
-    if(!nullable(array(wizardRolePoster))(rolePosters))return false
-    rest=withoutRolePosters
-  }
-  if(Object.hasOwn(rest,'bgmReview')){
-    const {bgmReview,...withoutBgmReview}=rest
-    if(!nullable(wizardBgmReview)(bgmReview))return false
-    rest=withoutBgmReview
-  }
-  return object({...wizardFields,groups:array(object({name:str,pageCount:int,kind:str})),flow:array(object({title:str,kind:str,hint:str,editable:bool}))})(rest)||
-    object({...wizardFields,groups:array(object({name:str,pageCount:int,kind:str,options:array(choice)})),flow:array(object({title:str,kind:str,hint:str,editable:bool,conditions:str,conditionsRemoved:bool,canDelete:bool,options:array(choice),materials:array(checked)})),layers:array(object({label:str,value:str,options:array(str)})),draftPages:array(checked),cards:array(card),hasBlankFiles:bool,blankFilesConfirmed:bool,publicLayerReviewConfirmed:bool})(rest)
+  if(!stripOptional('preflight',nullable(diagnosticItem)))return false
+  if(!stripOptional('rolePosters',nullable(array(wizardRolePoster))))return false
+  if(!stripOptional('bgmReview',nullable(wizardBgmReview)))return false
+  if(!stripOptional('donePages',nullable(int)))return false
+  if(!stripOptional('totalPages',nullable(int)))return false
+  if(!stripOptional('estimatedRemaining',nullable(str)))return false
+  if(!stripOptional('failedPagesText',nullable(str)))return false
+  if(!stripOptional('previewPages',nullable(array(wizardPreviewPage))))return false
+  if(!stripOptional('builtBook',nullable(wizardBuiltBook)))return false
+  return object({...wizardFields,groups:array(wizardGroupLegacy),flow:array(wizardFlowLegacy)})(rest)||
+    object({...wizardFields,groups:array(wizardGroupExtended),flow:array(wizardFlowExtended),layers:array(object({label:str,value:str,options:array(str)})),draftPages:array(checked),cards:array(card),hasBlankFiles:bool,blankFilesConfirmed:bool,publicLayerReviewConfirmed:bool})(rest)
 }
 function strictObject(required:Record<string,Validator>,optional:Record<string,Validator>):Validator {
   return v => {

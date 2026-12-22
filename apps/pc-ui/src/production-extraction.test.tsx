@@ -70,6 +70,7 @@ describe('导入向导文本提取', () => {
       getShellState: () => snapshot,
       subscribeShell: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
       readShellState: async () => snapshot,
+      listLibrary: async () => [],
       dispose: () => {},
       command: async (request: { command: string }) => {
         commands.push(request.command)
@@ -78,20 +79,25 @@ describe('导入向导文本提取', () => {
     } as unknown as WebView2Adapter
 
     render(<ProductionShell adapter={adapter} />)
-    expect(screen.getByTestId('extract-pages').textContent).toContain('24 / 48 页')
-    expect(screen.getByRole('progressbar', { name: '文本提取进度' }).getAttribute('aria-valuenow')).toBe('50')
-    expect(screen.getByText('24 页')).toBeTruthy()
-    expect(screen.getByText('12 页')).toBeTruthy()
-    expect(screen.getByText('8 页')).toBeTruthy()
-    expect(screen.getByText('4 页')).toBeTruthy()
-    expect(screen.getByTestId('wizard-next').hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('heading', { name: '正在读第 25 页' })).toBeTruthy()
+    expect(screen.getByRole('progressbar', { name: '读文字' }).getAttribute('aria-valuenow')).toBe('50')
+    expect(screen.getByText(/共 48 页/)).toBeTruthy()
 
-    snapshot = makeSnapshot('100%')
+    // 放到后台继续：回到书架但不发 wizard.cancel
+    fireEvent.click(screen.getByRole('button', { name: '放到后台继续' }))
+    expect(commands).not.toContain('wizard.cancel')
+
+    // 宿主提取完成切到 Flow 时，播放完成提示音
+    snapshot = {
+      ...makeSnapshot('100%'),
+      wizard: {
+        ...makeSnapshot('100%').wizard!,
+        step: 'Flow',
+        label: '核对流程',
+        busy: false,
+      },
+    }
     await act(async () => { listeners.forEach(listener => listener()); await Promise.resolve() })
-    await waitFor(() => expect(screen.getByTestId('extract-pages').textContent).toContain('48 / 48 页'))
-    expect(screen.getByTestId('extraction-panel').getAttribute('data-complete')).toBe('true')
-    expect(screen.getByTestId('wizard-next').hasAttribute('disabled')).toBe(false)
-    fireEvent.click(screen.getByTestId('wizard-next'))
-    await waitFor(() => expect(commands).toContain('wizard.next'))
+    await waitFor(() => expect(context.createOscillator).toHaveBeenCalled())
   })
 })

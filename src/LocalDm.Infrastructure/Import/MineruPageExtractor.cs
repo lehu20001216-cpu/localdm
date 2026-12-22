@@ -58,7 +58,8 @@ public sealed class MineruPageExtractor : IPageExtractor, IDisposable
         string? configuredMineru,
         string appOwnedHome,
         string? configuredOcrPython,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool prepare = true)
     {
         var sw = Stopwatch.StartNew();
         var mineruExe = ResolveMineruExecutable(configuredMineru);
@@ -142,6 +143,13 @@ public sealed class MineruPageExtractor : IPageExtractor, IDisposable
                     OcrAvailable: ocrAvailable,
                     OcrSummary: ocrSummary,
                     OcrDetail: ocrDetail);
+            }
+
+            if (prepare && !(serverRunning && telemetryDisabled))
+            {
+                using var starter = new MineruRunner(mineruExe, appOwnedHome, timeoutSeconds: 30);
+                await starter.PrepareAsync(cancellationToken).ConfigureAwait(false);
+                return await CheckDiagnosticsAsync(configuredMineru, appOwnedHome, configuredOcrPython, cancellationToken, prepare: false).ConfigureAwait(false);
             }
 
             var errorCode = !serverRunning

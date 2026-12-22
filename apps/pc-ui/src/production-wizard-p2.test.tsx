@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
 import type { PcShellSnapshot, PcActionRequest } from './pc-shell-contract'
-import type { WebView2Adapter } from './webview2-adapter'
+import type { PcLibraryRow, WebView2Adapter } from './webview2-adapter'
 
 afterEach(() => {
   cleanup()
@@ -10,6 +10,8 @@ afterEach(() => {
   localStorage.clear()
   vi.unstubAllGlobals()
 })
+
+const SAMPLE_IMG = `/wizard-image/${'a'.repeat(64)}`
 
 function makeSnapshot(step: string): PcShellSnapshot {
   return {
@@ -36,6 +38,8 @@ function makeSnapshot(step: string): PcShellSnapshot {
         { command: 'wizard.back', label: '上一步', enabled: step !== 'Folder' },
         { command: 'wizard.next', label: '下一步', enabled: step !== 'Folder' && step !== 'Done' },
         { command: 'wizard.cancel', label: '取消导入', enabled: true },
+        { command: 'wizard.build', label: '生成剧本包', enabled: step === 'Flow' },
+        { command: 'wizard.add-step', label: '加一环', enabled: step === 'Flow' },
         { command: 'wizard.save-cards', label: '保存额外材料', enabled: step === 'Done' },
         { command: 'wizard.finish', label: '打开已导入剧本', enabled: step === 'Done' },
       ],
@@ -44,7 +48,7 @@ function makeSnapshot(step: string): PcShellSnapshot {
   }
 }
 
-function createMockAdapter(initial: PcShellSnapshot) {
+function createMockAdapter(initial: PcShellSnapshot, libraryRows: PcLibraryRow[] = []) {
   let snapshot = initial
   const listeners = new Set<() => void>()
   const commands: PcActionRequest[] = []
@@ -55,6 +59,23 @@ function createMockAdapter(initial: PcShellSnapshot) {
       return () => { listeners.delete(listener) }
     },
     readShellState: async () => snapshot,
+    listLibrary: async () => libraryRows,
+    previewLibrary: async () => ({
+      title: libraryRows[0]?.title ?? '示例剧目一',
+      synopsis: '简介',
+      roles: [],
+      phases: [],
+    }),
+    getIntroReview: async () => ({
+      synopsisText: '简介',
+      synopsisStatus: 'confirmed',
+      synopsisSources: [],
+      roles: [],
+      roleBookSources: [],
+      clueSources: [],
+      handbookSources: [],
+      truthSources: [],
+    }),
     dispose: () => {},
     command: async (request: PcActionRequest) => {
       commands.push(request)
@@ -63,11 +84,14 @@ function createMockAdapter(initial: PcShellSnapshot) {
         const nextWizard = structuredClone(snapshot.wizard)
         if (operation === 'players') nextWizard.playerCount = Number(value)
         if (operation === 'group-kind' && nextWizard.groups[row]) nextWizard.groups[row].kind = value
+        if (operation === 'blank-confirm') nextWizard.blankFilesConfirmed = value === 'true'
         if (operation === 'flow-title' && nextWizard.flow[row]) nextWizard.flow[row].title = value
         if (operation === 'flow-kind' && nextWizard.flow[row]) {
           const matched = nextWizard.flow[row].options?.find(option => option.value === value)
           nextWizard.flow[row].kind = matched?.label ?? value
         }
+        if (operation === 'flow-hint' && nextWizard.flow[row]) nextWizard.flow[row].hint = value
+        if (operation === 'flow-conditions' && nextWizard.flow[row]) nextWizard.flow[row].conditions = value
         if (operation === 'flow-move' && nextWizard.flow[row]) {
           const offset = value === 'down' ? 1 : -1
           const [moved] = nextWizard.flow.splice(row, 1)
@@ -82,8 +106,17 @@ function createMockAdapter(initial: PcShellSnapshot) {
         if (operation === 'card-mirror' && nextWizard.cards?.[row]?.sheets[column]) {
           nextWizard.cards[row].sheets[column].mirrored = value === 'true'
         }
+        if (operation === 'card-flip' && nextWizard.cards?.[row]) {
+          nextWizard.cards[row].flipped = value === 'true'
+        }
+        if (operation === 'card-present' && nextWizard.cards?.[row]?.sheets[column]?.cells[cell]) {
+          nextWizard.cards[row].sheets[column].cells[cell].present = value === 'true'
+        }
         if (operation === 'card-recipient' && nextWizard.cards?.[row]?.sheets[column]?.cells[cell]) {
           nextWizard.cards[row].sheets[column].cells[cell].recipient = value
+        }
+        if (operation === 'role-poster' && nextWizard.rolePosters?.[row]) {
+          nextWizard.rolePosters[row].assignedRoleId = value || null
         }
         snapshot = { ...snapshot, wizard: nextWizard }
         listeners.forEach(listener => listener())
@@ -92,536 +125,325 @@ function createMockAdapter(initial: PcShellSnapshot) {
         snapshot = { ...snapshot, wizard: { ...snapshot.wizard, status: '线索卡已确认' } }
         listeners.forEach(listener => listener())
       }
+      if (request.command === 'wizard.cancel') {
+        snapshot = { ...snapshot, page: 'library', wizard: null }
+        listeners.forEach(listener => listener())
+      }
       return { accepted: true, command: request.command }
     },
   } as unknown as WebView2Adapter
-  return { adapter, commands }
+  return { adapter, commands, updateSnapshot: (next: PcShellSnapshot) => { snapshot = next; listeners.forEach(l => l()) } }
 }
 
-describe('生产壳 PC 导入向导 p2', () => {
-  it('p2s1：在真实导入页显示文件夹舞台、调整人数并调用现有目录与人数命令', async () => {
+describe('生产壳 PC 导入向导 v3 (p16–p22)', () => {
+  it('p16 FolderStep：选文件夹、粘贴路径、调整人数并调用对应 IPC 命令', async () => {
     const snapshot = makeSnapshot('Folder')
     const { adapter, commands } = createMockAdapter(snapshot)
 
     render(<ProductionShell adapter={adapter} />)
 
-    expect(screen.getByTestId('p2-stage').id).toBe('p2s1')
-    fireEvent.click(screen.getByRole('button', { name: /选一个剧本文件夹/ }))
-    fireEvent.click(screen.getByRole('button', { name: '减少人数' }))
+    fireEvent.click(screen.getByRole('button', { name: /选文件夹/ }))
     await waitFor(() => {
-      expect(commands.some(request => request.command === 'wizard.choose-folder')).toBe(true)
-      expect(commands.some(request => request.command === 'wizard.edit' && request.payload.operation === 'players' && request.payload.value === '5')).toBe(true)
+      expect(commands.some(r => r.command === 'wizard.choose-folder')).toBe(true)
+    })
+
+    // 粘贴路径提交 folder-path
+    fireEvent.click(screen.getByRole('button', { name: '粘贴路径' }))
+    const pathInput = screen.getByRole('textbox')
+    fireEvent.change(pathInput, { target: { value: 'D:\\Scripts\\TestBook' } })
+    fireEvent.submit(pathInput.closest('form')!)
+    await waitFor(() => {
+      expect(commands).toContainEqual({
+        command: 'wizard.edit',
+        payload: { operation: 'folder-path', value: 'D:\\Scripts\\TestBook', row: 0, column: 0, cell: 0 },
+      })
+    })
+
+    // 已选目录后可调整人数
+    const picked = makeSnapshot('Folder')
+    picked.wizard!.folderSelected = true
+    picked.wizard!.groups = [{ name: '角色本', pageCount: 12, kind: 'Role' }]
+    cleanup()
+    const second = createMockAdapter(picked)
+    render(<ProductionShell adapter={second.adapter} />)
+    const pplGroup = screen.getByRole('group', { name: '几个人玩' })
+    fireEvent.click(within(pplGroup).getByRole('button', { name: '5' }))
+    await waitFor(() => {
+      expect(second.commands).toContainEqual({
+        command: 'wizard.edit',
+        payload: { operation: 'players', value: '5', row: 0, column: 0, cell: 0 },
+      })
     })
   })
 
-  it('p2s2：将未归类材料移动到线索卡时调用现有分类命令并更新状态胶囊', async () => {
+  it('p17 SortStep：未归类材料在问句队列中归类并支持空白文件确认', async () => {
     const snapshot = makeSnapshot('Groups')
-    if (!snapshot.wizard) throw new Error('wizard fixture missing')
-    snapshot.wizard.groups = [{
-      name: '未命名 07.pdf', pageCount: 2, kind: 'Unknown',
-      options: [{ value: 'Unknown', label: '未归类' }, { value: 'Clue', label: '线索卡' }],
+    snapshot.wizard!.hasBlankFiles = true
+    snapshot.wizard!.blankFilesConfirmed = false
+    snapshot.wizard!.groups = [{
+      name: '未命名 07.pdf', pageCount: 2, kind: 'Unconfirmed', imageUrl: SAMPLE_IMG,
+      options: [
+        { value: 'Unconfirmed', label: '未归类' },
+        { value: 'Role', label: '角色本' },
+        { value: 'Material', label: '线索卡' },
+      ],
     }]
     const { adapter, commands } = createMockAdapter(snapshot)
 
     render(<ProductionShell adapter={adapter} />)
     expect(document.querySelectorAll('select')).toHaveLength(0)
-    expect(screen.getByText('还有 1 组没归类')).toBeTruthy()
-    fireEvent.keyDown(screen.getByRole('button', { name: /未命名 07\.pdf/ }), { key: 'Enter' })
-    fireEvent.click(screen.getByRole('menuitemradio', { name: '线索卡' }))
+    expect(screen.getByText('未命名 07.pdf')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '线索卡' }))
     await waitFor(() => {
-      expect(commands.some(request => request.command === 'wizard.edit' && request.payload.operation === 'group-kind' && request.payload.value === 'Clue')).toBe(true)
-      expect(screen.getByText('都归好类了')).toBeTruthy()
+      expect(commands).toContainEqual({
+        command: 'wizard.edit',
+        payload: { operation: 'group-kind', value: 'Material', row: 0, column: 0, cell: 0 },
+      })
+    })
+
+    // 勾选空白文件确认
+    fireEvent.click(screen.getByRole('switch', { name: /空白页/ }))
+    await waitFor(() => {
+      expect(commands).toContainEqual({
+        command: 'wizard.edit',
+        payload: { operation: 'blank-confirm', value: 'true', row: 0, column: 0, cell: 0 },
+      })
     })
   })
 
-  it('p2s3：核对流程支持行内标题与类别下拉编辑、拖动重排及依据展开，且无原生 select', async () => {
-    const snapshot = makeSnapshot('Flow')
-    if (!snapshot.wizard) throw new Error('wizard fixture missing')
-    snapshot.wizard.groups = [{ name: '组织者手册.pdf', pageCount: 12, kind: 'Handbook' }]
-    snapshot.wizard.draftPages = [
-      { label: '第 1 页', checked: false },
-      { label: '第 2 页', checked: true },
-    ]
-    snapshot.wizard.flow = [
-      {
-        title: '阅读剧本', kind: '阅读', hint: '', editable: true,
-        materials: [{ label: '组织者手册 · 第 4 页', checked: false }, { label: '组织者手册 · 第 5 页', checked: true }],
-        options: [{ value: 'Read', label: '阅读' }, { value: 'Discuss', label: '讨论' }],
-      },
-      {
-        title: '第一轮搜证', kind: '搜证', hint: '', editable: true,
-        materials: [{ label: '组织者手册 · 第 2 页', checked: true }],
-        options: [{ value: 'Search', label: '搜证' }, { value: 'Discuss', label: '讨论' }],
-      },
+  it('p18 ReadStep：展示读文字进度、支持放到后台继续与停下来', async () => {
+    const snapshot = makeSnapshot('Extracting')
+    snapshot.wizard!.donePages = 12
+    snapshot.wizard!.totalPages = 40
+    snapshot.wizard!.progress = '30%'
+    snapshot.wizard!.previewPages = [
+      { id: 'p-1', label: '角色本 · 第 12 页', imageUrl: SAMPLE_IMG, now: true },
     ]
     const { adapter, commands } = createMockAdapter(snapshot)
 
     render(<ProductionShell adapter={adapter} />)
-    expect(screen.getByTestId('p2-stage').id).toBe('p2s3')
-    expect(document.querySelectorAll('select')).toHaveLength(0)
+    expect(screen.getByRole('progressbar', { name: '读文字' }).getAttribute('aria-valuenow')).toBe('30')
+    expect(screen.getByText(/共 40 页/)).toBeTruthy()
 
-    const titleInput = screen.getByLabelText('环节1标题') as HTMLInputElement
-    fireEvent.change(titleInput, { target: { value: '开场读本' } })
-    fireEvent.blur(titleInput)
-
-    // 切换到第 2 环进行类别编辑、上移与依据展开
-    fireEvent.click(screen.getByRole('button', { name: '第一轮搜证' }))
-    const kindGroup = screen.getByRole('group', { name: '环节2类别' })
-    fireEvent.click(Array.from(kindGroup.querySelectorAll('button')).find(b => b.textContent === '讨论')!)
-    fireEvent.click(screen.getByRole('button', { name: '将第一轮搜证上移' }))
-
+    // 停下来调用 wizard.cancel
+    fireEvent.click(screen.getByRole('button', { name: '停下来' }))
     await waitFor(() => {
-      expect(commands.some(request => request.command === 'wizard.edit' && request.payload.operation === 'flow-title' && request.payload.value === '开场读本')).toBe(true)
-      expect(commands.some(request => request.command === 'wizard.edit' && request.payload.operation === 'flow-kind' && request.payload.value === 'Discuss')).toBe(true)
-      expect(commands.some(request => request.command === 'wizard.edit' && request.payload.operation === 'flow-move' && request.payload.value === 'up')).toBe(true)
+      expect(commands).toContainEqual({ command: 'wizard.cancel', payload: {} })
     })
-    fireEvent.click(screen.getByRole('button', { name: /查看第一轮搜证依据/ }))
-    const evidenceDialog = screen.getByRole('dialog', { name: '核对依据页' })
-    expect(evidenceDialog.textContent).toContain('组织者手册 · 第 2 页')
   })
 
-  it('p2s3：指引与条件文本域遵循可见标签命名（SC 2.5.3）并保留每行一条辅助说明', () => {
+  it('p19 FlowStep：支持编辑环节、上下移动、加一环、角色海报 MatchSheet 与生成剧本包', async () => {
     const snapshot = makeSnapshot('Flow')
-    if (!snapshot.wizard) throw new Error('wizard fixture missing')
-    snapshot.wizard.flow = [
+    snapshot.wizard!.flow = [
       {
-        title: '阅读剧本', kind: '阅读', hint: '先读个人剧本', conditions: '读完第一幕', editable: true,
-        conditionsRemoved: false,
-        materials: [{ label: '组织者手册 · 第 4 页', checked: true }],
-        options: [{ value: 'Read', label: '阅读' }],
+        title: '阅读剧本', kind: '阅读', hint: '先读个人本', conditions: '读完第一幕', editable: true,
+        sourceRef: '组织者手册.pdf 第 1 页', sourceImageUrl: SAMPLE_IMG,
+        materials: [{ label: '第一幕线索', checked: false }],
+        options: [{ value: 'Read', label: '阅读' }, { value: 'Talk', label: '讨论' }],
       },
       {
         title: '第一轮搜证', kind: '搜证', hint: '开放公共线索', conditions: '', editable: true,
-        conditionsRemoved: true,
-        materials: [{ label: '组织者手册 · 第 5 页', checked: true }],
-        options: [{ value: 'Search', label: '搜证' }],
+        options: [{ value: 'Search', label: '搜证' }, { value: 'Talk', label: '讨论' }],
       },
     ]
-    const { adapter } = createMockAdapter(snapshot)
+    snapshot.wizard!.rolePosters = [
+      { relativePath: 'posters/a.png', fileName: '甲.png', assignedRoleId: null, roleOptions: ['甲', '乙'], imageUrl: SAMPLE_IMG },
+    ]
+    const { adapter, commands } = createMockAdapter(snapshot)
 
     render(<ProductionShell adapter={adapter} />)
+    expect(document.querySelectorAll('select')).toHaveLength(0)
 
-    const hintTextarea = screen.getByLabelText('指引') as HTMLTextAreaElement
-    expect(hintTextarea.id).toBe('wizard-hint')
-    expect(hintTextarea.getAttribute('aria-label')).toBeNull()
+    // 打开角色海报 MatchSheet 并配对角色
+    fireEvent.click(screen.getByRole('button', { name: /角色海报/ }))
+    const sheet = screen.getByRole('dialog', { name: '角色海报归谁' })
+    const select = within(sheet).getByRole('combobox')
+    fireEvent.change(select, { target: { value: '甲' } })
+    await waitFor(() => {
+      expect(commands).toContainEqual({
+        command: 'wizard.edit',
+        payload: { operation: 'role-poster', value: '甲', row: 0, column: 0, cell: 0 },
+      })
+    })
+    fireEvent.keyDown(document, { key: 'Escape' })
 
-    const conditionsTextarea = screen.getByLabelText('进入下一环的条件') as HTMLTextAreaElement
-    expect(conditionsTextarea.id).toBe('wizard-conditions')
-    expect(conditionsTextarea.getAttribute('aria-label')).toBeNull()
-    expect(conditionsTextarea.getAttribute('placeholder')).toBe('每行一条')
-    expect(conditionsTextarea.getAttribute('aria-describedby')).toBe('wizard-conditions-hint')
-    expect(document.getElementById('wizard-conditions-hint')?.textContent).toBe('每行一条')
-
-    // 切换到 conditionsRemoved 为 true 的环节，验证动态标签名同步更新
-    fireEvent.click(screen.getByRole('button', { name: '第一轮搜证' }))
-    const removedConditionsTextarea = screen.getByLabelText('条件已移除，请复核') as HTMLTextAreaElement
-    expect(removedConditionsTextarea.id).toBe('wizard-conditions')
-    expect(removedConditionsTextarea.getAttribute('aria-label')).toBeNull()
-    expect(removedConditionsTextarea.getAttribute('aria-describedby')).toBe('wizard-conditions-hint')
-    expect(document.getElementById('wizard-conditions-hint')?.textContent).toBe('每行一条')
+    // 点生成剧本包按钮（v3 FlowStep 按钮为「对，下一步」）
+    fireEvent.click(screen.getByRole('button', { name: '对，下一步' }))
+    await waitFor(() => {
+      expect(commands).toContainEqual({ command: 'wizard.build', payload: {} })
+    })
   })
 
-  it('p2s4：卡版行数、列数和镜像控件调用现有卡片编辑命令', async () => {
+  it('p20 CutStep 与 p21 GiveStep：裁切行列镜像、分配卡片并在收入书架后进入 p22 Shelved', async () => {
     const snapshot = makeSnapshot('Done')
-    if (!snapshot.wizard) throw new Error('wizard fixture missing')
-    snapshot.wizard.cards = [{
+    snapshot.wizard!.builtBook = {
+      packageId: 'pkg-1',
+      packageVersion: '1.0.0',
+      identity: 'id-1',
+      title: '示例剧目一',
+      playerCount: 6,
+      coverUrl: SAMPLE_IMG,
+      tone: '#b8945e',
+      canStart: true,
+      lacks: [],
+      note: '6 人 · 已就绪',
+    }
+    snapshot.wizard!.cards = [{
       name: '线索卡 第一轮', requiresGrant: true, flipped: false, roles: ['一号位', '二号位'],
       sheets: [{
-        name: '第 1 张卡版', rows: 2, columns: 2, mirrored: false, hasFace: true,
-        cells: [1, 2, 3, 4].map(number => ({ label: `线索 ${String(number).padStart(2, '0')}`, present: true, recipient: '' })),
+        name: '第 1 张卡版', rows: 2, columns: 2, mirrored: false, hasFace: true, imageUrl: SAMPLE_IMG,
+        cells: [1, 2, 3, 4].map(n => ({
+          label: `线索 ${String(n).padStart(2, '0')}`,
+          present: true,
+          recipient: '',
+          imageUrl: SAMPLE_IMG,
+        })),
       }],
     }]
     const { adapter, commands } = createMockAdapter(snapshot)
 
     render(<ProductionShell adapter={adapter} />)
-    expect(screen.getByTestId('p2-stage').id).toBe('p2s4')
-    fireEvent.click(screen.getByRole('button', { name: '增加行数' }))
-    fireEvent.click(screen.getByRole('button', { name: '增加列数' }))
-    fireEvent.click(screen.getByRole('switch', { name: '左右镜像' }))
+    // p20 CutStep：增加横/竖张数与开关背面翻面
+    fireEvent.click(screen.getByRole('button', { name: '横几张多一张' }))
+    fireEvent.click(screen.getByRole('button', { name: '竖几张多一张' }))
+    fireEvent.click(screen.getByRole('switch', { name: '背面左右翻' }))
     await waitFor(() => {
-      expect(commands.some(request => request.command === 'wizard.edit' && request.payload.operation === 'card-rows' && request.payload.value === '3')).toBe(true)
-      expect(commands.some(request => request.command === 'wizard.edit' && request.payload.operation === 'card-columns' && request.payload.value === '3')).toBe(true)
-      expect(commands.some(request => request.command === 'wizard.edit' && request.payload.operation === 'card-mirror' && request.payload.value === 'true')).toBe(true)
+      expect(commands).toContainEqual({ command: 'wizard.edit', payload: { operation: 'card-columns', value: '3', row: 0, column: 0, cell: 0 } })
+      expect(commands).toContainEqual({ command: 'wizard.edit', payload: { operation: 'card-rows', value: '3', row: 0, column: 0, cell: 0 } })
+      expect(commands).toContainEqual({ command: 'wizard.edit', payload: { operation: 'card-mirror', value: 'true', row: 0, column: 0, cell: 0 } })
+    })
+
+    // 进入 p21 GiveStep
+    fireEvent.click(screen.getByRole('button', { name: '对，全部这样切' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '收入书架' })).toBeTruthy())
+
+    // 点击卡片分配给一号位
+    fireEvent.click(screen.getByRole('button', { name: /第 1 张卡版 线索 01/ }))
+    const pickPop = screen.getByRole('dialog', { name: /线索 01给谁/ })
+    fireEvent.click(within(pickPop).getByRole('button', { name: '一号位' }))
+    await waitFor(() => {
+      expect(commands).toContainEqual({ command: 'wizard.edit', payload: { operation: 'card-recipient', value: '一号位', row: 0, column: 0, cell: 0 } })
+    })
+
+    // 收入书架 -> 保存卡版并进入 p22 Shelved
+    fireEvent.click(screen.getByRole('button', { name: '收入书架' }))
+    await waitFor(() => {
+      expect(commands).toContainEqual({ command: 'wizard.save-cards', payload: {} })
+      expect(screen.getByRole('button', { name: '现在开局' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: '先看看原件' })).toBeTruthy()
+    })
+
+    // p22 点击「现在开局」派发 wizard.finish
+    fireEvent.click(screen.getByRole('button', { name: '现在开局' }))
+    await waitFor(() => {
+      expect(commands).toContainEqual({ command: 'wizard.finish', payload: {} })
     })
   })
 
-  it('p2s5：分配卡片后直接派发 wizard.finish 由后端原子保存并完成导入', async () => {
-    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+  it('p22 Shelved：点击「先看看原件」回到书架并自动打开该剧目的 p07 原件抽屉', async () => {
+    const row: PcLibraryRow = {
+      key: { packageId: 'pkg-1', packageVersion: '1.0.0', identity: 'id-1' },
+      title: '示例剧目一',
+      playerCount: 6,
+      canStart: true,
+      readinessSummary: '已就绪',
+    }
     const snapshot = makeSnapshot('Done')
-    if (!snapshot.wizard) throw new Error('wizard fixture missing')
-    snapshot.wizard.cards = [{
-      name: '线索卡 第一轮', requiresGrant: true, flipped: false, roles: ['一号位', '二号位'],
-      sheets: [{
-        name: '第 1 张卡版', rows: 2, columns: 2, mirrored: false, hasFace: true,
-        cells: [
-          { label: '线索 01', present: true, recipient: '' },
-          { label: '线索 02', present: true, recipient: '二号位' },
-        ],
-      }],
-    }]
-    const { adapter, commands } = createMockAdapter(snapshot)
+    snapshot.wizard!.cards = []
+    snapshot.wizard!.builtBook = {
+      packageId: 'pkg-1',
+      packageVersion: '1.0.0',
+      identity: 'id-1',
+      title: '示例剧目一',
+      playerCount: 6,
+      coverUrl: SAMPLE_IMG,
+      tone: '#b8945e',
+      canStart: true,
+      lacks: [],
+      note: '6 人 · 已就绪',
+    }
+    const { adapter, commands } = createMockAdapter(snapshot, [row])
 
     render(<ProductionShell adapter={adapter} />)
-    fireEvent.click(screen.getByTestId('wizard-next'))
-    expect(screen.getByTestId('p2-stage').id).toBe('p2s5')
-
-    fireEvent.click(screen.getByRole('button', { name: '线索 01' }))
-    fireEvent.click(screen.getByRole('button', { name: /分配到一号位/ }))
-
+    fireEvent.click(screen.getByRole('button', { name: '先看看原件' }))
     await waitFor(() => {
-      expect(commands.some(request => request.command === 'wizard.edit' && request.payload.operation === 'card-recipient' && request.payload.value === '一号位')).toBe(true)
-    })
-
-    const finishButton = screen.getByTestId('wizard-next') as HTMLButtonElement
-    expect(finishButton.disabled).toBe(false)
-    await act(async () => {
-      fireEvent.click(finishButton)
-      await Promise.resolve()
-    })
-
-    await waitFor(() => {
-      expect(commands.some(request => request.command === 'wizard.finish')).toBe(true)
-      expect(commands.some(request => request.command === 'wizard.save-cards')).toBe(false)
+      expect(commands).toContainEqual({ command: 'wizard.cancel', payload: {} })
+      expect(screen.getByRole('tablist')).toBeTruthy()
     })
   })
 
-  it('p2s5：仅 wizard.save-cards 可用时派发保存卡版，且不受旧 status 文案干扰', async () => {
-    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
-    const snapshot = makeSnapshot('Done')
-    if (!snapshot.wizard) throw new Error('wizard fixture missing')
-    snapshot.wizard.status = '保存线索卡失败：文件被占用'
-    snapshot.wizard.actions = [
-      { command: 'wizard.finish', label: '完成导入', enabled: false },
-      { command: 'wizard.save-cards', label: '保存卡版', enabled: true },
-    ]
-    const { adapter, commands } = createMockAdapter(snapshot)
-
-    render(<ProductionShell adapter={adapter} />)
-    const finishButton = screen.getByTestId('wizard-next') as HTMLButtonElement
-    expect(finishButton.disabled).toBe(false)
-    await act(async () => {
-      fireEvent.click(finishButton)
-      await Promise.resolve()
-    })
-
-    await waitFor(() => {
-      expect(commands.filter(request => request.command === 'wizard.save-cards')).toHaveLength(1)
-      expect(commands.some(request => request.command === 'wizard.finish')).toBe(false)
-    })
-  })
-
-  it('Groups 与 Flow 显式展示 readiness/status 阻塞说明并支持 blank-confirm 与流程编辑入口', async () => {
-    const groupsSnap = makeSnapshot('Groups')
-    groupsSnap.wizard!.status = '角色本数量超过当前人数'
-    groupsSnap.wizard!.readiness = '请将角色本减至 4 份以内'
-    groupsSnap.wizard!.actions = groupsSnap.wizard!.actions.map(a => a.command === 'wizard.next' ? { ...a, enabled: false } : a)
-    const { adapter: groupsAdapter } = createMockAdapter(groupsSnap)
-
-    render(<ProductionShell adapter={groupsAdapter} />)
-    expect(screen.getByTestId('wizard-blockers').classList.contains('warn')).toBe(true)
-    expect(screen.getByTestId('wizard-status').textContent).toBe('角色本数量超过当前人数')
-    expect(screen.getByTestId('wizard-readiness').textContent).toBe('请将角色本减至 4 份以内')
-
-    cleanup()
-
-    const flowSnap = makeSnapshot('Flow')
-    flowSnap.wizard!.status = '存在空白或纯插图文件'
-    flowSnap.wizard!.readiness = '需确认空白文件不入包后才能建包'
-    flowSnap.wizard!.hasBlankFiles = true
-    flowSnap.wizard!.blankFilesConfirmed = false
-    flowSnap.wizard!.actions = [
-      ...flowSnap.wizard!.actions.map(a => a.command === 'wizard.next' ? { ...a, enabled: false } : a),
-      { command: 'wizard.add-step', label: '添加环节', enabled: true },
-      { command: 'wizard.confirm-public', label: '确认公共层审核', enabled: true },
-    ]
-    flowSnap.wizard!.flow = [
-      { title: '阅读剧本', kind: '阅读', hint: '', editable: true, canDelete: true },
-    ]
-    const { adapter: flowAdapter, commands } = createMockAdapter(flowSnap)
-
-    render(<ProductionShell adapter={flowAdapter} />)
-    expect(screen.getByTestId('wizard-status').textContent).toBe('存在空白或纯插图文件')
-    expect(screen.getByTestId('wizard-readiness').textContent).toBe('需确认空白文件不入包后才能建包')
-
-    const checkbox = screen.getByTestId('wizard-blank-confirm').querySelector('input')!
-    fireEvent.click(checkbox)
-    fireEvent.click(screen.getByRole('button', { name: '添加环节' }))
-    fireEvent.click(screen.getByRole('button', { name: '确认公共层审核' }))
-
-    // 单击删除按钮不应立即删除，须按住 900ms 才派发 flow-delete
-    const deleteBtn = screen.getByRole('button', { name: '删除阅读剧本' })
-    fireEvent.click(deleteBtn)
-    expect(commands.some(c => c.command === 'wizard.edit' && c.payload.operation === 'flow-delete')).toBe(false)
-
-    vi.useFakeTimers()
-    fireEvent.pointerDown(deleteBtn)
-    await act(async () => { await vi.advanceTimersByTimeAsync(899) })
-    expect(commands.some(c => c.command === 'wizard.edit' && c.payload.operation === 'flow-delete')).toBe(false)
-    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
-    vi.useRealTimers()
-
-    await waitFor(() => {
-      expect(commands).toContainEqual({
-        command: 'wizard.edit',
-        payload: { operation: 'blank-confirm', row: 0, column: 0, cell: 0, value: 'true' },
-      })
-      expect(commands).toContainEqual({ command: 'wizard.add-step', payload: {} })
-      expect(commands).toContainEqual({ command: 'wizard.confirm-public', payload: {} })
-      expect(commands).toContainEqual({
-        command: 'wizard.edit',
-        payload: { operation: 'flow-delete', row: 0, column: 0, cell: 0, value: '' },
-      })
-    })
-  })
-
-  it('向导内点击平板扫码正常弹出二维码弹窗', () => {
-    const snapshot = makeSnapshot('Folder')
+  it('向导内点击平板扫码正常弹出二维码弹窗', async () => {
+    const snapshot = makeSnapshot('Groups')
     snapshot.tablet = {
       running: true,
-      summary: '已加入 0 / 6',
-      status: '已开启',
+      summary: '1 / 6',
+      status: '运行中',
       error: null,
-      localUrl: 'http://127.0.0.1:5188/',
+      localUrl: 'http://192.168.1.5:5188/',
       joinedRoles: [],
-      addresses: ['http://192.168.1.101:5188/'],
-      selectedAddress: 'http://192.168.1.101:5188/',
+      addresses: ['http://192.168.1.5:5188/'],
+      selectedAddress: 'http://192.168.1.5:5188/',
+      roles: [],
+      grantStatus: '',
       qrCodeDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
     }
     const { adapter } = createMockAdapter(snapshot)
     render(<ProductionShell adapter={adapter} />)
-
-    fireEvent.click(screen.getByRole('button', { name: '连接平板' }))
-    expect(screen.getByRole('dialog', { name: '平板扫码连接' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /平板/ }))
+    await waitFor(() => {
+      expect(screen.getByRole('dialog')).toBeTruthy()
+    })
   })
 
-  it('向导顶栏导航、窗口控制、Step 4 上一步、IME 回车防误提与菜单 Esc 关闭均生效', async () => {
-    const snapshot = makeSnapshot('Flow')
-    snapshot.wizard!.flow = [
-      {
-        title: '阅读剧本', kind: '阅读', hint: '', editable: true,
-        options: [{ value: 'Read', label: '阅读' }, { value: 'Discuss', label: '讨论' }],
-      },
-    ]
+  it('QuitSheet 退出确认弹窗支持留下来与确认退出，且窗口控制命令正常派发', async () => {
+    const snapshot = makeSnapshot('Groups')
     const { adapter, commands } = createMockAdapter(snapshot)
     render(<ProductionShell adapter={adapter} />)
-
-    const titleInput = screen.getByLabelText('环节1标题') as HTMLInputElement
-    titleInput.focus()
-    fireEvent.change(titleInput, { target: { value: 'zhangs' } })
-    fireEvent.keyDown(titleInput, { key: 'Enter', isComposing: true })
-    expect(commands.some(c => c.command === 'wizard.edit' && c.payload.operation === 'flow-title')).toBe(false)
-
-    const evidenceTrigger = screen.getByRole('button', { name: /查看阅读剧本依据/ })
-    fireEvent.click(evidenceTrigger)
-    expect(screen.getByRole('dialog', { name: '核对依据页' })).toBeTruthy()
-    fireEvent.keyDown(document, { key: 'Escape' })
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog', { name: '核对依据页' })).toBeNull()
-    })
-    expect(document.activeElement).toBe(evidenceTrigger)
 
     fireEvent.click(screen.getByRole('button', { name: '最小化' }))
-    fireEvent.click(screen.getByRole('button', { name: '最大化或还原' }))
-    fireEvent.click(screen.getByRole('button', { name: '关闭' }))
-    fireEvent.click(screen.getByRole('button', { name: '主持' }))
+    expect(commands).toContainEqual({ command: 'window.minimize', payload: {} })
 
+    fireEvent.click(screen.getByRole('button', { name: '不导了' }))
+    const dialog = screen.getByRole('dialog', { name: '不导了' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '接着导' }))
+    expect(screen.queryByRole('dialog', { name: '不导了' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '不导了' }))
+    const dialog2 = screen.getByRole('dialog', { name: '不导了' })
+    fireEvent.click(within(dialog2).getByRole('button', { name: '不导了' }))
     await waitFor(() => {
-      expect(commands).toContainEqual({ command: 'nav.host', payload: {} })
-      expect(commands).toContainEqual({ command: 'window.minimize', payload: {} })
-      expect(commands).toContainEqual({ command: 'window.maximize', payload: {} })
-      expect(commands).toContainEqual({ command: 'window.close', payload: {} })
+      expect(commands).toContainEqual({ command: 'wizard.cancel', payload: {} })
     })
-
-    cleanup()
-
-    const doneSnap = makeSnapshot('Done')
-    doneSnap.wizard!.actions = doneSnap.wizard!.actions.map(a => a.command === 'wizard.back' ? { ...a, enabled: false } : a)
-    doneSnap.wizard!.cards = [{
-      name: '线索卡', requiresGrant: true, flipped: false, roles: ['（开局时选）', '一号位'],
-      sheets: [{ name: '第 1 张卡版', rows: 2, columns: 2, mirrored: false, hasFace: true, cells: [{ label: '线索 01', present: true, recipient: '（开局时选）' }] }],
-    }]
-    const { adapter: doneAdapter } = createMockAdapter(doneSnap)
-    render(<ProductionShell adapter={doneAdapter} />)
-
-    const prevButton = screen.getByTestId('wizard-prev') as HTMLButtonElement
-    expect(prevButton.disabled).toBe(true)
-    fireEvent.click(screen.getByTestId('wizard-next'))
-    expect((screen.getByTestId('wizard-prev') as HTMLButtonElement).disabled).toBe(false)
-    fireEvent.click(screen.getByTestId('wizard-prev'))
-    expect(screen.getByTestId('p2-stage').id).toBe('p2s4')
   })
 
-  it('PC 04：未选目录时展示一叠剧本纸张插画与点击浏览提示，不伪造拖拽高亮，点击后触发选目录，选完目录后展示真实分组名称', async () => {
+  it('主按钮在异步请求期间单飞加锁，避免重复提交', async () => {
     const snapshot = makeSnapshot('Folder')
-    const { adapter, commands } = createMockAdapter(snapshot)
-    render(<ProductionShell adapter={adapter} />)
-
-    const stack = screen.getByTestId('import-paper-stack')
-    expect(stack.querySelectorAll('.pg0')).toHaveLength(9)
-    expect(stack.querySelectorAll('.pg0[aria-hidden="true"]')).toHaveLength(9)
-
-    const dropButton = screen.getByRole('button', { name: /选一个剧本文件夹/ })
-    expect(dropButton.textContent).toContain('点击打开文件夹选择窗口')
-    fireEvent.dragOver(dropButton)
-    expect(dropButton.className).not.toContain('is-dragover')
-    fireEvent.drop(dropButton)
-    expect(commands.some(request => request.command === 'wizard.choose-folder')).toBe(false)
-
-    fireEvent.click(dropButton)
-    await waitFor(() => {
-      expect(commands.some(request => request.command === 'wizard.choose-folder')).toBe(true)
-    })
-
-    cleanup()
-    const pickedSnap = makeSnapshot('Folder')
-    pickedSnap.wizard!.folderSelected = true
-    pickedSnap.wizard!.title = '深埋剧本'
-    pickedSnap.wizard!.groups = [
-      { name: '角色本甲.pdf', pageCount: 8, kind: 'Role' },
-      { name: '线索卡一.pdf', pageCount: 6, kind: 'Material' },
-    ]
-    const { adapter: pickedAdapter } = createMockAdapter(pickedSnap)
-    render(<ProductionShell adapter={pickedAdapter} />)
-
-    expect(screen.getByTestId('import-file-name-1').textContent).toBe('角色本甲.pdf')
-    expect(screen.getByTestId('import-file-name-2').textContent).toBe('线索卡一.pdf')
-    expect(screen.getByTestId('import-paper-stack').querySelectorAll('.pg0')).toHaveLength(9)
-  })
-
-  it('OCR 预检使用通俗标题并将错误代码与修复命令收纳于默认折叠的 details 中', () => {
-    const snapshot = makeSnapshot('Folder')
-    snapshot.wizard!.preflight = {
-      status: 'warn',
-      errorCode: 'MINERU_NOT_FOUND',
-      summary: '本地文档识别组件尚未就绪',
-      detail: '请在设置中完成基础配置后重试',
-      setupCommand: 'pip install mineru==4.0.1',
-      elapsedMs: 12,
-    }
-    const { adapter } = createMockAdapter(snapshot)
-    render(<ProductionShell adapter={adapter} />)
-
-    const preflight = screen.getByRole('region', { name: 'MinerU 隐私预检指引' })
-    expect(preflight.querySelector('strong')?.textContent).toBe('导入前需先完成文档识别组件准备')
-    expect(preflight.querySelector('strong')?.textContent).not.toContain('MinerU 4.0.1')
-
-    const details = preflight.querySelector('details')
-    expect(details).not.toBeNull()
-    expect(details?.open).toBe(false)
-    expect(details?.querySelector('summary')?.textContent).toBe('查看技术详情与修复命令')
-    expect(details?.textContent).toContain('MINERU_NOT_FOUND')
-    expect(details?.querySelector('code')?.textContent).toBe('pip install mineru==4.0.1')
-
-    // 无 setupCommand 时隐藏命令复制行，仅保留错误代码
-    cleanup()
-    const noCmdSnap = makeSnapshot('Folder')
-    noCmdSnap.wizard!.preflight = {
-      status: 'warn',
-      errorCode: 'OCR_ENV_MISSING',
-      summary: '文档识别组件待配置',
-      detail: '请前往设置诊断',
-      setupCommand: '',
-      elapsedMs: 8,
-    }
-    const { adapter: noCmdAdapter } = createMockAdapter(noCmdSnap)
-    render(<ProductionShell adapter={noCmdAdapter} />)
-    const noCmdDetails = screen.getByRole('region', { name: 'MinerU 隐私预检指引' }).querySelector('details')
-    expect(noCmdDetails?.open).toBe(false)
-    expect(noCmdDetails?.textContent).toContain('OCR_ENV_MISSING')
-    expect(noCmdDetails?.querySelector('.wz-preflight-cmd')).toBeNull()
-  })
-
-  it('向导主按钮在异步请求期间单飞加锁、立即显示 disabled 与 aria-busy，并在 resolve/reject 后恢复', async () => {
-    const snapshot = makeSnapshot('Folder')
-    snapshot.wizard!.actions = snapshot.wizard!.actions.map(a => a.command === 'wizard.next' ? { ...a, enabled: true } : a)
-    let resolveNext!: (val: { accepted: boolean; command: string }) => void
-    let rejectChoose!: (reason?: unknown) => void
-    const commands: PcActionRequest[] = []
+    let resolveChoose!: (value: { accepted: true; command: string }) => void
+    const chooseCalls: PcActionRequest[] = []
     const adapter = {
       getShellState: () => snapshot,
       subscribeShell: () => () => {},
       readShellState: async () => snapshot,
+      listLibrary: async () => [],
       dispose: () => {},
-      command: vi.fn((request: PcActionRequest) => {
-        commands.push(request)
-        if (request.command === 'wizard.next') {
-          return new Promise<{ accepted: boolean; command: string }>(resolve => { resolveNext = resolve })
-        }
+      command: (request: PcActionRequest) => {
         if (request.command === 'wizard.choose-folder') {
-          return new Promise<{ accepted: boolean; command: string }>((_resolve, reject) => { rejectChoose = reject })
+          chooseCalls.push(request)
+          return new Promise(resolve => { resolveChoose = resolve })
         }
         return Promise.resolve({ accepted: true, command: request.command })
-      }),
+      },
     } as unknown as WebView2Adapter
 
     render(<ProductionShell adapter={adapter} />)
-
-    const nextBtn = screen.getByTestId('wizard-next') as HTMLButtonElement
-    fireEvent.click(nextBtn)
-    fireEvent.click(nextBtn)
-    expect(commands.filter(c => c.command === 'wizard.next')).toHaveLength(1)
-    expect(nextBtn.disabled).toBe(true)
-    expect(nextBtn.getAttribute('aria-busy')).toBe('true')
-
-    await act(async () => {
-      resolveNext({ accepted: true, command: 'wizard.next' })
-      await Promise.resolve()
-    })
-    expect(nextBtn.disabled).toBe(false)
-    expect(nextBtn.getAttribute('aria-busy')).toBeNull()
-
-    const chooseBtn = screen.getByRole('button', { name: /选一个剧本文件夹/ }) as HTMLButtonElement
+    const chooseBtn = screen.getByRole('button', { name: /选文件夹/ }) as HTMLButtonElement
     fireEvent.click(chooseBtn)
     fireEvent.click(chooseBtn)
-    expect(commands.filter(c => c.command === 'wizard.choose-folder')).toHaveLength(1)
-    expect(chooseBtn.disabled).toBe(true)
-    expect(chooseBtn.getAttribute('aria-busy')).toBe('true')
+    expect(chooseCalls).toHaveLength(1)
 
     await act(async () => {
-      rejectChoose(new Error('picker failed'))
+      resolveChoose({ accepted: true, command: 'wizard.choose-folder' })
       await Promise.resolve()
-    })
-    expect(chooseBtn.disabled).toBe(false)
-    expect(chooseBtn.getAttribute('aria-busy')).toBeNull()
-  })
-
-  it('分类菜单 .mnu 由 Radix DropdownMenu 托管，支持边界防裁切并在选定后提交分类修改', async () => {
-    const snapshot = makeSnapshot('Groups')
-    snapshot.wizard!.groups = [
-      {
-        name: '最右列材料.pdf',
-        pageCount: 4,
-        kind: 'Unknown',
-        options: [
-          { value: 'Role', label: '角色本' },
-          { value: 'Clue', label: '线索卡' },
-          { value: 'Handbook', label: '流程手册' },
-          { value: 'Truth', label: '真相' },
-          { value: 'Unknown', label: '未归类' },
-          { value: 'Ignore', label: '不进包' },
-        ],
-      },
-    ]
-    const { adapter, commands } = createMockAdapter(snapshot)
-    render(<ProductionShell adapter={adapter} />)
-
-    const trigger = screen.getByRole('button', { name: /最右列材料\.pdf/ })
-    trigger.focus()
-    fireEvent.keyDown(trigger, { key: 'Enter' })
-
-    const menu = screen.getByRole('menu', { name: /最右列材料\.pdf/ })
-    expect(menu.className).toContain('mnu')
-    expect(menu.hasAttribute('data-side')).toBe(true)
-    const popperWrapper = menu.closest('[data-radix-popper-content-wrapper]') as HTMLElement | null
-    expect(popperWrapper).not.toBeNull()
-
-    const roleItem = screen.getByRole('menuitemradio', { name: '角色本' })
-    fireEvent.click(roleItem)
-    await waitFor(() => {
-      expect(commands).toContainEqual({
-        command: 'wizard.edit',
-        payload: { operation: 'group-kind', value: 'Role', row: 0, column: 0, cell: 0 },
-      })
     })
   })
 

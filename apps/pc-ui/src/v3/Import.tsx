@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { Face, Icon, IconButton, Mark, Pop, Seg, Toggle, type Choice } from './kit'
 import { Cover, type Book } from './Library'
 import { Shot, type Picture } from './Originals'
@@ -63,6 +63,8 @@ export function FolderStep({ rail, picked, onChoose, onDrop, onPath, players, la
 }) {
   const [over, setOver] = useState(false)
   const [path, setPath] = useState<string | null>(null)
+  // 选好了就把输入框收起来
+  useEffect(() => { if (picked?.name) setPath(null) }, [picked?.name])
   const drop = onDrop && !rail.busy ? {
     onDragOver: (event: DragEvent) => { event.preventDefault(); setOver(true) },
     onDragLeave: (event: DragEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false) },
@@ -111,7 +113,7 @@ export function SortStep({ rail, groups, kinds, onKind, blank, onNext }: {
   const [asked, setAsked] = useState(() => new Set(groups.filter(group => !group.kind).map(group => group.id)))
   const fresh = groups.filter(group => !group.kind && !asked.has(group.id))
   if (fresh.length) setAsked(new Set([...asked, ...fresh.map(group => group.id)]))
-  const [all, setAll] = useState(false)
+  const [all, setAll] = useState(asked.size === 0)
   const left = groups.filter(group => !group.kind).length
   const ask = groups.filter(group => asked.has(group.id)), known = groups.filter(group => !asked.has(group.id))
   const row = (group: SortGroup, big: boolean) => <li key={group.id} className="r">
@@ -213,7 +215,7 @@ export function FlowStep({ rail, phases, kinds, at, onAt, onEdit, onMaterial, on
   const doubts = phases.filter(phase => phase.doubt || phase.locked).length
   const rest = phases.length - doubts
   useEffect(() => { list.current?.querySelector('[data-open]')?.scrollIntoView?.({ block: 'nearest' }) }, [at])
-  return <Frame step={3} rail={{ ...rail, extras: undefined }} title={!phases.length ? '一个环节都没认出来' : doubts ? <><Mark>{some(doubts, '处')}</Mark> 拿不准{rest > 0 && `，其余 ${rest} 环都认出来了`}</> : `${phases.length} 个环节，顺序对吗`} foot={<>
+  return <Frame step={3} rail={{ ...rail, extras: undefined }} title={!phases.some(phase => phase.title.trim()) ? '流程没认出来，自己排一下' : doubts ? <><Mark>{some(doubts, '处')}</Mark> 拿不准{rest > 0 && `，其余 ${rest} 环都认出来了`}</> : `${phases.length} 个环节，顺序对吗`} foot={<>
     <Go disabled={rail.busy || !phases.length || Boolean(blocked)} onClick={onNext}>{doubts ? '其余都对，下一步' : '对，下一步'}</Go>
     {onAdd && <button type="button" className="tx" disabled={rail.busy} onClick={onAdd}>加一环</button>}
     {blocked && <span className="t2">{blocked}</span>}
@@ -238,7 +240,7 @@ export function FlowStep({ rail, phases, kinds, at, onAt, onEdit, onMaterial, on
         const lock = rail.busy || phase.locked
         return <li key={phase.id} className={`card0${drop === k ? ' into' : ''}`} data-open {...lift}>
           <div className="r">{grip}<span className="t2">第 {k + 1} 环</span>
-            <Draft label="环节名字" value={phase.title} limit={256} disabled={lock} onSave={text => onEdit(phase.id, 'title', text)} />
+            <Draft label="环节名字" placeholder="给这一环起个名字" value={phase.title} limit={256} disabled={lock} onSave={text => onEdit(phase.id, 'title', text)} />
             <IconButton icon="up" label="上移" disabled={rail.busy || k === 0} onClick={() => onMove(phase.id, k - 1)} />
             <IconButton icon="fall" label="下移" disabled={rail.busy || k === phases.length - 1} onClick={() => onMove(phase.id, k + 1)} />{bin}</div>
           {phase.doubt && <div className="doubt"><p>{phase.doubt.text}</p>
@@ -252,7 +254,7 @@ export function FlowStep({ rail, phases, kinds, at, onAt, onEdit, onMaterial, on
         </li>
       })}</ol>
       {(source || Boolean(rail.extras?.length)) && <aside>{source && <>
-        <button type="button" className="leaf" aria-label={`看大图，${source.label}`} disabled={!source.onOpen} onClick={source.onOpen}><Shot image={source.image} label={source.label} /></button>
+        {source.image !== null && <button type="button" className="leaf" aria-label={`看大图，${source.label}`} disabled={!source.onOpen} onClick={source.onOpen}><Shot image={source.image} label={source.label} /></button>}
         <div className="r"><span className="t2 g">{source.label}</span>{source.onRedraft && <button type="button" className="tx" disabled={rail.busy} onClick={source.onRedraft}>重新认一遍</button>}</div></>}
         <More items={rail.extras} />
       </aside>}
@@ -267,13 +269,14 @@ export interface CutSheet {
   rows: number
   columns: number
   mirrored: boolean
+  /** 先给玩家看的是另一面 */
   flipped: boolean
   /** 单面卡没有正反之分，不出左右翻 */
   canMirror?: boolean
   cells: readonly { name: string; on: boolean }[]
 }
 /** p20。黄缝就是下刀的地方；点一格表示那格没有卡。 */
-export function CutStep({ rail, sheet, sheets, at, onAt, note, onChange, onCell, onNextGroup, onAll }: {
+export function CutStep({ rail, sheet, sheets, at, onAt, note, onChange, onCell, onSame, onNextGroup, onAll }: {
   rail: Rail
   sheet: CutSheet
   /** 同一组有几版 */
@@ -283,6 +286,8 @@ export function CutStep({ rail, sheet, sheets, at, onAt, note, onChange, onCell,
   note: string
   onChange: (change: Partial<Pick<CutSheet, 'rows' | 'columns' | 'mirrored' | 'flipped'>>) => void
   onCell: (index: number, on: boolean) => void
+  /** 同组还有切法不一样的几版：照这一版的横竖张数切 */
+  onSame?: () => void
   onNextGroup?: () => void
   onAll: () => void
 }) {
@@ -297,8 +302,8 @@ export function CutStep({ rail, sheet, sheets, at, onAt, note, onChange, onCell,
     {onNextGroup && <button type="button" className="tx" disabled={rail.busy} onClick={onNextGroup}>下一组</button>}</>}>
     <div className="cut0">
       <div className="mat">
-        <div className={`sheet0${sheet.flipped ? ' turn' : ''}${sheet.image ? '' : ' bare'}`} style={{ aspectRatio: sheet.image ? undefined : `${sheet.columns * 5} / ${sheet.rows * 7}` }}>
-          {sheet.image && <img src={sheet.image} alt="" draggable={false} />}
+        <div className={`sheet0${sheet.image ? '' : ' bare'}`} style={{ aspectRatio: sheet.image ? undefined : `${sheet.columns * 5} / ${sheet.rows * 7}` }}>
+          {sheet.image && <img key={sheet.image} src={sheet.image} alt="" draggable={false} />}
           <div className="grid0" dir={sheet.mirrored ? 'rtl' : undefined} style={{ gridTemplate: `repeat(${sheet.rows}, minmax(0, 1fr)) / repeat(${sheet.columns}, minmax(0, 1fr))` }}>
             {sheet.cells.slice(0, sheet.rows * sheet.columns).map((cell, k) => <button key={k} type="button" dir="ltr" aria-pressed={cell.on} aria-label={`${cell.name}，${cell.on ? '有卡' : '空的'}`} title={cell.on ? '点一下：这格没有卡' : '点一下：这格有卡'}
               disabled={rail.busy} onClick={() => onCell(k, !cell.on)}><span>{!cell.on ? '空的' : sheet.columns > 3 ? k + 1 : cell.name}</span></button>)}
@@ -307,10 +312,11 @@ export function CutStep({ rail, sheet, sheets, at, onAt, note, onChange, onCell,
       </div>
       <div className="set0">
         <h2>{sheet.name}</h2>
-        {sheets && sheets.length > 1 && <Seg label="这一组的几版" value={String(at)} options={sheets.map((name, k) => ({ id: String(k), label: name }))} onPick={id => onAt?.(Number(id))} />}
+        {sheets && sheets.length > 1 && <div className="sheets0" role="radiogroup" aria-label="这一组的几版">{sheets.map((name, k) => <button key={name} type="button" role="radio" aria-checked={k === at} onClick={() => onAt?.(k)}>{name}</button>)}</div>}
         {count('横几张', 'columns')}{count('竖几张', 'rows')}
         {sheet.canMirror !== false && <Toggle label="背面左右翻" on={sheet.mirrored} disabled={rail.busy} onToggle={mirrored => onChange({ mirrored })} />}
-        <Toggle label="背面上下翻" on={sheet.flipped} disabled={rail.busy} onToggle={flipped => onChange({ flipped })} />
+        <Toggle label="正反面对调" on={sheet.flipped} disabled={rail.busy} onToggle={flipped => onChange({ flipped })} />
+        {onSame && <div><button type="button" className="bt q" disabled={rail.busy} onClick={onSame}>这几版都这样切</button></div>}
         <p className="t2">{note}</p>
       </div>
     </div>
@@ -319,7 +325,7 @@ export function CutStep({ rail, sheet, sheets, at, onAt, note, onChange, onCell,
 
 export interface GiveCard { id: string; name: string; image?: Picture; owner: string | null }
 /** p21。空着的不拦：开局时再选也行。 */
-export function GiveStep({ rail, cards, people, groups, group, onGroup, own, onOwn, onGive, onNext }: {
+export function GiveStep({ rail, cards, people, groups, group, onGroup, own, onOwn, saving, onGive, onNext }: {
   rail: Rail
   cards: readonly GiveCard[]
   people: readonly { id: string; name: string; face: string | null }[]
@@ -329,13 +335,15 @@ export function GiveStep({ rail, cards, people, groups, group, onGroup, own, onO
   /** 这组是各人自己的，还是大家都能看 */
   own: boolean
   onOwn?: (own: boolean) => void
+  /** 正在收进书架，要等一会儿 */
+  saving?: boolean
   onGive: (card: string, person: string | null) => void
   onNext: () => void
 }) {
   const [open, setOpen] = useState<string | null>(null)
   const left = own ? cards.filter(card => !card.owner).length : 0
-  return <Frame step={5} rail={rail} title={own ? '这组卡要私下发给谁' : '这组卡大家都能看'} foot={<><Go disabled={rail.busy} onClick={onNext}>{rail.busy ? '正在收' : '收入书架'}</Go>
-    {left > 0 && <span className="t2">{some(left, '张')}还没主，开局时再选也行</span>}</>}>
+  return <Frame step={5} rail={rail} title={own ? '这组卡要私下发给谁' : '这组卡大家都能看'} foot={<><Go disabled={rail.busy} onClick={onNext}>{saving ? '正在收' : '收入书架'}</Go>
+    {saving ? <span className="t2" role="status">每张卡都要出图，要一两分钟</span> : left > 0 && <span className="t2">{some(left, '张')}还没主，开局时再选也行</span>}</>}>
     {(groups && groups.length > 1 || onOwn) && <div className="r tops">
       {groups && groups.length > 1 && <span className="tabs1" role="group" aria-label="卡组">{groups.map(item => <button key={item.id} type="button" aria-pressed={item.id === group} onClick={() => { setOpen(null); onGroup?.(item.id) }}>{item.label}</button>)}</span>}
       <span className="g" />{onOwn && <Toggle label="各看各的" on={own} disabled={rail.busy} onToggle={onOwn} />}</div>}
@@ -387,10 +395,15 @@ export function QuitSheet({ note, onStay, onQuit }: { note: string; onStay: () =
   </Pop>
 }
 
+type MatchRow = { id: string; label: string; image?: Picture; value: string; options: readonly Choice[] }
+const pageOf = (label: string) => /^(.*) · (第 \d+ 页)$/.exec(label)
+
 /** 一条条配对：海报归谁、曲子是哪个文件、这一页大家能不能看 */
-export function MatchSheet({ title, rows, none, texts, action, busy, error, onPick, onClose }: {
+export function MatchSheet({ title, rows, byFile, none, texts, action, busy, error, onPick, onClose }: {
   title: string
-  rows: readonly { id: string; label: string; image?: Picture; value: string; options: readonly Choice[] }[]
+  /** 同一份文件的页收成一行，整份一起改；展开再改单页 */
+  byFile?: boolean
+  rows: readonly MatchRow[]
   /** 什么都不选时写什么；不给就必须选一个 */
   none?: string
   /** 可以直接改的识别文字 */
@@ -398,20 +411,36 @@ export function MatchSheet({ title, rows, none, texts, action, busy, error, onPi
   action?: { label: string; onPress: () => void; disabled?: boolean }
   busy?: boolean
   error?: string
-  onPick: (id: string, value: string) => void
+  onPick: (id: string, value: string, whole?: boolean) => void
   onClose: () => void
 }) {
+  const [opened, setOpened] = useState<string | null>(null)
+  const files = new Map<string, MatchRow[]>()
+  if (byFile) for (const row of rows) {
+    const name = pageOf(row.label)?.[1] ?? row.label
+    files.set(name, [...files.get(name) ?? [], row])
+  }
+  const line = (row: MatchRow, label = row.label, whole?: boolean, name = <span className="g">{label}</span>) => <li key={row.id} className={byFile && !whole ? 'r pg' : 'r'}>
+    {row.image !== undefined && <span className="shot"><Shot image={row.image} label={row.label} /></span>}
+    {name}
+    <select aria-label={whole ? `${label}，整份` : row.label} value={row.value} disabled={busy} onChange={event => onPick(row.id, event.target.value, whole)}>
+      {whole && !row.value && <option value="" disabled>每页不一样</option>}
+      {none !== undefined && <option value="">{none}</option>}
+      {row.options.map(option => <option key={option.id} value={option.id} disabled={option.disabled}>{option.label}</option>)}
+    </select></li>
   return <Pop label={title} modal className="dlg match" onClose={onClose}>
     <IconButton icon="x" label="关闭" onClick={onClose} />
     <h1>{title}</h1>
     <div className="sc">
-      <ul>{rows.map(row => <li key={row.id} className="r">
-        {row.image !== undefined && <span className="shot"><Shot image={row.image} label={row.label} /></span>}
-        <span className="g">{row.label}</span>
-        <select aria-label={row.label} value={row.value} disabled={busy} onChange={event => onPick(row.id, event.target.value)}>
-          {none !== undefined && <option value="">{none}</option>}
-          {row.options.map(option => <option key={option.id} value={option.id} disabled={option.disabled}>{option.label}</option>)}
-        </select></li>)}</ul>
+      <ul>{byFile ? [...files].map(([name, pages]) => {
+        const first = pages[0], open = opened === name
+        if (pages.length === 1) return line(first, name, true)
+        return <Fragment key={name}>
+          {line({ ...first, value: pages.every(page => page.value === first.value) ? first.value : '' }, name, true,
+            <button type="button" className="tx g" aria-expanded={open} onClick={() => setOpened(open ? null : name)}>{name}<span className="t3">{pages.length} 页</span><Icon name="down" /></button>)}
+          {open && pages.map(page => line(page, pageOf(page.label)?.[2]))}
+        </Fragment>
+      }) : rows.map(row => line(row))}</ul>
       {texts?.map(text => <div key={text.label} className="fld"><b>{text.label}</b><Draft label={text.label} rows={4} limit={16384} value={text.value} disabled={busy} onSave={text.onSave} /></div>)}
     </div>
     {error && <p className="err" role="alert">{error}</p>}

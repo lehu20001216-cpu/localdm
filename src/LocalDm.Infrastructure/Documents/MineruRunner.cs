@@ -186,6 +186,15 @@ public sealed class MineruRunner : IDocumentTool, IDisposable
     }
 
     /// <summary>
+    /// 在应用专属目录里启动本地服务并关掉遥测。电脑重启后服务就没了，不能每次都让人去敲命令。
+    /// </summary>
+    public async Task PrepareAsync(CancellationToken cancellationToken)
+    {
+        await RunAsync(["server", "start"], cancellationToken);
+        await RunAsync(["telemetry", "disable"], cancellationToken);
+    }
+
+    /// <summary>
     /// parse 续读：只用 page_range 与 after 构造白名单参数，不用 --force，不丢任务。
     /// </summary>
     public Task<DocumentExtraction> ParseContinuationAsync(

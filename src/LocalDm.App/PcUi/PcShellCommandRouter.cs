@@ -113,22 +113,41 @@ public sealed record PcSetupState(string ModelId, string VoiceId, bool AutoRead,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticsState? Diagnostics = null,
     float SpeechSpeed = 1f);
 public sealed record PcChoice(string Value, string Label);
-public sealed record PcWizardGroup(string Name, int PageCount, string Kind, IReadOnlyList<PcChoice>? Options = null);
+public sealed record PcWizardGroup(string Name, int PageCount, string Kind, IReadOnlyList<PcChoice>? Options = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImageUrl = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Note = null);
 public sealed record PcCheckedRow(string Label, bool Checked);
 public sealed record PcWizardFlow(string Title, string Kind, string Hint, bool Editable,
     string Conditions = "", bool ConditionsRemoved = false, bool CanDelete = false,
-    IReadOnlyList<PcChoice>? Options = null, IReadOnlyList<PcCheckedRow>? Materials = null);
+    IReadOnlyList<PcChoice>? Options = null, IReadOnlyList<PcCheckedRow>? Materials = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceRef = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceImageUrl = null);
 public sealed record PcLayerRow(string Label, string Value, IReadOnlyList<string> Options);
-public sealed record PcCardCell(string Label, bool Present, string Recipient);
-public sealed record PcCardSheet(string Name, int Rows, int Columns, bool Mirrored, bool HasFace, IReadOnlyList<PcCardCell> Cells);
+public sealed record PcCardCell(string Label, bool Present, string Recipient,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImageUrl = null);
+public sealed record PcCardSheet(string Name, int Rows, int Columns, bool Mirrored, bool HasFace, IReadOnlyList<PcCardCell> Cells,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImageUrl = null);
 public sealed record PcCardGroup(string Name, bool RequiresGrant, bool Flipped, IReadOnlyList<string> Roles, IReadOnlyList<PcCardSheet> Sheets);
-public sealed record PcWizardRolePoster(string RelativePath, string FileName, string? AssignedRoleId, IReadOnlyList<string> RoleOptions);
+public sealed record PcWizardRolePoster(string RelativePath, string FileName, string? AssignedRoleId, IReadOnlyList<string> RoleOptions,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImageUrl = null);
 public sealed record PcWizardBgmTrack(int Order, string Title, string? Artist, string? MatchedAudioPath);
 public sealed record PcWizardBgmReview(
     string? TracklistOcrText,
     string? UsageOcrText,
     IReadOnlyList<PcWizardBgmTrack> Tracks,
     IReadOnlyList<string> AudioOptions);
+public sealed record PcWizardPreviewPage(string Id, string Label, string? ImageUrl, bool Now);
+public sealed record PcWizardBuiltBook(
+    string PackageId,
+    string PackageVersion,
+    string Identity,
+    string Title,
+    int PlayerCount,
+    string? CoverUrl,
+    string? Tone,
+    bool CanStart,
+    IReadOnlyList<string> Lacks,
+    string Note);
 public sealed record PcWizardState(string Step, string Label, bool FolderSelected, string Title, int PlayerCount,
     string Status, string Progress, string Readiness, bool Busy,
     IReadOnlyList<PcWizardGroup> Groups, IReadOnlyList<PcWizardFlow> Flow, IReadOnlyList<PcAction> Actions,
@@ -137,7 +156,13 @@ public sealed record PcWizardState(string Step, string Label, bool FolderSelecte
     bool PublicLayerReviewConfirmed = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcDiagnosticItem? Preflight = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcWizardRolePoster>? RolePosters = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcWizardBgmReview? BgmReview = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcWizardBgmReview? BgmReview = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? DonePages = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalPages = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? EstimatedRemaining = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FailedPagesText = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PcWizardPreviewPage>? PreviewPages = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcWizardBuiltBook? BuiltBook = null);
 public sealed record PcTabletCard(string Label, bool Granted);
 public sealed record PcTabletRole(string Label, bool Admin, IReadOnlyList<PcTabletCard> Cards);
 public sealed record PcTabletDevice(string Id, string Label, string RoleName, bool Admin, bool Online);
@@ -212,6 +237,162 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         _cachedMineruPath = normalized;
         Volatile.Write(ref _hasCachedMineruAvailable, true);
         return _cachedMineruAvailable;
+    }
+
+    private sealed record WizardImageEntry(
+        string Kind,
+        string? FilePath = null,
+        int PageNumber = 1,
+        int GroupIndex = -1,
+        int SheetIndex = -1,
+        int CellIndex = -1);
+
+    private readonly ConcurrentDictionary<string, WizardImageEntry> _wizardImageSources = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte[]?> _wizardImageBytes = new(StringComparer.OrdinalIgnoreCase);
+
+    private void ClearWizardImageCache()
+    {
+        _wizardImageSources.Clear();
+        _wizardImageBytes.Clear();
+    }
+
+    private string? RegisterWizardFileImage(string keySeed, string? filePath, int pageNumber = 1)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return null;
+        if (!ScriptFileTypes.IsImage(filePath) && !ScriptFileTypes.IsPdf(filePath)) return null;
+        var token = CardToken("wiz:" + keySeed);
+        if (_wizardImageSources.Count > 2048) ClearWizardImageCache();
+        _wizardImageSources[token] = new WizardImageEntry("file", filePath, Math.Max(1, pageNumber));
+        return "/wizard-image/" + token;
+    }
+
+    private string RegisterWizardSheetImage(string keySeed, int groupIndex, int sheetIndex)
+    {
+        var token = CardToken("wiz-sheet:" + keySeed);
+        if (_wizardImageSources.Count > 2048) ClearWizardImageCache();
+        _wizardImageSources[token] = new WizardImageEntry("sheet", GroupIndex: groupIndex, SheetIndex: sheetIndex);
+        return "/wizard-image/" + token;
+    }
+
+    private string RegisterWizardCellImage(string keySeed, int groupIndex, int sheetIndex, int cellIndex)
+    {
+        var token = CardToken("wiz-cell:" + keySeed);
+        if (_wizardImageSources.Count > 2048) ClearWizardImageCache();
+        _wizardImageSources[token] = new WizardImageEntry("cell", GroupIndex: groupIndex, SheetIndex: sheetIndex, CellIndex: cellIndex);
+        return "/wizard-image/" + token;
+    }
+
+    private string RegisterWizardBuiltCover(string keySeed)
+    {
+        var token = CardToken("wiz-cover:" + keySeed);
+        if (_wizardImageSources.Count > 2048) ClearWizardImageCache();
+        _wizardImageSources[token] = new WizardImageEntry("built-cover");
+        return "/wizard-image/" + token;
+    }
+
+    /// <summary>直接读本机文件的图可以放到后台画，不碰界面对象。</summary>
+    private readonly Lock _sheetImageGate = new();
+
+    /// <summary>要现画的图（渲染 PDF、读整版大图、切卡），得放到后台，不然一屏卡片会把窗口卡住几秒。</summary>
+    internal bool WizardImageIsSlow(string token) => _wizardImageSources.TryGetValue(token, out var entry) && entry.Kind != "built-cover";
+
+    internal byte[]? WizardImage(string token)
+    {
+        if (string.IsNullOrWhiteSpace(token) || shell.Import is not { } wizard) return null;
+        if (!_wizardImageSources.TryGetValue(token, out var entry)) return null;
+        if (_wizardImageBytes.TryGetValue(token, out var cached)) return cached;
+
+        byte[]? bytes = null;
+        try
+        {
+            if (entry.Kind == "file" && !string.IsNullOrWhiteSpace(entry.FilePath) && File.Exists(entry.FilePath))
+            {
+                bytes = PublicIntroService.TryRenderPreview(entry.FilePath, entry.PageNumber);
+            }
+            else if (entry.Kind == "sheet"
+                && entry.GroupIndex >= 0 && entry.GroupIndex < wizard.CardGroups.Count
+                && entry.SheetIndex >= 0 && entry.SheetIndex < wizard.CardGroups[entry.GroupIndex].Sheets.Count)
+            {
+                var sheetRow = wizard.CardGroups[entry.GroupIndex].Sheets[entry.SheetIndex];
+                // 只给有卡的那一块，前端画的刀缝才对得上
+                var found = sheetRow.Proposal;
+                var area = sheetRow.Group.Flipped && found.Face is not null ? found.Detected.FaceRegion : found.Detected.BackRegion;
+                var whole = new GridLayout { Rows = 1, Columns = 1, Region = area, ValidSlots = [new GridSlot(0, 0)] };
+                bytes = EncodeRasterAsJpeg(GridCardCropper.Crop(SheetImage(sheetRow), whole)[0].Image, maxDimension: 1200);
+            }
+            else if (entry.Kind == "cell"
+                && entry.GroupIndex >= 0 && entry.GroupIndex < wizard.CardGroups.Count
+                && entry.SheetIndex >= 0 && entry.SheetIndex < wizard.CardGroups[entry.GroupIndex].Sheets.Count)
+            {
+                var sheetRow = wizard.CardGroups[entry.GroupIndex].Sheets[entry.SheetIndex];
+                if (entry.CellIndex >= 0 && entry.CellIndex < sheetRow.Cells.Count)
+                {
+                    var cellRow = sheetRow.Cells[entry.CellIndex];
+                    var proposal = sheetRow.Proposal;
+                    var flipped = sheetRow.Group.Flipped && proposal.Face is not null;
+                    var region = flipped ? proposal.Detected.FaceRegion : proposal.Detected.BackRegion;
+                    var layout = new GridLayout { Rows = sheetRow.Rows, Columns = sheetRow.Columns, Region = region, ValidSlots = [cellRow.Slot] };
+                    var cut = GridCardCropper.Crop(SheetImage(sheetRow), layout)[0].Image;
+                    bytes = EncodeRasterAsJpeg(cut, maxDimension: 360);
+                }
+            }
+            else if (entry.Kind == "built-cover" && wizard.BuiltPackage is { } built)
+            {
+                bytes = shell.Library.PublicCoverFor(built)?.Jpeg;
+            }
+        }
+        catch (Exception)
+        {
+            bytes = null;
+        }
+
+        if (bytes is not null && _wizardImageBytes.Count < 512)
+        {
+            _wizardImageBytes[token] = bytes;
+        }
+        return bytes;
+    }
+
+    // 同一版的几十格会同时来要图，大图只读一次
+    private RasterImage SheetImage(ImportCardSheetRow sheet) { lock (_sheetImageGate) return sheet.ListedImage(); }
+
+    private static byte[]? EncodeRasterAsJpeg(RasterImage image, int maxDimension)
+    {
+        if (image.Width <= 0 || image.Height <= 0) return null;
+        var longest = Math.Max(image.Width, image.Height);
+        var step = longest > maxDimension ? Math.Max(1, (int)Math.Ceiling((double)longest / maxDimension)) : 1;
+        RasterImage target;
+        if (step > 1)
+        {
+            target = new RasterImage(Math.Max(1, image.Width / step), Math.Max(1, image.Height / step));
+            for (var y = 0; y < target.Height; y++)
+            {
+                for (var x = 0; x < target.Width; x++)
+                {
+                    target.Set(x, y, image.Get(x * step, y * step));
+                }
+            }
+        }
+        else
+        {
+            target = image;
+        }
+
+        var bitmap = System.Windows.Media.Imaging.BitmapSource.Create(
+            target.Width,
+            target.Height,
+            96,
+            96,
+            System.Windows.Media.PixelFormats.Rgb24,
+            null,
+            target.Pixels,
+            target.Width * 3);
+        bitmap.Freeze();
+        var encoder = new System.Windows.Media.Imaging.JpegBitmapEncoder { QualityLevel = 82 };
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+        return stream.ToArray();
     }
 
     internal byte[]? SeatImage(string key) => shell.Library.Tablet?.SeatImage(key);
@@ -393,28 +574,112 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             Add(actions, wizard.IsFlowStep, wizard.ConfirmPublicLayerReviewCommand.CanExecute(null), "wizard.confirm-public", "确认公共层审核");
             Add(actions, wizard.IsDoneStep, wizard.OpenBuiltCommand.CanExecute(null), "wizard.finish", "打开已导入剧本");
             Add(actions, wizard.IsDoneStep && wizard.HasCardGroups, wizard.SaveCardsCommand.CanExecute(null), "wizard.save-cards", "保存额外材料");
-            wizardState = new(wizard.Step.ToString(), wizard.StepLabel, !string.IsNullOrWhiteSpace(wizard.FolderPath),
-                wizard.Title, wizard.PlayerCount, wizard.Status, wizard.ProgressText, wizard.ReadinessText,
-                
-                wizard.Busy, wizard.Groups.Select(g => new PcWizardGroup(g.Name, g.PageCount, g.Kind.ToString(),
-                    g.KindOptions.Select(o => new PcChoice(o.Value.ToString(), o.Label)).ToArray())).ToArray(),
-                wizard.FlowSteps.Select(f => new PcWizardFlow(f.IsHidden ? "待审核环节" : f.Title,
+            var folderSeed = wizard.FolderPath ?? string.Empty;
+            var groupRows = wizard.Groups.Select(g =>
+            {
+                var firstFile = wizard.IsGroupsStep ? wizard.ResolveGroupFirstFile(g.Name) : null;
+                var imageUrl = firstFile is not null
+                    ? RegisterWizardFileImage($"group:{folderSeed}:{g.Name}:{firstFile}", firstFile, 1)
+                    : null;
+                return new PcWizardGroup(g.Name, g.PageCount, g.Kind.ToString(),
+                    g.KindOptions.Select(o => new PcChoice(o.Value.ToString(), o.Label)).ToArray(),
+                    imageUrl, g.Summary);
+            }).ToArray();
+
+            var flowRows = wizard.FlowSteps.Select(f =>
+            {
+                string? sourceImgUrl = null;
+                if (wizard.IsFlowStep && !string.IsNullOrWhiteSpace(f.SourceRef))
+                {
+                    var resolved = wizard.ResolveSourceRefPage(f.SourceRef);
+                    if (resolved is { } page)
+                    {
+                        sourceImgUrl = RegisterWizardFileImage($"src:{folderSeed}:{page.FilePath}:{page.PageNumber}", page.FilePath, page.PageNumber);
+                    }
+                }
+                return new PcWizardFlow(f.IsHidden ? "待审核环节" : f.Title,
                     f.KindLabel, f.DisplayHint, f.IsEditable, f.IsHidden ? "" : f.ConditionsText,
                     f.ConditionsRemoved, wizard.CanDelete(f), f.KindOptions.Select(o => new PcChoice(o.Value.ToString(), o.Label)).ToArray(),
-                    f.MaterialChoices.Select(c => new PcCheckedRow(c.Name, c.IsChecked)).ToArray())).ToArray(), actions,
+                    f.MaterialChoices.Select(c => new PcCheckedRow(c.Name, c.IsChecked)).ToArray(),
+                    f.SourceRefDisplay, sourceImgUrl);
+            }).ToArray();
+
+            var builtPkg = wizard.BuiltPackage;
+            var cardRows = wizard.CardGroups.Select((g, gi) => new PcCardGroup(g.Name, g.RequiresGrant, g.Flipped, g.RoleOptions,
+                g.Sheets.Select((s, si) =>
+                {
+                    var sheetUrl = wizard.IsDoneStep
+                        ? RegisterWizardSheetImage($"{builtPkg?.Identity ?? folderSeed}:{gi}:{si}:{g.Flipped}", gi, si)
+                        : null;
+                    return new PcCardSheet(s.Name, s.Rows, s.Columns, s.Mirrored, s.HasFace,
+                        s.Cells.Select((c, ci) =>
+                        {
+                            var cellUrl = wizard.IsDoneStep && c.HasCard
+                                ? RegisterWizardCellImage($"{builtPkg?.Identity ?? folderSeed}:{gi}:{si}:{ci}:{g.Flipped}:{s.Rows}x{s.Columns}", gi, si, ci)
+                                : null;
+                            return new PcCardCell(c.Label, c.HasCard, c.SelectedRole, cellUrl);
+                        }).ToArray(),
+                        sheetUrl);
+                }).ToArray())).ToArray();
+
+            IReadOnlyList<PcWizardPreviewPage>? previewPages = null;
+            if (wizard.IsExtractingStep)
+            {
+                var window = wizard.GetExtractionPreviewWindow(5);
+                var mapped = new List<PcWizardPreviewPage>(window.Count);
+                foreach (var item in window)
+                {
+                    var url = RegisterWizardFileImage($"extract:{folderSeed}:{item.FilePath}:{item.PageNumber}", item.FilePath, item.PageNumber);
+                    if (url is not null)
+                    {
+                        mapped.Add(new PcWizardPreviewPage(item.Id, item.Label, url, item.Now));
+                    }
+                }
+                if (mapped.Count > 0) previewPages = mapped;
+            }
+
+            PcWizardBuiltBook? builtBook = null;
+            if (wizard.IsDoneStep && builtPkg is not null)
+            {
+                var builtCover = shell.Library.PublicCoverFor(builtPkg);
+                var builtCoverUrl = builtCover is not null
+                    ? RegisterWizardBuiltCover($"{builtPkg.PackageId}:{builtPkg.Version}:{builtCover.Hash}")
+                    : null;
+                builtBook = new PcWizardBuiltBook(
+                    builtPkg.PackageId,
+                    builtPkg.Version,
+                    builtPkg.Identity,
+                    builtPkg.Title,
+                    builtPkg.PlayerCount,
+                    builtCoverUrl,
+                    builtCover?.Palette?.Dark.High,
+                    wizard.CanStartAfterBuild,
+                    wizard.ReadinessLacks,
+                    wizard.ReadinessText);
+            }
+
+            wizardState = new(wizard.Step.ToString(), wizard.StepLabel, !string.IsNullOrWhiteSpace(wizard.FolderPath),
+                wizard.Title, wizard.PlayerCount, wizard.Status, wizard.ProgressText, wizard.ReadinessText,
+                wizard.Busy, groupRows, flowRows, actions,
                 wizard.LayeringPages.Select(p => new PcLayerRow(p.PageLabel, p.Layer, p.LayerOptions)).ToArray(),
                 wizard.FlowDraftPageOptions.Select(p => new PcCheckedRow(p.DisplayLabel, p.IsSelected)).ToArray(),
-                wizard.CardGroups.Select(g => new PcCardGroup(g.Name, g.RequiresGrant, g.Flipped, g.RoleOptions,
-                    g.Sheets.Select(s => new PcCardSheet(s.Name, s.Rows, s.Columns, s.Mirrored, s.HasFace,
-                        s.Cells.Select(c => new PcCardCell(c.Label, c.HasCard, c.SelectedRole)).ToArray())).ToArray())).ToArray(),
+                cardRows,
                 wizard.HasBlankFiles, wizard.BlankFilesConfirmed, wizard.PublicLayerReviewConfirmed,
                 diagnostics?.Mineru is { Status: not "ok" } preflight ? preflight : null,
                 wizard.IsFlowStep && wizard.RolePosterEntries.Count > 0
-                    ? wizard.RolePosterEntries.Select(entry => new PcWizardRolePoster(
-                        entry.RelativePath,
-                        entry.RelativePath.Split('/').LastOrDefault(s => s.Length > 0) ?? entry.RelativePath,
-                        entry.AssignedRoleId,
-                        wizard.AvailableRoleNames)).ToArray()
+                    ? wizard.RolePosterEntries.Select(entry =>
+                    {
+                        var posterPath = wizard.ResolveRolePosterFile(entry.RelativePath);
+                        var posterUrl = posterPath is not null
+                            ? RegisterWizardFileImage($"poster:{folderSeed}:{entry.RelativePath}", posterPath, 1)
+                            : null;
+                        return new PcWizardRolePoster(
+                            entry.RelativePath,
+                            entry.RelativePath.Split('/').LastOrDefault(s => s.Length > 0) ?? entry.RelativePath,
+                            entry.AssignedRoleId,
+                            wizard.AvailableRoleNames,
+                            posterUrl);
+                    }).ToArray()
                     : null,
                 wizard.IsFlowStep && wizard.CurrentBgmManifest is { } bgm
                     ? new PcWizardBgmReview(
@@ -422,7 +687,14 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                         bgm.UsageOcr?.EffectiveText,
                         bgm.Tracks.OrderBy(t => t.Index).Select(t => new PcWizardBgmTrack(t.Index, t.Title, t.Artist, t.MatchedAudioRelativePath)).ToArray(),
                         wizard.AvailableAudioPaths)
-                    : null);
+                    : null,
+                wizard.IsExtractingStep ? wizard.ExtractedPageCount : null,
+                wizard.IsExtractingStep ? wizard.TotalExtractPageCount : null,
+                wizard.IsExtractingStep && !string.IsNullOrWhiteSpace(wizard.EstimatedRemainingText) ? wizard.EstimatedRemainingText : null,
+                wizard.IsExtractingStep && !string.IsNullOrWhiteSpace(wizard.FailedPagesText) ? wizard.FailedPagesText
+                    : wizard.IsFlowStep && wizard.FailedFilesText.Length > 0 ? wizard.FailedFilesText : null,
+                previewPages,
+                builtBook);
         }
         var cover = ActiveCover();
         var (seatedCount, unsealedPagesCount) = seats?.GetRestartSummary() ?? (0, 0);
@@ -1623,10 +1895,26 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         {
             if (op == "title" && value.Length <= 256) { wizard.Title = value; return true; }
             if (op == "players" && Number(value, 4, 6, out var players)) { wizard.PlayerCount = players; return true; }
+            if (op == "folder-path")
+            {
+                var candidate = value.Trim().Trim('"');
+                if (string.IsNullOrWhiteSpace(candidate) || candidate.Length > 1024 || !Directory.Exists(candidate))
+                {
+                    return false;
+                }
+                ClearWizardImageCache();
+                wizard.SetFolder(candidate);
+                return true;
+            }
             return false;
         }
         if (wizard.IsGroupsStep)
         {
+            if (op == "blank-confirm" && wizard.HasBlankFiles && Flag(value))
+            {
+                wizard.BlankFilesConfirmed = value == "true";
+                return true;
+            }
             if (op != "group-kind" || !IsIndex(row, wizard.Groups.Count)) return false;
             var group = wizard.Groups[row];
             var option = group.KindOptions.FirstOrDefault(o => o.Value.ToString() == value);
@@ -1639,10 +1927,18 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             {
                 var page = wizard.LayeringPages[row];
                 if (!page.LayerOptions.Contains(value, StringComparer.Ordinal)) return false;
-                page.Layer = value; return true;
+                // column 为 1：整份文件一起改
+                foreach (var same in wizard.LayeringPages.Where(p => p == page || column == 1 && p.GroupName == page.GroupName && p.FileId == page.FileId && p.FileName == page.FileName).ToArray())
+                    same.Layer = value;
+                return true;
             }
             if (op == "draft-page" && IsIndex(row, wizard.FlowDraftPageOptions.Count) && Flag(value))
-            { wizard.FlowDraftPageOptions[row].IsSelected = value == "true"; return true; }
+            {
+                var page = wizard.FlowDraftPageOptions[row];
+                foreach (var same in wizard.FlowDraftPageOptions.Where(p => p == page || column == 1 && p.GroupName == page.GroupName && p.FileId == page.FileId).ToArray())
+                    same.IsSelected = value == "true";
+                return true;
+            }
             if (op == "blank-confirm" && wizard.HasBlankFiles && Flag(value))
             { wizard.BlankFilesConfirmed = value == "true"; return true; }
             if (op == "role-poster" && IsIndex(row, wizard.RolePosterEntries.Count))
@@ -1710,6 +2006,13 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         if (op == "card-flip" && Flag(value)) { cards.Flipped = value == "true"; wizard.ClearStatus(); return true; }
         if (!IsIndex(column, cards.Sheets.Count)) return false;
         var sheet = cards.Sheets[column];
+        // cell 为 1：同组的每一版都照这一版的横竖张数切
+        if (op == "card-rows" && cell == 1 && Number(value, 1, 8, out var all))
+        {
+            sheet.Rows = all;
+            foreach (var other in cards.Sheets) (other.Rows, other.Columns) = (sheet.Rows, sheet.Columns);
+            wizard.ClearStatus(); return true;
+        }
         if (op == "card-rows" && Number(value, 1, 8, out var rows)) { sheet.Rows = rows; wizard.ClearStatus(); return true; }
         if (op == "card-columns" && Number(value, 1, 8, out var columns)) { sheet.Columns = columns; wizard.ClearStatus(); return true; }
         if (op == "card-mirror" && sheet.HasFace && Flag(value)) { sheet.Mirrored = value == "true"; wizard.ClearStatus(); return true; }
@@ -1727,6 +2030,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         using var _ = SuspendSnapshots();
         var dialog = new OpenFolderDialog { Title = "选择导入目录", Multiselect = false };
         if (dialog.ShowDialog(owner) != true) return false;
+        ClearWizardImageCache();
         wizard.SetFolder(dialog.FolderName); return true;
     }
     private bool CancelWizard()
@@ -1734,6 +2038,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         if (shell.Import is not { } wizard) return false;
         if (wizard.IsExtractingStep) return Run(wizard.CancelCommand);
         if (wizard.Busy) return false;
+        ClearWizardImageCache();
         wizard.Close(); return true;
     }
     private bool CancelVoice()

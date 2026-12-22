@@ -271,6 +271,21 @@ public static class PublicIntroService
         }
     }
 
+    /// <summary>导入时给人认的小图，取不到就是 null。</summary>
+    public static byte[]? TryRenderPreview(string path, int pageNumber, int maxDimension = DefaultSourceThumbnailMaxDimension)
+    {
+        try
+        {
+            var bytes = ScriptFileTypes.IsPdf(path) ? RoleSourceAssetBuilder.RenderPdfPreview(path, pageNumber)
+                : ScriptFileTypes.IsImage(path) && pageNumber == 1 ? File.ReadAllBytes(path) : null;
+            return bytes is null ? null : EncodeThumbnailJpeg(bytes, maxDimension);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     public const int DefaultSourceThumbnailMaxDimension = 760;
 
     /// <summary>

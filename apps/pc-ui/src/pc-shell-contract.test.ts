@@ -134,6 +134,67 @@ it('校验可选的 session.checkpointGateBlocked 布尔字段并保持缺省兼
   expect(isShellSnapshot({...snapshot,session:{...snapshot.session,checkpointGateBlocked:'yes'}})).toBe(false)
 })
 
+it('严格校验 v3 导入向导扩展字段与 /wizard-image/<64-hex> 令牌图片路径',()=>{
+  const validImg = `/wizard-image/${'a'.repeat(64)}`
+  const baseWizard = {
+    step: 'Done',
+    label: '完成',
+    folderSelected: true,
+    title: '合成剧本',
+    playerCount: 6,
+    status: '',
+    progress: '100%',
+    readiness: '',
+    busy: false,
+    groups: [{ name: '角色本', pageCount: 12, kind: 'Role', options: [{ value: 'Role', label: '角色本' }], imageUrl: validImg, note: '12 页' }],
+    flow: [{ title: '第一幕', kind: 'Read', hint: '先读本', editable: true, conditions: '', conditionsRemoved: false, materials: [], options: [{ value: 'Read', label: '读本' }], canDelete: true, sourceRef: '手册.pdf 第 1 页', sourceImageUrl: validImg }],
+    layers: [],
+    draftPages: [],
+    hasBlankFiles: false,
+    blankFilesConfirmed: true,
+    publicLayerReviewConfirmed: true,
+    cards: [{
+      name: '线索一',
+      requiresGrant: true,
+      flipped: false,
+      roles: ['甲'],
+      sheets: [{
+        name: '卡版 1',
+        rows: 2,
+        columns: 2,
+        mirrored: false,
+        hasFace: true,
+        imageUrl: validImg,
+        cells: [{ label: '卡 1', present: true, recipient: '甲', imageUrl: validImg }],
+      }],
+    }],
+    rolePosters: [{ relativePath: 'posters/a.png', fileName: 'a.png', assignedRoleId: '甲', roleOptions: ['甲'], imageUrl: validImg }],
+    donePages: 12,
+    totalPages: 12,
+    estimatedRemaining: null,
+    failedPagesText: null,
+    previewPages: [{ id: 'p-1', label: '角色本 · 第 1 页', imageUrl: validImg, now: true }],
+    builtBook: {
+      packageId: 'pkg-1',
+      packageVersion: '1.0.0',
+      identity: 'id-1',
+      title: '合成剧本',
+      playerCount: 6,
+      coverUrl: validImg,
+      tone: '#b8945e',
+      canStart: true,
+      lacks: [],
+      note: '6 人 · 已就绪',
+    },
+    actions: [],
+  }
+  expect(isShellSnapshot({ ...snapshot, page: 'wizard', wizard: baseWizard })).toBe(true)
+  expect(isShellSnapshot({ ...snapshot, page: 'wizard', wizard: { ...baseWizard, groups: [{ ...baseWizard.groups[0], imageUrl: 'file:///secret.png' }] } })).toBe(false)
+  expect(isShellSnapshot({ ...snapshot, page: 'wizard', wizard: { ...baseWizard, flow: [{ ...baseWizard.flow[0], sourceImageUrl: '/wizard-image/not-hex' }] } })).toBe(false)
+  expect(isShellSnapshot({ ...snapshot, page: 'wizard', wizard: { ...baseWizard, previewPages: [{ id: 'p-1', label: 'p1', imageUrl: 'https://evil.invalid/a.png' }] } })).toBe(false)
+  expect(isShellSnapshot({ ...snapshot, page: 'wizard', wizard: { ...baseWizard, donePages: -1 } })).toBe(false)
+})
+
 describe('命令重试安全分类、设置串行判定与 MinerU 探测契约',()=>{
   it('显式白名单仅允许只读或幂等刷新命令自动重试，变更类命令一律归为非幂等',()=>{
     for (const cmd of [

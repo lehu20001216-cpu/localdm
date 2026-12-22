@@ -11,6 +11,8 @@ import { CoverPage, ErrataSheet, FilesTab, FlowTab, MusicTab, Originals, Overvie
 import { CutStep, FlowStep, FolderStep, GiveStep, MatchSheet, QuitSheet, ReadStep, Shelved, SortStep, type GiveCard, type Phase, type Rail, type SortGroup } from '../src/v3/Import'
 import { AnswersScene, GuidePanel, ProgressPanel, Proposal, SendCluePanel, TruthScene, WhisperScene, type Answers, type Goal, type Person, type Whisper } from '../src/v3/HostScenes'
 import { Hush, Listening, PointScene, Trouble, type ListeningProps } from '../src/v3/HostMoments'
+import { Lobby, NoBook, PairSheet, type LobbySeat } from '../src/v3/Lobby'
+import { QrCodeSvg } from '../src/components/QrCodeSvg'
 import { ProductionSettings } from '../src/ProductionShell'
 import type { PcShellSnapshot } from '../src/pc-shell-contract'
 import presetPacks from '../../../design/tokens/runtime-presets.json'
@@ -310,6 +312,23 @@ function Setup({ scene }: { scene: string }) {
   }, [scene])
   return <ProductionSettings state={state} run={async () => true} onOpenQr={noop} />
 }
+function Seats({ scene }: { scene: string }) {
+  const is = (name: string) => scene.endsWith(name)
+  const long = scene.startsWith('p56')
+  const names = long ? ['Annie', 'Kelvin陌西', '双眼一闭，六亲不认', '备课汉墓'] : ['小野可可', '森田木果', '藤原子蛟', '酒井艺', '高木折浩', '高海敏']
+  const seats: LobbySeat[] = names.map((name, k) => ({ id: name, name, face: is('bare') ? null : art(long ? `微人-${k}.webp` : `画-${k}.webp`),
+    state: is('none') ? 'empty' : is('full') ? 'in' : k === (long ? 3 : 4) ? is('hold') ? 'holding' : 'empty' : 'in', admin: k === 0 && !is('pick'), offline: is('off') && k === 2 }))
+  const qr = <QrCodeSvg value="http://192.168.1.20:5188" quietZone={0} />
+  const sheet = scene.startsWith('p24')
+  return <Lobby title={long ? '加个V呗' : '请将我深埋'} qr={is('shut') ? null : qr} code={is('shut') ? null : '0200'} onQr={noop} seats={seats} onAdmin={noop} needAdmin={is('pick')}
+    note={is('err') ? { text: '主持模型没连上，去设置里换一个', warn: true } : undefined}
+    start={{ label: long ? '开场说明' : '开场布置', disabled: is('err'), onDone: noop }} onShelf={noop} onSettings={noop} onWindow={noop}>
+    {sheet && <PairSheet qr={is('lost') ? null : qr} code={is('lost') ? null : '0200'} copied={is('ok')} onCopy={noop} joined={{ here: is('ok') ? 6 : 5, all: 6 }} onClose={noop} onPin={noop} onDropPin={noop}
+      firewall={is('ok') ? undefined : { text: '平板可能连不进来', onAllow: noop, onSettings: noop }} address="a" onAddress={noop}
+      addresses={[{ url: 'a', kind: 'Wi-Fi', host: '192.168.1.20:5188', recommended: true }, { url: 'b', kind: '以太网', host: '10.0.0.8:5188', note: 'Realtek PCIe GbE' }, { url: 'c', kind: '虚拟网卡', host: '172.20.0.1:5188', note: 'vEthernet (WSL)' }]}
+      pin={is('ok') ? { code: '482 910', left: '02:55' } : { code: null }} />}
+  </Lobby>
+}
 function Preview() {
   const scene = new URLSearchParams(location.search).get('s') ?? 'p25'
   const [value, setValue] = useState(scene === 'many' ? '我想查办公室大门，还想知道那天晚上到底是谁最后一个离开的，另外把地图也给我看一眼。'.repeat(2) : '')
@@ -317,6 +336,8 @@ function Preview() {
   if (/^(p0[789]|p1[0-5])/.test(scene)) return <Orig scene={scene} />
   if (/^p(1[6-9]|2[0-2])/.test(scene)) return <Bring scene={scene} />
   if (/^p4[1-9]/.test(scene)) return <Setup scene={scene} />
+  if (scene === 'p23empty') return <NoBook onShelf={noop} onSettings={noop} onWindow={noop} />
+  if (/^p(23|24|56)/.test(scene)) return <Seats scene={scene} />
   if (scene === 'p01') return <Boot progress={64} onWindow={noop} />
   if (scene === 'p01run') return <Boot tone="dim" />
   if (scene === 'p02') return <Boot error={FAIL} onWindow={noop} />

@@ -93,10 +93,14 @@ public sealed class RelayCommand : ICommand
         {
             _isExecuting = false;
             RaiseCanExecuteChanged();
+            Completed?.Invoke(this, EventArgs.Empty);
         }
     }
 
     public event EventHandler<Exception>? ExecutionFailed;
+
+    /// <summary>跑完、又能点了。网页界面靠属性变化推快照，任务里最后一次推的时候命令还算「正在跑」，得再推一次。</summary>
+    public event EventHandler? Completed;
 
     public void RaiseCanExecuteChanged() => _canExecuteChanged?.Invoke(this, EventArgs.Empty);
 }

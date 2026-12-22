@@ -166,74 +166,91 @@ describe('PC UI 无静默吞操作回归', () => {
     }
   })
 
-  it('ProductionWizardP2：预检命令复制在剪贴板不可用时给出错误提示，且完成导入按钮在无可用动作时禁用', async () => {
-    const originalClipboard = navigator.clipboard
-    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
-    try {
-      // 1. Done 步骤无可用 finish/save 动作时，完成按钮保持禁用
-      const doneSnap = makeHostSnapshot({
-        page: 'wizard',
-        wizard: {
-          step: 'Done',
-          label: 'Done',
-          folderSelected: true,
-          title: '合成剧本',
-          playerCount: 6,
-          status: '',
-          progress: '',
-          readiness: '',
-          busy: false,
-          groups: [],
-          flow: [],
-          actions: [
-            { command: 'wizard.save-cards', label: '保存额外材料', enabled: false },
-            { command: 'wizard.finish', label: '打开已导入剧本', enabled: false },
-          ],
-        },
-      })
-      const doneAdapter = makeAdapter(doneSnap).adapter
-      render(<ProductionShell adapter={doneAdapter} />)
-      expect(screen.getByTestId('wizard-next')).toBeDisabled()
-
-      // 2. Folder 步骤 MinerU 预检命令复制在剪贴板不可用时给出错误提示
-      cleanup()
-      const folderSnap = makeHostSnapshot({
-        page: 'wizard',
-        wizard: {
-          step: 'Folder',
-          label: 'Folder',
-          folderSelected: false,
-          title: '合成剧本',
-          playerCount: 6,
-          status: '',
-          progress: '',
-          readiness: '',
-          busy: false,
-          groups: [],
-          flow: [],
-          actions: [{ command: 'wizard.choose-folder', label: '选择目录', enabled: true }],
-          preflight: {
-            status: 'error',
-            errorCode: 'MINERU_MISSING',
-            summary: '未检测到 MinerU',
-            detail: '请安装 MinerU',
-            elapsedMs: 12,
-            setupCommand: 'pip install mineru',
+  it('ProductionWizardP2：预检异常时给出前往设置入口，且分给谁完成按钮在无可用动作时禁用', async () => {
+    // 1. Done (GiveStep) 无可用 finish/save 动作时，完成按钮保持禁用
+    const doneSnap = makeHostSnapshot({
+      page: 'wizard',
+      wizard: {
+        step: 'Done',
+        label: 'Done',
+        folderSelected: true,
+        title: '合成剧本',
+        playerCount: 6,
+        status: '',
+        progress: '',
+        readiness: '',
+        busy: false,
+        groups: [],
+        flow: [],
+        cards: [
+          {
+            name: '线索一',
+            requiresGrant: true,
+            flipped: false,
+            roles: ['侦探'],
+            sheets: [
+              {
+                name: '卡版 1',
+                rows: 1,
+                columns: 1,
+                mirrored: false,
+                hasFace: true,
+                cells: [{ label: '卡 1', present: true, recipient: '侦探' }],
+              },
+            ],
           },
-        },
-      })
-      const folderAdapter = makeAdapter(folderSnap).adapter
-      render(<ProductionShell adapter={folderAdapter} />)
+        ],
+        actions: [
+          { command: 'wizard.save-cards', label: '保存额外材料', enabled: false },
+          { command: 'wizard.finish', label: '打开已导入剧本', enabled: false },
+        ],
+      },
+    })
+    const { adapter: doneAdapter, sent: doneCommands } = makeAdapter(doneSnap)
+    render(<ProductionShell adapter={doneAdapter} />)
+    // 从 CutStep 切到 GiveStep
+    fireEvent.click(screen.getByRole('button', { name: '对，全部这样切' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '收入书架' })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: '收入书架' }))
+    await waitFor(() => {
+      expect(screen.getByText(/当前还不能收入书架/)).toBeTruthy()
+      expect(doneCommands.some(c => c.command === 'wizard.finish' || c.command === 'wizard.save-cards')).toBe(false)
+    })
 
-      const copyBtn = screen.getByRole('button', { name: /复制命令/ })
-      await act(async () => {
-        fireEvent.click(copyBtn)
-      })
-      await waitFor(() => {
-        expect(screen.getByTestId('preflight-copy-error').textContent).toContain('当前环境不支持自动复制')
-      })
-    } finally {
-      Object.defineProperty(navigator, 'clipboard', { value: originalClipboard, configurable: true })
-    }
+    // 2. Folder 步骤 MinerU 预检异常时给出明确提示与去设置入口
+    cleanup()
+    const folderSnap = makeHostSnapshot({
+      page: 'wizard',
+      wizard: {
+        step: 'Folder',
+        label: 'Folder',
+        folderSelected: false,
+        title: '合成剧本',
+        playerCount: 6,
+        status: '',
+        progress: '',
+        readiness: '',
+        busy: false,
+        groups: [],
+        flow: [],
+        actions: [{ command: 'wizard.choose-folder', label: '选择目录', enabled: true }],
+        preflight: {
+          status: 'error',
+          errorCode: 'MINERU_MISSING',
+          summary: '未检测到 MinerU',
+          detail: '请安装 MinerU',
+          elapsedMs: 12,
+          setupCommand: 'pip install mineru',
+        },
+      },
+    })
+    const { adapter: folderAdapter, sent: commands } = makeAdapter(folderSnap)
+    render(<ProductionShell adapter={folderAdapter} />)
+
+    expect(screen.getByText(/未检测到 MinerU/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '去设置' }))
+    await waitFor(() => {
+      expect(commands).toContainEqual({ command: 'nav.settings', payload: {} })
+    })
   })
 })

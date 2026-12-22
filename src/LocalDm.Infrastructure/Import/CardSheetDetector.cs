@@ -36,7 +36,7 @@ public static class CardSheetDetector
         var front = face is null ? null : new Mask(face);
 
         var (rows, columns) = (1, 1);
-        for (var r = 1; r <= 4; r++)
+        for (var r = 1; r <= 6; r++)
         {
             for (var c = 1; c <= 6; c++)
             {

@@ -1,0 +1,22 @@
+{
+  "requirement": "REQ-0627",
+  "claims": [
+    {
+      "statement": "电脑端导入向导归类页（p17）已接入第三版 SortStep：未确认项传空串，其余类型使用后端 options，空白文件确认走 blank，每组首页缩略图经令牌化只读地址 /wizard-image/<64-hex> 安全提供并在不可用时传 null。沙盒单测、E2E、.NET 编译及 Windows CI dotnet 测试已通过，待 Windows 真机对照设计稿目视验收。",
+      "status": "待真机",
+      "evidence": [
+        "apps/pc-ui/src/ProductionWizardP2.tsx",
+        "apps/pc-ui/src/pc-shell-contract.ts",
+        "src/LocalDm.App/PcUi/PcShellCommandRouter.cs",
+        "src/LocalDm.App/PcUi/PcWebViewWindow.cs",
+        "src/LocalDm.App/ViewModels/ImportWizardViewModel.cs",
+        "apps/pc-ui/src/production-wizard-p2.test.tsx",
+        "apps/pc-ui/e2e/production-wizard-p2.spec.ts",
+        "tests/LocalDm.Tests/PcWizardV3Tests.cs"
+      ],
+      "commit": "a538d3301abf5d7a385a6b4d7f2c090d7d39e7bf",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

@@ -437,7 +437,7 @@ public sealed class PcIpcGuard
                     command = PcCommand.WizardEdit;
                     if (!ExactKeys(payload, "operation", "row", "column", "cell", "value") ||
                         !ReadText(payload.GetProperty("operation"), 32, out var op) ||
-                        op is not ("title" or "players" or "group-kind" or "flow-title" or "flow-kind" or "flow-hint" or
+                        op is not ("title" or "players" or "folder-path" or "group-kind" or "flow-title" or "flow-kind" or "flow-hint" or
                             "flow-conditions" or "flow-material" or "flow-delete" or "flow-move" or "layer" or "draft-page" or
                             "blank-confirm" or "role-poster" or "bgm-tracklist-ocr" or "bgm-usage-ocr" or "bgm-track-audio" or
                             "card-grant" or "card-flip" or "card-rows" or "card-columns" or "card-mirror" or

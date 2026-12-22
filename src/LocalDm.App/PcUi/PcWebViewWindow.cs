@@ -655,6 +655,7 @@ public sealed class PcWebViewWindow : Window
                             if (uri.Scheme == Uri.UriSchemeHttp && ServeBackdrop(e, environment, uri)) return;
                             if (uri.Scheme == Uri.UriSchemeHttp && ServeSeat(e, environment, uri.AbsolutePath)) return;
                             if (uri.Scheme == Uri.UriSchemeHttp && ServeCard(e, environment, uri.AbsolutePath)) return;
+                            if (uri.Scheme == Uri.UriSchemeHttp && ServeWizardImage(e, environment, uri)) return;
                             if (uri.Scheme == Uri.UriSchemeHttp && uri.AbsolutePath.StartsWith(PcAudioResource.Root, StringComparison.Ordinal))
                             {
                                 ServeAudio(e, environment, uri.AbsolutePath);
@@ -673,6 +674,7 @@ public sealed class PcWebViewWindow : Window
                         if (ServeBackdrop(e, environment, uri)) return;
                         if (ServeSeat(e, environment, uri.AbsolutePath)) return;
                         if (ServeCard(e, environment, uri.AbsolutePath)) return;
+                        if (ServeWizardImage(e, environment, uri)) return;
                         if (PcStaticAsset.Resolve(_assets, uri.AbsolutePath) is { } asset)
                         {
                             var readResult = PcStaticAsset.ReadAsset(asset);
@@ -914,6 +916,50 @@ public sealed class PcWebViewWindow : Window
         e.Response = environment.CreateWebResourceResponse(new MemoryStream(bytes, writable: false), 200, "OK",
             "Content-Type: " + type + "\r\nCache-Control: private, max-age=300, must-revalidate");
         return true;
+    }
+
+    // 导入向导只读预览图：分组首页、正在识别页、手册依据页、角色海报、卡片整版与单卡、刚建好的封面。
+    // 只认 64 位十六进制令牌，不暴露本机磁盘路径。
+    private bool ServeWizardImage(CoreWebView2WebResourceRequestedEventArgs e, CoreWebView2Environment environment, Uri uri)
+    {
+        const string prefix = "/wizard-image/";
+        if (!uri.AbsolutePath.StartsWith(prefix, StringComparison.Ordinal)) return false;
+        if (e.ResourceContext != CoreWebView2WebResourceContext.Image || e.Request.Method != "GET" ||
+            uri.Query.Length != 0 || uri.Fragment.Length != 0)
+        {
+            Forbid(e, environment);
+            return true;
+        }
+
+        var token = uri.AbsolutePath[prefix.Length..];
+        if (_router is not { } router || token.Length != 64 || !token.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f')))
+        {
+            RespondWizardImage(e, environment, null);
+        }
+        else if (router.WizardImageIsSlow(token))
+        {
+            _ = ServeWizardFileAsync(e, environment, router, token);
+        }
+        else
+        {
+            RespondWizardImage(e, environment, router.WizardImage(token));
+        }
+        return true;
+    }
+
+    // PDF 一页要画几百毫秒，一次来七八张，放后台画，窗口不卡。
+    private async Task ServeWizardFileAsync(CoreWebView2WebResourceRequestedEventArgs e, CoreWebView2Environment environment, PcShellCommandRouter router, string token)
+    {
+        using var deferral = e.GetDeferral();
+        RespondWizardImage(e, environment, await Task.Run(() => router.WizardImage(token)));
+    }
+
+    private static void RespondWizardImage(CoreWebView2WebResourceRequestedEventArgs e, CoreWebView2Environment environment, byte[]? bytes)
+    {
+        e.Response = bytes is null
+            ? environment.CreateWebResourceResponse(null, 404, "Not Found", "Content-Type: text/plain\r\nCache-Control: no-store")
+            : environment.CreateWebResourceResponse(new MemoryStream(bytes, writable: false), 200, "OK",
+                "Content-Type: image/jpeg\r\nX-Content-Type-Options: nosniff\r\nCache-Control: private, max-age=300, must-revalidate");
     }
 
     private void ServeAudio(CoreWebView2WebResourceRequestedEventArgs e, CoreWebView2Environment environment, string absolutePath)

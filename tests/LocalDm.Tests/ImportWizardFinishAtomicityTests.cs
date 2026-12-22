@@ -238,4 +238,27 @@ public sealed class ImportWizardFinishAtomicityTests : IDisposable
         Assert.True(File.Exists(layoutsPath));
         Assert.Equal("线索卡已确认，平板材料已重新准备。", wizard.Status);
     }
+
+    [Fact]
+    public async Task SaveCards_PushesOneMoreChangeAfterItCanRunAgain_AndOpeningDoesNotSaveTwice()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (_, wizard, _, dataRoot) = await CreateDoneWizardWithCardsAsync(ct);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        wizard.PropertyChanged += (_, _) =>
+        {
+            if (wizard.Status.Length > 0 && wizard.Status != "导入完成。" && wizard.SaveCardsCommand.CanExecute(null)) ready.TrySetResult();
+        };
+
+        wizard.SaveCardsCommand.Execute(null);
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(15), ct);
+
+        var layouts = Path.Combine(dataRoot, "assets", "card-layouts.json");
+        File.Delete(layouts);
+        var opened = 0;
+        wizard.PackageBuilt += (_, _) => opened++;
+        await wizard.SaveCardsAndOpenBuiltAsync();
+        Assert.Equal(1, opened);
+        Assert.False(File.Exists(layouts));
+    }
 }
