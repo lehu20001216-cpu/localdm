@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useAppState } from '../../../data/AppStateContext';
 import type { Stage, TabletSubmissionItem } from '../../../data/models';
-import { useTheme } from '../../../theme/ThemeContext';
-import type { HostEvent, MinigameBridge, MinigameThemeMode, NavTarget } from '../types';
+import type { HostEvent, MinigameBridge, NavTarget } from '../types';
 import { computeServerNowFromCountdown } from './alertQueue';
 import {
   clearOtherRoomsMinigameStorage,
@@ -88,8 +87,6 @@ export function useMinigameBridge(
   onEmitEvent: (event: HostEvent) => void,
 ): MinigameBridge {
   const app = useAppState();
-  const palette = useTheme();
-  const theme: MinigameThemeMode = palette.isDark ? 'dark' : 'light';
 
   const sessionId = app.sessionId || app.catalog?.sessionId || null;
   const serverAddress = app.serverAddress || '';
@@ -441,7 +438,6 @@ export function useMinigameBridge(
 
   return useMemo<MinigameBridge>(
     () => ({
-      theme,
       roomId,
       unreadTalk: app.unreadTalk ?? 0,
       isInGame: app.stage === 'inGame',
@@ -449,6 +445,6 @@ export function useMinigameBridge(
       serverNow,
       onNavigate,
     }),
-    [theme, roomId, app.unreadTalk, app.stage, app.online, serverNow, onNavigate],
+    [roomId, app.unreadTalk, app.stage, app.online, serverNow, onNavigate],
   );
 }
