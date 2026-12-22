@@ -514,9 +514,6 @@ describe('Static Accessibility Regression Checks', () => {
       'v2/PickView.tsx',
       'v2-pages/AvatarPickerModal.tsx',
       'v2-pages/DevicesModal.tsx',
-      'v2-pages/PdfExportModal.tsx',
-      'v2-pages/ReadingSettingsModal.tsx',
-      'v2-pages/ReaderView.tsx',
       'v2-pages/RoleSeatModal.tsx',
       'v2-pages/StoryPickerModal.tsx',
       'v2-pages/SecretSubmissionOverlay.tsx',
@@ -525,7 +522,6 @@ describe('Static Accessibility Regression Checks', () => {
       'components/ClueAttachmentControl.tsx',
       'components/FullscreenCardViewer.tsx',
       'screens/CardStage.tsx',
-      'screens/ReaderScreen.tsx',
       'components/OverlaySecretPanel.tsx',
     ];
 
@@ -533,15 +529,6 @@ describe('Static Accessibility Regression Checks', () => {
       const content = fs.readFileSync(path.join(srcRoot, rel), 'utf8');
       expect(content).toContain('WebDialogContainer');
     }
-  });
-
-  test('ReaderView zoom and jump overlays use WebDialogContainer, non-focusable backdrops, and no duplicate Escape branch', () => {
-    const readerView = fs.readFileSync(path.join(srcRoot, 'v2-pages/ReaderView.tsx'), 'utf8');
-    expect(readerView).toMatch(/<WebDialogContainer[\s\S]*?accessibilityLabel="放大阅读"[\s\S]*?testID="reader-zoom-overlay"/);
-    expect(readerView).toMatch(/<WebDialogContainer[\s\S]*?accessibilityLabel="跳页"[\s\S]*?testID="reader-jump-overlay"/);
-    expect(readerView).toMatch(/testID="zoom-backdrop-close"[\s\S]*?\.\.\.WEB_NON_FOCUSABLE_PROPS/);
-    expect(readerView).toMatch(/testID="jump-backdrop-close"[\s\S]*?\.\.\.WEB_NON_FOCUSABLE_PROPS/);
-    expect(readerView).not.toMatch(/e\.key\s*===\s*['"]Escape['"]/);
   });
 
   test('zero raw <View accessibilityViewIsModal> overlays remain outside WebDialogContainer', () => {

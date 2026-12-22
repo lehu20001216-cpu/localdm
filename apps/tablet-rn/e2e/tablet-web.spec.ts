@@ -67,11 +67,11 @@ test.describe('Tablet Expo Web Layout & Interaction Gate', () => {
     await assertWithinViewport(page, settingsBtn);
 
     await settingsBtn.click();
-    const modal = page.getByTestId('reading-settings-modal');
+    const modal = page.getByTestId('settings');
     await expect(modal).toBeVisible({ timeout: 10_000 });
     await assertWithinViewport(page, modal);
 
-    const closeBtn = page.getByTestId('rset-close-btn');
+    const closeBtn = page.getByTestId('settings-close');
     await assertWithinViewport(page, closeBtn);
     await assertNoHorizontalOverflow(page);
 

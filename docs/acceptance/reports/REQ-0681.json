@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0681",
+  "claims": [
+    {
+      "statement": "第三版读本 PDF 导出面板接线（exporting 接入整本原稿/已拆含手写/分享失败重试/冷启动复用），删除旧 PdfExportModal，待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/screens/ReaderPort.tsx",
+        "apps/tablet-rn/__tests__/viewerAndShellSettings.test.tsx",
+        "apps/tablet-rn/__tests__/v3ReaderWiring.test.tsx"
+      ],
+      "commit": "cec6d194a62941ec7524de90af6e44cbf32dfb5a",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

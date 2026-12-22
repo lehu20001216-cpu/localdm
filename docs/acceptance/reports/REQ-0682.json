@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0682",
+  "claims": [
+    {
+      "statement": "第三版读本阶段拆封与停读边界接线（stop 绑定 app.currentStageUnsealInfo 与 openCurrentStage，解除 stageUnseal 跳过测试并全绿），待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/screens/ReaderScreen.tsx",
+        "apps/tablet-rn/src/screens/ReaderPort.tsx",
+        "apps/tablet-rn/__tests__/stageUnseal.test.tsx"
+      ],
+      "commit": "cec6d194a62941ec7524de90af6e44cbf32dfb5a",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

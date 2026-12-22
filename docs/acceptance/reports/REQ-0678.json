@@ -1,0 +1,16 @@
+{
+  "requirement": "REQ-0678",
+  "claims": [
+    {
+      "statement": "第三版读本跳页网格、章节目录与书签接线（jump/chapters/onBookmark 均仅暴露已拆封页），全量单测通过，待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/screens/ReaderPort.tsx",
+        "apps/tablet-rn/__tests__/v3ReaderWiring.test.tsx"
+      ],
+      "commit": "cec6d194a62941ec7524de90af6e44cbf32dfb5a",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

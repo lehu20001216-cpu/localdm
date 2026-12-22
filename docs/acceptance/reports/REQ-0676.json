@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0676",
+  "claims": [
+    {
+      "statement": "ReaderPort/ReaderScreen 接入第三版 ReaderPage（leaves/contentBox/text/errata/open/stop/meteor/flash/预取），删除旧版 ReaderView.tsx，全量 Jest 328/328 套件与 typecheck/lint 通过，待真机截屏复核。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/screens/ReaderPort.tsx",
+        "apps/tablet-rn/src/screens/ReaderScreen.tsx",
+        "apps/tablet-rn/__tests__/v3ReaderWiring.test.tsx"
+      ],
+      "commit": "cec6d194a62941ec7524de90af6e44cbf32dfb5a",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

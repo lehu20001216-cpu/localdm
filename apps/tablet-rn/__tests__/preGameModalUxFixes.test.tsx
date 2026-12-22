@@ -8,7 +8,7 @@ import { MOTION } from '../src/v2/motion';
 import { V2Provider } from '../src/v2/theme';
 import { StoryCoverArt } from '../src/v2-pages/kitExtra';
 import { LobbyView, type LobbyStoryItem, type LobbyViewProps } from '../src/v2-pages/LobbyView';
-import { PdfExportModal, type PdfExportModalProps } from '../src/v2-pages/PdfExportModal';
+import { Export, type ExportProps } from '../src/v3/ReaderTools';
 import { ReadingSettingsModal, type ReadingSettingsModalProps } from '../src/v2-pages/ReadingSettingsModal';
 import { RootRouter } from '../App';
 
@@ -166,7 +166,7 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, createAnimatedComponent: (C: any) => C },
-    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, ease: () => 0 },
+    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, out: () => () => 0, in: () => () => 0, cubic: () => 0, quad: () => 0, ease: () => 0 },
     Extrapolation: { CLAMP: 'clamp' },
     ReduceMotion: { Never: 'never' },
     runOnJS: (fn: any) => fn,
@@ -499,20 +499,20 @@ describe('Fix 1: Android Back disconnect confirmation dialog & typed modal contr
     }
   });
 
-  test('PdfExportModal drives nativeOnly UI from typed errorCode / nativeOnly prop', () => {
+  test('v3 Export drives nativeOnly UI from nativeOnly prop', () => {
     const onClose = jest.fn();
     const onRetry = jest.fn();
-    const baseProps: PdfExportModalProps = {
+    const baseProps: ExportProps & { visible: boolean; onClose: () => void } = {
       visible: true,
       stage: 'failed',
       error: 'PDF 导出请在平板端使用',
-      errorCode: 'NATIVE_ONLY',
-      coverSource: null,
+      nativeOnly: true,
+      cover: null,
       roleName: '沈知微',
-      totalPages: 12,
-      openedPages: 4,
+      total: 12,
+      opened: 4,
       progress: 0,
-      onExportAll: jest.fn(),
+      onExport: jest.fn(),
       onShare: jest.fn(),
       onRetry,
       onClose,
@@ -520,31 +520,31 @@ describe('Fix 1: Android Back disconnect confirmation dialog & typed modal contr
 
     const { container, rerender, unmount } = mount(
       <V2Provider dark glass="regular" reduced={false}>
-        <PdfExportModal {...baseProps} />
+        <Export {...baseProps} />
       </V2Provider>,
     );
-    expect(container.textContent).toContain('需用设备端导出');
+    expect(container.textContent).toContain('要在平板上存');
     expect(container.textContent).toContain('知道了');
-    const actionBtn = () => container.querySelector('[data-testid="pdf-action-btn"]') as HTMLButtonElement;
+    const actionBtn = () => container.querySelector('[data-testid="export-go"]') as HTMLButtonElement;
     act(() => actionBtn().click());
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onRetry).not.toHaveBeenCalled();
 
-    // Generic failure without NATIVE_ONLY code falls back to retryable state
+    // Generic failure without nativeOnly falls back to retryable state
     rerender(
       <V2Provider dark glass="regular" reduced={false}>
-        <PdfExportModal {...baseProps} error="生成超时" errorCode={null} />
+        <Export {...baseProps} error="生成超时" nativeOnly={false} />
       </V2Provider>,
     );
-    expect(container.textContent).toContain('生成失败，请重试');
-    expect(container.textContent).toContain('重试');
+    expect(container.textContent).toContain('没存成');
+    expect(container.textContent).toContain('再试一次');
     act(() => actionBtn().click());
     expect(onRetry).toHaveBeenCalledTimes(1);
 
     unmount();
   });
 
-  test('ReadingSettingsModal toggle reads 展开外观与离线管理 / 收起外观与离线管理', () => {
+  test('ReadingSettingsModal renders v3 Settings controls (paper tone, layout, theme, glass)', () => {
     const props: ReadingSettingsModalProps = {
       visible: true,
       layout: 'fit',
@@ -564,10 +564,11 @@ describe('Fix 1: Android Back disconnect confirmation dialog & typed modal contr
         <ReadingSettingsModal {...props} />
       </V2Provider>,
     );
-    const toggle = () => container.querySelector('[data-testid="rset-more-toggle"]') as HTMLButtonElement;
-    expect(toggle().textContent).toBe('展开外观与离线管理');
-    act(() => toggle().click());
-    expect(toggle().textContent).toBe('收起外观与离线管理');
+    expect(container.querySelector('[data-testid="settings"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="set-tone-orig"]')).not.toBeNull();
+    expect(container.textContent).toContain('一次看');
+    expect(container.textContent).toContain('屏幕');
+    expect(container.textContent).toContain('浮着的按钮');
     unmount();
   });
 });

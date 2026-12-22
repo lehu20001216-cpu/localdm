@@ -2,7 +2,6 @@ import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
 import { V2Provider } from '../src/v2/theme';
 import { DownloadView, type DownloadStackItem } from '../src/v2-pages/DownloadView';
-import { PdfExportModal, type PdfExportModalProps } from '../src/v2-pages/PdfExportModal';
 import { DownloadScreen } from '../src/screens/DownloadScreen';
 
 const { createRoot } = require('react-dom/client');
@@ -285,68 +284,5 @@ describe('Tablet broken-cover anti-flicker & fallback resilience', () => {
     act(() => { root.render(<DownloadScreen />); });
     expect(renderedImages.length).toBe(imagesAfterError);
     expect(container.querySelector('[data-testid="download-material-thumb-role"]')).not.toBeNull();
-  }));
-
-  it('PdfExportModal falls back to roleName plate on cover Image onError and resets when coverSource changes', withDom(({ container, root }) => {
-    const baseProps: PdfExportModalProps = {
-      visible: true,
-      stage: 'pick',
-      coverSource: { uri: 'https://host/broken-cover.jpg' },
-      roleName: '沈知微',
-      totalPages: 12,
-      openedPages: 4,
-      progress: 0,
-      onExportAll: jest.fn(),
-      onShare: jest.fn(),
-      onRetry: jest.fn(),
-      onClose: jest.fn(),
-    };
-
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced={false}>
-          <PdfExportModal {...baseProps} />
-        </V2Provider>,
-      );
-    });
-
-    // Both cover Images render and have onError handlers
-    expect(container.querySelectorAll('[data-testid="mock-expo-image"]').length).toBe(2);
-    expect(renderedImages[0]?.onError).toBeDefined();
-    expect(renderedImages[1]?.onError).toBeDefined();
-    expect(container.querySelector('[data-testid="pdf-cover-fallback"]')).toBeNull();
-
-    // Trigger error on cover image -> switches to roleName fallback plate
-    act(() => {
-      renderedImages[1]?.onError?.();
-    });
-    expect(container.querySelectorAll('[data-testid="mock-expo-image"]').length).toBe(0);
-    const fallback = container.querySelector('[data-testid="pdf-cover-fallback"]');
-    expect(fallback).not.toBeNull();
-    expect(fallback?.textContent).toContain('沈知微');
-
-    // Re-rendering with a brand-new object literal having the SAME URI must NOT remount <Image> or flicker
-    const countBeforeRerender = renderedImages.length;
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced={false}>
-          <PdfExportModal {...baseProps} progress={50} coverSource={{ uri: 'https://host/broken-cover.jpg' }} />
-        </V2Provider>,
-      );
-    });
-    expect(renderedImages.length).toBe(countBeforeRerender);
-    expect(container.querySelectorAll('[data-testid="mock-expo-image"]').length).toBe(0);
-    expect(container.querySelector('[data-testid="pdf-cover-fallback"]')).not.toBeNull();
-
-    // Updating coverSource URI resets error state and renders the new cover Images again
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced={false}>
-          <PdfExportModal {...baseProps} coverSource={{ uri: 'https://host/fixed-cover.jpg' }} />
-        </V2Provider>,
-      );
-    });
-    expect(container.querySelectorAll('[data-testid="mock-expo-image"]').length).toBe(2);
-    expect(container.querySelector('[data-testid="pdf-cover-fallback"]')).toBeNull();
   }));
 });

@@ -33,19 +33,13 @@ jest.mock('@react-native-masked-view/masked-view', () => ({
   default: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
 jest.mock('react-native-gesture-handler', () => {
-  const chain = (): Record<string, unknown> => {
-    const obj: Record<string, unknown> = {};
-    for (const k of [
-      'enabled', 'minDistance', 'activeOffsetX', 'activeOffsetY', 'failOffsetX', 'failOffsetY',
-      'maxPointers', 'onTouchesDown', 'maxDuration', 'onBegin', 'onStart', 'onUpdate', 'onEnd', 'onFinalize',
-    ]) {
-      obj[k] = () => obj;
-    }
-    return obj;
+  const chain = (): unknown => {
+    const proxy: unknown = new Proxy({}, { get: () => () => proxy });
+    return proxy;
   };
   return {
     GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
-    Gesture: { Pan: chain, Pinch: chain, Tap: chain, LongPress: chain, Simultaneous: () => ({}), Exclusive: () => ({}) },
+    Gesture: { Pan: chain, Pinch: chain, Tap: chain, LongPress: chain, Simultaneous: chain, Exclusive: chain, Race: chain },
   };
 });
 jest.mock('react-native-reanimated', () => {
@@ -54,10 +48,11 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, Text: AnimatedView, createAnimatedComponent: (c: unknown) => c },
-    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}), ease: () => ({}) },
+    Easing: { bezier: () => ({}), inOut: () => ({}), out: () => ({}), cubic: () => ({}), linear: () => ({}), ease: () => ({}) },
     ReduceMotion: { Never: 'never', System: 'system', Always: 'always' },
     Extrapolation: { CLAMP: 'clamp' },
     useSharedValue: (v: number) => ({ value: v }),
+    useDerivedValue: (f: () => unknown) => ({ value: f() }),
     useAnimatedStyle: () => ({}),
     useAnimatedProps: () => ({}),
     useAnimatedReaction: () => {},

@@ -29,6 +29,8 @@ export interface ReaderManifest {
   storyTitle: string;
   storyId?: string;
   gameId?: string;
+  /** 全本均匀抽几页的正文框，定书的形状用；和拆到哪页无关 */
+  roleBoxes?: PageContentBox[];
   items: ReaderManifestItem[];
 }
 
@@ -77,6 +79,7 @@ export function parseReaderManifest(raw: unknown): ReaderManifest | null {
     storyId: typeof record.storyId === 'string' ? record.storyId : undefined,
     gameId: typeof record.gameId === 'string' ? record.gameId : undefined,
     storyTitle: typeof record.storyTitle === 'string' ? record.storyTitle : '',
+    ...(Array.isArray(record.roleBoxes) ? { roleBoxes: record.roleBoxes.map(parseContentBox).filter((b): b is PageContentBox => !!b) } : {}),
     items,
   };
 }

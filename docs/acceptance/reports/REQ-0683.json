@@ -1,0 +1,18 @@
+{
+  "requirement": "REQ-0683",
+  "claims": [
+    {
+      "statement": "第三版读本角色封面、拆封动画（UnsealFx/sfx 安全降级）与 ±4 预取接线，全量单测通过，待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/screens/ReaderScreen.tsx",
+        "apps/tablet-rn/src/components/unseal/UnsealFx.tsx",
+        "apps/tablet-rn/src/components/unseal/sfx.ts",
+        "apps/tablet-rn/__tests__/readerCoverAndUnseal.test.tsx"
+      ],
+      "commit": "cec6d194a62941ec7524de90af6e44cbf32dfb5a",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

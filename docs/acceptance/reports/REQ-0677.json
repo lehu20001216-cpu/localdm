@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0677",
+  "claims": [
+    {
+      "statement": "第三版读本笔迹与画笔工具接线（NativePencilCanvas 新增 inkOnly，iOS PencilKit 与非 PencilKit 手写层统一接入 ink.still/canvas 与 pen 回调），删除旧 PenToolbar/PensBar，待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/screens/ReaderPort.tsx",
+        "apps/tablet-rn/src/components/NativePencilCanvas.tsx",
+        "apps/tablet-rn/__tests__/v3ReaderWiring.test.tsx"
+      ],
+      "commit": "cec6d194a62941ec7524de90af6e44cbf32dfb5a",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}
