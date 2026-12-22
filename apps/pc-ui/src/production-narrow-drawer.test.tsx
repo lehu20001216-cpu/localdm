@@ -192,11 +192,16 @@ describe('窄窗适配（<1180px）对齐 v3 HostStage', () => {
     vi.useRealTimers()
     fireEvent.click(screen.getByRole('button', { name: '主持指引' }))
 
-    const dialog = screen.getByRole('dialog', { name: '指引' })
+    const dialog = screen.getByRole('dialog', { name: '只给带本的人看' })
+    expect(within(dialog).queryByText('本环主持指引')).toBeNull()
+    const peekBtn = within(dialog).getByRole('button', { name: '按住才显示，松手就藏' })
+    fireEvent.pointerDown(peekBtn, { button: 0, pointerId: 1 })
     expect(within(dialog).getByText('本环主持指引')).toBeTruthy()
+    fireEvent.pointerUp(peekBtn, { pointerId: 1 })
+    expect(within(dialog).queryByText('本环主持指引')).toBeNull()
 
     fireEvent.keyDown(window, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '指引' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '只给带本的人看' })).toBeNull())
 
     publish(createHostSnapshot(2))
     await waitFor(() => expect(screen.getByRole('button', { name: '全部环节目录' }).textContent).toContain('搜证'))

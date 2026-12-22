@@ -651,7 +651,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.SessionRestart => Run(session.RestartCommand, session.IsRestartVisible && session.CanRestart),
             PcCommand.SessionConfirmRestart => ConfirmRestart(request.KeepSeats),
             PcCommand.SessionCancelRestart => Run(session.CancelRestartCommand, session.IsRestartConfirming),
-            PcCommand.SessionDispatchPrivateAudio => DispatchPrivateAudio(),
+            PcCommand.SessionDispatchPrivateAudio => DispatchPrivateAudio(request.RoleId),
             PcCommand.SessionSendPrivateClue => SendPrivateClue(request.RoleId, request.CardId),
             PcCommand.SettingsRefreshModels => Run(setup.CheckConnectionCommand, !setup.Busy),
             PcCommand.SettingsCheckUpdates => CheckUpdates(),
@@ -911,12 +911,21 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         catch (DomainRuleException ex) { shell.Host.ReportProblem(ex.PublicReason); }
         catch (Exception) { shell.Host.ReportProblem("主持请求未完成，请重试。"); }
     }
-    /// <summary>一键分发本幕专属音频：只在还有未发出的私有音频时生效。</summary>
-    private bool DispatchPrivateAudio()
+    /// <summary>分发本幕专属音频：不带 roleId 发给全部未发收件人；带 roleId 仅发给指定角色。</summary>
+    private bool DispatchPrivateAudio(string? roleId = null)
     {
-        if (!shell.Host.HasUndispatchedPrivateAudio) return false;
+        if (string.IsNullOrWhiteSpace(roleId))
+        {
+            if (!shell.Host.HasUndispatchedPrivateAudio) return false;
+            _ = ObserveSessionTaskAsync(
+                shell.Host.DispatchPhasePrivateAudioAsync(CancellationToken.None),
+                "专属音频分发未完成，请重试。");
+            return true;
+        }
+
+        if (!shell.Host.HasUndispatchedPrivateAudioForRole(roleId)) return false;
         _ = ObserveSessionTaskAsync(
-            shell.Host.DispatchPhasePrivateAudioAsync(CancellationToken.None),
+            shell.Host.DispatchPhasePrivateAudioAsync(CancellationToken.None, roleId),
             "专属音频分发未完成，请重试。");
         return true;
     }

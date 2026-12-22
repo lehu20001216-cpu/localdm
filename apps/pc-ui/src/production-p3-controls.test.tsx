@@ -109,15 +109,13 @@ describe('生产主持台 P3', () => {
     expect(catalog).toHaveTextContent('终章')
     expect(catalog).toHaveTextContent('全局复盘')
     cleanup()
-    vi.useFakeTimers()
-    try {
-      snapshot.session.revealedText = '公开摘录'
-      renderHost(snapshot)
-      act(() => vi.advanceTimersByTime(6000))
-      const recap = screen.getByRole('group', { name: '复盘环节' })
-      expect(within(recap).getAllByRole('button', { name: /回顾环节/ }).length).toBeGreaterThanOrEqual(5)
-      expect(recap).toHaveTextContent('终局')
-    } finally { vi.useRealTimers() }
+    snapshot.session.revealedText = '公开摘录'
+    renderHost(snapshot)
+    expect(screen.getByRole('region', { name: '真相' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '全部环节目录' }))
+    const revealCatalog = screen.getByRole('dialog', { name: '全部环节' })
+    expect(revealCatalog).toHaveTextContent('终局')
+    expect(revealCatalog).toHaveTextContent('终章')
   })
 
   it('打开 28 环目录后明确呈只读预览，无禁用假按钮且支持 Light Dismiss 与点击推进自动收起', () => {
@@ -399,8 +397,6 @@ describe('生产主持台 P3', () => {
     const snapshot = makeSnapshot()
     snapshot.session.phaseElapsedSeconds = 90
     snapshot.host.status = '已恢复《请将我深埋》进度至『开场说明』。'
-    snapshot.host.pendingCorrection = '请把「第一轮搜证」调整为「公开讨论」。'
-    snapshot.host.actions = [{ command: 'host.confirm-correction', label: '同意', enabled: true }]
     snapshot.host.messages = [
       { id: 'm1', author: 'DM', text: '旧旁白内容', speechState: 'Done', speechNote: '', canReplay: false },
       { id: 'm2', author: '二号位', text: '我想查看大厅线索', speechState: 'Done', speechNote: '', canReplay: false },

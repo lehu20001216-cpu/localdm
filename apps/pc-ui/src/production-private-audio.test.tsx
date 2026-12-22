@@ -84,7 +84,15 @@ function unlockEmergencyDm() {
   fireEvent.keyDown(document, { key: 'Escape' })
 }
 
-function dragSetup(locked = false) {
+function holdButton(btn: HTMLElement, ms = 950) {
+  vi.useFakeTimers()
+  fireEvent.pointerDown(btn, { button: 0, pointerId: 1 })
+  act(() => { vi.advanceTimersByTime(ms) })
+  fireEvent.pointerUp(btn, { pointerId: 1 })
+  vi.useRealTimers()
+}
+
+function sendClueSetup(locked = false) {
   const snapshot = createSnapshot([])
   snapshot.session.roleIds = ['一号位', '二号位']
   snapshot.session.privateClueCards = [
@@ -95,51 +103,48 @@ function dragSetup(locked = false) {
   unlockEmergencyDm()
   fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
   fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
-  const source = () => screen.getByRole('button', { name: /第一组第1张，卡片一/ })
-  const dest = (label: string) => screen.getByRole('button', { name: '私发目标：' + label })
-  const payload = new Map<string, string>()
-  const dataTransfer = {
-    setData: (key:string, value:string) => payload.set(key, value),
-    getData: (key:string) => payload.get(key) ?? '',
-  }
-  return { sent, source, dest, dataTransfer, payload }
+  const dialog = screen.getByRole('dialog', { name: '私下给谁一张' })
+  return { sent, dialog }
 }
 
-describe('线索私发拖放', () => {
-  it('须在本地开始拖动，悬停不发，放到指定席位只发一次，不把信息写到系统拖板', async () => {
-    const { sent, source, dest, dataTransfer, payload } = dragSetup()
-    const row = dest('二号位')
-    fireEvent.drop(row, { dataTransfer })
-    fireEvent.dragStart(source(), { dataTransfer })
-    expect(Array.from(payload.values()).join('')).not.toMatch(/item-1|卡片一|一号位|二号位/)
-    fireEvent.dragOver(row, { dataTransfer })
+describe('线索私发面板（SendCluePanel）', () => {
+  it('先点卡再点人，短按不发，按满 900ms 才发送 session.send-private-clue', async () => {
+    const { sent, dialog } = sendClueSetup()
+    fireEvent.click(within(dialog).getByRole('button', { name: /卡片一/ }))
+    const seatGroup = within(dialog).getByRole('group', { name: '给谁' })
+    fireEvent.click(within(seatGroup).getByRole('button', { name: '二号位' }))
     expect(sent).toHaveLength(0)
-    await act(async () => { fireEvent.drop(row, { dataTransfer }) })
-    fireEvent.drop(row, { dataTransfer })
+
+    const hold = within(dialog).getByRole('button', { name: /按住给/ })
+    holdButton(hold, 300)
+    expect(sent).toHaveLength(0)
+
+    holdButton(hold, 950)
     expect(sent).toEqual([{ command: 'session.send-private-clue', payload: { roleId: '二号位', cardId: 'item-1' } }])
   })
 
-  it('锁定目标不能改投，取消拖动或途中改选卡片也不发出', async () => {
-    const { sent, source, dest, dataTransfer } = dragSetup(true)
-    expect(dest('一号位')).toBeDisabled()
-    fireEvent.dragStart(source(), { dataTransfer })
-    fireEvent.drop(dest('一号位'), { dataTransfer })
-    fireEvent.dragStart(source(), { dataTransfer })
-    fireEvent.dragEnd(source(), { dataTransfer })
-    fireEvent.drop(dest('二号位'), { dataTransfer })
-    fireEvent.dragStart(source(), { dataTransfer })
-    fireEvent.change(screen.getByLabelText('选择私发线索卡'), { target: { value: 'item-2' } })
-    fireEvent.drop(dest('二号位'), { dataTransfer })
+  it('锁定目标不能改投，切分组或取消选卡也不发出', async () => {
+    const { sent, dialog } = sendClueSetup(true)
+    fireEvent.click(within(dialog).getByRole('button', { name: /卡片一/ }))
+    const seatGroup = within(dialog).getByRole('group', { name: '给谁' })
+    expect(within(seatGroup).getByRole('button', { name: '一号位' })).toBeDisabled()
+    expect(within(seatGroup).getByRole('button', { name: '二号位' })).toHaveAttribute('aria-pressed', 'true')
     expect(sent).toHaveLength(0)
-    fireEvent.change(screen.getByLabelText('选择私发线索卡'), { target: { value: 'item-1' } })
-    fireEvent.dragStart(source(), { dataTransfer })
-    await act(async () => { fireEvent.drop(dest('二号位'), { dataTransfer }) })
+
+    // 切分组再切回来，需要重新选卡
+    fireEvent.click(within(dialog).getByRole('button', { name: '第二组' }))
+    expect(within(dialog).queryByRole('group', { name: '给谁' })).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: '第一组' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /卡片一/ }))
+
+    const hold = within(dialog).getByRole('button', { name: /这张只能给/ })
+    holdButton(hold, 950)
     expect(sent).toEqual([{ command: 'session.send-private-clue', payload: { roleId: '二号位', cardId: 'item-1' } }])
   })
 })
 
 describe('生产主持台本幕专属音频', () => {
-  it('显示收听进度并点击后发送定向分发指令', () => {
+  it('显示收听进度并按住后发送全部定向分发指令', () => {
     const { sent } = renderHost(createSnapshot(
       [{ command: 'session.dispatch-private-audio', label: '发本幕专属音频', enabled: true }],
       '只给甲的录音：已听完 0/1',
@@ -147,17 +152,17 @@ describe('生产主持台本幕专属音频', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '私密音频' }))
-    expect(screen.getByTestId('private-audio-progress').textContent).toContain('已播放 0/1')
-    const button = screen.getByRole('button', { name: /分发.*发本幕专属音频/ })
+    const scene = screen.getByRole('region', { name: '发专属音频' })
+    expect(scene).toHaveTextContent('还没发')
+    const button = within(scene).getByRole('button', { name: /按住发给/ })
     expect(button).toBeEnabled()
-    fireEvent.click(button)
+    holdButton(button, 950)
     expect(sent).toContainEqual({ command: 'session.dispatch-private-audio', payload: {} })
   })
 
-  it('没有专属音频时不显示按钮与进度行', () => {
+  it('没有专属音频时不显示私密音频场景', () => {
     renderHost(createSnapshot([]))
-    expect(screen.queryByRole('button', { name: '发本幕专属音频' })).toBeNull()
-    expect(screen.queryByTestId('private-audio-progress')).toBeNull()
+    expect(screen.queryByRole('region', { name: '发专属音频' })).toBeNull()
   })
 
   it('角色名前缀在私密音频节点中清晰展示', () => {
@@ -168,8 +173,11 @@ describe('生产主持台本幕专属音频', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '私密音频' }))
-    expect(screen.getByTestId('private-audio-node-1').textContent).toContain('森田木果')
-    expect(screen.getByTestId('private-audio-node-2').textContent).toContain('小野可可')
+    const items = within(screen.getByRole('region', { name: '发专属音频' })).getAllByRole('listitem')
+    expect(items[0]).toHaveTextContent('森田木果')
+    expect(items[0]).toHaveTextContent('到了，还没听')
+    expect(items[1]).toHaveTextContent('小野可可')
+    expect(items[1]).toHaveTextContent('听过了')
   })
 
   it('专属卡只显示卡名与锁定去向，不提前发送，不能改投别的座位', () => {
@@ -182,17 +190,18 @@ describe('生产主持台本幕专属音频', () => {
     unlockEmergencyDm()
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
-    const group = screen.getByRole('region', { name: '私发线索卡' })
-    expect(group).toHaveTextContent('仅可私发给二号位')
-    const recipient = within(group).getByRole('combobox', { name: '选择私发目标角色' })
-    expect(recipient).toBeDisabled()
-    expect(recipient).toHaveValue('二号位')
+    const dialog = screen.getByRole('dialog', { name: '私下给谁一张' })
+    expect(dialog).toHaveTextContent('二号位专属')
+    fireEvent.click(within(dialog).getByRole('button', { name: /卡片一/ }))
+    const seatGroup = within(dialog).getByRole('group', { name: '给谁' })
+    expect(within(seatGroup).getByRole('button', { name: '一号位' })).toBeDisabled()
+    expect(within(seatGroup).getByRole('button', { name: '二号位' })).toHaveAttribute('aria-pressed', 'true')
     expect(sent).toHaveLength(0)
-    fireEvent.click(within(group).getByRole('button', { name: '私发线索' }))
+    holdButton(within(dialog).getByRole('button', { name: /这张只能给/ }), 950)
     expect(sent).toEqual([{ command: 'session.send-private-clue', payload: { cardId: 'item-1', roleId: '二号位' } }])
   })
 
-  it('私发线索卡兜底入口与回执列表闭合联动', () => {
+  it('私发线索卡入口与回执列表闭合联动', () => {
     const base = createSnapshot([])
     const snapshot: PcShellSnapshot = {
       ...base,
@@ -213,12 +222,13 @@ describe('生产主持台本幕专属音频', () => {
     unlockEmergencyDm()
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
-    expect(screen.getByTestId('private-clue-receipts').textContent).toContain('小野可可 · 小野可可')
-    const cardSelect = screen.getByLabelText('选择私发线索卡') as HTMLSelectElement
-    fireEvent.change(cardSelect, { target: { value: '搜索结果-3' } })
-    const roleSelect = screen.getByLabelText('选择私发目标角色') as HTMLSelectElement
-    fireEvent.change(roleSelect, { target: { value: '森田木果' } })
-    fireEvent.click(screen.getByTestId('ctrl-send-private-clue'))
+    const dialog = screen.getByRole('dialog', { name: '私下给谁一张' })
+    expect(dialog).toHaveTextContent('小野可可有了')
+    fireEvent.click(within(dialog).getByRole('button', { name: '搜索结果' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /铁锤/ }))
+    const seatGroup = within(dialog).getByRole('group', { name: '给谁' })
+    fireEvent.click(within(seatGroup).getByRole('button', { name: '森田木果' }))
+    holdButton(within(dialog).getByRole('button', { name: /按住给/ }), 950)
     expect(sent).toContainEqual({
       command: 'session.send-private-clue',
       payload: { roleId: '森田木果', cardId: '搜索结果-3' },

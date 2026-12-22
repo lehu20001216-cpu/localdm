@@ -1,0 +1,25 @@
+{
+  "requirement": "REQ-0649",
+  "claims": [
+    {
+      "statement": "第三版「发专属音频」（WhisperScene）与「私发线索」（SendCluePanel）已接入 ProductionShell 并删除旧 PrivateClueCards 组件；session.dispatch-private-audio 支持不带 roleId 一次发给所有未发收件人及带 roleId 单发，后端与前端契约同步支持且新增 C# 与 Vitest 单测（注：Linux 沙盒无法运行 Windows WPF C# 测试，待 Windows CI 复核）；缺失真实时长时传 null 且不提供伪造试听；私发线索以点选替代拖拽并保持专属卡仅能发给其主人；沙盒无头浏览器截图与前端测试已核验，待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0649/b2-p39-whisper.png",
+        "docs/acceptance/evidence/REQ-0649/b2-p39-send-clue.png",
+        "apps/pc-ui/src/ProductionShell.tsx",
+        "apps/pc-ui/src/pc-shell-contract.ts",
+        "apps/pc-ui/src/production-private-audio.test.tsx",
+        "apps/pc-ui/src/production-v3-host-scenes-b2.test.tsx",
+        "src/LocalDm.App/PcUi/PcIpcGuard.cs",
+        "src/LocalDm.App/PcUi/PcShellCommandRouter.cs",
+        "src/LocalDm.App/ViewModels/HostViewModel.cs",
+        "tests/LocalDm.Tests/DeterministicOrchestrationTests.cs",
+        "tests/LocalDm.Tests/FlowOptimizationAndProtocolTests.cs"
+      ],
+      "commit": "6b82aac756ee3e485fed834d96bcb79f8a40682a",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

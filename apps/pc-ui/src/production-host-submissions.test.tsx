@@ -1,11 +1,14 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
 import type { PcActionRequest, PcShellSnapshot } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
 
-afterEach(cleanup)
+afterEach(() => {
+  vi.useRealTimers()
+  cleanup()
+})
 
 function renderHost(snapshot: PcShellSnapshot) {
   const sent: PcActionRequest[] = []
@@ -58,11 +61,15 @@ describe('主持台私密提交进度', () => {
     const sent = renderHost(snapshot)
     openSubmissions()
 
-    expect(screen.getByText('秘密抉择')).toBeVisible()
-    expect(screen.getByRole('group', { name: '秘密抉择，已提交 2 / 2 人' })).toBeVisible()
-    expect(screen.getByText('2 / 2')).toBeVisible()
+    const scene1 = screen.getByRole('region', { name: '收私密答案' })
+    expect(scene1).toHaveTextContent('都写好了')
     expect(screen.queryByText(/达成后可发/)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '揭晓' }))
+    vi.useFakeTimers()
+    const revealBtn = screen.getByRole('button', { name: /按住揭晓/ })
+    fireEvent.pointerDown(revealBtn, { button: 0, pointerId: 1 })
+    act(() => { vi.advanceTimersByTime(950) })
+    fireEvent.pointerUp(revealBtn, { pointerId: 1 })
+    vi.useRealTimers()
     expect(sent).toContainEqual({
       command: 'session.reveal-submission',
       payload: { submissionId: 'secret-choice' },
@@ -78,9 +85,8 @@ describe('主持台私密提交进度', () => {
     }]
     renderHost(snapshot)
     openSubmissions()
-    expect(screen.getByRole('group', { name: '秘密抉择，已提交 1 / 2 人' })).toBeVisible()
-    expect(screen.getByText('1 / 2')).toBeVisible()
-    expect(screen.queryByRole('button', { name: '揭晓' })).toBeNull()
+    expect(screen.getByRole('region', { name: '收私密答案' })).toHaveTextContent('秘密抉择，还差一位')
+    expect(screen.queryByRole('button', { name: /按住揭晓/ })).toBeNull()
     // 不能只用透明度隐藏：早到的结果不能出现在正文、读屏树或键盘顺序。
     expect(document.body).not.toHaveTextContent(/未公开选项|未公开自由回答|5943/)
     cleanup()
@@ -88,13 +94,14 @@ describe('主持台私密提交进度', () => {
     snapshot.session.submissionProgress[0].submittedCount = 2
     renderHost(snapshot)
     openSubmissions()
-    expect(screen.getByRole('button', { name: '揭晓' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /按住揭晓/ })).toBeEnabled()
     expect(document.body).not.toHaveTextContent(/未公开选项|未公开自由回答|5943/)
     cleanup()
     snapshot.session.submissionProgress[0].revealed = true
     renderHost(snapshot)
     openSubmissions()
-    expect(screen.getByRole('button', { name: '已揭晓' })).toBeDisabled()
+    expect(screen.getByRole('region', { name: '收私密答案' })).toHaveTextContent('两个人写了')
+    expect(screen.queryByRole('button', { name: /按住揭晓/ })).toBeNull()
     expect(screen.getByText('未公开选项')).toBeVisible()
     expect(screen.getByText('未公开自由回答')).toBeVisible()
     expect(document.body).toHaveTextContent('5943')
@@ -105,7 +112,6 @@ describe('主持台私密提交进度', () => {
     snapshot.session.submissionProgress[0].requiredCount = 12
     renderHost(snapshot)
     openSubmissions()
-    expect(screen.getByText('8 / 12')).toBeVisible()
-    expect(screen.getByRole('group', {name:'秘密抉择，已提交 8 / 12 人'})).toBeVisible()
+    expect(screen.getByRole('region', { name: '收私密答案' })).toHaveTextContent('秘密抉择，还差四位')
   })
 })

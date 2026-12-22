@@ -233,45 +233,47 @@ describe('主持台 p4 场景', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: '更多主持操作' }))
     fireEvent.click(await screen.findByRole('button', { name: '私密提交' }))
-    const row = await screen.findByRole('group', { name: '暗号，已提交 0 / 6 人' })
-    expect(within(row).getAllByTestId('submission-dot')).toHaveLength(6)
-    expect(within(row).getAllByTestId('submission-dot').every(dot => !dot.classList.contains('on'))).toBe(true)
-    expect(within(row).queryByRole('button', { name: '揭晓' })).toBeNull()
+    const scene = await screen.findByRole('region', { name: '收私密答案' })
+    expect(scene).toHaveTextContent('暗号，还差六位')
+    expect(within(scene).queryByRole('button', { name: /按住揭晓/ })).toBeNull()
 
     const complete = createSnapshot()
     complete.session.submissionProgress = [{ ...initial, submittedCount: 6, allCollected: true }]
     publish(complete)
 
-    const fullRow = await screen.findByRole('group', { name: '暗号，已提交 6 / 6 人' })
-    expect(within(fullRow).getAllByTestId('submission-dot').every(dot => dot.classList.contains('on'))).toBe(true)
-    expect(within(fullRow).getByRole('button', { name: '揭晓' })).toBeEnabled()
+    await waitFor(() => expect(screen.getByRole('region', { name: '收私密答案' })).toHaveTextContent('都写好了'))
+    expect(screen.getByRole('button', { name: /按住揭晓/ })).toBeEnabled()
   })
 
-  it('p4s6 只在揭晓后逐位翻出真实暗号数字', async () => {
+  it('p4s6 只在揭晓后展示真实暗号数字', async () => {
     setViewport(false)
     const snapshot = createSnapshot()
     const progress = {
       submissionId: 'secret-code', title: '暗号', submittedCount: 6, requiredCount: 6,
       allCollected: true, revealed: false, unlockMaterialIds: [],
+      passcodes: [{ roleIndex: 0, code: '0419' }],
     }
     snapshot.session.submissionProgress = [progress]
     const { sent, publish } = renderHost(snapshot)
 
     fireEvent.click(await screen.findByRole('button', { name: '更多主持操作' }))
     fireEvent.click(await screen.findByRole('button', { name: '私密提交' }))
-    const row = await screen.findByRole('group', { name: '暗号，已提交 6 / 6 人' })
-    expect(within(row).queryByTestId('submission-passcodes')).toBeNull()
-    fireEvent.click(within(row).getByRole('button', { name: '揭晓' }))
+    const scene = await screen.findByRole('region', { name: '收私密答案' })
+    expect(scene).not.toHaveTextContent('0419')
+
+    vi.useFakeTimers()
+    const revealBtn = within(scene).getByRole('button', { name: /按住揭晓/ })
+    fireEvent.pointerDown(revealBtn, { button: 0, pointerId: 1 })
+    vi.advanceTimersByTime(950)
+    fireEvent.pointerUp(revealBtn, { pointerId: 1 })
+    vi.useRealTimers()
     await waitFor(() => expect(sent.some(command => command.command === 'session.reveal-submission')).toBe(true))
 
     const revealed = createSnapshot()
-    const result = Object.assign({ ...progress, revealed: true }, { passcodes: [{ roleIndex: 0, code: '0419' }] })
-    revealed.session.submissionProgress = [result]
+    revealed.session.submissionProgress = [{ ...progress, revealed: true }]
     publish(revealed)
 
-    const digits = await within(row).findByTestId('submission-passcodes')
-    await waitFor(() => expect(within(digits).getAllByTestId('passcode-digit').every(digit => digit.classList.contains('flip'))).toBe(true))
-    expect(digits).toHaveTextContent('0419')
+    await waitFor(() => expect(screen.getByRole('region', { name: '收私密答案' })).toHaveTextContent('0419'))
   })
 
   it('p4s7 逐条显示真实送达和已播放回执', async () => {
@@ -282,17 +284,20 @@ describe('主持台 p4 场景', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: '更多主持操作' }))
     fireEvent.click(await screen.findByRole('button', { name: '私密音频' }))
-    const graph = await screen.findByRole('group', { name: '私密音频送达进度' })
-    const nodes = within(graph).getAllByRole('listitem')
-    expect(nodes).toHaveLength(2)
-    expect(screen.getByText('已播放')).toBeVisible()
-    expect(nodes[0]).toHaveAttribute('aria-label', '一号位，等待收听')
-    expect(nodes[1]).toHaveAttribute('aria-label', '三号位，已播放')
-    expect(screen.getByTestId('ctrl-distributed')).toHaveTextContent('已分发')
+    const scene = await screen.findByRole('region', { name: '发专属音频' })
+    const items = within(scene).getAllByRole('listitem')
+    expect(items).toHaveLength(2)
+    expect(items[0]).toHaveTextContent('一号位')
+    expect(items[0]).toHaveTextContent('到了，还没听')
+    expect(items[1]).toHaveTextContent('三号位')
+    expect(items[1]).toHaveTextContent('听过了')
 
     const played = createSnapshot()
     played.session.privateAudio = '只给一号位的录音：已送达 · 已听完 1/1；只给三号位的录音：已送达 · 已听完 1/1'
     publish(played)
-    await waitFor(() => expect(graph.querySelector('[data-testid="private-audio-node-1"]')?.classList.contains('play')).toBe(true))
+    await waitFor(() => {
+      const updated = within(screen.getByRole('region', { name: '发专属音频' })).getAllByRole('listitem')
+      expect(updated[0]).toHaveTextContent('听过了')
+    })
   })
 })
