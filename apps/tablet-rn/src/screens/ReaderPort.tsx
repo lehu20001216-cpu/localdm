@@ -43,6 +43,7 @@ export type ReaderBinding = {
   onJump: (open: boolean) => void;
   penOpen: boolean;
   onPen: (open: boolean) => void;
+  onZoom?: (zoomed: boolean) => void;
   tip: string | null;
   showTip: (msg: string) => void;
   dismiss: () => void;
@@ -877,7 +878,7 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
       flash={b.flash}
       capture={isRole ? { busy: captureBusy, actions: CAPTURE_ACTIONS, onAction: handleCaptureAction } : null}
       exporting={exporting}
-      onZoom={zoomed => app.toggleImmersive(zoomed)}
+      onZoom={zoomed => (b.onZoom ? b.onZoom(zoomed) : app.toggleImmersive(zoomed))}
       tip={b.tip}
       status={status}
       overlay={

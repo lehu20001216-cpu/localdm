@@ -394,6 +394,13 @@ export function ReaderScreen({
     sourcePage,
   ]);
 
+  const handleOpenFullscreen = useCallback((p: boolean) => {
+    app.toggleImmersive(p);
+  }, [app]);
+  const handleZoomChange = useCallback((p: boolean) => {
+    handleOpenFullscreen(p);
+  }, [handleOpenFullscreen]);
+
   const flash = flashTick > 0 && displayPage > 0 ? { num: displayPage, tick: flashTick } : null;
 
   return (
@@ -417,6 +424,7 @@ export function ReaderScreen({
         onJump: setJumpVisible,
         penOpen: penBarOpen,
         onPen: setPenVisible,
+        onZoom: handleZoomChange,
         tip: toastMsg,
         showTip: showToast,
         dismiss: dismissToast,
