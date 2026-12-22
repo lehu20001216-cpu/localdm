@@ -1,3 +1,4 @@
+import type { ImageSource } from 'expo-image';
 import * as Haptics from 'expo-haptics';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image, Platform } from 'react-native';
@@ -5,22 +6,22 @@ import { useAppState } from '../data/AppStateContext';
 import { useClueBookmarks } from '../data/clueBookmarks';
 import { resolveImageSource } from '../data/fakeAssets';
 import { cardFaceAspectRatio } from '../data/models';
-import { cardImageSource, cardThumbImageSource, isCardFaceVisible } from '../data/pageImages';
+import { cardImageSource, cardThumbImageSource, isCardFaceVisible, seatImageSource } from '../data/pageImages';
 import { getPref, setPref } from '../data/storage';
 import { useAppReducedMotion } from '../theme/motion';
 import { matchesClue, resolveClueGroupLabel } from '../utils/clueIndex';
 import { playSfx } from '../utils/sfx';
-import { CluesView, type CluesViewProps } from '../v2/CluesView';
-import type { ClueImage, V2Clue } from '../v2/ClueCard';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
+import type { Clue, ClueImage, Owner } from '../v3/clueLayout';
+import { Clues, type CluesProps } from '../v3/Clues';
 import { useSessionFrame } from './ReaderPort';
 import { clueBookmarkScope, comparisonScope, orderCards } from './utils/clueBindings';
-import { useClueZoomCardActions } from './utils/useClueZoomCardActions';
+import { useV3ClueActions } from './utils/useClueZoomCardActions';
 import { V2Screen } from './V2Screen';
 
 type Options = { justReconnected?: boolean; onDevices?: () => void; status?: React.ReactNode };
-type Layout = CluesViewProps['layout'];
+type Layout = CluesProps['layout'];
 let cachedLayout: Layout = 'fan';
 
 function tap() {
@@ -31,7 +32,7 @@ function tap() {
 export function CardsScreen(props: Options) {
   const app = useAppState();
   const scope = comparisonScope(app);
-  // 老界面的待配对卡、搜索结果、发牌提醒都不能跟着换机、换局或重领。
+  // 换机、换局或重领角色时靠换 key 重置 v3/Clues 内部状态。
   return <V2Screen><TableCards key={scope} scope={scope} {...props} /></V2Screen>;
 }
 
@@ -85,6 +86,11 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
   const [fresh, setFresh] = useState(() => new Set<string>());
   const [toast, setToast] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showTip = useCallback((message: string, ms = 2400) => {
+    setToast(message);
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setToast(null), ms);
+  }, []);
   const previous = useRef(byId);
   useEffect(() => {
     const arrived = [...byId.keys()].filter(id => !previous.current.has(id));
@@ -95,10 +101,8 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
     if (Platform.OS !== 'web') {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)?.catch(() => {});
     }
-    setToast('主持人发来 ' + arrived.length + ' 张线索');
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setToast(null), 2800);
-  }, [byId]);
+    showTip('主持人发来 ' + arrived.length + ' 张线索', 2800);
+  }, [byId, showTip]);
   useEffect(() => () => { if (timer.current !== null) clearTimeout(timer.current); }, []);
 
   const empty = available.length === 0;
@@ -116,6 +120,19 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
     return () => clearTimeout(reveal);
   }, [empty, dealt, reduced]);
 
+  const myRoleId = app.catalog.mine || app.myRoleId || null;
+  const { roleById, people } = useMemo(() => {
+    const roles = app.catalog.roles ?? [];
+    const map = new Map<string, Owner>();
+    const list: { name: string; face: ImageSource | null }[] = [];
+    for (const r of roles) {
+      const face: ImageSource | null = r.seatImage ? seatImageSource(app.api, r.seatImage) ?? null : null;
+      map.set(r.roleId, { id: r.roleId, name: r.displayName, face, mine: r.roleId === myRoleId });
+      list.push({ name: r.displayName, face });
+    }
+    return { roleById: map, people: list };
+  }, [app.api, app.catalog.roles, myRoleId]);
+
   const bookmarkScope = clueBookmarkScope(app);
   const { bookmarkedIds, toggleBookmark } = useClueBookmarks(bookmarkScope);
   // app.cardViews 为原地更新的 Map。仅在可见卡片状态变化时更新对象，
@@ -125,22 +142,26 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
     return Number(view.showBack) + 2 * Number(view.seen);
   }).join('');
   const cardInspectionRevision = app.cardInspectionRevision;
-  const clues = useMemo<V2Clue[]>(() => {
+  const clues = useMemo<Clue[]>(() => {
     void cardInspectionRevision;
+    const groupOrder = new Map<string, number>();
     return available.map((card, i) => {
       const id = card.cardId;
       const bits = Number(faces[i]);
       const seen = (bits & 2) !== 0;
+      const order = (groupOrder.get(card.groupName) ?? 0) + 1;
+      groupOrder.set(card.groupName, order);
+      const owner = card.recipientRoleId ? roleById.get(card.recipientRoleId) ?? null : null;
       return {
-        id, group: card.groupName, order: card.sourceOrder,
+        id, group: card.groupName, order,
         ratio: cardFaceAspectRatio(card, false), backRatio: cardFaceAspectRatio(card, true),
         hasBack: card.hasBack, showBack: (bits & 1) !== 0,
         opened: app.hasInspectedCard(id), seen, fresh: !seen && fresh.has(id),
         bookmarked: bookmarkedIds.has(id),
-        recipientRoleId: card.recipientRoleId ?? null,
+        owner,
       };
     });
-  }, [available, faces, app, cardInspectionRevision, fresh, bookmarkedIds]);
+  }, [available, faces, app, cardInspectionRevision, fresh, bookmarkedIds, roleById]);
 
   const currentCard = useCallback((id: string) => {
     if (app.readerAuthorizationPending || scope !== comparisonScope(app)) return undefined;
@@ -153,15 +174,13 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
       ? cardThumbImageSource(app, id, side) : cardImageSource(app, id, side));
     return (typeof source === 'number' ? Image.resolveAssetSource(source) : source) ?? null;
   }, [app, currentCard]);
-  const matches = useCallback((clue: V2Clue, query: string) => {
+  const matches = useCallback((clue: Clue, query: string) => {
     const card = byId.get(clue.id);
     return !!card && matchesClue(card, query, clue.opened);
   }, [byId]);
   const showSyncToast = useCallback(() => {
-    setToast('正在同步本局权限，请稍候');
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setToast(null), 2400);
-  }, []);
+    showTip('正在同步本局权限，请稍候', 2400);
+  }, [showTip]);
   const onFlip = useCallback((id: string) => {
     if (!currentCard(id)) {
       if (app.readerAuthorizationPending) showSyncToast();
@@ -170,7 +189,7 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
     if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)?.catch(() => {});
     void app.recordCardView(id, { showBack: !app.cardView(id).showBack });
   }, [app, currentCard, showSyncToast]);
-  const onToggleSeen = useCallback((id: string) => {
+  const onSeen = useCallback((id: string) => {
     if (!currentCard(id)) {
       if (app.readerAuthorizationPending) showSyncToast();
       return;
@@ -178,7 +197,7 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
     playSfx('tap');
     void app.toggleCardSeen(id);
   }, [app, currentCard, showSyncToast]);
-  const onToggleBookmark = useCallback((id: string) => {
+  const onBookmark = useCallback((id: string) => {
     if (!currentCard(id)) {
       if (app.readerAuthorizationPending) showSyncToast();
       return;
@@ -213,19 +232,38 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
   useEffect(() => () => onViewer(false), [onViewer]);
 
   const { frame, seatModal, controls } = useSessionFrame(justReconnected ?? false, onDevices ?? (() => {}));
-  const cardActions = useClueZoomCardActions(app);
+  const actions = useV3ClueActions(app, { resolveGroupName, onTip: showTip });
   const modalOpen = controls.settings.visible || seatModal.visible;
 
   return (
-    <>
-      <CluesView frame={frame} clues={dealt ? clues : []} groups={groups} groupName={resolveGroupName}
-        image={image} matches={matches} layout={layout} onLayout={chooseLayout}
-        onFlip={onFlip} onToggleSeen={onToggleSeen} onToggleBookmark={onToggleBookmark} onShown={onShown} onViewer={onViewer}
-        scope={scope} openId={dealt ? app.pendingFocusCardId : null}
-        onOpened={onOpened} toast={toast} cardActions={cardActions} />
-      {!app.cardViewerOpen && !viewerOpen && !modalOpen && status}
-      <ReadingSettingsModal {...controls.settings} />
-      <RoleSeatModal {...seatModal} />
-    </>
+    <Clues
+      key={scope}
+      frame={frame}
+      clues={dealt ? clues : []}
+      groups={groups}
+      groupName={resolveGroupName}
+      people={people}
+      image={image}
+      matches={matches}
+      layout={layout}
+      onLayout={chooseLayout}
+      onFlip={onFlip}
+      onSeen={onSeen}
+      onBookmark={onBookmark}
+      onShown={onShown}
+      onViewer={onViewer}
+      openId={dealt ? app.pendingFocusCardId : null}
+      onOpened={onOpened}
+      actions={actions}
+      tip={toast}
+      loading={!dealt && app.readerAuthorizationPending}
+      status={!app.cardViewerOpen && !viewerOpen && !modalOpen ? status : null}
+      overlay={
+        <>
+          <ReadingSettingsModal {...controls.settings} />
+          <RoleSeatModal {...seatModal} />
+        </>
+      }
+    />
   );
 }
