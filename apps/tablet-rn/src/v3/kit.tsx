@@ -1,6 +1,6 @@
 import { Image, type ImageSource } from 'expo-image';
 import React, { useEffect, useId, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View, type PressableProps, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View, type PressableProps, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useDerivedValue, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { useAndroidBack } from '../components/androidSystemUi';
@@ -171,8 +171,10 @@ export function Panel({ visible, title, onClose, testID, footer, children }: Omi
           <Text id={id} nativeID={id} accessibilityRole="header" style={{ flex: 1, fontFamily: SONG, fontWeight: '700', fontSize: 30, lineHeight: 40, color: c.fg }}>{title}</Text>
           <IconButton testID={testID && `${testID}-close`} icon="x" label="关闭" onPress={onClose} />
         </View>
-        <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flex: 1 }}>{children}</ScrollView>
-        {footer}
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flex: 1 }}>{children}</ScrollView>
+          {footer}
+        </KeyboardAvoidingView>
       </Animated.View>
     </WebDialogContainer>
   );
