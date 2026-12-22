@@ -224,11 +224,12 @@ export function SidePanel({ title, note, onClose, children }: { title: string; n
 /** 公开过的线索，点开放大。取不到图就只写名字。 */
 export function ClueWall({ clues, empty = '还没有公开的线索' }: { clues: readonly { id: string; name: string; image: string | null }[]; empty?: string }) {
   const [open, setOpen] = useState<string | null>(null)
+  const [broken, setBroken] = useState<readonly string[]>([])
   const zoomed = clues.find(clue => clue.id === open)
   if (!clues.length) return <p className="none">{empty}</p>
   return <>
-    <ul className="wall">{clues.map(clue => <li key={clue.id}>{clue.image
-      ? <button type="button" aria-label={`放大${clue.name}`} onClick={() => setOpen(clue.id)}><img className="cd" src={clue.image} alt="" draggable={false} /><span>{clue.name}</span></button>
+    <ul className="wall">{clues.map(clue => <li key={clue.id}>{clue.image && !broken.includes(clue.image)
+      ? <button type="button" aria-label={`放大${clue.name}`} onClick={() => setOpen(clue.id)}><img className="cd" src={clue.image} alt="" draggable={false} onError={() => setBroken(old => [...old, clue.image!])} /><span>{clue.name}</span></button>
       : <span className="bk">{clue.name}</span>}</li>)}</ul>
     {zoomed?.image && <Pop modal label={zoomed.name} className="big0" onClose={() => setOpen(null)}>
       <img src={zoomed.image} alt={zoomed.name} draggable={false} />

@@ -84,7 +84,7 @@ public sealed class PcWebViewHostPerfTests
 
             const string firstText = "合成首条：保持模型请求忙碌";
             var sent = await browser.ExecuteScriptAsync("""
-                (()=>{const input=document.querySelector('textarea[aria-label="主持输入"]');
+                (()=>{const input=document.querySelector('textarea[aria-label="对主持人说"]');
                 if(!input)return 'missing-input';const set=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;
                 set.call(input,'合成首条：保持模型请求忙碌');input.dispatchEvent(new Event('input',{bubbles:true}));
                 requestAnimationFrame(()=>{const button=document.querySelector('button[aria-label="发送"]');
@@ -109,7 +109,7 @@ public sealed class PcWebViewHostPerfTests
                 {
                     await WaitForSelectorAsync(browser, "button[aria-label='发送']", TimeSpan.FromSeconds(5));
                     await browser.ExecuteScriptAsync("""
-                        (()=>{const input=document.querySelector('textarea[aria-label="主持输入"]');
+                        (()=>{const input=document.querySelector('textarea[aria-label="对主持人说"]');
                         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'朗读中追问');
                         input.dispatchEvent(new Event('input',{bubbles:true}));})()
                         """);
@@ -332,7 +332,7 @@ public sealed class PcWebViewHostPerfTests
         (()=>{
           const m=window.__p104={phase:'idle',phaseStarted:performance.now(),last:null,idle:{gaps:[],states:[],subtitles:[]},speech:{gaps:[],states:[],subtitles:[]},longTaskObserverSupported:PerformanceObserver.supportedEntryTypes.includes('longtask')};
           m.begin=name=>{m.phase=name;m.phaseStarted=performance.now();m.last=null};m.stop=()=>{m[m.phase].durationMs=performance.now()-m.phaseStarted;m.phase='transition';m.last=null};
-          const frame=now=>{const b=m[m.phase];if(b){if(m.last!==null)b.gaps.push(now-m.last);b.durationMs=now-m.phaseStarted;const wave=document.querySelector('[data-testid="host-speech-wave"]');const state=wave?.getAttribute('aria-label')||'idle';const subtitle=document.querySelector('[data-testid="current-speech-sentence"]')?.textContent?.trim()||'';if(b.states.at(-1)!==state)b.states.push(state);if(subtitle&&b.subtitles.at(-1)!==subtitle)b.subtitles.push(subtitle);}m.last=now;requestAnimationFrame(frame)};
+          const frame=now=>{const b=m[m.phase];if(b){if(m.last!==null)b.gaps.push(now-m.last);b.durationMs=now-m.phaseStarted;const state=document.querySelector('[data-testid="v3-host"] button[aria-label="停止朗读"]')?.getAttribute('aria-label')||'idle';const subtitle=document.querySelector('[data-testid="v3-host"] .stage .say')?.textContent?.trim()||'';if(b.states.at(-1)!==state)b.states.push(state);if(subtitle&&b.subtitles.at(-1)!==subtitle)b.subtitles.push(subtitle);}m.last=now;requestAnimationFrame(frame)};
           if(m.longTaskObserverSupported)new PerformanceObserver(list=>{const b=m[m.phase];if(b)for(const entry of list.getEntries())b.longTasks=(b.longTasks||[]).concat(entry.duration)}).observe({type:'longtask'});
           requestAnimationFrame(frame);
           window.__p104Read=()=>{const out={longTaskObserverSupported:m.longTaskObserverSupported,viewport:[innerWidth,innerHeight],devicePixelRatio};for(const key of ['idle','speech']){const gaps=m[key].gaps.slice().sort((a,b)=>a-b);const percentile=p=>gaps.length?gaps[Math.min(gaps.length-1,Math.floor((gaps.length-1)*p))]:null;out[key]={durationMs:m[key].durationMs,frames:gaps.length,frameGapMs:{p50:percentile(.5),p95:percentile(.95),p99:percentile(.99),max:gaps.length?gaps[gaps.length-1]:null},longTasks:(m[key].longTasks||[]).length,longTaskMs:(m[key].longTasks||[]).reduce((a,b)=>a+b,0),states:m[key].states,subtitles:m[key].subtitles};}return out};
@@ -357,7 +357,7 @@ public sealed class PcWebViewHostPerfTests
         var deadline = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < deadline)
         {
-            if (await browser.ExecuteScriptAsync("!!document.querySelector('[data-testid=production-app]')&&!!document.querySelector('[data-testid=topbar]')") == "true") return;
+            if (await browser.ExecuteScriptAsync("!!document.querySelector('[data-testid=production-app]')&&!!document.querySelector('[data-testid=topbar],[data-testid=v3-host]')") == "true") return;
             await Task.Delay(100);
         }
         Assert.Fail("生产 React 主持树未在 WebView2 中就绪。");

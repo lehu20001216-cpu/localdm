@@ -103,18 +103,10 @@ public sealed class PcRebuildShellRuntimeTests
                 do
                 {
                     raw = await browser.ExecuteScriptAsync("""
-                        (()=>{const chat=document.querySelector('[data-testid="chat-scroll"]');if(!chat)return null;
-                        const r=chat.getBoundingClientRect();
-                        const subtitle=document.querySelector('[data-testid="current-subtitle"]');
-                        const composerEl=document.querySelector('[data-testid="composer"]');
-                        const stage=document.getElementById('dm-v2');
-                        let top=r.top,bottom=r.bottom;
-                        if(stage&&subtitle&&composerEl){
-                          const sr=subtitle.getBoundingClientRect();
-                          const cr=composerEl.getBoundingClientRect();
-                          if(r.height>0&&sr.height>0&&cr.top>sr.top){top=Math.min(r.top,sr.top);bottom=Math.max(r.bottom,sr.bottom,cr.top);}
-                        }
-                        return {visible:Math.max(0,Math.min(innerHeight,bottom)-Math.max(0,top)),
+                        (()=>{const host=document.querySelector('[data-testid="v3-host"]'),words=host?.querySelector('.stage .say,.read');if(!words)return null;
+                        const composerEl=host.querySelector('textarea[aria-label="对主持人说"]');
+                        const top=host.querySelector('header').getBoundingClientRect().bottom,end=composerEl?.getBoundingClientRect().top??innerHeight;
+                        return {visible:words.getBoundingClientRect().top<end?Math.min(innerHeight,end)-Math.max(0,top):0,
                         width:innerWidth,documentWidth:document.documentElement.scrollWidth,
                         composer:!!composerEl,
                         production:!!document.querySelector('[data-testid="production-app"]')};})()
