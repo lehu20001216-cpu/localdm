@@ -46,6 +46,8 @@ export interface TimelineProps {
   /** 打开这个人的笔记 */
   onPerson: (id: string) => void;
   tip?: string | null;
+  /** 设置、座位、笔记这类整屏弹窗 */
+  overlay?: React.ReactNode;
 }
 
 /** 点了菜单里的「拉长」「挪到别处」「框一块」以后，下一次点格子是在选地方 */
@@ -183,7 +185,10 @@ export function Timeline(p: TimelineProps) {
         <IconButton testID="line-add" icon="addUser" label="加一个人" onPress={() => { setSpot(null); setMenu(menu?.kind === 'add' ? null : { kind: 'add' }); }} />
         <IconButton testID="line-more" icon="more" label="更多" onPress={() => { setSpot(null); setMenu(menu?.kind === 'more' ? null : { kind: 'more' }); }} />
       </>}
-      overlay={!!tip && <View pointerEvents="none" accessibilityLiveRegion="polite" style={[styles.tip, { top: main.top + 20 }]}><Mark testID="line-tip">{tip}</Mark></View>}>
+      overlay={<>
+        {!!tip && <View pointerEvents="none" accessibilityLiveRegion="polite" style={[styles.tip, { top: main.top + 20 }]}><Mark testID="line-tip">{tip}</Mark></View>}
+        {p.overlay}
+      </>}>
       <View style={{ flex: 1, marginLeft: 24, overflow: 'hidden' }}>
         <View style={{ height: HEAD, marginLeft: nameW, overflow: 'hidden', zIndex: 1 }}>
           <Animated.View style={[{ width, height: HEAD }, follow]}>
