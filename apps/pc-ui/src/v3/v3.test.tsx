@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { fitScreen, Hold, Pop } from './kit'
 import { ClockStart, clockText, Reading, type ClockProps } from './HostClock'
 import { CoverPage, FilesTab, Originals, OverviewTab, PagesTab, PageViewer, RoleSheet, type Page } from './Originals'
+import { FlowStep, FolderStep, GiveStep, ReadStep, SortStep, type Phase, type SortGroup } from './Import'
 import { arrange, Boot, Library, type Book, type LibraryProps } from './Library'
 import { AnswersScene, GuidePanel, ProgressPanel, Proposal, SendCluePanel, TruthScene, WhisperScene, type Answers, type Whisper } from './HostScenes'
 import { LogPanel, MorePanel, PhaseIndex, type LogLine } from './HostPanels'
@@ -427,4 +428,82 @@ test('选封面：没取到的不能用，一次只取一张，正中的先取',
   expect(need.mock.calls).toEqual([[1], [0]])
   fireEvent.click(screen.getByText(/用这张/))
   expect(use).toHaveBeenCalledTimes(1)
+})
+
+const RAIL = {}
+const KINDS = [{ id: 'role', label: '角色本' }, { id: 'clue', label: '线索卡' }]
+test('导入选文件夹：没选不能往下；粘贴的路径去掉引号再交出去', () => {
+  const path = vi.fn(), next = vi.fn()
+  const step = (picked?: { name: string }) => <FolderStep rail={RAIL} picked={picked} onChoose={noop} onPath={path} players={{ options: [4, 5, 6], value: 6, onPick: noop }} onNext={next} />
+  const { rerender } = render(step())
+  expect((screen.getByRole('button', { name: '下一步' }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(screen.getByText('粘贴路径'))
+  fireEvent.change(screen.getByLabelText('文件夹路径'), { target: { value: ' "D:/剧本/甲" ' } })
+  fireEvent.click(screen.getByText('用这个'))
+  expect(path).toHaveBeenCalledWith('D:/剧本/甲')
+  rerender(step({ name: '甲' }))
+  fireEvent.click(screen.getByRole('button', { name: '下一步' }))
+  expect(next).toHaveBeenCalledTimes(1)
+})
+
+test('归类：没认出来的选完还留在上面，全归好并确认空白页才放行', () => {
+  const next = vi.fn(), pick = vi.fn()
+  const step = (kind: string, ok: boolean) => {
+    const groups: SortGroup[] = [{ id: 'a', name: '杂图', kind }, { id: 'b', name: '甲', kind: 'role' }]
+    return <SortStep rail={RAIL} groups={groups} kinds={KINDS} onKind={pick} blank={{ text: '空白页不收', ok, onToggle: noop }} onNext={next} />
+  }
+  const { rerender } = render(step('', true))
+  expect((screen.getByText('还差一组') as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: '线索卡' }))
+  expect(pick).toHaveBeenCalledWith('a', 'clue')
+  rerender(step('clue', false))
+  expect(screen.getByText('杂图')).toBeTruthy()
+  expect((screen.getByText('开始读文字') as HTMLButtonElement).disabled).toBe(true)
+  rerender(step('clue', true))
+  fireEvent.click(screen.getByText('开始读文字'))
+  expect(next).toHaveBeenCalledTimes(1)
+})
+
+test('读文字：还不知道页数不报数字，停住了给重试', () => {
+  const retry = vi.fn()
+  const { rerender } = render(<ReadStep rail={RAIL} done={0} total={0} />)
+  expect(screen.getByRole('progressbar').hasAttribute('aria-valuenow')).toBe(false)
+  rerender(<ReadStep rail={{ error: { text: '组件退出了', onRetry: retry } }} done={213} total={396} onBackground={noop} />)
+  expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('54')
+  expect(screen.queryByText('放到后台继续')).toBeNull()
+  fireEvent.click(screen.getByText('重试'))
+  expect(retry).toHaveBeenCalledTimes(1)
+})
+
+test('核对流程：离开输入框才保存，没改不保存；删除要再点一次；头一环不能上移', () => {
+  const edit = vi.fn(), move = vi.fn(), del = vi.fn()
+  const phases: Phase[] = [{ id: 'a', title: '开场', kind: 'role', hint: '先说规则', canDelete: true }, { id: 'b', title: '搜证', kind: 'clue', hint: '', canDelete: true }]
+  render(<FlowStep rail={RAIL} phases={phases} kinds={KINDS} at="a" onAt={noop} onEdit={edit} onMove={move} onDelete={del} onNext={noop} />)
+  const hint = screen.getByLabelText('要点')
+  fireEvent.focus(hint); fireEvent.blur(hint)
+  expect(edit).not.toHaveBeenCalled()
+  fireEvent.focus(hint); fireEvent.change(hint, { target: { value: '先报座位' } })
+  expect(edit).not.toHaveBeenCalled()
+  fireEvent.blur(hint)
+  expect(edit).toHaveBeenCalledWith('a', 'hint', '先报座位')
+  expect((screen.getByLabelText('上移') as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(screen.getByLabelText('下移'))
+  expect(move).toHaveBeenCalledWith('a', 1)
+  fireEvent.click(screen.getByLabelText('删除搜证'))
+  expect(del).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('删掉'))
+  expect(del).toHaveBeenCalledWith('b')
+})
+
+test('分给谁：能给人也能收回，没主的不拦着收入书架', () => {
+  const give = vi.fn(), next = vi.fn()
+  render(<GiveStep rail={RAIL} own cards={[{ id: '1', name: '卡一', owner: null }]} people={[{ id: 'p', name: '甲', face: null }]} onGive={give} onNext={next} />)
+  fireEvent.click(screen.getByRole('button', { name: '卡一，还没主' }))
+  fireEvent.click(screen.getByRole('button', { name: /甲$/ }))
+  expect(give).toHaveBeenCalledWith('1', 'p')
+  fireEvent.click(screen.getByRole('button', { name: '卡一，还没主' }))
+  fireEvent.click(screen.getByText('开局时选'))
+  expect(give).toHaveBeenLastCalledWith('1', null)
+  fireEvent.click(screen.getByText('收入书架'))
+  expect(next).toHaveBeenCalledTimes(1)
 })

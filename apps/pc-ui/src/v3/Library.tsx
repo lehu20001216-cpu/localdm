@@ -192,6 +192,8 @@ export interface LibraryProps {
   page?: ReactNode
   /** 顶栏左边换成返回（选封面时） */
   onBack?: () => void
+  /** 导入时写「不导了」 */
+  backLabel?: string
   children?: ReactNode
 }
 
@@ -208,7 +210,7 @@ export function Library(p: LibraryProps) {
     onDrop: (event: DragEvent) => { event.preventDefault(); setOver(false); p.onDrop?.(event.dataTransfer) },
   }
   return <Screen tone={p.tone} data-testid="v3-library">{narrow => <>
-    <PageTop {...p.top} page="library" back={p.onBack && <button type="button" className="tx" onClick={p.onBack}><Icon name="prev" />返回</button>} />
+    <PageTop {...p.top} page="library" back={p.onBack && <button type="button" className="tx" onClick={p.onBack}>{!p.backLabel && <Icon name="prev" />}{p.backLabel ?? '返回'}</button>} />
     {p.page ? <main className="lib">{p.page}</main> : <main className="lib" {...drop}>
       {p.all.open && p.books?.length ? <AllBooks books={p.books} picked={p.picked} onClose={() => p.all.onToggle(false)}
         onPick={id => { p.onPick(id); p.all.onToggle(false) }} />
