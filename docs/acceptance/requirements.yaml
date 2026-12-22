@@ -2495,113 +2495,140 @@ requirements:
     status: 未完成
   - id: REQ-0685
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 D4，平板线索）屏 t20「线索」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t20 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/t20.webp 同尺寸并排看，布局、字级、颜色、构件一致：按来源摞成一叠叠，点一叠就摊开。没看过的带黄点。原有功能仍点得到：网格和横滑两种看法、已看过。新开发：专属卡写明是谁的
+    when: 用验收方在 src/v3/Clues.tsx 写好的 t20 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/t20.webp 同尺寸并排看，布局、字级、颜色、构件一致：按来源摞成一叠叠，点一叠就摊开。没看过的带黄点。原有功能仍点得到：网格和横滑两种看法、已看过。新开发：专属卡写明是谁的。owner 从卡的 recipientRoleId 对到角色，mine 看是不是自己的角色；没有 recipientRoleId 就不传。onShown 只在图面真的露出来时报「看过」，合着的不报。旧的扇形和网格偏好照样记得住
     allowed_paths:
-    - apps/tablet-rn/src/v2/CluesView.tsx
-    - apps/tablet-rn/src/v2/ClueZoom.tsx
-    - apps/tablet-rn/src/v2/ClueCard.tsx
     - apps/tablet-rn/src/screens/CardsScreen.tsx
     - apps/tablet-rn/src/screens/CardStage.tsx
+    - apps/tablet-rn/src/screens/utils/useClueZoomCardActions.ts
+    - apps/tablet-rn/src/screens/Shell.tsx
+    - apps/tablet-rn/src/v2/CluesView.tsx
+    - apps/tablet-rn/src/v2/ClueCard.tsx
+    - apps/tablet-rn/src/v2/ClueZoom.tsx
+    - apps/tablet-rn/src/data/clueBookmarks.ts
+    - apps/tablet-rn/src/data/appState.ts
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
     status: 未完成
   - id: REQ-0686
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 D4，平板线索）屏 t21「全部铺开」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t21 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/t21.webp 同尺寸并排看，布局、字级、颜色、构件一致：专属的卡写明是谁的，别人的先盖着，免得看错。想看还是能翻。
+    when: 用验收方在 src/v3/Clues.tsx 写好的 t21 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/t21.webp 同尺寸并排看，布局、字级、颜色、构件一致：专属的卡写明是谁的，别人的先盖着，免得看错。想看还是能翻。专属卡不加门槛，别人的点了照样能翻
     allowed_paths:
-    - apps/tablet-rn/src/v2/CluesView.tsx
-    - apps/tablet-rn/src/v2/ClueZoom.tsx
-    - apps/tablet-rn/src/v2/ClueCard.tsx
     - apps/tablet-rn/src/screens/CardsScreen.tsx
     - apps/tablet-rn/src/screens/CardStage.tsx
+    - apps/tablet-rn/src/screens/utils/useClueZoomCardActions.ts
+    - apps/tablet-rn/src/screens/Shell.tsx
+    - apps/tablet-rn/src/v2/CluesView.tsx
+    - apps/tablet-rn/src/v2/ClueCard.tsx
+    - apps/tablet-rn/src/v2/ClueZoom.tsx
+    - apps/tablet-rn/src/data/clueBookmarks.ts
+    - apps/tablet-rn/src/data/appState.ts
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
     status: 未完成
   - id: REQ-0687
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 D4，平板线索）屏 t22「找线索」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t22 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/t22.webp 同尺寸并排看，布局、字级、颜色、构件一致：搜的是卡上的字。还能只看没翻过的、收藏的、某个人的。原有功能仍点得到：收藏、按人、按回合筛选
+    when: 用验收方在 src/v3/Clues.tsx 写好的 t22 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/t22.webp 同尺寸并排看，布局、字级、颜色、构件一致：搜的是卡上的字。还能只看没翻过的、收藏的、某个人的。原有功能仍点得到：收藏、按人、按回合筛选。另有「翻过的」。matches 沿用现在的搜索规则，搜不到没翻开的卡上的字
     allowed_paths:
-    - apps/tablet-rn/src/v2/CluesView.tsx
-    - apps/tablet-rn/src/v2/ClueZoom.tsx
-    - apps/tablet-rn/src/v2/ClueCard.tsx
     - apps/tablet-rn/src/screens/CardsScreen.tsx
     - apps/tablet-rn/src/screens/CardStage.tsx
+    - apps/tablet-rn/src/screens/utils/useClueZoomCardActions.ts
+    - apps/tablet-rn/src/screens/Shell.tsx
+    - apps/tablet-rn/src/v2/CluesView.tsx
+    - apps/tablet-rn/src/v2/ClueCard.tsx
+    - apps/tablet-rn/src/v2/ClueZoom.tsx
+    - apps/tablet-rn/src/data/clueBookmarks.ts
+    - apps/tablet-rn/src/data/appState.ts
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
     status: 未完成
   - id: REQ-0688
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 D4，平板线索）屏 t23「看一张」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t23 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/t23.webp 同尺寸并排看，布局、字级、颜色、构件一致：卡占满屏高，点一下翻面，操作收成右边四个图标。原有功能仍点得到：双指缩放、旋转、前后张、点空白关闭
+    when: 用验收方在 src/v3/ClueViewer.tsx 写好的 t23 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/t23.webp 同尺寸并排看，布局、字级、颜色、构件一致：卡占满屏高，点一下翻面，操作收成右边四个图标。原有功能仍点得到：双指缩放、旋转、前后张、点空白关闭。看着的卡被收回时传 recalled，停在原处，不跳走。看大图时照旧进沉浸，关上还原
     allowed_paths:
-    - apps/tablet-rn/src/v2/CluesView.tsx
-    - apps/tablet-rn/src/v2/ClueZoom.tsx
-    - apps/tablet-rn/src/v2/ClueCard.tsx
     - apps/tablet-rn/src/screens/CardsScreen.tsx
     - apps/tablet-rn/src/screens/CardStage.tsx
+    - apps/tablet-rn/src/screens/utils/useClueZoomCardActions.ts
+    - apps/tablet-rn/src/screens/Shell.tsx
+    - apps/tablet-rn/src/v2/CluesView.tsx
+    - apps/tablet-rn/src/v2/ClueCard.tsx
+    - apps/tablet-rn/src/v2/ClueZoom.tsx
+    - apps/tablet-rn/src/data/clueBookmarks.ts
+    - apps/tablet-rn/src/data/appState.ts
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
     status: 未完成
   - id: REQ-0689
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 D4，平板线索）屏 t24「更多」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t24 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/t24.webp 同尺寸并排看，布局、字级、颜色、构件一致：菜单贴着按钮打开，四件事：给大家、给一个人、贴黑板、放时间线。原有功能仍点得到：标为已看过和取消、收藏
+    when: 用验收方在 src/v3/ClueViewer.tsx 写好的 t24 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/t24.webp 同尺寸并排看，布局、字级、颜色、构件一致：菜单贴着按钮打开，四件事：给大家、给一个人、贴黑板、放时间线。原有功能仍点得到：标为已看过和取消、收藏；「更多」里另有问主持人、转一下、合上这张。rows 只放现在真能做的事，做不了的不放。私下给人的结果原样写回 message
     allowed_paths:
-    - apps/tablet-rn/src/v2/CluesView.tsx
-    - apps/tablet-rn/src/v2/ClueZoom.tsx
-    - apps/tablet-rn/src/v2/ClueCard.tsx
     - apps/tablet-rn/src/screens/CardsScreen.tsx
     - apps/tablet-rn/src/screens/CardStage.tsx
+    - apps/tablet-rn/src/screens/utils/useClueZoomCardActions.ts
+    - apps/tablet-rn/src/screens/Shell.tsx
+    - apps/tablet-rn/src/v2/CluesView.tsx
+    - apps/tablet-rn/src/v2/ClueCard.tsx
+    - apps/tablet-rn/src/v2/ClueZoom.tsx
+    - apps/tablet-rn/src/data/clueBookmarks.ts
+    - apps/tablet-rn/src/data/appState.ts
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
     status: 未完成
   - id: REQ-0690
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 D4，平板线索）屏 t25「谁提过它」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t25 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/t25.webp 同尺寸并排看，布局、字级、颜色、构件一致：卡挪到左边，右边写谁在哪提过它，还能给它记一笔。
+    when: 用验收方在 src/v3/ClueViewer.tsx 写好的 t25 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/t25.webp 同尺寸并排看，布局、字级、颜色、构件一致：卡挪到左边，右边写谁在哪提过它，还能给它记一笔。记录来自对话、私聊和自己的笔记，点一条跳到原处。onNote 存成功才返回 true
     allowed_paths:
-    - apps/tablet-rn/src/components/CardRelatedRecordsSheet.tsx
-    - apps/tablet-rn/src/v2/CluesView.tsx
-    - apps/tablet-rn/src/v2/ClueZoom.tsx
-    - apps/tablet-rn/src/v2/ClueCard.tsx
     - apps/tablet-rn/src/screens/CardsScreen.tsx
     - apps/tablet-rn/src/screens/CardStage.tsx
+    - apps/tablet-rn/src/screens/utils/useClueZoomCardActions.ts
+    - apps/tablet-rn/src/screens/Shell.tsx
+    - apps/tablet-rn/src/v2/CluesView.tsx
+    - apps/tablet-rn/src/v2/ClueCard.tsx
+    - apps/tablet-rn/src/v2/ClueZoom.tsx
+    - apps/tablet-rn/src/data/clueBookmarks.ts
+    - apps/tablet-rn/src/data/appState.ts
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
     status: 未完成
   - id: REQ-0691
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 D4，平板线索）屏 t26「并排」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t26 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/t26.webp 同尺寸并排看，布局、字级、颜色、构件一致：两张都放到最大，只留「换一张」。
+    when: 用验收方在 src/v3/ClueViewer.tsx 写好的 t26 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/t26.webp 同尺寸并排看，布局、字级、颜色、构件一致：两张都放到最大，只留「换一张」。并排里去掉旧的缩放按钮和「标为看过」，用手指放大，标看过在单张里点
     allowed_paths:
-    - apps/tablet-rn/src/v2/CluesView.tsx
-    - apps/tablet-rn/src/v2/ClueZoom.tsx
-    - apps/tablet-rn/src/v2/ClueCard.tsx
     - apps/tablet-rn/src/screens/CardsScreen.tsx
     - apps/tablet-rn/src/screens/CardStage.tsx
+    - apps/tablet-rn/src/screens/utils/useClueZoomCardActions.ts
+    - apps/tablet-rn/src/screens/Shell.tsx
+    - apps/tablet-rn/src/v2/CluesView.tsx
+    - apps/tablet-rn/src/v2/ClueCard.tsx
+    - apps/tablet-rn/src/v2/ClueZoom.tsx
+    - apps/tablet-rn/src/data/clueBookmarks.ts
+    - apps/tablet-rn/src/data/appState.ts
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -2940,16 +2967,20 @@ requirements:
     status: 未完成
   - id: REQ-0716
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 D4，平板线索）屏 t20v「线索 · 竖」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t20v 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/t20v.webp 同尺寸并排看，布局、字级、颜色、构件一致：两列摆齐，一叠叠在底下换。原有功能仍点得到：网格和横滑两种看法、已看过。新开发：专属卡写明是谁的
+    when: 用验收方在 src/v3/Clues.tsx 写好的 t20v 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/t20v.webp 同尺寸并排看，布局、字级、颜色、构件一致：两列摆齐，一叠叠在底下换。原有功能仍点得到：网格和横滑两种看法、已看过。新开发：专属卡写明是谁的。owner 从卡的 recipientRoleId 对到角色，mine 看是不是自己的角色；没有 recipientRoleId 就不传
     allowed_paths:
-    - apps/tablet-rn/src/v2/CluesView.tsx
-    - apps/tablet-rn/src/v2/ClueZoom.tsx
-    - apps/tablet-rn/src/v2/ClueCard.tsx
     - apps/tablet-rn/src/screens/CardsScreen.tsx
     - apps/tablet-rn/src/screens/CardStage.tsx
+    - apps/tablet-rn/src/screens/utils/useClueZoomCardActions.ts
+    - apps/tablet-rn/src/screens/Shell.tsx
+    - apps/tablet-rn/src/v2/CluesView.tsx
+    - apps/tablet-rn/src/v2/ClueCard.tsx
+    - apps/tablet-rn/src/v2/ClueZoom.tsx
+    - apps/tablet-rn/src/data/clueBookmarks.ts
+    - apps/tablet-rn/src/data/appState.ts
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -3062,16 +3093,20 @@ requirements:
     status: 未完成
   - id: REQ-0725
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 D4，平板线索）屏 t55「换一本，线索」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t55 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/t55.webp 同尺寸并排看，布局、字级、颜色、构件一致：横卡按横的摆。每张都有主人，就按人分，自己的排最前。原有功能仍点得到：网格和横滑两种看法、已看过。新开发：专属卡写明是谁的
+    when: 用验收方在 src/v3/Clues.tsx 写好的 t55 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/t55.webp 同尺寸并排看，布局、字级、颜色、构件一致：横卡按横的摆。每张都有主人，就按人分，自己的排最前。原有功能仍点得到：网格和横滑两种看法、已看过。新开发：专属卡写明是谁的。owner 从卡的 recipientRoleId 对到角色，mine 看是不是自己的角色；没有 recipientRoleId 就不传
     allowed_paths:
-    - apps/tablet-rn/src/v2/CluesView.tsx
-    - apps/tablet-rn/src/v2/ClueZoom.tsx
-    - apps/tablet-rn/src/v2/ClueCard.tsx
     - apps/tablet-rn/src/screens/CardsScreen.tsx
     - apps/tablet-rn/src/screens/CardStage.tsx
+    - apps/tablet-rn/src/screens/utils/useClueZoomCardActions.ts
+    - apps/tablet-rn/src/screens/Shell.tsx
+    - apps/tablet-rn/src/v2/CluesView.tsx
+    - apps/tablet-rn/src/v2/ClueCard.tsx
+    - apps/tablet-rn/src/v2/ClueZoom.tsx
+    - apps/tablet-rn/src/data/clueBookmarks.ts
+    - apps/tablet-rn/src/data/appState.ts
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
