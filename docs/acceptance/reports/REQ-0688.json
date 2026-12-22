@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0688",
+  "claims": [
+    {
+      "statement": "已通过 CardsScreen.tsx 接通第三版 src/v3/ClueViewer 单张放大查看：保持打开大图进入沉浸、关闭或卸载自动还原沉浸状态，保持单面卡翻面与 onShown 双重守卫，并在卡片被主持人收回（含收回最后一张卡）时不卸载 Clues，使大图原地停留并显示「主持人收回了这张」。沙盒已完成 tsc、eslint 与全量 Android Jest 回归，待真机加载真实剧本核对 t23 截图与收回停留表现。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0685/sandbox-verify.md"
+      ],
+      "commit": "42046a8a0162145efc019d94732975c13a5854b9",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

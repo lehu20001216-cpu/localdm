@@ -22,6 +22,9 @@ const OWN = {
   addUser: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8M19 8v6M22 11h-6',
   stack: 'M7 2h10M5 6h14M5 10h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2',
   type: 'M4 7V4h16v3M9 20h6M12 4v16',
+  hint: 'M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5M9 18h6M10 22h4',
+  flag: 'M5 22V3M5 4h14l-3.5 5L19 14H5',
+  dig: 'M2 22v-5l5-5 5 5-5 5zM9.5 14.5 16 8M17 2l5 5-.5.5a3.5 3.5 0 0 1-5 0 3.5 3.5 0 0 1 0-5z',
 } as const;
 const BASE = ['grid', 'x', 'more', 'set', 'dev', 'find', 'undo', 'redo', 'star', 'starFill', 'cols', 're', 'flip'] as const satisfies readonly V2Icon[];
 type Extra = Extract<ExtraIconName, 'pen' | 'share' | 'mic' | 'crop' | 'hl' | 'rub' | 'trash' | 'textBox' | 'bookmark' | 'bookmarkFill'>;

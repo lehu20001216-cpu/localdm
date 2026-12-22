@@ -2,11 +2,9 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
 import Svg, { Circle, Rect } from 'react-native-svg';
 import { SONG, useV2 } from '../../../v2/theme';
-import type { MinigameThemeMode } from '../types';
 
 export interface MinigameEntryButtonProps {
   variant: 'capsule' | 'icon';
-  theme: MinigameThemeMode;
   testID?: string;
   onPress: () => void;
   style?: StyleProp<ViewStyle>;
@@ -28,7 +26,6 @@ function MinigameGridGlyph({ color, size = 16 }: { color: string; size?: number 
  */
 export function MinigameEntryButton({
   variant,
-  theme: _theme,
   testID,
   onPress,
   style,

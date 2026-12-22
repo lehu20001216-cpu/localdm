@@ -1,8 +1,7 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAndroidBack } from '../../../components/androidSystemUi';
-import { getMinigamePalette } from '../shared/palette';
-import type { MinigameThemeMode } from '../types';
+import { PALETTE as p } from '../shared/palette';
 
 export interface ThirdPartyNoticeEntry {
   name: string;
@@ -52,13 +51,11 @@ export const THIRD_PARTY_NOTICES: readonly ThirdPartyNoticeEntry[] = [
 
 export interface ThirdPartyNoticesModalProps {
   visible: boolean;
-  theme: MinigameThemeMode;
   onClose: () => void;
 }
 
 export function ThirdPartyNoticesModal({
   visible,
-  theme,
   onClose,
 }: ThirdPartyNoticesModalProps) {
   useAndroidBack(59, visible, () => {
@@ -67,20 +64,17 @@ export function ThirdPartyNoticesModal({
   });
 
   if (!visible) return null;
-  const p = getMinigamePalette(theme);
 
   return (
     <View
       testID="minigame-notices-modal"
       style={[StyleSheet.absoluteFill, styles.backdrop, { backgroundColor: p.scrim }]}
     >
+      <Pressable accessibilityLabel="关闭第三方声明" onPress={onClose} style={StyleSheet.absoluteFill} />
       <View style={[styles.dialog, { backgroundColor: p.surface, borderColor: p.cardBorder }]}>
         <View style={[styles.header, { borderBottomColor: p.cardBorder }]}>
           <View>
-            <Text style={[styles.title, { color: p.ink }]}>关于与第三方开源声明</Text>
-            <Text style={[styles.subtitle, { color: p.inkMuted }]}>
-              纯离线内置小游戏角 · 零外网请求 · 首版静音
-            </Text>
+            <Text style={[styles.title, { color: p.ink }]}>第三方声明</Text>
           </View>
           <Pressable
             testID="minigame-notices-close-btn"
@@ -143,10 +137,6 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 18,
     fontWeight: '700',
-  },
-  subtitle: {
-    fontSize: 12,
-    marginTop: 2,
   },
   closeBtn: {
     minHeight: 36,

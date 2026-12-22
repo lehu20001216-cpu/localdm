@@ -60,8 +60,13 @@ function DevBridgeShell({bridgeUrl}:{bridgeUrl:string}){
       const next=new WebView2Adapter(session.transport,session.context)
       cleanup=()=>{next.dispose();session.dispose()}
       setAdapter(next)
-    }).catch(()=>{
-      if(!cancelled)setError('无法连接本机 SIL 宿主 WebSocket Bridge，请确认 .NET 后端正在运行。')
+    }).catch((err: unknown)=>{
+      if(!cancelled){
+        const detail = err instanceof Error ? err.message.trim() : typeof err === 'string' ? err.trim() : ''
+        setError(detail
+          ? `无法连接本机 SIL 宿主 WebSocket Bridge（${detail}），请确认 .NET 后端正在运行。`
+          : '无法连接本机 SIL 宿主 WebSocket Bridge，请确认 .NET 后端正在运行。')
+      }
     })
     return()=>{cancelled=true;cleanup?.()}
   },[bridgeUrl,attempt])

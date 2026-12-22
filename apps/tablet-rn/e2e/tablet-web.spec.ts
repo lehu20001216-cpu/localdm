@@ -273,6 +273,15 @@ test.describe('Tablet Expo Web Layout & Interaction Gate', () => {
       fullPage: false,
     });
 
+    // 玩一步再回来，卡片上写着玩到哪了
+    await page.getByTestId('minigame-card-sudoku').click();
+    await page.locator('[data-testid^="sudoku-cell-"][aria-label$="空格"]').first().click();
+    await page.getByTestId('sudoku-tool-hint').click();
+    await assertNoHorizontalOverflow(page);
+    await page.getByTestId('minigame-header-more-btn').click();
+    await page.getByTestId('minigame-header-lobby-btn').click();
+    await expect(page.getByTestId('minigame-card-sudoku')).toContainText('上次玩到一半');
+
     const returnBtn = page.getByTestId('minigame-return-main-btn');
     await assertWithinViewport(page, returnBtn);
     await returnBtn.click();

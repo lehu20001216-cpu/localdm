@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { getMinigamePalette } from '../shared/palette';
-import type { GameId, MinigameThemeMode } from '../types';
+import { PALETTE as p } from '../shared/palette';
+import type { GameId } from '../types';
 
 export const CRASH_WINDOW_MS = 60_000;
 export const CRASH_TRIP_THRESHOLD = 2;
@@ -51,7 +51,6 @@ export class CrashCircuitBreaker {
 
 export interface MiniGameErrorBoundaryProps {
   level: 'host' | 'game';
-  theme: MinigameThemeMode;
   gameId?: GameId;
   externalError?: Error | null;
   breaker?: CrashCircuitBreaker;
@@ -134,7 +133,6 @@ export class MiniGameErrorBoundary extends React.Component<
       return this.props.children;
     }
 
-    const p = getMinigamePalette(this.props.theme);
     const isGame = this.props.level === 'game';
     const isTripped =
       isGame &&

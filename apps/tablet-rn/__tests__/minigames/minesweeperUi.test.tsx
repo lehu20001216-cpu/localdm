@@ -19,6 +19,9 @@ const withV2 = (node: React.ReactNode, dark = false) => (
 const mockWindowDimensions = { width: 1194, height: 834 };
 const mockUseAndroidBack = jest.fn();
 
+jest.mock('../../src/v3/kit', () => require('../helpers/v3KitMock'));
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
+
 jest.mock('../../src/components/androidSystemUi', () => ({
   useAndroidBack: (...args: any[]) => mockUseAndroidBack(...args),
 }));
@@ -50,6 +53,7 @@ jest.mock('react-native', () => {
   const ReactMod = require('react');
 
   const flattenStyle = (style: any): Record<string, any> => {
+    if (typeof style === 'function') return flattenStyle(style({ pressed: false }));
     if (!style) return {};
     if (Array.isArray(style)) {
       return Object.assign({}, ...style.map(flattenStyle));
@@ -183,7 +187,6 @@ describe('Minesweeper registry, layout & UI interactions', () => {
     act(() => {
       root.render(withV2(
         <MinesweeperGame
-          theme="light"
           roomId="room-ms-1"
           paused={false}
           elapsedMs={0}
@@ -247,7 +250,6 @@ describe('Minesweeper registry, layout & UI interactions', () => {
     act(() => {
       root.render(withV2(
         <MinesweeperGame
-          theme="dark"
           roomId="room-ms-2"
           paused={false}
           elapsedMs={12_000}
@@ -372,7 +374,6 @@ describe('Minesweeper registry, layout & UI interactions', () => {
     act(() => {
       root.render(withV2(
         <MinesweeperGame
-          theme="light"
           roomId="room-ms-3"
           paused={false}
           elapsedMs={0}
@@ -389,8 +390,8 @@ describe('Minesweeper registry, layout & UI interactions', () => {
 
     expect(container.querySelector('[data-testid="minesweeper-controls-side"]')).not.toBeNull();
     const boardLandscape = container.querySelector('[data-testid="minesweeper-board"]');
-    expect(Number(boardLandscape?.getAttribute('data-width'))).toBe(landscapeLayout.boardWidth + 18);
-    expect(Number(boardLandscape?.getAttribute('data-height'))).toBe(landscapeLayout.boardHeight + 18);
+    expect(Number(boardLandscape?.getAttribute('data-width'))).toBe(landscapeLayout.boardWidth);
+    expect(Number(boardLandscape?.getAttribute('data-height'))).toBe(landscapeLayout.boardHeight);
     const cellLandscape = container.querySelector('[data-testid="minesweeper-cell-0-0"]');
     expect(Number(cellLandscape?.getAttribute('data-width'))).toBeGreaterThanOrEqual(40);
     expect(Number(cellLandscape?.getAttribute('data-height'))).toBeGreaterThanOrEqual(40);
@@ -401,7 +402,6 @@ describe('Minesweeper registry, layout & UI interactions', () => {
     act(() => {
       root.render(withV2(
         <MinesweeperGame
-          theme="light"
           roomId="room-ms-3"
           paused={false}
           elapsedMs={0}
@@ -464,7 +464,6 @@ describe('Minesweeper registry, layout & UI interactions', () => {
     act(() => {
       root.render(withV2(
         <MinesweeperGame
-          theme="light"
           roomId="room-ms-loss"
           paused={false}
           elapsedMs={19_000}
@@ -514,7 +513,6 @@ describe('Minesweeper registry, layout & UI interactions', () => {
     act(() => {
       winRoot.render(withV2(
         <MinesweeperGame
-          theme="dark"
           roomId="room-ms-win"
           paused={false}
           elapsedMs={45_000}

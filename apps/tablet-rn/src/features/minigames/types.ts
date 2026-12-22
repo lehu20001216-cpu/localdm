@@ -1,7 +1,5 @@
 import type React from 'react';
 
-export type MinigameThemeMode = 'light' | 'dark';
-
 export type GameId =
   | 'minesweeper'
   | 'sudoku'
@@ -64,7 +62,6 @@ export interface MinigameSaveEnvelope<TState = unknown> {
 }
 
 export interface GameProps<TState = unknown> {
-  theme: MinigameThemeMode;
   roomId: string;
   paused: boolean;
   elapsedMs: number;
@@ -87,10 +84,11 @@ export interface RegisteredGame<TState = unknown> {
   meta: GameMeta;
   Component: React.ComponentType<GameProps<TState>>;
   validateState: (raw: unknown) => raw is TState;
+  /** 大厅卡片上写的一句：玩到哪了，没什么可说就 null */
+  note?: (state: TState) => string | null;
 }
 
 export interface MinigameBridge {
-  theme: MinigameThemeMode;
   roomId: string;
   unreadTalk: number;
   isInGame: boolean;
@@ -100,7 +98,6 @@ export interface MinigameBridge {
 }
 
 export interface MiniGameHostProps {
-  theme: MinigameThemeMode;
   roomId: string;
   events: readonly HostEvent[];
   unreadTalk: number;

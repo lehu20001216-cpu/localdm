@@ -36,7 +36,8 @@ export interface SpiderLayout {
   dragHoldMs: number;
 }
 
-const HEADER_AND_TOOLBAR_HEIGHT = 176;
+/** 顶上标题和提示两行，加底下牌堆那一排 */
+const HEADER_AND_TOOLBAR_HEIGHT = 194;
 
 /**
  * 按 PLAN-v2.md §5.4 压缩单列高度：
