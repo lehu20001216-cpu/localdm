@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { Face, Hold, Icon, IconButton, ModelMark, Screen, TopBar, Track, Wave, type TrackAct } from './kit'
+import { Reading, type ReadingProps } from './HostClock'
 
 export interface HostGroup { id: string; name: string; image: string | null; landscape?: boolean }
 export interface HostSeat { id: string; name: string; face: string | null; active: boolean; offline?: boolean }
 
-/** 主持页（p25、p35、p54、p55）。只管画面，数据和命令全部从外面给。 */
+/** 主持页（p25、p26、p35、p54、p55）。只管画面，数据和命令全部从外面给。 */
 export interface HostStageProps {
   /** 背景画。没有就只剩底色；strength 是 0 到 1 的浓淡，0 等于关掉。 */
   art: { src: string; strength: number } | null
@@ -19,6 +20,8 @@ export interface HostStageProps {
   onWindow: (command: 'window.minimize' | 'window.maximize' | 'window.close') => void
   /** 主持人正在说的话，按句切好。current 是念到第几句；全部念完传最后一句。before 是上一段话。 */
   speech: { before?: string; sentences: readonly string[]; current: number; reading: boolean }
+  /** 读本的环节传这个，大字、线索和座位换成大倒计时和每个人的进度条 */
+  reading?: ReadingProps
   /** 这一环能看的线索组，没有就传空数组，右边留白。 */
   groups: readonly HostGroup[]
   seats: readonly HostSeat[]
@@ -156,7 +159,7 @@ export function HostStage(p: HostStageProps) {
     {p.art && p.art.strength > 0 &&
       <div className="art" style={{ backgroundImage: `url("${p.art.src}")`, backgroundPosition: '60% 40%', opacity: p.art.strength }} />}
     <TopBar onWindow={p.onWindow} tools={<>
-      {!narrow && <IconButton icon="log" label="本局记录" on={tools.log.on} onClick={tools.log.onPress} />}
+      {!narrow && <IconButton icon="log" label="本局记录" on={tools.log.on} aria-expanded={tools.log.on} onClick={tools.log.onPress} />}
       {!narrow && <IconButton icon="tablet" label="连接平板" on={tools.tablets.on} onClick={tools.tablets.onPress} />}
       <IconButton icon={tools.pause.on ? 'play' : 'pause'} label={tools.pause.on ? '继续本局' : '暂停本局'} onClick={tools.pause.onPress} />
       <IconButton icon="more" label="这一局" on={tools.more.on} aria-expanded={tools.more.on} onClick={tools.more.onPress} />
@@ -164,6 +167,7 @@ export function HostStage(p: HostStageProps) {
       <Track acts={p.acts} narrow={narrow} onOpen={p.onTrack} />
     </TopBar>
     <main>
+      {p.reading ? <Reading {...p.reading} notice={p.notice} /> : <>
       <Speech {...p.speech} notice={p.notice} narrow={narrow} />
       <Groups groups={p.groups} />
       <ul className="seats" aria-label="在座的人">{p.seats.map(seat => {
@@ -173,6 +177,7 @@ export function HostStage(p: HostStageProps) {
           {p.onSeat ? <button type="button" aria-label={`${seat.name}${seat.offline ? '，平板离线' : ''}`} onClick={() => p.onSeat?.(seat.id)}>{body}</button> : body}
         </li>
       })}</ul>
+      </>}
       <div className="con">
         <div className="bx">
           <Wave running={voice.playing && !voice.paused} style={{ color: 'var(--mark)', margin: '0 10px 0 8px' }} />

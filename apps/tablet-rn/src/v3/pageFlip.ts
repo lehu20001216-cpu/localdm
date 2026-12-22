@@ -45,3 +45,28 @@ export function placePage(box: ContentBox | null | undefined, ratio: number, w: 
   const height = width / ratio;
   return { width, height, left: (w - b.width * width) / 2 - b.x * width, top: (h - b.height * height) / 2 - b.y * height };
 }
+
+const usable = (b: ContentBox | null | undefined): b is ContentBox => !!b && b.width > 0 && b.height > 0 && (b.width < 0.98 || b.height < 0.98);
+
+/** 一本里各页正文框的中位矩形。没有一页测出来就是 null，按整页放。 */
+export function bookBox(boxes: readonly (ContentBox | null | undefined)[]): ContentBox | null {
+  const ok = boxes.filter(usable);
+  if (!ok.length) return null;
+  const mid = (of: (b: ContentBox) => number) => ok.map(of).sort((a, b) => a - b)[ok.length >> 1]!;
+  const x = mid(b => b.x), y = mid(b => b.y);
+  return { x, y, width: mid(b => b.x + b.width) - x, height: mid(b => b.y + b.height) - y };
+}
+
+/** 这一页实际用的框：整本共用一个，翻页时字不会忽大忽小；这一页的字超出去了就放宽到装得下。没测出来的页照旧整页。 */
+export function pageBox(own: ContentBox | null | undefined, book: ContentBox | null): ContentBox | null {
+  if (!book || !usable(own)) return null;
+  const x = Math.min(own.x, book.x), y = Math.min(own.y, book.y);
+  return { x, y, width: Math.max(own.x + own.width, book.x + book.width) - x, height: Math.max(own.y + own.height, book.y + book.height) - y };
+}
+
+/** 纸面上框出的一块换回原页坐标，都是 0 到 1。 */
+export function toOriginal(rect: ContentBox, box: ContentBox | null, ratio: number, w: number, h: number): ContentBox {
+  const p = placePage(box, ratio, w, h), clamp = (v: number) => Math.max(0, Math.min(1, v));
+  const x = clamp((rect.x * w - p.left) / p.width), y = clamp((rect.y * h - p.top) / p.height);
+  return { x, y, width: clamp(((rect.x + rect.width) * w - p.left) / p.width) - x, height: clamp(((rect.y + rect.height) * h - p.top) / p.height) - y };
+}

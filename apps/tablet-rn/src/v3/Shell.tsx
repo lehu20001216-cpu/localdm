@@ -37,13 +37,13 @@ export interface ShellProps<Sub extends string = string> {
 
 /** 局内外框：横屏导航在左，竖屏在底。 */
 export function Shell<Sub extends string>({ bare, noRail, box, overlay, children, ...p }: ShellProps<Sub>) {
-  const { c, tall, top, bottom, left, right, w, h, main } = useV3();
+  const { c, tall, top, bottom, left, right, w, h, now, main } = useV3();
   const mainRef = useRef<React.ComponentRef<typeof View>>(null);
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }]}>
       {Platform.OS === 'web' && !bare && <SkipLink onPress={() => mainRef.current?.focus()} />}
       <View ref={mainRef} testID="v3-main" role="main" {...WEB_FOCUSABLE} style={[styles.abs, box ?? (bare ? { left: 0, top: 0, width: w, height: h } : main)]}>{children}</View>
-      {!bare && <Now {...p} />}
+      {!bare && <Now {...p} rows={!box && now > NOW} />}
       {!bare && !noRail && (
         <View testID="v3-rail" role="navigation" accessibilityLabel="主导航"
           style={[styles.abs, styles.rail, { backgroundColor: c.bg2 }, tall
@@ -90,10 +90,10 @@ function SkipLink({ onPress }: { onPress: () => void }) {
   );
 }
 
-function Now<Sub extends string>({ now, offline, subs, sub, onSub, tools }: Omit<ShellProps<Sub>, 'children'>) {
-  const { c, tall, top, left, right } = useV3();
+function Now<Sub extends string>({ now, offline, subs, sub, onSub, tools, rows }: Omit<ShellProps<Sub>, 'children'> & { rows: boolean }) {
+  const { c, tall, top, left, right, main } = useV3();
   return (
-    <View testID="v3-now" role="banner" style={[styles.abs, styles.now, { left: (tall ? 0 : RAIL) + left, right, top, height: NOW }]}>
+    <View testID="v3-now" role="banner" style={[styles.abs, styles.now, { left: (tall ? 0 : RAIL) + left, right, top, height: rows ? main.top - top : NOW }, rows && styles.rows]}>
       <Tap testID="nav-phase" accessibilityLabel={`${offline ? `${offline.text}，` : ''}${now.text}，看全部环节`} accessibilityLiveRegion="polite"
         onPress={now.onPress} hitSlop={{ top: 9, bottom: 9 }} style={{ flexShrink: 1 }}>
         <Mark>{offline?.text ?? now.text}</Mark>
@@ -104,8 +104,8 @@ function Now<Sub extends string>({ now, offline, subs, sub, onSub, tools }: Omit
           {!tall && offline.onChangePc && <Tap onPress={offline.onChangePc} style={styles.sub}><T dim={2}>换电脑</T></Tap>}
         </>
       ) : now.time}
-      <View style={{ flex: 1 }} />
-      <View accessibilityRole="tablist" style={styles.row}>
+      <View style={rows ? { width: '100%' } : { flex: 1 }} />
+      <View accessibilityRole="tablist" style={[styles.row, rows && { marginLeft: -11, flex: 1 }]}>
         {subs?.map(x => (
           <Tap key={x.key} testID={`sub-${x.key}`} accessibilityRole="tab" accessibilityState={{ selected: x.key === sub }}
             accessibilityLabel={x.fresh ? `${x.label}，有新内容` : x.label} onPress={() => onSub?.(x.key)} style={styles.sub}>
@@ -133,6 +133,7 @@ const styles = StyleSheet.create({
   dot: { position: 'absolute', top: 20, right: 20, width: 8, height: 8, borderRadius: 4, backgroundColor: MARK },
   mic: { width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center' },
   now: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingLeft: 24, paddingRight: 18 },
+  rows: { flexWrap: 'wrap', alignContent: 'center', rowGap: 0 },
   row: { flexDirection: 'row', alignItems: 'center' },
   sub: { height: 48, paddingHorizontal: 11, justifyContent: 'center' },
 });

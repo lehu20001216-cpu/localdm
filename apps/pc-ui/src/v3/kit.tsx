@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
 import {
-  ChevronDown, Ellipsis, Mic, Minus, Music, Pause, Play, Plus, RotateCcw, ScrollText, Square, Tablet, X, type LucideIcon,
+  BookOpen, ChevronDown, Clock, Download, Ellipsis, FolderOpen, Keyboard, KeyRound, Layers, LayoutGrid, Lightbulb, Lock, LockOpen, Mic, Minus, Music, Pause, Play,
+  Plus, RotateCcw, Route, ScrollText, Search, Send, Settings2, SkipForward, Square, SunMoon, Tablet, Volume2, VolumeX, X, type LucideIcon,
 } from 'lucide-react'
 import logo from '../assets/ui-app-logo.webp'
 import { CLAUDE_MARK, GPT_MARK } from './model-marks'
@@ -10,6 +11,9 @@ import './v3-kit.css'
 const ICONS = {
   down: ChevronDown, more: Ellipsis, mic: Mic, min: Minus, music: Music, pause: Pause, play: Play, plus: Plus,
   replay: RotateCcw, log: ScrollText, max: Square, tablet: Tablet, x: X,
+  search: Search, sound: Volume2, mute: VolumeX, skip: SkipForward, hint: Lightbulb, send: Send, guide: BookOpen, route: Route,
+  lock: Lock, unlock: LockOpen, settings: Settings2, light: SunMoon, keys: Keyboard, grant: KeyRound, cards: Layers, clock: Clock, save: Download,
+  folder: FolderOpen, grid: LayoutGrid,
 } satisfies Record<string, LucideIcon>
 export type IconName = keyof typeof ICONS
 
@@ -87,11 +91,89 @@ export function Face({ src, name }: { src: string | null; name: string }) {
     : <span className="fc" aria-hidden="true">{[...name][0]}</span>
 }
 
+export function Toggle({ label, on, onToggle, disabled }: { label: string; on: boolean; onToggle: (on: boolean) => void; disabled?: boolean }) {
+  return <button type="button" role="switch" aria-checked={on} className="tgl" disabled={disabled} onClick={() => onToggle(!on)}>
+    <span>{label}</span><span className={cx('sw', on && 'on')} aria-hidden="true" />
+  </button>
+}
+
+export interface Choice { id: string; label: string; disabled?: boolean }
+export function Seg({ label, options, value, onPick }: { label: string; options: readonly Choice[]; value: string; onPick: (id: string) => void }) {
+  return <span className="seg" role="group" aria-label={label}>{options.map(option =>
+    <button key={option.id} type="button" className={option.id === value ? 'on' : undefined} aria-pressed={option.id === value}
+      disabled={option.disabled} onClick={() => onPick(option.id)}>{option.label}</button>)}</span>
+}
+
+export function Slider({ label, value, onChange, onCommit, disabled }: {
+  label: string
+  value: number
+  onChange: (value: number) => void
+  /** 松手时再报一次，给要落盘的设置用 */
+  onCommit?: () => void
+  disabled?: boolean
+}) {
+  return <input type="range" className="rg" min={0} max={100} aria-label={label} value={value} disabled={disabled}
+    style={{ '--v': `${value}%` } as CSSProperties} onChange={event => onChange(Number(event.target.value))}
+    onPointerUp={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
+}
+
+// 弹层可以叠一层（线索放大盖在侧栏上），只有最上面那层响应退出键和点空白
+const layers: symbol[] = []
+/** 菜单、抽屉、弹窗的共同行为：打开接过焦点，退出键和点外面关闭，关掉还回焦点。modal 另加暗幕并把 Tab 圈在里面。 */
+export function Pop({ label, className, modal, onClose, children }: {
+  label: string
+  className?: string
+  modal?: boolean
+  onClose: () => void
+  children: ReactNode
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  const close = useRef(onClose)
+  useEffect(() => { close.current = onClose })
+  useEffect(() => {
+    const node = box.current
+    const layer = Symbol(label)
+    layers.push(layer)
+    const back = document.activeElement
+    const top = () => layers.at(-1) === layer
+    if (!node?.contains(back)) node?.focus({ preventScroll: true })
+    const key = (event: KeyboardEvent) => {
+      if (!top()) return
+      if (event.key === 'Escape' && !event.isComposing) { event.preventDefault(); close.current() }
+      if (event.key !== 'Tab' || !modal || !node) return
+      const stops = [...node.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),[tabindex="0"]')]
+      const edge = event.shiftKey ? stops[0] : stops.at(-1)
+      const at = document.activeElement
+      if (edge && at !== edge && at !== node && node.contains(at)) return
+      event.preventDefault();
+      (event.shiftKey ? stops.at(-1) : stops[0])?.focus()
+    }
+    // 点在打开它的那个按钮上不算点外面，否则先关再开
+    const down = (event: PointerEvent) => {
+      const target = event.target as Element
+      if (top() && !node?.contains(target) && !target.closest?.('[aria-expanded="true"]')) close.current()
+    }
+    document.addEventListener('keydown', key)
+    document.addEventListener('pointerdown', down)
+    return () => {
+      layers.splice(layers.indexOf(layer), 1)
+      document.removeEventListener('keydown', key)
+      document.removeEventListener('pointerdown', down)
+      const at = document.activeElement
+      if ((!at || at === document.body || node?.contains(at)) && back instanceof HTMLElement && back.isConnected) back.focus({ preventScroll: true })
+    }
+  }, [label, modal])
+  return <>
+    {modal && <div className="veil" />}
+    <div ref={box} role="dialog" aria-label={label} aria-modal={modal || undefined} tabIndex={-1} className={className}>{children}</div>
+  </>
+}
+
 export interface TrackAct { name: string; phases: { name: string; state: 'past' | 'now' | 'next' }[] }
 /** 全部环节缩成一条线，只展开当前这一幕。没有分幕的本只传一幕、名字留空。 */
 export function Track({ acts, onOpen, narrow }: { acts: readonly TrackAct[]; onOpen: () => void; narrow?: boolean }) {
   const at = Math.max(0, acts.findIndex(act => act.phases.some(phase => phase.state === 'now')))
-  return <button type="button" className="trk" aria-label="全部环节目录" onClick={onOpen}>
+  return <button type="button" className="trk" aria-label="全部环节目录" aria-haspopup="dialog" onClick={onOpen}>
     {acts.map((act, k) => k !== at
       ? narrow ? null : <span key={k} className={k < at ? 'past' : undefined}>{act.name}</span>
       : <span key={k} className="cur">{act.name}
