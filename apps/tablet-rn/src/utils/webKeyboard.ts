@@ -1,6 +1,6 @@
 export interface KeyDownEventLike {
   key?: string;
-  nativeEvent?: { key?: string };
+  nativeEvent?: { key?: string; repeat?: boolean };
   preventDefault?: () => void;
   stopPropagation?: () => void;
 }

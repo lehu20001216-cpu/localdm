@@ -96,6 +96,12 @@ export function mergeVoiceDraftText(
   return { before, after, unchanged: after === before };
 }
 
+/** 电脑有没有把这段原声存下来。旧版电脑不回这个字段，当作存了。 */
+export function isRecordingSaved(payload: unknown): boolean {
+  if (typeof payload !== 'object' || payload === null || !('recordingId' in payload)) return true;
+  return typeof payload.recordingId === 'string' && payload.recordingId.trim().length > 0;
+}
+
 export type VoiceMode = 'idle' | 'preparing' | 'recording' | 'transcribing';
 export type VoiceCaptureIntent = 'transcribe' | 'direct';
 export type VoiceInterruptionReason = 'inactive' | 'background' | 'error';
@@ -162,6 +168,8 @@ export interface VoiceRecorderControllerConfig<TBefore = void> {
     isCurrent: () => boolean;
   }) => Promise<VoiceUploadResponse | null>;
   extractServerRecordingSaved?: (payload: unknown) => boolean;
+  /** 要留下原声给大家听时，交给电脑识别，不走本机识别 */
+  keepRecording?: () => boolean;
   reveal?: (params: { before: string; after: string; isCurrent: () => boolean }) => Promise<void>;
   onCommit: (payload: VoiceCommitPayload) => void;
   onDirectVoiceCommit?: (payload: VoiceDirectCommitPayload) => Promise<void> | void;
@@ -646,47 +654,45 @@ export function useVoiceRecorderController<TBefore = void>(
               };
             }
             let reportedError = false;
-            const result = await defaultAppleSpeechController.transcribeWithFallback({
-              fileUri,
-              wavBytes: wav,
-              isCurrent,
-              fallbackToServer: async () => {
-                const resp = await configRef.current.uploadAudio({
-                  identity,
-                  wav,
-                  contentType: isWav ? 'audio/wav' : undefined,
-                  isCurrent,
-                });
-                if (!resp || !isCurrent()) return null;
-                if (resp.status !== 200) {
-                  reportedError = true;
-                  configRef.current.onError(
-                    mapVoiceTranscriptionHttpStatus(resp.status, {
-                      forbiddenMessage: configRef.current.messages.forbidden,
-                    }),
-                  );
-                  return null;
-                }
-                const payload: unknown = JSON.parse(await resp.text());
-                if (!isCurrent()) return null;
-                const recognized =
-                  typeof payload === 'object' &&
-                  payload !== null &&
-                  'text' in payload &&
-                  typeof payload.text === 'string'
-                    ? payload.text.trim()
-                    : '';
-                if (!recognized) {
-                  reportedError = true;
-                  configRef.current.onError(configRef.current.messages.emptyRecognition);
-                  return null;
-                }
-                const serverRecordingSaved = configRef.current.extractServerRecordingSaved
-                  ? configRef.current.extractServerRecordingSaved(payload)
-                  : false;
-                return { text: recognized, serverRecordingSaved };
-              },
-            });
+            const onServer = async () => {
+              const resp = await configRef.current.uploadAudio({
+                identity,
+                wav,
+                contentType: isWav ? 'audio/wav' : undefined,
+                isCurrent,
+              });
+              if (!resp || !isCurrent()) return null;
+              if (resp.status !== 200) {
+                reportedError = true;
+                configRef.current.onError(
+                  mapVoiceTranscriptionHttpStatus(resp.status, {
+                    forbiddenMessage: configRef.current.messages.forbidden,
+                  }),
+                );
+                return null;
+              }
+              const payload: unknown = JSON.parse(await resp.text());
+              if (!isCurrent()) return null;
+              const recognized =
+                typeof payload === 'object' &&
+                payload !== null &&
+                'text' in payload &&
+                typeof payload.text === 'string'
+                  ? payload.text.trim()
+                  : '';
+              if (!recognized) {
+                reportedError = true;
+                configRef.current.onError(configRef.current.messages.emptyRecognition);
+                return null;
+              }
+              const serverRecordingSaved = configRef.current.extractServerRecordingSaved
+                ? configRef.current.extractServerRecordingSaved(payload)
+                : false;
+              return { text: recognized, serverRecordingSaved };
+            };
+            const result = configRef.current.keepRecording?.()
+              ? await onServer()
+              : await defaultAppleSpeechController.transcribeWithFallback({ fileUri, wavBytes: wav, isCurrent, fallbackToServer: onServer });
             if (!isCurrent()) return null;
             if (!result) {
               if (!reportedError && configRef.current.messages.emptyFallback) {

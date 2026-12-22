@@ -55,6 +55,8 @@ export interface TalkProps extends Pick<ComposerProps, Carried> {
   isAdmin: boolean;
   /** 主持人在想 */
   hostBusy: boolean;
+  /** 排在正在回应的那位后面的人，按先后 */
+  waiting?: readonly string[];
   /** 电脑正在念 */
   playback: 'idle' | 'speaking' | 'paused';
   onTogglePlayback: () => void;
@@ -266,10 +268,11 @@ export function Talk(p: TalkProps) {
 }
 
 /** 最后一句话下面：这一环看哪几组、念不念、在不在想、要不要进下一环。 */
-function Now({ look, onGroup, groupName, playback, onTogglePlayback, onStopPlayback, hostBusy, messages, advanceProposal: next, isAdmin, section }: TalkProps & { look: ReturnType<typeof phaseGroups>; onGroup: (ids: string[]) => void }) {
+function Now({ look, onGroup, groupName, playback, onTogglePlayback, onStopPlayback, hostBusy, waiting = [], messages, advanceProposal: next, isAdmin, section }: TalkProps & { look: ReturnType<typeof phaseGroups>; onGroup: (ids: string[]) => void }) {
   const { c, w } = useV3();
   const latest = messages.filter((m): m is Extract<TalkMessage, { kind: 'host' }> => m.kind === 'host').at(-1);
   const replay = playback === 'idle' && !hostBusy && latest?.isLatest && latest.canReplay !== false ? latest.onReplay : undefined;
+  const thinking = `主持人在想${waiting.length ? `，后面还有${waiting.slice(0, 3).join('、')}${waiting.length > 3 ? `等 ${waiting.length} 人` : ''}` : ''}`;
   const line = (icon: 'pause' | 'play' | 're' | 'stop', label: string, testID: string, onPress: () => void) => (
     <Tap testID={testID} accessibilityLabel={label} onPress={onPress} style={styles.line}><Icon name={icon} size={20} color={c.fg2} /><T size={17} dim={2}>{label}</T></Tap>
   );
@@ -289,7 +292,7 @@ function Now({ look, onGroup, groupName, playback, onTogglePlayback, onStopPlayb
           {line('stop', '别念了', 'talk-playback-stop', onStopPlayback)}
         </View>
       ) : hostBusy ? (
-        <View testID="chat-host-busy-status" accessibilityLiveRegion="polite" accessibilityLabel="主持人在想" style={[styles.lines, { gap: 14, minHeight: 44 }]}><WaveBars seed={3} count={5} height={24} running color={MARK} /><T size={17} dim={2}>主持人在想</T></View>
+        <View testID="chat-host-busy-status" accessibilityLiveRegion="polite" accessibilityLabel={thinking} style={[styles.lines, { gap: 14, minHeight: 44 }]}><WaveBars seed={3} count={5} height={24} running color={MARK} /><T size={17} dim={2} style={{ flexShrink: 1 }}>{thinking}</T></View>
       ) : replay && <View style={styles.lines}>{line('re', '再听一遍', `talk-replay-${latest!.id}`, replay)}</View>}
       {section === 'talk' && next && !hostBusy && playback === 'idle' && (
         <View testID="chat-proposal-status" accessibilityLiveRegion="polite" style={{ marginTop: 26 }}>

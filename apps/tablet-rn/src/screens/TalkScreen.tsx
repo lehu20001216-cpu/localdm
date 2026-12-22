@@ -6,22 +6,16 @@ import { MAX_ATTACHED_CARDS } from '../components/ClueAttachmentControl';
 import { SecretSubmissionCard } from '../components/SecretSubmissionCard';
 import { friction } from '../data/friction';
 import { HOLD_ACTION_MS } from '../components/usePhaseHold';
+import type { PendingVoiceRecording } from '../data/appState';
 import { useAppState } from '../data/AppStateContext';
 import { formatQuotedComposerDraft } from '../data/readerNotes';
 import { useAppSelector } from '../data/useAppSelector';
 import { nextRecordingSequence } from '../data/api';
-import { mentionsHost } from '../data/mentions';
 import type { ClueCard, HintTopicState } from '../data/models';
 import { captureTaskIdentity, isTaskIdentityCurrent, type TabletTaskIdentity } from '../data/taskIdentity';
-import { useVoiceRecorderController } from '../data/useVoiceRecorderController';
+import { mergeVoiceDraftText, isRecordingSaved, useVoiceRecorderController } from '../data/useVoiceRecorderController';
 import { mergeReleaseEvents } from '../utils/mergeReleaseEvents';
 import { playSfx } from '../utils/sfx';
-
-export interface PendingVoiceRecording {
-  identity: TabletTaskIdentity;
-  recordingId: string;
-  recordingSeq: number;
-}
 
 export interface TalkDraftState {
   text: string;
@@ -428,7 +422,8 @@ const TalkComposer = React.memo(function TalkComposer({
     cancelVoice,
   } = useVoiceRecorderController<number>({
     app,
-    hostBusy,
+    // 主持人在想的时候也能录，电脑那边会排队
+    hostBusy: false,
     hostSpeaking,
     isActive,
     canStart: () => !sending && !requestingHint,
@@ -470,15 +465,7 @@ const TalkComposer = React.memo(function TalkComposer({
         recordingSeqRef.current ?? undefined,
       );
     },
-    extractServerRecordingSaved: (payload) => {
-      const hasRecordingIdField =
-        typeof payload === 'object' && payload !== null && 'recordingId' in payload;
-      const serverRecordingId =
-        hasRecordingIdField && typeof (payload as { recordingId?: unknown }).recordingId === 'string'
-          ? (payload as { recordingId: string }).recordingId.trim()
-          : '';
-      return hasRecordingIdField ? serverRecordingId.length > 0 : true;
-    },
+    extractServerRecordingSaved: isRecordingSaved,
     reveal: ({ before, after, isCurrent }) => playReveal(before, after.slice(before.length), isCurrent),
     onCommit: ({ before, after, serverRecordingSaved, identity }) => {
       setReveal(null);
@@ -524,7 +511,7 @@ const TalkComposer = React.memo(function TalkComposer({
     }
   }, [sessionId, generation, myRoleId, initialDraftState, isDraftControlled, setDraftState]);
 
-  const locked = (hostMentionOnly ? false : hostBusy) || sending || requestingHint;
+  const locked = sending || requestingHint;
   const inputLocked = (!hostMentionOnly && sending) || requestingHint || voiceBusy;
   const hintDisabled = !myRoleId || hostBusy || sending || requestingHint || voiceActive || voiceBusy;
   const selectedCards = useMemo(() => {
@@ -558,6 +545,11 @@ const TalkComposer = React.memo(function TalkComposer({
         updateAttachedCardIds([...current, consumed.cardId]);
       }
     }
+    const said = consumed.text?.trim();
+    if (said) {
+      updateDraft(mergeVoiceDraftText(draftRef.current, said).after);
+      if (consumed.voice) setDraftState((previous) => ({ ...previous, pendingVoice: consumed.voice ?? null }));
+    }
     if (consumed.mentionHost || consumed.quote) {
       const nextText = formatQuotedComposerDraft(draftRef.current, {
         mentionHost: consumed.mentionHost,
@@ -565,7 +557,7 @@ const TalkComposer = React.memo(function TalkComposer({
       });
       updateDraft(nextText);
     }
-  }, [app, onShowTip, pendingComposerPrefill, updateAttachedCardIds, updateDraft]);
+  }, [app, onShowTip, pendingComposerPrefill, setDraftState, updateAttachedCardIds, updateDraft]);
 
   const handleSend = async () => {
     const trimmed = draft.trim();
@@ -585,12 +577,7 @@ const TalkComposer = React.memo(function TalkComposer({
     }
     if (locked) {
       friction.tap('send', false);
-      onShowTip(sending ? '正在发送，请稍候' : requestingHint ? '正在请求提示，请稍候' : '主持人正在回应，请稍候再发');
-      return;
-    }
-    if (hostMentionOnly && hostBusy && mentionsHost(trimmed)) {
-      friction.tap('send', false);
-      onShowTip('主持人还在回应，等一下再 @');
+      onShowTip(sending ? '正在发送，请稍候' : '正在请求提示，请稍候');
       return;
     }
     friction.tap('send', true);
@@ -628,6 +615,8 @@ const TalkComposer = React.memo(function TalkComposer({
         draftRef.current = savedDraftState.text;
         setDraftState(savedDraftState);
       }
+      onShowTip(res.message);
+    } else if (hostBusy && res.message !== '已发送') {
       onShowTip(res.message);
     }
   };

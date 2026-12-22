@@ -51,6 +51,7 @@ const mockTheme = {
   paperInk: '#2c221b',
 };
 
+jest.mock('../src/screens/HoldToTalk', () => ({ HoldToTalkProvider: ({ children }: any) => children }));
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
 jest.mock('../src/theme/ThemeContext', () => ({ useTheme: () => mockTheme }));
 jest.mock('../src/components/useKeyboardInset', () => ({ useKeyboardInset: () => mockKeyboardInset }));

@@ -24,6 +24,7 @@ jest.mock('@shopify/react-native-skia', () => ({
   Skia: { PictureRecorder: jest.fn(), Paint: jest.fn(), Path: { Make: jest.fn() } },
 }));
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
+jest.mock('../src/screens/HoldToTalk', () => ({ HoldToTalkProvider: ({ children }: any) => children }));
 jest.mock('../src/theme/ThemeContext', () => ({ useTheme: () => mockTheme }));
 jest.mock('../src/screens/CardTitle', () => require('../src/screens/CardTitle.web'));
 jest.mock('../src/components/useKeyboardInset', () => ({ useKeyboardInset: () => ({ value: 0 }) }));

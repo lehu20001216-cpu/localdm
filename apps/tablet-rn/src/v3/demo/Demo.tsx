@@ -23,7 +23,9 @@ import { ReaderPage, type ReaderLeaf } from '../ReaderPage';
 import type { ExportProps, Note, PenColor, PenKind } from '../ReaderTools';
 import { Settings } from '../Settings';
 import { Timeline, type TimelineProps } from '../Timeline';
+import { DemoHold } from './DemoHold';
 import { DemoTalk } from './DemoTalk';
+import { useHoldMic } from '../mic';
 import { useV3 } from '../theme';
 
 /**
@@ -34,7 +36,7 @@ import { useV3 } from '../theme';
  * 时间线：t39、t40 写一格、line-none 刚开局、line-many 列多人多，打字、连格、挂线索都有。
  * 黑板：t36、t37，t38 点「更多」，board-none 空的，board-many 贴了很多，board-off 没传上去。
  * 选角：t05、t06、t07、t54 换一本，pick-taken 有人了，pick-off 可接管，pick-back 被请回来，pick-many 人多，pick-bare 什么图都没有，pick-full 人齐了。
- * 说：见 DemoTalk。
+ * 说：见 DemoTalk。按住说：见 DemoHold。
  * 小游戏：t48、t48-in 开本以后，t49 或 play-sudoku、play-minesweeper、play-match3、play-spider。
  * 另加 &tone=night 换纸色、&stage=failed 换导出状态、&day=1 亮灯。
  */
@@ -57,7 +59,7 @@ export default function Demo() {
   useEffect(() => { void ensureLocalFonts().finally(() => setReady(true)); }, []);
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <SafeAreaProvider>{ready && <V2Provider dark={query.get('day') !== '1'} glass={/^(t27|t28|t29|t3[0-5]|t5[23]|talk|secret|hint)/.test(state) ? 'regular' : 'solid'} reduced={query.get('still') === '1'} rail>{/^(t27|t28|t29|t3[0-5]|t5[23]|talk|secret|hint)/.test(state) ? <DemoTalk state={state} on={key => query.get(key)} clues={CLUES} people={CAST} image={demoImage} groupName={demoGroup} file={file} /> : /^(t3[678]|board)/.test(state) ? <Slate /> : /^(t0[567]|t54|pick)/.test(state) ? <Pick /> : /^(t2[0-6]|t55|clue)/.test(state) ? <Look /> : /^(t39|t40|line)/.test(state) ? <Line /> : /^(t48|t49|play)/.test(state) ? <Play /> : <Read />}</V2Provider>}</SafeAreaProvider>
+      <SafeAreaProvider>{ready && <V2Provider dark={query.get('day') !== '1'} glass={/^(t27|t28|t29|t3[013-5]|t5[23]|talk|secret|hint)/.test(state) ? 'regular' : 'solid'} reduced={query.get('still') === '1'} rail><DemoHold state={state} face={file('脸-3')}>{/^(t27|t28|t29|t3[013-5]|t5[23]|talk|secret|hint)/.test(state) ? <DemoTalk state={state} on={key => query.get(key)} clues={CLUES} people={CAST} image={demoImage} groupName={demoGroup} file={file} /> : /^(t3[678]|board)/.test(state) ? <Slate /> : /^(t0[567]|t54|pick)/.test(state) ? <Pick /> : /^(t2[0-6]|t32|t55|clue|hold)/.test(state) ? <Look /> : /^(t39|t40|line)/.test(state) ? <Line /> : /^(t48|t49|play)/.test(state) ? <Play /> : <Read />}</DemoHold></V2Provider>}</SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }
@@ -78,6 +80,7 @@ const LEAVES: ReaderLeaf[] = state === 'none' ? [] : Array.from({ length: state 
 if (state === 'errata') LEAVES.push({ num: LEAVES.length + 1, source: null, errata: { title: '第二环的时间', text: '这里是一段样张文字，用来看勘误排成一页时的字号和行距。'.repeat(6) } });
 
 function Read() {
+  const mic = useHoldMic();
   const { tall } = useV3();
   const [index, setIndex] = useState(state === 'cover' ? 0 : state === 'errata' ? 9 : kind !== 'role' ? 3 : state === 'big' ? 90 : 5);
   const [opened, setOpened] = useState(['t11', 't14'].includes(state) ? 5 : state === 'big' ? 100 : 999);
@@ -100,7 +103,7 @@ function Read() {
   const frame: Omit<FrameProps, 'section'> = {
     onSection: noop, fresh: ['talk'], truth: { viewing: kind === 'truth', only: false, onView: noop }, seat: { name: '小野', avatar: file('脸-0'), admin: query.get('admin') === '1' },
     onSeat: noop, onDevices: noop, phase: { number: 2, name: '第一轮搜证' }, onPhase: noop, time: kind === 'role' && <T song bold size={22}>23:40</T>,
-    network: state === 't50' ? 'offline' : 'online', onReconnect: noop, onChangePc: noop, onSettings: () => setSettings(true),
+    network: state === 't50' ? 'offline' : 'online', onReconnect: noop, onChangePc: noop, onSettings: () => setSettings(true), mic,
   };
   return (
     <ReaderPage kind={kind} frame={frame} ratio={RATIO} index={index} onIndex={setIndex} two={two} trim={trim} tone={tone}
@@ -139,6 +142,7 @@ const CLUES: Clue[] = state === 'clue-none' ? [] : other
   })));
 
 function Look() {
+  const mic = useHoldMic();
   const [clues, setClues] = useState(CLUES);
   const [layout, setLayout] = useState<'fan' | 'grid'>(['t21', 't55'].includes(state) ? 'grid' : 'fan');
   const [openId, setOpenId] = useState(['t23', 't24', 't25'].includes(state) ? 'c5-0' : null);
@@ -150,7 +154,7 @@ function Look() {
   const [opened] = useState(() => () => setOpenId(null));
   const frame: Omit<FrameProps, 'section'> = {
     onSection: noop, fresh: ['talk'], seat: { name: '小野', avatar: file(other ? '瑾人-3' : '脸-0'), admin: false }, onSeat: noop, onDevices: noop,
-    phase: { number: 2, name: '第一轮搜证，你还能查三次' }, onPhase: noop, network: 'online', onReconnect: noop, onSettings: noop,
+    phase: { number: 2, name: '第一轮搜证，你还能查三次' }, onPhase: noop, network: 'online', onReconnect: noop, onSettings: noop, mic,
   };
   return (
     <Clues frame={frame} clues={clues} groups={other ? [{ key: '记忆', paused: false }] : [...GROUPS.map(([key]) => ({ key, paused: false })), { key: '还没到的', paused: true }]}
@@ -215,6 +219,7 @@ const lineReady = (async () => {
 })();
 
 function Line() {
+  const mic = useHoldMic();
   const [ready, setReady] = useState(false);
   const [clip, setClip] = useState<TimelineProps['clip']>(null);
   const [tip, setTip] = useState(query.get('tip'));
@@ -223,7 +228,7 @@ function Line() {
   return (
     <Timeline store={line} people={CAST} clues={CLUES} image={demoImage} groupName={demoGroup} clip={clip} tip={tip}
       frame={{ onSection: noop, fresh: ['talk'], seat: { name: '小野', avatar: file('脸-0'), admin: false }, onSeat: noop, onDevices: noop,
-        phase: { number: 2, name: '第一轮搜证，你还能查三次' }, onPhase: noop, network: 'online', onReconnect: noop, onSettings: noop }}
+        phase: { number: 2, name: '第一轮搜证，你还能查三次' }, onPhase: noop, network: 'online', onReconnect: noop, onSettings: noop, mic }}
       onCopy={x => setClip({ kind: x.kind, text: x.text, cardId: x.cardId, sourceLabel: x.label, sourcePage: x.page ?? 0, sourceRoleId: x.roleId ?? null })}
       onBoard={b => { console.log('board', b.summaryText); setTip('贴上去了'); }} onSource={noop} onPerson={noop} />
   );
@@ -259,6 +264,7 @@ const boardsReady = (async () => {
 const OTHERS = [wave('a', 'r2', '#f4f1e6', [[210, 140], [330, 110], [440, 148]]), wave('b', 'r3', '#f5d76e', [[620, 220], [680, 290], [650, 390]]), wave('c', 'r2', '#f4f1e6', [[180, 260], [240, 380], [350, 430]])];
 
 function Slate() {
+  const mic = useHoldMic();
   const [, bump] = useState(0);
   const [tab, setTab] = useState<BoardTab>(state === 't37' ? 'mine' : 'shared');
   const [tip, setTip] = useState<BoardProps['tip']>(query.get('tip') ? { text: query.get('tip')! } : null);
@@ -270,7 +276,7 @@ function Slate() {
   return (
     <Board tab={tab} onTab={setTab} tip={tip} page={3} clues={CLUES} image={demoImage} groupName={demoGroup}
       frame={{ onSection: noop, fresh: ['talk'], seat: { name: '小野', avatar: file('脸-0'), admin: false }, onSeat: noop, onDevices: noop,
-        phase: { number: 2, name: '第一轮搜证，你还能查三次' }, onPhase: noop, network: state === 'board-off' ? 'offline' : 'online', onReconnect: noop, onSettings: noop }}
+        phase: { number: 2, name: '第一轮搜证，你还能查三次' }, onPhase: noop, network: state === 'board-off' ? 'offline' : 'online', onReconnect: noop, onSettings: noop, mic }}
       people={state === 'board-none' ? [] : CAST.slice(1, state === 'board-many' ? 6 : 3).map((x, i) => ({ ...x, writing: i === 1 && state !== 'board-many' }))}
       sync={state === 'board-off' ? { text: '3 处没传上去，连上后自动补', onRetry: query.get('retry') ? noop : undefined } : null}
       currentRoleId="r0" items={items} ownStrokes={board.ownStrokes} otherStrokes={shared && state !== 'board-none' ? OTHERS : []} canUndo={board.canUndo} canRedo={board.canRedo}

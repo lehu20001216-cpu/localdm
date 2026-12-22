@@ -278,6 +278,68 @@ public sealed class TabletSpeechTests
         Assert.Empty(speech.Calls);
     }
 
+    /// <summary>主持人忙时照样会拒绝，和正式的主持台一样。</summary>
+    private sealed class RefusesWhileBusySpeech : ITabletSpeech
+    {
+        public volatile bool Busy;
+        public volatile bool RefuseOnce;
+        public List<string> Said { get; } = [];
+        public TaskCompletionSource Reply { get; private set; } = new();
+        public bool IsBusy => Busy;
+        public bool IsSpeaking => false;
+
+        public Task<TabletSpeechAck> SubmitAsync(string roleName, string text)
+        {
+            if (Busy || RefuseOnce)
+            {
+                RefuseOnce = false;
+                return Task.FromResult(TabletSpeechAck.Rejected(TabletSpeechOutcome.Busy));
+            }
+            lock (Said) Said.Add(roleName);
+            Busy = true;
+            Reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            return Task.FromResult(new TabletSpeechAck(TabletSpeechOutcome.Accepted, Reply.Task));
+        }
+
+        public void Finish() { Busy = false; Reply.TrySetResult(); }
+        public Task<TabletSpeechAck> RequestHintAsync(string roleName, Func<string?, bool> isCurrent, string? topicLabel) =>
+            Task.FromResult(TabletSpeechAck.Rejected(TabletSpeechOutcome.Busy));
+        public Task<TabletSpeechAck> ReplayAsync(string messageId, Func<string?, bool> isCurrent) =>
+            Task.FromResult(TabletSpeechAck.Rejected(TabletSpeechOutcome.Busy));
+        public bool StopSpeaking() => false;
+    }
+
+    [Fact]
+    public async Task Asking_lists_who_is_waiting_in_order_and_a_refused_turn_is_not_lost()
+    {
+        var state = new TabletSpikeState(new MinimalTabletContent());
+        state.TryClaim("session-1", "role-1");
+        state.TryClaim("session-2", "role-2");
+        var speech = new RefusesWhileBusySpeech();
+        var service = new TabletSpeechService(state, speech, new ManualTime(DateTimeOffset.UtcNow));
+        Assert.Empty(service.Asking);
+
+        var first = await service.SayAsync("session-1", "先问的");
+        Assert.Single(service.Asking);
+        var second = await service.SayAsync("session-2", "后问的");
+        Assert.Equal(TabletSayCode.Accepted, second.Code);
+        Assert.Equal(2, service.Asking.Count);
+        Assert.Equal(speech.Said[0], service.Asking[0]);
+
+        // 轮到时主持人又忙了一下，排着的话要接着等，不能丢
+        speech.RefuseOnce = true;
+        speech.Finish();
+        await first.Completion;
+        for (var i = 0; i < 100 && speech.Said.Count < 2; i++) await Task.Delay(50, TestContext.Current.CancellationToken);
+        Assert.Equal(2, speech.Said.Count);
+        Assert.Equal([speech.Said[1]], service.Asking);
+
+        speech.Finish();
+        await second.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        for (var i = 0; i < 100 && service.Asking.Count > 0; i++) await Task.Delay(10, TestContext.Current.CancellationToken);
+        Assert.Empty(service.Asking);
+    }
+
     [Fact]
     public async Task Proposed_and_not_ready_map_to_the_right_codes()
     {

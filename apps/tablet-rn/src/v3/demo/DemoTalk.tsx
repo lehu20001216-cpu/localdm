@@ -5,6 +5,7 @@ import type { ClueCard } from '../../data/models';
 import type { ChatAvatarSource } from '../../v2-pages/kitExtra';
 import type { FrameProps } from '../../v2/Frame';
 import type { Clue, ClueImage } from '../clueLayout';
+import { useHoldMic } from '../mic';
 import { Secret, type SecretItem } from '../Secret';
 import { Talk, type TalkMessage } from '../Talk';
 
@@ -26,6 +27,7 @@ export function DemoTalk({ state, on, clues, people, image, groupName, file }: {
   const [answers, setAnswers] = useState<Record<string, string>>(state === 't31' ? { a: '是她一直没说出口的那件事' } : {}), [picks, setPicks] = useState<Record<string, string[]>>({}), [done, setDone] = useState(state === 'secret-done');
   const [voice, setVoice] = useState<'idle' | 'recording'>(state === 'talk-rec' ? 'recording' : 'idle');
   const [more, setMore] = useState<TalkMessage[]>([]), [tip, setTip] = useState(on('tip'));
+  const mic = useHoldMic();
   const face = (i: number): ChatAvatarSource => ({ kind: 'image', source: people[i]!.face!, fallbackName: people[i]!.name });
   const from = (i: number, text: string, extra: object = {}): TalkMessage => ({ id: `p${text}`, kind: 'peer', speakerId: people[i]!.id, speakerName: people[i]!.name, avatar: face(i), showHeader: true, text, ...extra });
   const host = (text: string, extra: object = {}): TalkMessage => ({ id: `h${text}`, kind: 'host', text, isLatest: false, showHeader: false, canReplay: true, onReplay: () => {}, ...extra });
@@ -50,12 +52,12 @@ export function DemoTalk({ state, on, clues, people, image, groupName, file }: {
   ];
   const frame: Omit<FrameProps, 'section'> = {
     onSection: to => { if (to === 'talk' || to === 'whisper') setSection(to); }, fresh: on('fresh') ? ['whisper'] : ['cards'], seat: { name: people[0]!.name, avatar: people[0]!.face, admin: on('admin') === '1' }, onSeat: () => {}, onDevices: () => {},
-    phase: { number: 2, name: '第一轮搜证，你还能查三次' }, onPhase: () => {}, network: on('off') ? 'offline' : 'online', onReconnect: () => {}, onSettings: () => {},
+    phase: { number: 2, name: '第一轮搜证，你还能查三次' }, onPhase: () => {}, network: on('off') ? 'offline' : 'online', onReconnect: () => {}, onSettings: () => {}, mic: section === 'talk' && voice === 'idle' ? mic : null,
   };
   return (
     <Talk key={section} section={section} frame={frame} messages={[...(section === 'talk' ? talk : whisper), ...more]} roles={people.slice(1).map((x, i) => ({ id: x.id, name: x.name, avatar: face(i + 1) }))}
       hostAvatar={on('face') ? { kind: 'image', source: file('脸-4'), fallbackName: '主持' } : { kind: 'model', vendor: on('gpt') ? 'codex' : 'claude' }} meAvatar={face(0)} hostModelLabel={on('gpt') ? 'gpt-6.2-sol' : 'claude/opus-5.5'} onPressHostAvatar={() => {}} onPressMeAvatar={() => {}}
-      isAdmin={on('admin') !== '0'} online={!on('off')} hostBusy={state === 'talk-busy'} playback={state === 'talk-speak' ? 'speaking' : 'idle'} onTogglePlayback={() => {}} onStopPlayback={() => {}}
+      isAdmin={on('admin') !== '0'} online={!on('off')} hostBusy={state === 'talk-busy'} waiting={on('queue') ? people.slice(1, 1 + Number(on('queue'))).map(x => x.name) : []} playback={state === 'talk-speak' ? 'speaking' : 'idle'} onTogglePlayback={() => {}} onStopPlayback={() => {}}
       advanceProposal={state === 't53' ? { phaseName: '补充调查', adminName: people[3]!.name, holdMs: 900, onConfirm: () => setTip('进去了'), onDismiss: () => {} } : null}
       adminNotice={!!on('notice')} downloadBanner={on('down') ? { state: on('down') === 'x' ? 'failed' : 'downloading', progress: 42 } : null}
       draft={draft} onDraftChange={setDraft} onSend={() => { setMore([...more, { id: `m${more.length}`, kind: 'me', text: draft, showHeader: true, sendState: 'sent', clues: clues.filter(x => attached.includes(x.id)) }]); setDraft(''); setAttached([]); }}
