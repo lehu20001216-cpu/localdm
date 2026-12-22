@@ -166,6 +166,7 @@ describe('Radix UI overlay keyboard navigation, focus management, and ARIA struc
   it('bgm-popover supports keyboard open, arrow/Home/End navigation, selection, Escape, and focus restoration inside OverlayRootProvider', async () => {
     const { commands } = renderWithMockAdapter(makeHostSnapshot())
     const appRoot = screen.getByTestId('production-app')
+    fireEvent.click(screen.getByRole('button', { name: '曲目' }))
     const toggle = screen.getByTestId('bgm-list-toggle')
 
     toggle.focus()
@@ -255,7 +256,7 @@ describe('Radix UI overlay keyboard navigation, focus management, and ARIA struc
   it('.cat phase directory and nested catalog-jump dialogs handle focus entry, nested Escape, and trigger focus restoration', async () => {
     renderWithMockAdapter(makeHostSnapshot())
     const appRoot = screen.getByTestId('production-app')
-    const pill = screen.getByTestId('catalog-pill')
+    const pill = screen.getByRole('button', { name: '全部环节目录' })
 
     pill.focus()
     fireEvent.click(pill)

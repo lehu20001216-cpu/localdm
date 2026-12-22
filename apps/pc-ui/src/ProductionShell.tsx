@@ -13,10 +13,10 @@ import { createPortal } from 'react-dom'
 import type { CSSProperties, KeyboardEvent, MouseEvent, MutableRefObject, PointerEvent, ReactNode, RefObject } from 'react'
 import {
   ArrowLeft, ArrowRight, Check, Copy, Lightbulb, ListChecks, Lock,
-  Mic, Pause, Play, RotateCcw, SkipForward, SlidersHorizontal, Square, Unlock, Volume2, VolumeX, X
+  Pause, Play, RotateCcw, SkipForward, SlidersHorizontal, Unlock, Volume2, VolumeX, X
 } from 'lucide-react'
 import { durationMs, ease as designEase } from './styles/designSpec.generated'
-import { Button, Choice, Hint, HoldButton, SkipLink, Status, TopNavItem, useDocumentTitle } from './components/ui'
+import { Button, Choice, HoldButton, SkipLink, Status, TopNavItem, useDocumentTitle } from './components/ui'
 import { AudioProgressPill } from './AudioProgressPill'
 import { Checkbox } from './components/primitives/checkbox'
 import { Input } from './components/primitives/input'
@@ -25,16 +25,12 @@ import { ScrollArea } from './components/primitives/scroll-area'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from './components/primitives/dialog'
 import {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from './components/primitives/dropdown-menu'
-import { Sheet as PrimitiveSheet, SheetContent, SheetTitle } from './components/primitives/sheet'
 import { TooltipProvider } from './components/primitives/tooltip'
 import { OverlayRootProvider } from './components/primitives/overlay-root'
 import { ProductionBoot } from './ProductionBoot'
@@ -42,13 +38,15 @@ import { P5Settings } from './P5Settings'
 import { NARRATION_SIZE_OPTIONS, useNarrationSize, type NarrationSizeKey } from './narration-size'
 import { groupPhases } from './phase-groups'
 import { displayHostModel, HostModelMark } from './HostModelMark'
-import { BackdropControl, HostBackdrop, publicHostBackdropHash } from './HostBackdrop'
+import { BackdropControl, HostBackdrop, publicHostBackdropHash, useHostBackdropStrength } from './HostBackdrop'
+import { HostStage, type HostGroup, type HostSeat } from './v3/HostStage'
+import type { TrackAct } from './v3/kit'
 import { ProductionWizardP2 } from './ProductionWizardP2'
 import { ProductionLibrary } from './ProductionLibraryScreen'
 import { isEmptyCommand } from './pc-shell-contract'
 import { isUiSoundEnabled, playUiSound, setUiSoundEnabled } from './ui-sound'
 import { usePendingActions } from './usePendingActions'
-import type { PcAction, PcActionRequest, PcCheckpointItem, PcCountdownState, PcHintTopicState, PcMineruReadinessResult, PcSeat, PcShellSnapshot, PcSettingsInput, PcTabletAddress, PcTabletAddressKind, PcWizardEdit } from './pc-shell-contract'
+import type { PcAction, PcActionRequest, PcCountdownState, PcHintTopicState, PcMineruReadinessResult, PcSeat, PcShellSnapshot, PcSettingsInput, PcTabletAddress, PcTabletAddressKind, PcWizardEdit } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
 import './styles/ported/reveal.css'
 import './styles/live-house.css'
@@ -209,13 +207,6 @@ function toCnNum(n: number): string {
   return `${cnDigits[tens]}十${cnDigits[ones]}`
 }
 
-// 设计稿 #p4s1 .wave-live 的 15 条声纹：--h 与 animation-delay 取自设计稿演示值（原文）。
-const DICTATION_WAVE: ReadonlyArray<readonly [number, number]> = [
-  [10, .05], [18, .18], [13, .09], [22, .24], [16, .14],
-  [9, .29], [20, .04], [14, .21], [22, .11], [11, .26],
-  [17, .07], [20, .16], [12, .28], [15, .02], [9, .19]
-]
-
 type StaticSentenceSpan = { start: number; end: number; text: string }
 
 const FIRST_SENTENCE_COMMA_MIN_CHARS = 12
@@ -285,18 +276,6 @@ const effortLabels: Record<'default' | 'low' | 'medium' | 'high' | 'xhigh', stri
   xhigh: 'Extra High'
 }
 
-/** 一环连发几份材料时，连续的「已发放：」合成一行。 */
-function mergeReleaseEvents<T extends { author: string; text: string }>(messages: T[]): T[] {
-  const out: T[] = []
-  for (const m of messages) {
-    const prev = out[out.length - 1]
-    if (prev && isEventAuthor(m.author) && isEventAuthor(prev.author) && m.text.startsWith('已发放：') && prev.text.startsWith('已发放：')) {
-      out[out.length - 1] = { ...prev, text: `${prev.text}、${m.text.slice(4)}` }
-    } else out.push(m)
-  }
-  return out
-}
-
 function isEventAuthor(author: string) {
   return author === ''
 }
@@ -307,11 +286,6 @@ function isHostAuthor(author: string) {
 
 function isPlayerAuthor(author: string) {
   return !isHostAuthor(author) && !isEventAuthor(author) && author !== '流程已调整'
-}
-
-function isPersistedRecoveryEvent(author: string, text: string): boolean {
-  if (!isEventAuthor(author)) return false
-  return /^已恢复(?:「[^」]*」(?:到|进度至)「[^」]*」|至「[^」]*」所在环节)[。.]?$/.test(text.trim())
 }
 
 function formatPhaseClock(seconds: number | undefined): string {
@@ -392,11 +366,6 @@ const SessionClockText = memo(function SessionClockText({
   return <>{formatSessionClock(computeSessionElapsedSeconds(session, nowMs))}</>
 })
 
-function extractChapterPhaseNumber(text: string): string | null {
-  const match = text.match(/第([一二三四五六七八九十百\d]+)环/)
-  return match ? match[1] : null
-}
-
 type HostModelPickerProps = {
   candidates: PcShellSnapshot['setup']['models']
   model: string
@@ -411,14 +380,6 @@ type HostModelPickerProps = {
   menuRef: MutableRefObject<HTMLDivElement | null>
   onSelectModel: (id: string) => void
   onSelectEffort: (effort: 'default' | 'low' | 'medium' | 'high' | 'xhigh') => void
-}
-
-type HostFloatPillsState = {
-  showJumpBottom: boolean
-  showReplayPill: boolean
-  replayLabel: string
-  onJumpBottom: () => void
-  onJumpSpeaking: () => void
 }
 
 function resolveSentenceRange(text: string, start: number | null | undefined, sentence: string | null | undefined) {
@@ -718,44 +679,7 @@ function HoldActionButton({ action, run, variant = 'outline', size = 'default', 
   )
 }
 
-const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance, phases, advanceAction, revertAction, completeAction, checkpointGateBlocked = false, run, revealMode = false, revealActive = false, revealRecapVisible = false, revealNodeCount = 0, launchDraw = false }: {
-  stage?: boolean
-  phases: PcShellSnapshot['session']['phases']
-  stageGuidance?: string
-  advanceAction?: PcAction
-  revertAction?: PcAction
-  completeAction?: PcAction
-  checkpointGateBlocked?: boolean
-  run: Run
-  revealMode?: boolean
-  revealActive?: boolean
-  revealRecapVisible?: boolean
-  revealNodeCount?: number
-  launchDraw?: boolean
-}) {
-  const [indexOpen, setIndexOpen] = useState(false)
-  const [confirmRevertOpen, setConfirmRevertOpen] = useState(false)
-  const [confirmOverrideOpen, setConfirmOverrideOpen] = useState(false)
-  const [advancePending, setAdvancePending] = useState(false)
-  const [revertComplete, setRevertComplete] = useState(false)
-  const [revertClosing, setRevertClosing] = useState(false)
-  const revertTimer = useRef<number | null>(null)
-  // 退回是破坏性操作：入口是「在流程节点上按住 0.9 秒」，阈值是交互参数（spec 无此项）。
-  const [revertHoldProgress, setRevertHoldProgress] = useState(0)
-  const revertHoldTimer = useRef<number | null>(null)
-  const revertHoldRaf = useRef<number | null>(null)
-  const revertHoldStart = useRef(0)
-  const revertHoldFired = useRef(false)
-  const [requestedGroup, setRequestedGroup] = useState<number | null>(null)
-  const [jumpTarget, setJumpTarget] = useState<{ phase: PcShellSnapshot['session']['phases'][number]; act: string; left: number; top: number } | null>(null)
-  const [hoveredTip, setHoveredTip] = useState<{ phase: PcShellSnapshot['session']['phases'][number]; act: string; tip: string; left: number; top: number } | null>(null)
-  const directoryId = useId()
-  const directoryRef = useRef<HTMLDivElement>(null)
-  const jumpConfirmRef = useRef<HTMLDivElement>(null)
-  const jumpCancelRef = useRef<HTMLButtonElement>(null)
-  const lastJumpTriggerRef = useRef<HTMLButtonElement | null>(null)
-  const indexTrigger = useRef<HTMLButtonElement>(null)
-  const skipIndexFocusReturnRef = useRef(false)
+function buildHostPhaseGroups(phases: PcShellSnapshot['session']['phases']) {
   let groups = groupPhases(phases)
   const explicitActs: { label: string; index: number }[] = []
   for (const [index, phase] of phases.entries()) {
@@ -778,6 +702,74 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
       groups.pop()
     }
   }
+  return groups
+}
+
+function buildHostTrackActs(phases: PcShellSnapshot['session']['phases']): TrackAct[] {
+  if (!phases.length) return []
+  const groups = buildHostPhaseGroups(phases)
+  const unActed = groups.length === 1 && groups[0].label === '流程'
+  return groups.map(group => ({
+    name: unActed ? '' : group.label,
+    phases: phases.slice(group.start, group.end).map(phase => ({
+      name: phaseDisplayTitle(phase.title),
+      state: phase.isCurrent ? 'now' : phase.isPast ? 'past' : 'next',
+    })),
+  }))
+}
+
+function isClaudeOrGptModel(m: PcShellSnapshot['setup']['models'][number]): boolean {
+  return /claude|opus|sonnet|haiku|gpt/i.test(`${m.label} ${m.id} ${m.provider}`)
+}
+
+const PhaseTimeline = memo(function PhaseTimeline({ stage = false, v3CatalogOnly = false, catalogOpen, onCatalogOpenChange, stageGuidance, phases, advanceAction, revertAction, completeAction, checkpointGateBlocked = false, run, revealMode = false, revealActive = false, revealRecapVisible = false, revealNodeCount = 0, launchDraw = false }: {
+  stage?: boolean
+  v3CatalogOnly?: boolean
+  catalogOpen?: boolean
+  onCatalogOpenChange?: (open: boolean) => void
+  phases: PcShellSnapshot['session']['phases']
+  stageGuidance?: string
+  advanceAction?: PcAction
+  revertAction?: PcAction
+  completeAction?: PcAction
+  checkpointGateBlocked?: boolean
+  run: Run
+  revealMode?: boolean
+  revealActive?: boolean
+  revealRecapVisible?: boolean
+  revealNodeCount?: number
+  launchDraw?: boolean
+}) {
+  const [internalIndexOpen, setInternalIndexOpen] = useState(false)
+  const indexOpen = catalogOpen !== undefined ? catalogOpen : internalIndexOpen
+  const setIndexOpen = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === 'function' ? next(indexOpen) : next
+    if (onCatalogOpenChange) onCatalogOpenChange(resolved)
+    else setInternalIndexOpen(resolved)
+  }, [indexOpen, onCatalogOpenChange])
+  const [confirmRevertOpen, setConfirmRevertOpen] = useState(false)
+  const [confirmOverrideOpen, setConfirmOverrideOpen] = useState(false)
+  const [advancePending, setAdvancePending] = useState(false)
+  const [revertComplete, setRevertComplete] = useState(false)
+  const [revertClosing, setRevertClosing] = useState(false)
+  const revertTimer = useRef<number | null>(null)
+  // 退回是破坏性操作：入口是「在流程节点上按住 0.9 秒」，阈值是交互参数（spec 无此项）。
+  const [revertHoldProgress, setRevertHoldProgress] = useState(0)
+  const revertHoldTimer = useRef<number | null>(null)
+  const revertHoldRaf = useRef<number | null>(null)
+  const revertHoldStart = useRef(0)
+  const revertHoldFired = useRef(false)
+  const [requestedGroup, setRequestedGroup] = useState<number | null>(null)
+  const [jumpTarget, setJumpTarget] = useState<{ phase: PcShellSnapshot['session']['phases'][number]; act: string; left: number; top: number } | null>(null)
+  const [hoveredTip, setHoveredTip] = useState<{ phase: PcShellSnapshot['session']['phases'][number]; act: string; tip: string; left: number; top: number } | null>(null)
+  const directoryId = useId()
+  const directoryRef = useRef<HTMLDivElement>(null)
+  const jumpConfirmRef = useRef<HTMLDivElement>(null)
+  const jumpCancelRef = useRef<HTMLButtonElement>(null)
+  const lastJumpTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const indexTrigger = useRef<HTMLButtonElement>(null)
+  const skipIndexFocusReturnRef = useRef(false)
+  const groups = useMemo(() => buildHostPhaseGroups(phases), [phases])
   const currentIndex = phases.findIndex(phase => phase.isCurrent)
   const current = phases[currentIndex]
   const previous = phases[currentIndex - 1]
@@ -827,7 +819,7 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
       window.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [stage, indexOpen, jumpTarget, confirmRevertOpen])
+  }, [stage, indexOpen, jumpTarget, confirmRevertOpen, setIndexOpen])
   useEffect(() => () => {
     if (revertTimer.current !== null) window.clearTimeout(revertTimer.current)
     if (revertHoldTimer.current !== null) window.clearTimeout(revertHoldTimer.current)
@@ -1034,7 +1026,7 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
 
   if (stage) return (
     <>
-      {revealActive ? <>
+      {v3CatalogOnly ? null : revealActive ? <>
         <div className="rc0" role="group" aria-label="复盘环节" aria-hidden={!revealRecapVisible}
           inert={!revealRecapVisible} data-testid="truth-recap">
           {groups.map(({label,start,end}) => (
@@ -1122,7 +1114,7 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
             setJumpTarget(null)
             setHoveredTip(null)
             if (!skipIndexFocusReturnRef.current) {
-              indexTrigger.current?.focus()
+              ;(indexTrigger.current ?? document.querySelector<HTMLButtonElement>('[data-testid="v3-host"] button.trk'))?.focus()
             }
           }
         }}
@@ -1143,7 +1135,7 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
                 setIndexOpen(false)
                 setJumpTarget(null)
                 setHoveredTip(null)
-                indexTrigger.current?.focus()
+                ;(indexTrigger.current ?? document.querySelector<HTMLButtonElement>('[data-testid="v3-host"] button.trk'))?.focus()
               }
             }}
             onEscapeKeyDown={event => {
@@ -1155,13 +1147,35 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, stageGuidance
                 skipIndexFocusReturnRef.current = false
                 return
               }
-              indexTrigger.current?.focus()
+              ;(indexTrigger.current ?? document.querySelector<HTMLButtonElement>('[data-testid="v3-host"] button.trk'))?.focus()
             }}
           >
             <DialogTitle className="sr-only">全部环节目录</DialogTitle>
-            <button type="button" className="ib" aria-label="收起目录" onClick={() => { setIndexOpen(false); setJumpTarget(null); setHoveredTip(null); indexTrigger.current?.focus() }}>
+            <button type="button" className="ib" aria-label="收起目录" onClick={() => { setIndexOpen(false); setJumpTarget(null); setHoveredTip(null); (indexTrigger.current ?? document.querySelector<HTMLButtonElement>('[data-testid="v3-host"] button.trk'))?.focus() }}>
               <V2Icon name="x" />
             </button>
+            {v3CatalogOnly && revertAction && previous && (
+              <button
+                type="button"
+                className="tx"
+                data-testid="flow-revert-btn"
+                disabled={!revertAction.enabled}
+                aria-label={`退回上一环（${previous.title}）`}
+                title={`退回上一环：${previous.title}`}
+                onClick={() => {
+                  skipIndexFocusReturnRef.current = true
+                  setIndexOpen(false)
+                  setJumpTarget(null)
+                  setHoveredTip(null)
+                  setRevertComplete(false)
+                  setRevertClosing(false)
+                  setConfirmRevertOpen(true)
+                }}
+              >
+                <V2Icon name="back" />
+                <span>退回上一环（{phaseDisplayTitle(previous.title)}）</span>
+              </button>
+            )}
             <div className="cl">
               {groups.map(({ label, start, end }) =>
                 <div key={start} data-group-start={start} className={currentIndex >= start && currentIndex < end ? 'now0' : ''}>
@@ -2644,7 +2658,14 @@ const HostChatLogItem = memo(function HostChatLogItem({
   const replayHandler = message.canReplay ? () => onReplay(message.id) : undefined
   return (
     <div className="log-item">
-      <div className={'log-who' + (player ? ' plr' : '')}>{player ? (message.author === '主持人' ? '玩家' : message.author) : '主持'}</div>
+      <div className={'log-who' + (player ? ' plr' : '')}>
+        <span>{player ? (message.author === '主持人' ? '玩家' : message.author) : '主持'}</span>
+        {!message.audio && replayHandler && (
+          <button type="button" className="tx" aria-label="重播这一段" onClick={replayHandler}>
+            重播
+          </button>
+        )}
+      </div>
       {message.audio && (
         <AudioProgressPill
           testId={`log-audio-${message.id}`}
@@ -2854,6 +2875,7 @@ const HostChatLogPane = memo(function HostChatLogPane({
           <span>本局记录</span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <span className="sr-only" data-testid="log-session-clock"><SessionClockText session={sessionClock} fallbackLabel={sessionLabel} /></span>
+            {sessionClock && <span className="phase-clock" title="仅当前环节计时"><PhaseClockText session={sessionClock} compact /></span>}
             {onCloseLog && (
               <button type="button" className="log-close press" aria-label="关闭本局记录" onClick={onCloseLog}>
                 <X size={13} aria-hidden="true" />
@@ -2949,1716 +2971,6 @@ const HostChatLogPane = memo(function HostChatLogPane({
         </ScrollArea>
       </aside>
     </>
-  )
-})
-
-const TranscriptHostRow = memo(function TranscriptHostRow({
-  message,
-  isLatestNarration,
-  isPrevHost,
-  isThisSpeaking,
-  isGenerating,
-  isBusy,
-  sentenceCursor,
-  onReplay,
-  onStopReading,
-}: {
-  message: PcShellSnapshot['host']['messages'][number]
-  isLatestNarration: boolean
-  isPrevHost: boolean
-  isThisSpeaking: boolean
-  isGenerating: boolean
-  isBusy: boolean
-  sentenceCursor: { start: number; end: number } | null
-  onReplay: (messageId: string) => void
-  onStopReading: () => void
-}) {
-  const staticSentences = useMemo(() => splitIntoStaticSentences(message.text), [message.text])
-  const showCursorHighlight = isThisSpeaking && sentenceCursor !== null
-  let currentTestIdAssigned = false
-
-  return (
-    <div
-      data-msg-id={message.id}
-      className={
-        'dm-row'
-        + (isLatestNarration ? '' : ' past')
-        + (!isLatestNarration && isThisSpeaking ? ' replaying' : '')
-      }
-    >
-      <p
-        className={'dm-text serif' + (isLatestNarration && message.speechState === 'Failed' ? ' caption-fallback' : '') + (isLatestNarration ? ' now fy-live-now' : ' old fy-transcript-old')}
-        data-testid={isLatestNarration ? 'current-subtitle' : isPrevHost ? 'narration' : undefined}
-      >
-        {staticSentences.length > 0 ? (
-          staticSentences.map((seg, index) => {
-            const isActive = Boolean(
-              showCursorHighlight
-              && sentenceCursor
-              && seg.end > sentenceCursor.start
-              && seg.start < sentenceCursor.end
-              && seg.text.trim().length > 0
-            )
-            const isUnread = Boolean(
-              showCursorHighlight
-              && sentenceCursor
-              && seg.start >= sentenceCursor.end
-              && seg.text.trim().length > 0
-            )
-            const assignTestId = isActive && !currentTestIdAssigned
-            if (assignTestId) currentTestIdAssigned = true
-            return (
-              <span
-                key={`${message.id}-s-${index}`}
-                data-testid={assignTestId ? 'current-speech-sentence' : undefined}
-                className={
-                  'fy-sent'
-                  + (isActive ? ' is-current hl-active' : '')
-                  + (isUnread ? ' hl-unread' : '')
-                }
-              >
-                {seg.text}
-              </span>
-            )
-          })
-        ) : (
-          message.text
-        )}
-        {isLatestNarration && message.speechState === 'Failed' && <span role="status"> 语音暂不可用，请看字幕</span>}
-        {isLatestNarration && isGenerating && <span className="fy-caret" aria-hidden="true" />}
-        {isThisSpeaking && !isGenerating && <span className="fy-caret speaking" aria-hidden="true" />}
-        {(message.canReplay || isThisSpeaking) && (
-          isThisSpeaking ? (
-            <button
-              type="button"
-              className="dm-audio-ic speaking"
-              data-testid="host-speech-wave"
-              aria-label="停止朗读"
-              title="正在朗读（点击停止）"
-              onClick={onStopReading}
-            >
-              <span className="mini-bars is-active" aria-hidden="true">
-                <i style={{ '--h': '9px', animationDelay: '0s' } as CSSProperties} />
-                <i style={{ '--h': '12px', animationDelay: '.14s' } as CSSProperties} />
-                <i style={{ '--h': '7px', animationDelay: '.28s' } as CSSProperties} />
-              </span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="dm-audio-ic"
-              aria-label="重播这一段"
-              title="重播这一段"
-              disabled={isBusy}
-              onClick={() => onReplay(message.id)}
-            >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-              </svg>
-            </button>
-          )
-        )}
-      </p>
-    </div>
-  )
-})
-
-const HostSubtitleStage = memo(function HostSubtitleStage({
-  stage = false, seats,
-  messages,
-  revealMode,
-  prevHostId,
-  latestPlayerId,
-  latestNarrationId,
-  echoMsgId,
-  pendingEcho,
-  subtitleText,
-  isSpeaking,
-  isGenerating,
-  isBusy,
-  speakingMessageId,
-  currentSpeechSentenceIndex,
-  currentSpeechSentenceText,
-  currentSpeechSentenceStart,
-  hasEarlierMessages,
-  isLoadingEarlierMessages,
-  onLoadEarlier,
-  onReplay,
-  onStopReading,
-  onFloatPillsChange,
-  openingAction,
-  narrationSize = 'standard',
-  reducedMotion,
-  run,
-}: {
-  stage?: boolean; seats?: NonNullable<PcShellSnapshot['tablet']>['seats']
-  messages: PcShellSnapshot['host']['messages']
-  revealMode: boolean
-  prevHostId: string | null
-  latestPlayerId: string | null
-  latestNarrationId: string | null
-  echoMsgId: string | null
-  pendingEcho: { text: string; voiceDisplay: boolean } | null
-  subtitleText: string
-  isSpeaking: boolean
-  isGenerating: boolean
-  isBusy: boolean
-  speakingMessageId: string | null | undefined
-  currentSpeechSentenceIndex: number | null | undefined
-  currentSpeechSentenceText: string | null | undefined
-  currentSpeechSentenceStart: number | null | undefined
-  hasEarlierMessages: boolean
-  isLoadingEarlierMessages: boolean
-  onLoadEarlier: () => void
-  onReplay: (messageId: string) => void
-  onStopReading: () => void
-  onFloatPillsChange: (state: HostFloatPillsState | null) => void
-  openingAction: PcAction | undefined
-  narrationSize?: NarrationSizeKey
-  reducedMotion: boolean
-  run: Run
-}) {
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const autoFollowRef = useRef(true)
-  const programmaticScrollTopRef = useRef<number | null>(null)
-  const jumpingToBottomRef = useRef(false)
-  const jumpResetTimerRef = useRef<number | null>(null)
-  const prevFirstIdRef = useRef<string | null>(null)
-  const prevScrollHeightRef = useRef(0)
-  const [echoShown, setEchoShown] = useState(false)
-
-  const visibleMessages = useMemo(
-    () => mergeReleaseEvents(messages.filter(m => !isPersistedRecoveryEvent(m.author, m.text))),
-    [messages],
-  )
-
-  const activeSpeakingId = useMemo(() => {
-    if (!isSpeaking || revealMode) return null
-    if (speakingMessageId !== undefined) return speakingMessageId
-    for (let i = visibleMessages.length - 1; i >= 0; i--) {
-      const msg = visibleMessages[i]
-      if (isHostAuthor(msg.author) && msg.speechState === 'Speaking') return msg.id
-    }
-    return latestNarrationId
-  }, [isSpeaking, revealMode, speakingMessageId, visibleMessages, latestNarrationId])
-
-  const speakingMessage = useMemo(
-    () => (activeSpeakingId ? visibleMessages.find(m => m.id === activeSpeakingId) ?? null : null),
-    [activeSpeakingId, visibleMessages],
-  )
-
-  const speakingReplayLabel = useMemo(() => {
-    if (!activeSpeakingId) return '重播中'
-    let chapterNum: string | null = null
-    for (const m of visibleMessages) {
-      if (m.id === activeSpeakingId) break
-      if (isEventAuthor(m.author)) {
-        const parsed = extractChapterPhaseNumber(m.text)
-        if (parsed) chapterNum = parsed
-      }
-    }
-    return chapterNum ? `第${chapterNum}环重播中` : '重播中'
-  }, [activeSpeakingId, visibleMessages])
-
-  const speakingSentenceCursor = useMemo(() => {
-    if (!speakingMessage || !isSpeaking || revealMode) return null
-    return resolveSentenceRange(speakingMessage.text, currentSpeechSentenceStart, currentSpeechSentenceText)
-  }, [speakingMessage, isSpeaking, revealMode, currentSpeechSentenceStart, currentSpeechSentenceText])
-
-  const clearJumpTimer = useCallback(() => {
-    if (jumpResetTimerRef.current !== null) {
-      window.clearTimeout(jumpResetTimerRef.current)
-      jumpResetTimerRef.current = null
-    }
-  }, [])
-
-  const cancelJumpToBottom = useCallback(() => {
-    programmaticScrollTopRef.current = null
-    if (!jumpingToBottomRef.current) return
-    jumpingToBottomRef.current = false
-    clearJumpTimer()
-  }, [clearJumpTimer])
-
-  const jumpToBottom = useCallback(() => {
-    const el = scrollRef.current
-    autoFollowRef.current = true
-    programmaticScrollTopRef.current = null
-    clearJumpTimer()
-    if (el) {
-      if (typeof el.scrollTo === 'function' && !reducedMotion) {
-        jumpingToBottomRef.current = true
-        jumpResetTimerRef.current = window.setTimeout(() => {
-          jumpingToBottomRef.current = false
-          jumpResetTimerRef.current = null
-        }, 900)
-        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
-      } else {
-        jumpingToBottomRef.current = false
-        el.scrollTop = el.scrollHeight
-      }
-    }
-    onFloatPillsChange(null)
-  }, [reducedMotion, onFloatPillsChange, clearJumpTimer])
-
-  const jumpToSpeaking = useCallback(() => {
-    const el = scrollRef.current
-    if (!el || !activeSpeakingId) return
-    const target = el.querySelector(`[data-msg-id="${activeSpeakingId.replace(/"/g, '\\"')}"]`)
-    if (target && typeof target.scrollIntoView === 'function') {
-      target.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'auto' : 'smooth' })
-    }
-  }, [activeSpeakingId, reducedMotion])
-
-  const syncScrollPills = useCallback(() => {
-    const el = scrollRef.current
-    if (!el) return
-    const distance = el.scrollHeight - el.scrollTop - el.clientHeight
-    // A single wheel notch should hold a reader's place. Tolerate fractional CSS pixels only.
-    const nearBottom = distance <= 2
-    if (nearBottom && jumpingToBottomRef.current) {
-      jumpingToBottomRef.current = false
-      clearJumpTimer()
-    }
-    if (jumpingToBottomRef.current && !nearBottom) {
-      autoFollowRef.current = true
-      return
-    }
-    if (
-      programmaticScrollTopRef.current !== null
-      && activeSpeakingId
-      && Math.abs(el.scrollTop - programmaticScrollTopRef.current) <= 2
-    ) {
-      autoFollowRef.current = true
-      prevScrollHeightRef.current = el.scrollHeight
-      onFloatPillsChange(null)
-      return
-    }
-    programmaticScrollTopRef.current = null
-    autoFollowRef.current = nearBottom
-    prevScrollHeightRef.current = el.scrollHeight
-
-    const isPastReplay = Boolean(activeSpeakingId && latestNarrationId && activeSpeakingId !== latestNarrationId)
-    let speakingOffscreen = false
-    if (activeSpeakingId) {
-      const node = el.querySelector(`[data-msg-id="${activeSpeakingId.replace(/"/g, '\\"')}"]`)
-      if (node) {
-        const vpRect = el.getBoundingClientRect()
-        const msgRect = node.getBoundingClientRect()
-        if (vpRect.height > 0 && msgRect.height > 0) {
-          speakingOffscreen = msgRect.bottom < vpRect.top + 8 || msgRect.top > vpRect.bottom - 8
-        } else if (isPastReplay && !nearBottom) {
-          speakingOffscreen = true
-        }
-      }
-    }
-
-    const showJumpBottom = !nearBottom || (isPastReplay && speakingOffscreen)
-    const showReplayPill = Boolean(activeSpeakingId && ((isPastReplay && !nearBottom) || speakingOffscreen))
-    if (!showJumpBottom && !showReplayPill) {
-      onFloatPillsChange(null)
-      return
-    }
-    onFloatPillsChange({
-      showJumpBottom,
-      showReplayPill,
-      replayLabel: speakingReplayLabel,
-      onJumpBottom: jumpToBottom,
-      onJumpSpeaking: jumpToSpeaking,
-    })
-  }, [activeSpeakingId, latestNarrationId, speakingReplayLabel, jumpToBottom, jumpToSpeaking, onFloatPillsChange, clearJumpTimer])
-
-  useLayoutEffect(() => {
-    const el = scrollRef.current
-    if (!el) return
-    const firstId = visibleMessages[0]?.id ?? null
-    const prepended = prevFirstIdRef.current !== null && firstId !== null && firstId !== prevFirstIdRef.current && prevScrollHeightRef.current > 0
-    if (prepended && !autoFollowRef.current) {
-      const delta = el.scrollHeight - prevScrollHeightRef.current
-      if (delta > 0) el.scrollTop += delta
-    } else if (autoFollowRef.current) {
-      const activeSentence = !isGenerating && activeSpeakingId === latestNarrationId
-        ? el.querySelector<HTMLElement>('[data-testid="current-speech-sentence"]')
-        : null
-      if (activeSentence) {
-        const containerRect = el.getBoundingClientRect()
-        const sentenceRect = activeSentence.getBoundingClientRect()
-        if (containerRect.height > 0 && sentenceRect.height > 0) {
-          const padding = Math.min(24, Math.floor(containerRect.height * 0.15))
-          let nextScrollTop = el.scrollTop
-          if (sentenceRect.top < containerRect.top + padding) {
-            nextScrollTop = Math.max(0, el.scrollTop + (sentenceRect.top - containerRect.top) - padding)
-          } else if (sentenceRect.bottom > containerRect.bottom - padding) {
-            nextScrollTop = Math.min(
-              Math.max(0, el.scrollHeight - el.clientHeight),
-              el.scrollTop + (sentenceRect.bottom - containerRect.bottom) + padding,
-            )
-          }
-          programmaticScrollTopRef.current = nextScrollTop
-          if (nextScrollTop !== el.scrollTop) {
-            el.scrollTop = nextScrollTop
-          }
-        }
-      } else {
-        programmaticScrollTopRef.current = null
-        el.scrollTop = el.scrollHeight
-      }
-    }
-    prevFirstIdRef.current = firstId
-    prevScrollHeightRef.current = el.scrollHeight
-    syncScrollPills()
-  }, [visibleMessages, subtitleText, pendingEcho?.text, isSpeaking, isGenerating, activeSpeakingId, latestNarrationId, currentSpeechSentenceIndex, syncScrollPills])
-
-  useEffect(() => () => {
-    clearJumpTimer()
-    onFloatPillsChange(null)
-  }, [onFloatPillsChange, clearJumpTimer])
-
-  useEffect(() => {
-    if (!pendingEcho?.text) {
-      setEchoShown(false)
-      return
-    }
-    setEchoShown(false)
-    const raf = requestAnimationFrame(() => setEchoShown(true))
-    return () => cancelAnimationFrame(raf)
-  }, [pendingEcho?.text])
-  if (stage) {
-    const faces = seatImages(seats ?? [])
-    const latestNarrationIndex = latestNarrationId
-      ? visibleMessages.findIndex(m => m.id === latestNarrationId)
-      : -1
-    const current = latestNarrationIndex >= 0 ? visibleMessages[latestNarrationIndex] : undefined
-    let latestPlayerIndex = -1
-    for (let i = visibleMessages.length - 1; i >= 0; i--) {
-      if (isPlayerAuthor(visibleMessages[i].author) || visibleMessages[i].id === echoMsgId) {
-        latestPlayerIndex = i
-        break
-      }
-    }
-    const hasPendingEchoAfterLatest = Boolean(pendingEcho && !echoMsgId)
-    const hasStreamedHostAfterPlayer = Boolean(
-      current
-      && !hasPendingEchoAfterLatest
-      && latestNarrationIndex > latestPlayerIndex,
-    )
-    const showTrailingThinking = isGenerating && !hasStreamedHostAfterPlayer
-    const showTrailingEmpty = !current && !showTrailingThinking
-    const showTrailingSay = showTrailingThinking || showTrailingEmpty
-    return (
-      <div
-        className="hist"
-        ref={scrollRef}
-        onScroll={syncScrollPills}
-        onWheel={cancelJumpToBottom}
-        onPointerDown={cancelJumpToBottom}
-        onTouchStart={cancelJumpToBottom}
-        data-testid="chat-scroll"
-        role="log"
-        aria-label="对话记录"
-      >
-        {hasEarlierMessages && (
-          <button
-            type="button"
-            className="fy-text-link fy-history-more"
-            data-testid="transcript-load-earlier"
-            disabled={isLoadingEarlierMessages}
-            onClick={onLoadEarlier}
-          >
-            {isLoadingEarlierMessages ? '正在读取更早记录…' : '读取更早记录'}
-          </button>
-        )}
-        {visibleMessages.map((m,idx) => {
-          if (m.isError && visibleMessages[idx+1]?.isError && m.text === visibleMessages[idx+1].text) return null
-          if (m.isError || isEventAuthor(m.author) || m.author === '流程已调整')
-            return <p key={m.id} role={m.isError ? 'alert' : undefined} data-testid={m.isError ? 'transcript-error' : undefined}>{m.text}</p>
-          if (isPlayerAuthor(m.author) || m.id === echoMsgId) {
-            const isEcho = m.id === echoMsgId
-            const signedMatch = !isEcho && m.author === '玩家' ? m.text.match(/^【([^】]+)】([\s\S]*)$/) : null
-            const parsedRole = signedMatch && signedMatch[2].trim() ? signedMatch[1].trim() : ''
-            const displayText = parsedRole && signedMatch ? signedMatch[2].trimStart() : m.text
-            const roleLabel = isEcho
-              ? (pendingEcho?.voiceDisplay ? '语音指令' : '你')
-              : parsedRole || (m.author === '主持人' ? '玩家' : m.author)
-            const matches = seats?.filter(seat => seat.name === roleLabel) ?? []
-            const face = matches.length === 1 ? faces[seats!.indexOf(matches[0])] : undefined
-            return <div key={m.id} data-msg-id={m.id}>
-              <p className="q" data-testid={m.id === latestPlayerId ? 'narration-player' : isEcho ? 'dictation-echo' : undefined}>
-                {face ? <img src={face} alt={roleLabel} title={roleLabel}/> : <b>{roleLabel}</b>}
-                <span className="q-txt">{displayText}</span>
-              </p>
-                {m.audio?.kind === 'recording' && (
-                  <AudioProgressPill
-                    testId={`msg-audio-${m.id}`}
-                    ariaLabel="玩家原声"
-                    title={m.audio.label || '玩家原声'}
-                    url={m.audio.url}
-                    durationSeconds={m.audio.durationSeconds}
-                    presentation="capsule"
-                  />
-                )}
-            </div>
-          }
-          const speaking = m.id === activeSpeakingId
-          if (m.id === latestNarrationId) {
-            const cursor = speaking ? speakingSentenceCursor : null
-            const isEmptyGenerating = isGenerating && !m.text.trim()
-            return (
-              <div
-                key={m.id}
-                className={'say' + (m.speechState === 'Failed' ? ' caption-fallback' : '')}
-                aria-live="polite"
-                data-msg-id={m.id}
-                data-testid="current-subtitle"
-              >
-                {isEmptyGenerating ? (
-                  <em className="bars run" role="status" aria-label="主持人正在想"><Spectrum seed={3} n={5}/></em>
-                ) : cursor ? (
-                  <>
-                    <span className="l">{m.text.slice(0, cursor.start)}</span>
-                    <span className="l is-current" data-testid="current-speech-sentence">{m.text.slice(cursor.start, cursor.end)}</span>
-                    <span>{m.text.slice(cursor.end)}</span>
-                  </>
-                ) : (
-                  <span className="l">{m.text}</span>
-                )}
-                {m.speechState === 'Failed' && (
-                  <>
-                    <small role="status">语音暂不可用，请看字幕</small>
-                    {m.canReplay && (
-                      <button
-                        type="button"
-                        className="ib"
-                        disabled={isBusy}
-                        aria-label="重播这一段"
-                        onClick={() => onReplay(m.id)}
-                      >
-                        <V2Icon name="re" />
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            )
-          }
-          return <p key={m.id} data-msg-id={m.id} data-testid={m.id === prevHostId ? 'narration' : undefined}>
-            {speaking && speakingSentenceCursor ? <>
-              {m.text.slice(0,speakingSentenceCursor.start)}
-              <b className="is-current" data-testid="current-speech-sentence">{m.text.slice(speakingSentenceCursor.start,speakingSentenceCursor.end)}</b>
-              {m.text.slice(speakingSentenceCursor.end)}
-            </> : m.text}
-            {(m.canReplay || speaking) && <button type="button" className="ib" disabled={!speaking && isBusy}
-              aria-label={speaking ? '停止朗读' : '重播这一段'} onClick={() => speaking ? onStopReading() : onReplay(m.id)}>
-              <V2Icon name={speaking ? 'stop' : 're'}/>
-            </button>}
-          </p>
-        })}
-        {pendingEcho && !echoMsgId && <p className="q" data-testid="dictation-echo">{pendingEcho.text}</p>}
-        {showTrailingSay && (
-          <div
-            className="say"
-            aria-live="polite"
-            data-testid={!current ? 'current-subtitle' : undefined}
-          >
-            {showTrailingThinking ? (
-              <em className="bars run" role="status" aria-label="主持人正在想"><Spectrum seed={3} n={5}/></em>
-            ) : (
-              openingAction ? '等待主持人开场' : '输入文字或按住空格，呼叫主持人'
-            )}
-            {!subtitleText && !revealMode && openingAction && isEmptyCommand(openingAction.command) && (
-              <div style={{ marginTop: 20 }}>
-                <Button disabled={!openingAction.enabled} onClick={() => void run({ command: 'host.opening', payload: {} })}>
-                  {openingAction.label}
-                </Button>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    )
-  }
-
-  return (
-    <div className="fy-stage-scroll" ref={scrollRef} onScroll={syncScrollPills} data-testid="chat-scroll">
-      <div className="dg-state script-stack" data-testid="host-reading-column" data-size={narrationSize}>
-        <div className="script transcript fy-live-transcript">
-          {hasEarlierMessages && (
-            <button
-              type="button"
-              className="fy-text-link fy-history-more"
-              data-testid="transcript-load-earlier"
-              disabled={isLoadingEarlierMessages}
-              onClick={onLoadEarlier}
-            >
-              {isLoadingEarlierMessages ? '正在读取更早记录…' : '读取更早记录'}
-            </button>
-          )}
-
-          {visibleMessages.length === 0 && !revealMode && (
-            <p data-testid="current-subtitle" className="now serif dm-text">
-              {openingAction ? '等待主持人开场' : '输入文字或按住空格，呼叫主持人'}
-            </p>
-          )}
-
-          {visibleMessages.map((m, idx) => {
-            if (m.isError) {
-              const next = visibleMessages[idx + 1]
-              if (next?.isError && next.text === m.text) return null
-              return <div key={m.id} className="chapter-sep fy-transcript-sep is-error" data-testid="transcript-error">{m.text}</div>
-            }
-            if (isEventAuthor(m.author)) {
-              return <div key={m.id} className="chapter-sep fy-transcript-sep">{m.text}</div>
-            }
-            if (m.author === '流程已调整') {
-              return (
-                <div key={m.id} className="chapter-sep fy-transcript-flow">
-                  <span className="who">流程已调整</span>
-                  <span>{m.text}</span>
-                </div>
-              )
-            }
-            if (isPlayerAuthor(m.author) || m.id === echoMsgId) {
-              const isEcho = m.id === echoMsgId
-              const signedMatch = !isEcho && m.author === '玩家' ? m.text.match(/^【([^】]+)】([\s\S]*)$/) : null
-              const parsedRole = signedMatch && signedMatch[2].trim() ? signedMatch[1].trim() : ''
-              const displayText = parsedRole && signedMatch ? signedMatch[2].trimStart() : m.text
-              const roleLabel = isEcho
-                ? (pendingEcho?.voiceDisplay ? '语音指令' : '你')
-                : parsedRole || (m.author === '主持人' ? '玩家' : m.author)
-              return (
-                <div
-                  key={m.id}
-                  data-msg-id={m.id}
-                  className={'plr-row plr' + (isEcho ? ' out-msg show' : '')}
-                  data-testid={m.id === latestPlayerId ? 'narration-player' : isEcho ? 'dictation-echo' : undefined}
-                >
-                  <span className="plr-role who">{roleLabel}</span>
-                  <div className="plr-bubble">{displayText}</div>
-                  {m.audio?.kind === 'recording' && (
-                    <AudioProgressPill
-                      testId={`msg-audio-${m.id}`}
-                      ariaLabel="玩家原声"
-                      title={m.audio.label || '玩家原声'}
-                      url={m.audio.url}
-                      durationSeconds={m.audio.durationSeconds}
-                      presentation="capsule"
-                    />
-                  )}
-                </div>
-              )
-            }
-
-            const isLatestNarration = !revealMode && m.id === latestNarrationId
-            const isThisSpeaking = activeSpeakingId === m.id
-            return (
-              <TranscriptHostRow
-                key={m.id}
-                message={m}
-                isLatestNarration={isLatestNarration}
-                isPrevHost={m.id === prevHostId}
-                isThisSpeaking={isThisSpeaking}
-                isGenerating={isGenerating}
-                isBusy={isBusy}
-                sentenceCursor={isThisSpeaking ? speakingSentenceCursor : null}
-                onReplay={onReplay}
-                onStopReading={onStopReading}
-              />
-            )
-          })}
-
-          {revealMode && (
-            <p key="reveal-hidden" data-testid="current-subtitle" className="now serif" aria-hidden="true" />
-          )}
-
-          {pendingEcho && !echoMsgId && (
-            <div className={'plr-row plr out-msg' + (echoShown ? ' show' : '')} data-testid="dictation-echo">
-              <span className="plr-role who">{pendingEcho.voiceDisplay ? '语音指令' : '你'}</span>
-              <div className="plr-bubble">{pendingEcho.text}</div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {!subtitleText && !revealMode && openingAction && isEmptyCommand(openingAction.command) && (
-        <div style={{ marginTop: 20 }}>
-          <Button disabled={!openingAction.enabled} onClick={() => void run({ command: 'host.opening', payload: {} })}>
-            {openingAction.label}
-          </Button>
-        </div>
-      )}
-    </div>
-  )
-})
-
-const HostComposerDock = memo(function HostComposerDock({
-  stage = false,
-  hasBaseTrigger,
-  canSendHost,
-  isBusy,
-  isGenerating,
-  isListening,
-  isSpeaking,
-  dictationAvailable,
-  dictationProcessing,
-  dictationPartial,
-  dictationHint,
-  dictationClip,
-  inputText,
-  canReplayScript,
-  scriptedPerformanceActive,
-  contextUsage,
-  compactAction,
-  prepared,
-  model,
-  effort,
-  modelPicker,
-  floatPills,
-  spaceHeldRef,
-  pendingStopRef,
-  hintAction,
-  hintTopics,
-  hintTopicStates,
-  canShowHintTopics = true,
-  checkpointItems,
-  proactiveSpeechEnabled,
-  tabletMentionOnly,
-  replayableMessageId,
-  quickHostActions,
-  restartAction,
-  narrationSize,
-  onNarrationSizeChange,
-  run,
-  onEchoSent,
-  onDictatingChange,
-}: {
-  stage?: boolean
-  hasBaseTrigger: boolean
-  canSendHost: boolean
-  isBusy: boolean
-  isGenerating: boolean
-  isListening: boolean
-  isSpeaking: boolean
-  dictationAvailable: boolean
-  dictationProcessing: boolean | undefined
-  dictationPartial: string | undefined
-  dictationHint: string
-  dictationClip: PcShellSnapshot['host']['dictationClip']
-  inputText: string
-  canReplayScript: boolean | undefined
-  scriptedPerformanceActive: boolean | undefined
-  contextUsage: string
-  compactAction: PcAction | undefined
-  prepared: boolean
-  model: string
-  effort: 'default' | 'low' | 'medium' | 'high' | 'xhigh'
-  modelPicker: HostModelPickerProps
-  floatPills: HostFloatPillsState | null
-  spaceHeldRef: MutableRefObject<boolean>
-  pendingStopRef: MutableRefObject<boolean>
-  hintAction: PcAction | undefined
-  hintTopics: readonly string[]
-  hintTopicStates?: readonly PcHintTopicState[]
-  canShowHintTopics?: boolean
-  checkpointItems: readonly PcCheckpointItem[]
-  proactiveSpeechEnabled: boolean
-  tabletMentionOnly: boolean
-  replayableMessageId: string | undefined
-  quickHostActions: readonly PcAction[]
-  restartAction: PcAction | undefined
-  narrationSize: NarrationSizeKey
-  onNarrationSizeChange: (next: NarrationSizeKey) => void
-  run: Run
-  onEchoSent: (echo: { text: string; voiceDisplay: boolean }) => void
-  onDictatingChange: (dictating: boolean) => void
-}) {
-  const [draft, setDraft] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-  const [moreOpen, setMoreOpen] = useState(false)
-  const [hintTopicsOpen, setHintTopicsOpen] = useState(false)
-  const [checkpointsOpen, setCheckpointsOpen] = useState(false)
-  const { isPending, runLocked, fireLocked } = usePendingActions()
-  const proactiveLabelId = useId()
-  const mentionOnlyLabelId = useId()
-  const [dictationUsed, setDictationUsed] = useState('')
-  const [polishedText, setPolishedText] = useState('')
-  const [dictTokens, setDictTokens] = useState<string[]>([])
-  const previousPartialRef = useRef('')
-  const lastAppliedDictationRef = useRef('')
-  const preDictationDraftRef = useRef('')
-  const draftRef = useRef(draft)
-  draftRef.current = draft
-  const composing = useRef(false)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const moreMenuRef = useRef<HTMLDivElement | null>(null)
-  const morePointerToggleRef = useRef(false)
-  const moreTriggerRef = useRef<HTMLButtonElement>(null)
-  const isListeningRef = useRef(isListening)
-  isListeningRef.current = isListening
-  const dictationAvailableRef = useRef(dictationAvailable)
-  dictationAvailableRef.current = dictationAvailable
-  const isSpeakingRef = useRef(isSpeaking)
-  isSpeakingRef.current = isSpeaking
-  const runRef = useRef(run)
-  runRef.current = run
-
-  const effectiveHintTopics = useMemo<readonly PcHintTopicState[]>(() => {
-    if (hintTopicStates && hintTopicStates.length > 0) return hintTopicStates
-    if (hintTopics.length > 0) {
-      return hintTopics.map(topicLabel => ({
-        topicLabel,
-        hintLevelGiven: 0,
-        maxHintLevel: 3,
-        isExhausted: false,
-        isSolved: false,
-      }))
-    }
-    return []
-  }, [hintTopicStates, hintTopics])
-  const shouldOpenHintDialog = canShowHintTopics && (
-    effectiveHintTopics.length >= 2 ||
-    (effectiveHintTopics.length === 1 &&
-      (effectiveHintTopics[0].hintLevelGiven > 0 || effectiveHintTopics[0].isExhausted || effectiveHintTopics[0].isSolved))
-  )
-  const hasAuthoredHints = hintTopicStates !== undefined
-    ? effectiveHintTopics.length > 0
-    : Boolean(hintAction) || effectiveHintTopics.length > 0
-  const hintTriggerDisabled = isBusy || isPending('host.request-hint') || (hintAction ? !hintAction.enabled : false)
-  const triggerHint = () => {
-    if (shouldOpenHintDialog) {
-      setHintTopicsOpen(true)
-    } else {
-      fireLocked('host.request-hint', () => run({ command: 'host.request-hint', payload: {} }))
-    }
-  }
-
-  useEffect(() => {
-    if (hintTopicsOpen && !shouldOpenHintDialog) setHintTopicsOpen(false)
-  }, [hintTopicsOpen, shouldOpenHintDialog])
-  useEffect(() => {
-    if (checkpointsOpen && checkpointItems.length === 0) setCheckpointsOpen(false)
-  }, [checkpointsOpen, checkpointItems.length])
-  useEffect(() => {
-    if (!moreOpen) return
-    const onPointerDown = (e: globalThis.PointerEvent) => {
-      const target = e.target as Node
-      if (!moreMenuRef.current?.contains(target) && !moreTriggerRef.current?.contains(target)) setMoreOpen(false)
-    }
-    const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return
-      e.preventDefault()
-      setMoreOpen(false)
-      moreTriggerRef.current?.focus()
-    }
-    window.addEventListener('pointerdown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown, true)
-    }
-  }, [moreOpen])
-
-  const polished = !isListening && !dictationProcessing && Boolean(polishedText)
-  const dictActive = isListening || dictationProcessing
-  const isDictating = dictActive || polished
-  const dictationTag = dictationProcessing ? '整理中' : isListening ? '正在听写' : polished ? '已整理' : (dictationHint || '')
-
-  useEffect(() => {
-    if (!isListening && !dictationProcessing) {
-      previousPartialRef.current = ''
-      setDictTokens([])
-      return
-    }
-    if (!isListening) return
-    const text = dictationPartial || ''
-    if (!text) return
-    const previous = previousPartialRef.current
-    if (previous && text.startsWith(previous)) {
-      const delta = text.slice(previous.length)
-      if (delta) setDictTokens(tokens => [...tokens, delta])
-    } else {
-      setDictTokens([text])
-    }
-    previousPartialRef.current = text
-  }, [isListening, dictationProcessing, dictationPartial])
-
-  useEffect(() => {
-    if (isListening) setPolishedText('')
-  }, [isListening])
-
-  useEffect(() => {
-    if (isListening || dictationProcessing) return
-    if (!inputText) {
-      lastAppliedDictationRef.current = ''
-      setDictationUsed('')
-      return
-    }
-    if (inputText === dictationUsed || inputText === lastAppliedDictationRef.current) return
-    lastAppliedDictationRef.current = inputText
-    preDictationDraftRef.current = draftRef.current
-    setDraft(old => (old.trim() ? `${old.trimEnd()} ${inputText}` : inputText))
-    setPolishedText(inputText)
-    window.requestAnimationFrame(() => textareaRef.current?.focus())
-  }, [isListening, dictationProcessing, inputText, dictationUsed])
-
-  const cancelDictation = useCallback(async () => {
-    await runLocked('voice.cancel', async () => {
-      const wasPolished = !isListening && !dictationProcessing && Boolean(polishedText)
-      const prevDraft = preDictationDraftRef.current
-      const hadBackendDictation = isListening || dictationProcessing || Boolean(inputText)
-      previousPartialRef.current = ''
-      setDictTokens([])
-      setPolishedText('')
-      setDictationUsed(inputText)
-      lastAppliedDictationRef.current = inputText
-      if (wasPolished) {
-        setDraft(prevDraft)
-      }
-      preDictationDraftRef.current = ''
-      if (hadBackendDictation) {
-        await runRef.current({ command: 'voice.cancel', payload: {} })
-      }
-      window.requestAnimationFrame(() => textareaRef.current?.focus())
-    })
-  }, [isListening, dictationProcessing, inputText, polishedText, runLocked])
-
-  useEffect(() => {
-    if (!isDictating) return
-    const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return
-      e.preventDefault()
-      void cancelDictation()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isDictating, cancelDictation])
-
-  const prevDictatingRef = useRef(isDictating)
-  useEffect(() => {
-    if (prevDictatingRef.current !== isDictating) {
-      prevDictatingRef.current = isDictating
-      onDictatingChange(isDictating)
-    }
-  }, [isDictating, onDictatingChange])
-  useEffect(() => () => { onDictatingChange(false) }, [onDictatingChange])
-
-  const dictTokenList = dictActive ? dictTokens : null
-  // The live controls disappear on polish. Keep cancel beside the status, without displacing the editor.
-  const cancelAction = (
-    <button
-      type="button"
-      className="ghost press cancel-btn"
-      disabled={isPending('voice.cancel')}
-      aria-busy={isPending('voice.cancel') || undefined}
-      onClick={() => void cancelDictation()}
-    >
-      取消
-    </button>
-  )
-
-  const handleVoiceToggle = useCallback(async (manual = false) => {
-    await runLocked('voice.toggle', async () => {
-      if (manual) {
-        spaceHeldRef.current = false
-        pendingStopRef.current = false
-      }
-      if (isSpeakingRef.current && !isListeningRef.current) {
-        const stopped = await runRef.current({ command: 'voice.stop-reading', payload: {} })
-        if (!stopped || (!manual && pendingStopRef.current)) {
-          spaceHeldRef.current = false
-          pendingStopRef.current = false
-          return
-        }
-      }
-      await runRef.current({ command: 'voice.toggle', payload: {} })
-    })
-  }, [runLocked, spaceHeldRef, pendingStopRef])
-
-  useEffect(() => {
-    if (prepared) return
-    const stopOrQueueStop = () => {
-      if (spaceHeldRef.current) {
-        spaceHeldRef.current = false
-        if (isListeningRef.current) {
-          pendingStopRef.current = false
-          void runRef.current({ command: 'voice.toggle', payload: {} })
-        } else {
-          pendingStopRef.current = true
-        }
-        return true
-      }
-      return false
-    }
-    const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      const targetEl = e.target instanceof Element ? e.target : null
-      if (e.defaultPrevented || targetEl?.closest('[role="menu"], [role="dialog"], [role="listbox"]')) return
-      const tag = targetEl?.tagName
-      const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement | null)?.isContentEditable
-      if (inField) return
-      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.preventDefault()
-        textareaRef.current?.focus()
-        return
-      }
-      if (e.code === 'Space' && !e.repeat && dictationAvailableRef.current) {
-        if (targetEl?.closest('button, [role="button"]')) return
-        e.preventDefault()
-        if (!isListeningRef.current && !spaceHeldRef.current) {
-          spaceHeldRef.current = true
-          pendingStopRef.current = false
-          void handleVoiceToggle(false)
-        }
-      }
-    }
-    const onKeyUp = (e: globalThis.KeyboardEvent) => {
-      if (e.code === 'Space') {
-        stopOrQueueStop()
-      }
-    }
-    const onBlur = () => {
-      if (stopOrQueueStop()) return
-      if (isListeningRef.current) {
-        pendingStopRef.current = false
-        void runRef.current({ command: 'voice.toggle', payload: {} })
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    window.addEventListener('keyup', onKeyUp)
-    window.addEventListener('blur', onBlur)
-    return () => {
-      window.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener('keyup', onKeyUp)
-      window.removeEventListener('blur', onBlur)
-    }
-  }, [prepared, handleVoiceToggle, spaceHeldRef, pendingStopRef])
-
-  const canSend = canSendHost && !!draft.trim() && !!model && model !== 'none' && !submitting
-  const [sendBlockedTip, setSendBlockedTip] = useState('')
-
-  useEffect(() => {
-    if (canSend || !draft.trim()) setSendBlockedTip('')
-  }, [canSend, draft])
-
-  async function send() {
-    if (!draft.trim()) return
-    if (!canSend) {
-      if (!model || model === 'none') {
-        setSendBlockedTip('请先在设置中配置并选择可用模型后再发送。')
-      } else if (submitting) {
-        setSendBlockedTip('正在发送，请稍候。')
-      } else {
-        setSendBlockedTip('主持人正在忙碌或当前不可发送，请稍候。')
-      }
-      return
-    }
-    setSendBlockedTip('')
-    const sent = draft
-    const voiceDisplay = !!dictationUsed && sent.includes(dictationUsed)
-    setSubmitting(true)
-    try {
-      if (await run({ command: 'host.send', payload: { text: sent, modelId: model, effort } })) {
-        setDraft(old => (old === sent ? '' : old))
-        setPolishedText('')
-        setDictationUsed(inputText)
-        lastAppliedDictationRef.current = inputText
-        preDictationDraftRef.current = ''
-        onEchoSent({ text: sent, voiceDisplay })
-      }
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  function onTextareaKey(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !composing.current && e.keyCode !== 229) {
-      e.preventDefault()
-      void send()
-    }
-  }
-
-  const contextPercent = contextUsage.match(/(\d{1,3})\s*%/)?.[1]
-  const contextPercentValue = contextPercent === undefined ? null : Math.min(100, Number(contextPercent))
-  const contextNeedsAttention = (contextPercentValue ?? 0) >= 80
-  const contextAlertLevel = (contextPercentValue ?? 0) >= 90 ? 'critical' : contextNeedsAttention ? 'warning' : 'normal'
-
-  if (!stage && !hasBaseTrigger && draft.trim().length === 0 && !moreOpen && !floatPills) return null
-
-  const {
-    candidates,
-    modelLabel,
-    selectedEffort,
-    effortLabel,
-    effortStatus,
-    effortIndex,
-    supported,
-    menuOpen: modelMenuOpen,
-    setMenuOpen: setModelMenuOpen,
-    menuRef: modelMenuRef,
-    onSelectModel,
-    onSelectEffort,
-  } = modelPicker
-
-  const dialogues = (<>
-      {hintTopicsOpen && shouldOpenHintDialog && (
-        <Dialog open onOpenChange={open => { if (!open) setHintTopicsOpen(false) }}>
-          <DialogContent className="fy-revert-dialog fy-hint-topic-dialog" showCloseButton={false} aria-describedby={undefined}>
-            <DialogTitle>哪一项卡住了？</DialogTitle>
-            <div className="fy-hint-topic-list" role="list">
-              {effectiveHintTopics.map((topic, idx) => {
-                const disabled = topic.isExhausted || topic.isSolved
-                const dotCount = Math.max(1, Math.min(3, topic.maxHintLevel))
-                const filledCount = Math.max(0, Math.min(dotCount, topic.hintLevelGiven))
-                const statusText = topic.isSolved ? '已解' : topic.isExhausted ? '已用完' : null
-                return (
-                  <button
-                    key={topic.topicLabel}
-                    type="button"
-                    className="fy-hint-topic-item"
-                    disabled={disabled}
-                    title={`已给 ${filledCount}/${dotCount} 档提示`}
-                    onClick={() => {
-                      if (disabled) return
-                      setHintTopicsOpen(false)
-                      void run({ command: 'host.request-hint', payload: { topic: topic.topicLabel } })
-                    }}
-                  >
-                    <span className="fy-hint-topic-label">{topic.topicLabel}</span>
-                    <span className="fy-hint-topic-meta">
-                      {statusText && <span className="fy-hint-topic-status">{statusText}</span>}
-                      <span
-                        className="fy-hint-topic-dots"
-                        data-testid={`hint-topic-dots-${idx}`}
-                        data-filled={filledCount}
-                        data-max={dotCount}
-                        aria-hidden="true"
-                      >
-                        {Array.from({ length: dotCount }, (_, dotIdx) => (
-                          <span
-                            key={dotIdx}
-                            className={'fy-hint-topic-dot' + (dotIdx < filledCount ? ' is-filled' : '')}
-                          />
-                        ))}
-                      </span>
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          </DialogContent>
-        </Dialog>
-      )}
-      {checkpointsOpen && checkpointItems.length > 0 && (
-        <Dialog open onOpenChange={open => { if (!open) setCheckpointsOpen(false) }}>
-          <DialogContent className="fy-revert-dialog fy-hint-topic-dialog" showCloseButton={false} aria-describedby={undefined}>
-            <DialogTitle>推理进度</DialogTitle>
-            <div className="fy-hint-topic-list" role="list">
-              {checkpointItems.map(item => (
-                <label
-                  key={item.index}
-                  className="fy-hint-topic-item fy-checkpoint-item"
-                >
-                  <span className={item.solved ? 'fy-checkpoint-label is-solved' : 'fy-checkpoint-label'}>
-                    {item.label}
-                  </span>
-                  <Checkbox
-                    checked={item.solved}
-                    onCheckedChange={checked => {
-                      void run({
-                        command: 'host.set-checkpoint',
-                        payload: { index: item.index, topic: item.label, solved: checked === true },
-                      })
-                    }}
-                  />
-                </label>
-              ))}
-            </div>
-          </DialogContent>
-        </Dialog>
-      )}
-  </>)
-  const renderMoreDropdown = (trigger: ReactNode) => (
-    <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen} modal={false}>
-      <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
-      <DropdownMenuContent
-        ref={moreMenuRef}
-        unstyled
-        side="top"
-        align="end"
-        sideOffset={8}
-        collisionPadding={12}
-        className={(stage ? 'mnu more0' : 'more-menu glass') + ' open'}
-        data-testid="more-menu"
-      >
-        <DropdownMenuGroup className="m-grp">
-          <DropdownMenuItem
-            unstyled
-            className={stage ? 'it2' : 'm-item press'}
-            disabled={!hintAction?.enabled || isPending('host.request-hint')}
-            aria-busy={isPending('host.request-hint') || undefined}
-            onSelect={triggerHint}
-          >
-            <Lightbulb size={15} /><span className="lbl" data-testid="more-menu-item-1">{hintAction?.label || '要一条提示'}</span>
-          </DropdownMenuItem>
-          {checkpointItems.length > 0 && (
-            <DropdownMenuItem
-              unstyled
-              className={stage ? 'it2' : 'm-item press'}
-              onSelect={() => setCheckpointsOpen(true)}
-            >
-              <ListChecks size={15} /><span className="lbl">推理进度</span>
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem
-            unstyled
-            className={stage ? 'it2' : 'm-item press'}
-            disabled={!replayableMessageId || isBusy || isPending('host.replay')}
-            aria-busy={isPending('host.replay') || undefined}
-            onSelect={() => {
-              if (replayableMessageId) {
-                fireLocked('host.replay', () => run({ command: 'host.replay', payload: { text: replayableMessageId } }))
-              }
-            }}
-          >
-            <RotateCcw size={15} /><span className="lbl" data-testid="more-menu-item-2">重播</span>
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-        <DropdownMenuGroup className="m-grp">
-          <DropdownMenuCheckboxItem
-            unstyled
-            className={stage ? 'ln' : 'p3-narration-size-row'}
-            checked={proactiveSpeechEnabled}
-            disabled={isPending('host.set-proactive')}
-            aria-busy={isPending('host.set-proactive') || undefined}
-            onSelect={event => event.preventDefault()}
-            onCheckedChange={checked =>
-              fireLocked('host.set-proactive', () => run({ command: 'host.set-proactive', payload: { enabled: Boolean(checked) } }))}
-          >
-            <span className="p3-size-label" id={proactiveLabelId}>AI 主动说话</span>
-            <span aria-hidden="true" className={(stage ? 'sw' : 'p5-sw sw') + (proactiveSpeechEnabled ? ' on' : '')}>
-              <i />
-            </span>
-          </DropdownMenuCheckboxItem>
-          <DropdownMenuCheckboxItem
-            unstyled
-            className={stage ? 'ln' : 'p3-narration-size-row'}
-            checked={tabletMentionOnly}
-            disabled={isPending('host.set-mention-only')}
-            aria-busy={isPending('host.set-mention-only') || undefined}
-            onSelect={event => event.preventDefault()}
-            onCheckedChange={checked =>
-              fireLocked('host.set-mention-only', () => run({ command: 'host.set-mention-only', payload: { enabled: Boolean(checked) } }))}
-          >
-            <span className="p3-size-label" id={mentionOnlyLabelId}>只在被 @ 时回应</span>
-            <span aria-hidden="true" className={(stage ? 'sw' : 'p5-sw sw') + (tabletMentionOnly ? ' on' : '')}>
-              <i />
-            </span>
-          </DropdownMenuCheckboxItem>
-          <div className={stage ? 'ln' : 'p3-narration-size-row'} role="group" aria-label="聊天字号">
-            <span className="p3-size-label">聊天字号</span>
-            <DropdownMenuRadioGroup
-              className="p3-size-pills"
-              value={narrationSize}
-              onValueChange={value => onNarrationSizeChange(value as NarrationSizeKey)}
-            >
-              {NARRATION_SIZE_OPTIONS.map(opt => (
-                <DropdownMenuRadioItem
-                  key={opt.value}
-                  unstyled
-                  value={opt.value}
-                  data-testid={`narration-size-${opt.value}`}
-                  aria-label={stage ? `字号 ${opt.label}` : opt.label}
-                  className={(stage ? `gz gz-${opt.px}` : 'p3-size-pill press') + (narrationSize === opt.value ? ' on' : '')}
-                  onSelect={event => event.preventDefault()}
-                >
-                  {stage ? '字' : opt.label}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </div>
-        </DropdownMenuGroup>
-        {(canReplayScript || scriptedPerformanceActive || quickHostActions.length > 0 || restartAction) && (
-          <DropdownMenuGroup className="m-grp">
-            {canReplayScript && (
-              <DropdownMenuItem
-                unstyled
-                className={stage ? 'it2' : 'm-item press'}
-                disabled={isPending('host.replay-script')}
-                aria-busy={isPending('host.replay-script') || undefined}
-                onSelect={() => fireLocked('host.replay-script', () => run({ command: 'host.replay-script', payload: {} }))}
-              >
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M5 7h14M5 12h10M5 17h12" />
-                </svg>
-                <span className="lbl">重播本幕台词</span>
-              </DropdownMenuItem>
-            )}
-            {scriptedPerformanceActive && (
-              <DropdownMenuItem
-                unstyled
-                className={stage ? 'it2' : 'm-item press'}
-                disabled={isPending('host.skip-script')}
-                aria-busy={isPending('host.skip-script') || undefined}
-                onSelect={() => fireLocked('host.skip-script', () => run({ command: 'host.skip-script', payload: {} }))}
-              >
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <rect x="4" y="6" width="5" height="12" rx="1" />
-                  <rect x="12" y="6" width="5" height="12" rx="1" />
-                  <path d="M20 6v12" />
-                </svg>
-                <span className="lbl">跳过直读</span>
-              </DropdownMenuItem>
-            )}
-            {quickHostActions.map(a => (
-              <DropdownMenuItem
-                key={a.command}
-                unstyled
-                className={stage ? 'it2' : 'm-item press'}
-                disabled={!a.enabled || isPending(a.command)}
-                aria-busy={isPending(a.command) || undefined}
-                onSelect={() => {
-                  if (isEmptyCommand(a.command)) {
-                    const cmd = a.command
-                    fireLocked(cmd, () => run({ command: cmd, payload: {} }))
-                  }
-                }}
-              >
-                <span className="lbl">{a.label}</span>
-              </DropdownMenuItem>
-            ))}
-            {restartAction && (
-              <DropdownMenuItem
-                unstyled
-                className={stage ? 'it2' : 'm-item press'}
-                disabled={!restartAction.enabled || isPending(restartAction.command)}
-                aria-busy={isPending(restartAction.command) || undefined}
-                onSelect={() => {
-                  if (isEmptyCommand(restartAction.command)) {
-                    const cmd = restartAction.command
-                    fireLocked(cmd, () => run({ command: cmd, payload: {} }))
-                  }
-                }}
-              >
-                <RotateCcw size={15} aria-hidden="true" />
-                <span className="lbl">{restartAction.label}</span>
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuGroup>
-        )}
-        {contextUsage && (
-          <div className="m-grp">
-            <div className={`ctx-row is-${contextAlertLevel}`}>
-              <div className="ctx-top">
-                <span>上下文用量</span>
-                {contextPercentValue !== null && <b>{contextPercentValue}%</b>}
-              </div>
-              {contextPercentValue !== null ? (
-                <div className="ctx-bar" role="progressbar" aria-label="上下文用量"
-                  aria-valuemin={0} aria-valuemax={100} aria-valuenow={contextPercentValue}>
-                  <i style={{ width: `${contextPercentValue}%` }} />
-                </div>
-              ) : <span className="p3-context-raw">{contextUsage}</span>}
-              {contextAlertLevel !== 'normal' && (
-                <p className="ctx-warning" role="status" aria-live="polite">
-                  {contextAlertLevel === 'critical' ? '上下文即将用尽，请立即整理。' : '接近上下文上限，建议整理。'}
-                </p>
-              )}
-              {compactAction && (
-                <DropdownMenuItem
-                  unstyled
-                  className="m-item press ctx-compact"
-                  disabled={!compactAction.enabled || isPending(compactAction.command)}
-                  aria-busy={isPending(compactAction.command) || undefined}
-                  onSelect={() => {
-                    if (isEmptyCommand(compactAction.command)) {
-                      const cmd = compactAction.command
-                      fireLocked(cmd, () => run({ command: cmd, payload: {} }))
-                    }
-                  }}
-                >
-                  <span className="lbl">{compactAction.label || '整理上下文'}</span>
-                </DropdownMenuItem>
-              )}
-            </div>
-          </div>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-  const editor = (
-            <textarea
-              ref={textareaRef}
-              className={stage ? undefined : "cmp-idle-hint cmp-input"}
-              aria-label="主持输入"
-              placeholder="对主持人说点什么…"
-              value={draft}
-              rows={1}
-              onChange={e => setDraft(e.target.value)}
-              onKeyDown={onTextareaKey}
-              onCompositionStart={() => { composing.current = true }}
-              onCompositionEnd={() => { composing.current = false }}
-            />
-  )
-  const modelChooser = (
-              <div ref={modelMenuRef} className={(stage ? 'sel' : 'p3-model-anchor is-bottom') + (modelMenuOpen ? ' open' : '')}>
-                <button
-                  type="button"
-                  className={(stage ? 'mt' : 'cmp-model mdl-btn press') + (modelMenuOpen ? ' on' : '')}
-                  data-testid="composer-model-pill"
-                  aria-label={`${displayHostModel(modelLabel)}，模型与思考档位`}
-                  aria-expanded={modelMenuOpen}
-                  aria-haspopup="dialog"
-                  title={`切换主持模型与思考深度（当前：${effortLabel}）`}
-                  onClick={() => setModelMenuOpen(v => !v)}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') {
-                      e.preventDefault()
-                      setModelMenuOpen(v => !v)
-                    }
-                  }}
-                >
-                  <HostModelMark label={modelLabel} decorative />
-                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <polyline points="6 9 12 15 18 9" />
-                  </svg>
-                </button>
-                <Dialog open={modelMenuOpen} onOpenChange={setModelMenuOpen} modal={false}>
-                  <DialogContent
-                    unstyled
-                    hideOverlay
-                    showCloseButton={false}
-                    container={modelMenuRef.current}
-                    aria-describedby={undefined}
-                    className={(stage ? 'mnu model-tray' : 'mdl-pop glass') + ' open'}
-                    data-testid="composer-model-menu"
-                    onInteractOutside={event => {
-                      if (modelMenuRef.current?.contains(event.target as Node)) event.preventDefault()
-                    }}
-                    onCloseAutoFocus={event => {
-                      event.preventDefault()
-                    }}
-                    onEscapeKeyDown={() => {
-                      setModelMenuOpen(false)
-                      setTimeout(() => {
-                        modelMenuRef.current?.querySelector<HTMLButtonElement>('[data-testid="composer-model-pill"]')?.focus()
-                      }, 0)
-                    }}
-                  >
-                    <DialogTitle className="sr-only">主持模型与思考档位</DialogTitle>
-                    <div className="mdl-sec"><span>主持模型</span><small /></div>
-                    <div className="mdl-list" role="listbox" aria-label="主持模型">
-                      {candidates.map(candidate => (
-                        <button
-                          key={candidate.id}
-                          type="button"
-                          role="option"
-                          aria-selected={model === candidate.id}
-                          className={'mdl-opt press' + (model === candidate.id ? ' on' : '')}
-                          data-selected={model === candidate.id}
-                          onClick={() => {
-                            onSelectModel(candidate.id)
-                            playUiSound('done')
-                          }}
-                        >
-                          <i aria-hidden="true" />
-                          <HostModelMark label={candidate.label || candidate.id} decorative />
-                          <small>{modelMenuHint(candidate.label, candidate.provider)}</small>
-                        </button>
-                      ))}
-                    </div>
-                    <div className="mdl-hr" />
-                    <div className="think-wrap">
-                      <div className="mdl-sec">
-                        <span>思考档位</span>
-                        <b className="p3-effort-value">{effortLabel}</b>
-                      </div>
-                      <div className="think-track">
-                        <div className="think-rail">
-                          <div className="think-fill" style={{ '--v': effortIndex } as CSSProperties} />
-                        </div>
-                        <div className="think-ticks" aria-hidden="true">
-                          {['default', 'low', 'medium', 'high', 'xhigh'].map((value, index) => (
-                            <span key={value} className={index <= effortIndex ? 'lit' : undefined} />
-                          ))}
-                        </div>
-                        <input
-                          className="p3-effort-range"
-                          type="range"
-                          min="0"
-                          max="4"
-                          step="1"
-                          value={effortIndex}
-                          aria-label="思考档位"
-                          onChange={event => {
-                            const options = ['default', 'low', 'medium', 'high', 'xhigh'] as const
-                            const requested = Number(event.currentTarget.value)
-                            const allowed = options.map((value, index) => ({ value, index }))
-                              .filter(item => item.value === 'default' || supported.includes(item.value))
-                            const closest = allowed.reduce((best, item) => Math.abs(item.index - requested) < Math.abs(best.index - requested) ? item : best)
-                            onSelectEffort(closest.value)
-                          }}
-                          onPointerUp={() => playUiSound('tap')}
-                        />
-                        <i className="think-knob" style={{ '--v': effortIndex } as CSSProperties} />
-                      </div>
-                      <div className="think-labs">
-                        {(['default', 'low', 'medium', 'high', 'xhigh'] as const).map(value => (
-                          <button
-                            key={value}
-                            type="button"
-                            disabled={value !== 'default' && !supported.includes(value)}
-                            className={'press' + (selectedEffort === value ? ' on' : '')}
-                            onClick={() => onSelectEffort(value)}
-                          >
-                            {effortLabels[value]}
-                          </button>
-                        ))}
-                      </div>
-                      {effortStatus && <small className="p3-effort-status" role="status">{effortStatus}</small>}
-                    </div>
-                  </DialogContent>
-                </Dialog>
-              </div>
-  )
-  if (stage) return <>
-    <div className="ask" data-testid="composer">
-      {dictActive ? <>
-        <span className={dictationProcessing ? 'wv s' : 'wv'} data-testid="dictation-wave" role="img" aria-label="实时声纹">
-          <Spectrum seed={5} n={74} />
-        </span>
-        <em role="status" data-testid="dictation-status">{dictationTag}</em>
-        {cancelAction}
-        <button type="button" className="ib go0" aria-label={isListening ? '听写中 · 点击结束' : '听写中'}
-          disabled={dictationProcessing || isPending('voice.toggle')}
-          aria-busy={isPending('voice.toggle') || undefined}
-          onClick={() => void handleVoiceToggle(true)}>
-          <V2Icon name="stop"/>
-        </button>
-      </> : <>
-        {editor}
-        {polished && cancelAction}
-        {modelChooser}
-              <button type="button" className="ib"
-                aria-label={isSpeaking ? '打断播报并语音输入' : '开始听写'}
-                title={isSpeaking ? '打断播报并语音输入 · 按住空格' : '语音输入 · 按住空格'}
-                disabled={!dictationAvailable || isPending('voice.toggle')}
-                aria-busy={isPending('voice.toggle') || undefined}
-                onClick={() => void handleVoiceToggle(true)}>
-                <V2Icon name="mic" />
-              </button>
-              {hasAuthoredHints && (
-                <button
-                  type="button"
-                  className="ib"
-                  data-testid="composer-hint-btn"
-                  aria-label={hintAction?.label || '要一条提示'}
-                  title={hintAction?.label || '要一条提示'}
-                  disabled={hintTriggerDisabled}
-                  aria-busy={isPending('host.request-hint') || undefined}
-                  onClick={triggerHint}
-                >
-                  <V2Icon name="hint" />
-                </button>
-              )}
-              {renderMoreDropdown(
-                <button
-                  type="button"
-                  className={'ib' + (moreOpen ? ' on' : '')}
-                  ref={moreTriggerRef}
-                  aria-label="更多主持操作"
-                  aria-describedby={contextNeedsAttention ? 'composer-context-warning' : undefined}
-                  title={contextNeedsAttention ? `更多主持操作 · ${contextUsage}` : '更多主持操作'}
-                  onPointerDown={() => { morePointerToggleRef.current = true }}
-                  onClick={() => {
-                    if (morePointerToggleRef.current) { morePointerToggleRef.current = false; return }
-                    setMoreOpen(v => !v)
-                  }}
-                >
-                  <V2Icon name="plus"/>
-                  {contextNeedsAttention && <i aria-hidden="true" />}
-                </button>
-              )}
-              {(isGenerating || (isBusy && !isSpeaking)) ? (
-                <button type="button" className="ib go0" aria-label="停止" title="停止生成"
-                  disabled={isPending('host.stop')}
-                  aria-busy={isPending('host.stop') || undefined}
-                  onClick={() => fireLocked('host.stop', () => run({ command: 'host.stop', payload: {} }))}>
-                  <V2Icon name="stop" />
-                </button>
-              ) : isSpeaking && !canSendHost ? null : (
-                <button className="ib go0" type="button" aria-label="发送" title="Enter 发送 · Shift + Enter 换行"
-                  disabled={!canSend} onClick={() => void send()}><V2Icon name="send"/></button>
-              )}
-              {isSpeaking && !isGenerating && <button type="button" className={canSendHost ? 'ib' : 'ib go0'}
-                aria-label="停止朗读"
-                disabled={isPending('voice.stop-reading')}
-                aria-busy={isPending('voice.stop-reading') || undefined}
-                onClick={() => fireLocked('voice.stop-reading', () => run({command:'voice.stop-reading',payload:{}}))}><V2Icon name="stop"/></button>}
-      </>}
-    </div>
-    {(sendBlockedTip || dictationHint || dictationClip || dictTokenList?.length) ? <div className="voice-note">
-      {dictTokenList?.join('')}
-      {sendBlockedTip && <p role="alert" data-testid="composer-send-blocked-tip">{sendBlockedTip}</p>}
-      {dictationHint && <p role="status">{dictationHint}</p>}
-      {dictationClip && (
-        <AudioProgressPill
-          testId="dictation-clip"
-          ariaLabel="刚录好的语音，可试听后发送"
-          title="刚录好的语音"
-          url={dictationClip.url}
-          durationSeconds={dictationClip.durationSeconds}
-          onRemove={() => void run({ command: 'voice.discard-clip', payload: {} })}
-        />
-      )}
-    </div> : null}
-    {dialogues}
-  </>
-  return (
-    <div className="fy-composer-dock dock-area">
-      {floatPills && (floatPills.showReplayPill || floatPills.showJumpBottom) && (
-        <div className="float-pills" data-testid="float-pills">
-          {floatPills.showReplayPill && (
-            <button
-              type="button"
-              className="mini-pill glass playing press"
-              data-testid="scroll-to-speaking"
-              title="跳回正在朗读的那一句"
-              onClick={floatPills.onJumpSpeaking}
-            >
-              <span className="mini-bars is-active" aria-hidden="true">
-                <i style={{ '--h': '9px', animationDelay: '0s' } as CSSProperties} />
-                <i style={{ '--h': '11px', animationDelay: '.14s' } as CSSProperties} />
-                <i style={{ '--h': '7px', animationDelay: '.28s' } as CSSProperties} />
-              </span>
-              <span>{floatPills.replayLabel}</span>
-            </button>
-          )}
-          {floatPills.showJumpBottom && (
-            <button
-              type="button"
-              className="mini-pill glass press"
-              data-testid="scroll-to-bottom"
-              onClick={floatPills.onJumpBottom}
-            >
-              <span>回到最新</span>
-            </button>
-          )}
-        </div>
-      )}
-      {dialogues}
-      {dictationClip && (
-        <AudioProgressPill
-          testId="dictation-clip"
-          ariaLabel="刚录好的语音，可试听后发送"
-          title="刚录好的语音"
-          url={dictationClip.url}
-          durationSeconds={dictationClip.durationSeconds}
-          onRemove={() => void run({ command: 'voice.discard-clip', payload: {} })}
-        />
-      )}
-      <div className={'dg dg-local dg-state' + (isDictating ? ' is-dictating' : '') + (dictActive ? ' dict' : '') + (isListening ? ' listen' : '') + (dictationProcessing ? ' polish' : '') + (polished ? ' polished' : '') + (moreOpen ? ' open' : '')}>
-        {sendBlockedTip && <p className="muted" role="alert" data-testid="composer-send-blocked-tip">{sendBlockedTip}</p>}
-        <div className={'composer glass' + (isSpeaking ? ' is-speaking' : '')} data-testid="composer" data-p4-scenario="p4s1" aria-busy={isGenerating || (isBusy && !isSpeaking)}>
-          <div className="cmp-top">
-            <div className="cmp-txt" aria-live="polite">
-              {dictTokenList
-                ? <>{dictTokenList.map((chunk, index) => <span key={`tok-${index}`} className="tok">{chunk}</span>)}</>
-                : null}
-            </div>
-            <span className="cmp-tag" data-testid="dictation-status" role="status">{dictationTag}</span>
-            {polished && cancelAction}
-          </div>
-          <div className="cmp-bot">
-            {editor}
-            <div className="cmp-idle-acts">
-              {modelChooser}
-              <button type="button" className="cmp-ic ic start-mic press"
-                aria-label={isSpeaking ? '打断播报并语音输入' : '开始听写'}
-                title={isSpeaking ? '打断播报并语音输入 · 按住空格' : '语音输入 · 按住空格'}
-                disabled={!dictationAvailable || isPending('voice.toggle')}
-                aria-busy={isPending('voice.toggle') || undefined}
-                onClick={() => void handleVoiceToggle(true)}>
-                <Mic size={14} aria-hidden="true" />
-              </button>
-              {hasAuthoredHints && (
-                <button
-                  type="button"
-                  className="cmp-ic ic press"
-                  data-testid="composer-hint-btn"
-                  aria-label={hintAction?.label || '要一条提示'}
-                  title={hintAction?.label || '要一条提示'}
-                  disabled={hintTriggerDisabled}
-                  aria-busy={isPending('host.request-hint') || undefined}
-                  onClick={triggerHint}
-                >
-                  <Lightbulb size={14} aria-hidden="true" />
-                </button>
-              )}
-              {renderMoreDropdown(
-                <button
-                  type="button"
-                  className={'cmp-ic ic more press' + (moreOpen ? ' on' : '')}
-                  ref={moreTriggerRef}
-                  aria-label="更多主持操作"
-                  aria-describedby={contextNeedsAttention ? 'composer-context-warning' : undefined}
-                  title={contextNeedsAttention ? `更多主持操作 · ${contextUsage}` : '更多主持操作'}
-                  onPointerDown={() => { morePointerToggleRef.current = true }}
-                  onClick={() => {
-                    if (morePointerToggleRef.current) { morePointerToggleRef.current = false; return }
-                    setMoreOpen(v => !v)
-                  }}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                    <circle cx="5" cy="12" r="1.8" />
-                    <circle cx="12" cy="12" r="1.8" />
-                    <circle cx="19" cy="12" r="1.8" />
-                  </svg>
-                  {contextNeedsAttention && <i aria-hidden="true" />}
-                </button>
-              )}
-              {(isGenerating || (isBusy && !isSpeaking)) ? (
-                <button type="button" className="cmp-primary ic stop press" aria-label="停止" title="停止生成"
-                  onClick={() => void run({ command: 'host.stop', payload: {} })}>
-                  <Square size={10} fill="currentColor" aria-hidden="true" />
-                </button>
-              ) : isSpeaking && !canSendHost ? (
-                <button type="button" className="cmp-primary ic stop press" aria-label="停止朗读" title="停止朗读"
-                  onClick={() => void run({ command: 'voice.stop-reading', payload: {} })}>
-                  <Square size={10} fill="currentColor" aria-hidden="true" />
-                </button>
-              ) : (
-                <Hint label="Enter 发送 · Shift + Enter 换行">
-                  <button type="button" className="cmp-primary ic send press" aria-label="发送"
-                    disabled={!canSend} onClick={() => void send()}>
-                    <b aria-hidden="true" style={{ width: 9, height: 9, borderRadius: '50%', background: 'currentColor', display: 'block' }} />
-                  </button>
-                </Hint>
-              )}
-              {isSpeaking && !isGenerating && canSendHost && (
-                <button type="button" className="cmp-ic ic stop press" aria-label="停止朗读" title="停止朗读"
-                  onClick={() => void run({ command: 'voice.stop-reading', payload: {} })}>
-                  <Square size={13} fill="currentColor" aria-hidden="true" />
-                </button>
-              )}
-            </div>
-            <div className="cmp-dict-acts">
-              <button type="button" className="mic-btn press"
-                disabled={dictationProcessing || isPending('voice.toggle')}
-                aria-busy={isPending('voice.toggle') || undefined}
-                aria-label={isListening ? '听写中 · 点击结束' : '听写中'}
-                onClick={() => void handleVoiceToggle(true)}>
-                <Mic size={17} aria-hidden="true" />
-              </button>
-              <div className="wave-live" role="img" aria-label="实时声纹" data-testid="dictation-wave">
-                {DICTATION_WAVE.map(([height, delay], index) => (
-                  <i key={index} style={{ '--h': `${height}px`, animationDelay: `${delay}s` } as CSSProperties} />
-                ))}
-              </div>
-              {dictActive && cancelAction}
-            </div>
-          </div>
-          {dictationHint && <p className="cmp-hint" role="status">{dictationHint}</p>}
-        </div>
-      </div>
-    </div>
   )
 })
 
@@ -4818,17 +3130,19 @@ const HostCountdownDock = memo(function HostCountdownDock({
 })
 
 function ProductionHost({
-  state, run, logOpen, onCloseLog, logTriggerRef, narrowDrawer, showEdgeHandle, stageControlOpen, setStageControlOpen,
-  model, effort, modelPicker, spaceHeldRef, pendingStopRef, onOpenQr, reducedMotion, enteredFromEmpty = false,
+  state, run, logOpen, onCloseLog, onToggleLog, logTriggerRef, narrowDrawer, stageControlOpen, setStageControlOpen,
+  model, effort, modelPicker, spaceHeldRef, pendingStopRef, onOpenQr, onToggleTablets, tabletDialogAvailable,
+  onNavigate, onToggleTheme, effectiveLight, pauseResumeAction, shellPaused, isShellPending, fireShellLocked,
+  reducedMotion, enteredFromEmpty = false, qrOpen,
   narrationSize, onNarrationSizeChange, truthConsole, setTruthConsole,
 }: {
   state: PcShellSnapshot
   run: Run
   logOpen: boolean
   onCloseLog: () => void
+  onToggleLog: () => void
   logTriggerRef?: RefObject<HTMLButtonElement | null>
   narrowDrawer: boolean
-  showEdgeHandle: boolean
   stageControlOpen: boolean
   setStageControlOpen: (open: boolean) => void
   model: string
@@ -4837,6 +3151,15 @@ function ProductionHost({
   spaceHeldRef: MutableRefObject<boolean>
   pendingStopRef: MutableRefObject<boolean>
   onOpenQr?: () => void
+  onToggleTablets: () => void
+  tabletDialogAvailable: boolean
+  onNavigate: (page: 'library' | 'host' | 'settings') => void
+  onToggleTheme: () => void
+  effectiveLight: boolean
+  pauseResumeAction?: PcAction
+  shellPaused: boolean
+  isShellPending: (key: string) => boolean
+  fireShellLocked: (key: string, fn: () => Promise<boolean>) => void
   reducedMotion: boolean
   pauseRevealing?: boolean
   enteredFromEmpty?: boolean
@@ -4846,9 +3169,39 @@ function ProductionHost({
   truthConsole: boolean
   setTruthConsole: (next: boolean) => void
 }) {
-  const [, setIsDictating] = useState(false)
+  const [phaseCatalogOpen, setPhaseCatalogOpen] = useState(false)
+  const hostActs = useMemo(() => buildHostTrackActs(state.session.phases), [state.session.phases])
+  const [sessionMenuOpen, setSessionMenuOpen] = useState(false)
+  const [musicPopoverOpen, setMusicPopoverOpen] = useState(false)
+  const [hostMenuOpen, setHostMenuOpen] = useState(false)
+  const [advancePending, setAdvancePending] = useState(false)
+  const [hintTopicsOpen, setHintTopicsOpen] = useState(false)
+  const [checkpointsOpen, setCheckpointsOpen] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [sendBlockedTip, setSendBlockedTip] = useState('')
+  const [mentionDismissed, setMentionDismissed] = useState(false)
+  const [dictationUsed, setDictationUsed] = useState('')
+  const [polishedText, setPolishedText] = useState('')
+  const composerInputRef = useRef<HTMLTextAreaElement>(null)
+  const lastAppliedDictationRef = useRef('')
+  const preDictationDraftRef = useRef('')
+  const draftRef = useRef(draft)
+  draftRef.current = draft
+  const isListeningRef = useRef(state.host.isListening)
+  isListeningRef.current = state.host.isListening
+  const dictationAvailableRef = useRef(state.host.dictationAvailable)
+  dictationAvailableRef.current = state.host.dictationAvailable
+  const isSpeakingRef = useRef(state.host.isSpeaking)
+  isSpeakingRef.current = state.host.isSpeaking
+  const hostRunRef = useRef(run)
+  hostRunRef.current = run
+  const hostCanSendRef = useRef(state.host.canSend)
+  hostCanSendRef.current = state.host.canSend
+  const hostModelRef = useRef(model)
+  hostModelRef.current = model
+  const backdropStrength = useHostBackdropStrength()
 
-  // 设计稿 #p4s1 把「发出去的语音指令」画成 .script 里的 `p.plr.out-msg`（who=语音指令），`.now` 仍是主持人旁白。
   const [sentEcho, setSentEcho] = useState<{ text: string; voiceDisplay: boolean } | null>(null)
   const [correctionMerging, setCorrectionMerging] = useState(false)
   const [leavingCorrection, setLeavingCorrection] = useState<string | null>(null)
@@ -4856,35 +3209,6 @@ function ProductionHost({
   const prepReady = state.session.hasSession && (!enteredFromEmpty || exitingEmptyReady)
   const previousCorrectionRef = useRef(state.host.pendingCorrection)
   const correctionLeaveTimerRef = useRef<number | null>(null)
-  const [edgePulse, setEdgePulse] = useState(false)
-  const edgePulseShownRef = useRef(false)
-  const edgePulseStartRef = useRef<number | null>(null)
-  const edgePulseEndRef = useRef<number | null>(null)
-  const stageControlOpenRef = useRef(stageControlOpen)
-  stageControlOpenRef.current = stageControlOpen
-
-  const narrowEdgeActive = showEdgeHandle || (narrowDrawer && !logOpen)
-  useEffect(() => {
-    if (!narrowEdgeActive || stageControlOpen || reducedMotion || edgePulseShownRef.current) return
-    edgePulseStartRef.current = window.setTimeout(() => {
-      edgePulseStartRef.current = null
-      if (stageControlOpenRef.current) return
-      edgePulseShownRef.current = true
-      setEdgePulse(true)
-      edgePulseEndRef.current = window.setTimeout(() => {
-        edgePulseEndRef.current = null
-        setEdgePulse(false)
-      }, 950)
-    }, 1000)
-    return () => {
-      if (edgePulseStartRef.current !== null) window.clearTimeout(edgePulseStartRef.current)
-      edgePulseStartRef.current = null
-    }
-  }, [narrowEdgeActive, stageControlOpen, reducedMotion])
-  useEffect(() => () => {
-    if (edgePulseStartRef.current !== null) window.clearTimeout(edgePulseStartRef.current)
-    if (edgePulseEndRef.current !== null) window.clearTimeout(edgePulseEndRef.current)
-  }, [])
 
   const session = state.session
   const host = state.host
@@ -5036,15 +3360,152 @@ function ProductionHost({
     roleId: String(i), name, joined: joinedRoles.includes(name), image: null, device: null, online:false, admin:false, holding:false,
   }))
   const requiresAdmin = arrivalSeats.some(s => s.joined) && !arrivalSeats.some(s => s.joined && s.admin && s.online)
-  const hasControls = hasStageControlContent(state)
   const statusText = host.status.trim()
   const toastSourceText = statusText && statusText !== '就绪' ? statusText : ''
   const [hostToast, setHostToast] = useState<{ text: string; warn: boolean } | null>(() =>
     toastSourceText ? { text: toastSourceText, warn: isHostStatusWarning(toastSourceText) } : null
   )
   const [hostToastFading, setHostToastFading] = useState(false)
-  const [floatPills, setFloatPills] = useState<HostFloatPillsState | null>(null)
-  const { isPending, fireLocked } = usePendingActions()
+  const { isPending, runLocked, fireLocked } = usePendingActions()
+
+  const handleVoiceToggle = useCallback(async (manual = false) => {
+    await runLocked('voice.toggle', async () => {
+      if (manual) {
+        spaceHeldRef.current = false
+        pendingStopRef.current = false
+      }
+      if (isSpeakingRef.current && !isListeningRef.current) {
+        const stopped = await hostRunRef.current({ command: 'voice.stop-reading', payload: {} })
+        if (!stopped || (!manual && pendingStopRef.current)) {
+          spaceHeldRef.current = false
+          pendingStopRef.current = false
+          return
+        }
+      }
+      await hostRunRef.current({ command: 'voice.toggle', payload: {} })
+    })
+  }, [runLocked, spaceHeldRef, pendingStopRef])
+
+  useEffect(() => {
+    if (host.isListening) setPolishedText('')
+  }, [host.isListening])
+
+  useEffect(() => {
+    if (host.isListening || host.dictationProcessing) return
+    if (!host.inputText) {
+      lastAppliedDictationRef.current = ''
+      setDictationUsed('')
+      return
+    }
+    if (host.inputText === dictationUsed || host.inputText === lastAppliedDictationRef.current) return
+    lastAppliedDictationRef.current = host.inputText
+    preDictationDraftRef.current = draftRef.current
+    setDraft(old => (old.trim() ? `${old.trimEnd()} ${host.inputText}` : host.inputText))
+    setPolishedText(host.inputText)
+    window.requestAnimationFrame(() => composerInputRef.current?.focus())
+  }, [host.isListening, host.dictationProcessing, host.inputText, dictationUsed])
+
+  const cancelDictation = useCallback(async () => {
+    await runLocked('voice.cancel', async () => {
+      const wasPolished = !host.isListening && !host.dictationProcessing && Boolean(polishedText)
+      const prevDraft = preDictationDraftRef.current
+      const hadBackendDictation = host.isListening || host.dictationProcessing || Boolean(host.inputText)
+      setPolishedText('')
+      setDictationUsed(host.inputText)
+      lastAppliedDictationRef.current = host.inputText
+      if (wasPolished) setDraft(prevDraft)
+      preDictationDraftRef.current = ''
+      if (hadBackendDictation) {
+        await hostRunRef.current({ command: 'voice.cancel', payload: {} })
+      }
+      window.requestAnimationFrame(() => composerInputRef.current?.focus())
+    })
+  }, [host.isListening, host.dictationProcessing, host.inputText, polishedText, runLocked])
+
+  const polished = !host.isListening && !host.dictationProcessing && Boolean(polishedText)
+  const dictActive = host.isListening || Boolean(host.dictationProcessing)
+  const isDictating = dictActive || polished
+
+  useEffect(() => {
+    if (!isDictating) return
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      e.preventDefault()
+      void cancelDictation()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isDictating, cancelDictation])
+
+  useEffect(() => {
+    if (prepared || showLaunch) return
+    const stopOrQueueStop = () => {
+      if (spaceHeldRef.current) {
+        spaceHeldRef.current = false
+        if (isListeningRef.current) {
+          pendingStopRef.current = false
+          void hostRunRef.current({ command: 'voice.toggle', payload: {} })
+        } else {
+          pendingStopRef.current = true
+        }
+        return true
+      }
+      return false
+    }
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      const targetEl = e.target instanceof Element ? e.target : null
+      if (e.key === 'Escape' && targetEl === composerInputRef.current) {
+        setMentionDismissed(true)
+        return
+      }
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && targetEl === composerInputRef.current && draftRef.current.trim()) {
+        if (!hostModelRef.current || hostModelRef.current === 'none') {
+          setSendBlockedTip('请先在设置中配置并选择可用模型后再发送。')
+          return
+        }
+        if (!hostCanSendRef.current) {
+          setSendBlockedTip('主持人正在忙碌或当前不可发送，请稍候。')
+          return
+        }
+      }
+      if (e.defaultPrevented || targetEl?.closest('[role="menu"], [role="dialog"], [role="listbox"]')) return
+      const tag = targetEl?.tagName
+      const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement | null)?.isContentEditable
+      if (inField) return
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault()
+        composerInputRef.current?.focus()
+        return
+      }
+      if (e.code === 'Space' && !e.repeat && dictationAvailableRef.current) {
+        if (targetEl?.closest('button, [role="button"]')) return
+        e.preventDefault()
+        if (!isListeningRef.current && !spaceHeldRef.current) {
+          spaceHeldRef.current = true
+          pendingStopRef.current = false
+          void handleVoiceToggle(false)
+        }
+      }
+    }
+    const onKeyUp = (e: globalThis.KeyboardEvent) => {
+      if (e.code === 'Space') stopOrQueueStop()
+    }
+    const onBlur = () => {
+      if (stopOrQueueStop()) return
+      if (isListeningRef.current) {
+        pendingStopRef.current = false
+        void hostRunRef.current({ command: 'voice.toggle', payload: {} })
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [prepared, showLaunch, handleVoiceToggle, spaceHeldRef, pendingStopRef])
 
   useEffect(() => {
     if (showLaunch) return
@@ -5075,7 +3536,7 @@ function ProductionHost({
       } else if (key === 'l') {
         event.preventDefault()
         if (logOpen) onCloseLog()
-        else logTriggerRef?.current?.click()
+        else onToggleLog()
       } else if (key === 's' && (host.isSpeaking || host.speechPaused)) {
         event.preventDefault()
         void run({ command: 'voice.stop-reading', payload: {} })
@@ -5086,7 +3547,7 @@ function ProductionHost({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [showLaunch, shortcutsOpen, run, logOpen, onCloseLog, logTriggerRef, host.isSpeaking, host.speechPaused, hasCountdown])
+  }, [showLaunch, shortcutsOpen, run, logOpen, onCloseLog, onToggleLog, host.isSpeaking, host.speechPaused, hasCountdown])
 
   const [adminSeatKey, setAdminSeatKey] = useState<string | null>(null)
   const [adminAnchorRect, setAdminAnchorRect] = useState<DOMRect | null>(null)
@@ -5201,8 +3662,7 @@ function ProductionHost({
           sentCount: 0,
         }))
       }
-      const unjoined = arrivalSeats.map((seat, index) => ({ seat, portrait: liveSeatPortraits[index] })).filter(row => !row.seat.joined)
-      return [...occupied, ...unjoined].map(({ seat, portrait }, k) => ({
+      return occupied.map(({ seat, portrait }, k) => ({
         key: seat.roleId || `${seat.name}-${k}`,
         name: seat.name,
         seat,
@@ -5453,73 +3913,74 @@ function ProductionHost({
     )
   }
 
-  const subtitleStageProps = {
-    messages: host.messages,
-    prevHostId: prevHostMsg?.id ?? null,
-    latestPlayerId: latestPlayerMsg?.id ?? null,
-    latestNarrationId: latestNarrationMsg?.id ?? null,
-    echoMsgId: echoMsg?.id ?? null,
-    pendingEcho: sentEcho,
-    subtitleText,
-    isSpeaking: host.isSpeaking,
-    isGenerating: host.isGenerating,
-    isBusy: host.isBusy,
-    speakingMessageId: host.speakingMessageId,
-    currentSpeechSentenceIndex: host.currentSpeechSentenceIndex,
-    currentSpeechSentenceText: host.currentSpeechSentenceText,
-    currentSpeechSentenceStart: host.currentSpeechSentenceStart,
-    hasEarlierMessages: !!host.hasEarlierMessages,
-    isLoadingEarlierMessages: !!host.isLoadingEarlierMessages,
-    onLoadEarlier: handleLoadEarlierMessages,
-    onReplay: handleReplayMessage,
-    onStopReading: handleStopReading,
-    onFloatPillsChange: setFloatPills,
-    openingAction,
-    narrationSize,
-    reducedMotion,
-    run,
+  const effectiveHintTopics = useMemo<readonly PcHintTopicState[]>(() => {
+    if (host.hintTopicStates && host.hintTopicStates.length > 0) return host.hintTopicStates
+    if (host.hintTopics && host.hintTopics.length > 0) {
+      return host.hintTopics.map(topicLabel => ({
+        topicLabel,
+        hintLevelGiven: 0,
+        maxHintLevel: 3,
+        isExhausted: false,
+        isSolved: false,
+      }))
+    }
+    return []
+  }, [host.hintTopicStates, host.hintTopics])
+  const shouldOpenHintDialog = emergencyDmUnlocked && (
+    effectiveHintTopics.length >= 2 ||
+    (effectiveHintTopics.length === 1 &&
+      (effectiveHintTopics[0].hintLevelGiven > 0 || effectiveHintTopics[0].isExhausted || effectiveHintTopics[0].isSolved))
+  )
+  const triggerHint = () => {
+    setHostMenuOpen(false)
+    if (shouldOpenHintDialog) {
+      setHintTopicsOpen(true)
+    } else {
+      fireLocked('host.request-hint', () => run({ command: 'host.request-hint', payload: {} }))
+    }
   }
+  useEffect(() => {
+    if (hintTopicsOpen && !shouldOpenHintDialog) setHintTopicsOpen(false)
+  }, [hintTopicsOpen, shouldOpenHintDialog])
+  const visibleCheckpoints = emergencyDmUnlocked ? (host.checkpointItems ?? []) : []
+  useEffect(() => {
+    if (checkpointsOpen && visibleCheckpoints.length === 0) setCheckpointsOpen(false)
+  }, [checkpointsOpen, visibleCheckpoints.length])
 
-  const composerDockProps = {
-    hasBaseTrigger: hasControls || host.messages.length > 0 || host.isListening || host.dictationProcessing || host.isGenerating || host.isSpeaking || !!host.dictationClip || !!host.status,
-    canSendHost: host.canSend,
-    isBusy: host.isBusy,
-    isGenerating: host.isGenerating,
-    isListening: host.isListening,
-    isSpeaking: host.isSpeaking,
-    dictationAvailable: host.dictationAvailable,
-    dictationProcessing: host.dictationProcessing,
-    dictationPartial: host.dictationPartial,
-    dictationHint: host.dictationHint,
-    dictationClip: host.dictationClip,
-    inputText: host.inputText,
-    canReplayScript: host.canReplayScript,
-    scriptedPerformanceActive: host.scriptedPerformanceActive,
-    contextUsage: host.contextUsage,
-    compactAction,
-    prepared,
-    model,
-    effort,
-    modelPicker,
-    floatPills,
-    spaceHeldRef,
-    pendingStopRef,
-    hintAction,
-    hintTopics: host.hintTopics ?? [],
-    hintTopicStates: host.hintTopicStates,
-    canShowHintTopics: emergencyDmUnlocked,
-    checkpointItems: emergencyDmUnlocked ? (host.checkpointItems ?? []) : [],
-    proactiveSpeechEnabled: host.proactiveSpeechEnabled ?? false,
-    tabletMentionOnly: host.tabletMentionOnly ?? true,
-    replayableMessageId: replayableMessage?.id,
-    quickHostActions,
-    restartAction,
-    narrationSize,
-    onNarrationSizeChange,
-    run,
-    onEchoSent: setSentEcho,
-    onDictatingChange: setIsDictating,
-  }
+  const canSendComposer = host.canSend && Boolean(draft.trim()) && Boolean(model) && model !== 'none' && !submitting
+  useEffect(() => {
+    if (canSendComposer || !draft.trim()) setSendBlockedTip('')
+  }, [canSendComposer, draft])
+
+  const submitComposer = useCallback(async () => {
+    if (!draft.trim()) return
+    if (!canSendComposer) {
+      if (!model || model === 'none') {
+        setSendBlockedTip('请先在设置中配置并选择可用模型后再发送。')
+      } else if (submitting) {
+        setSendBlockedTip('正在发送，请稍候。')
+      } else {
+        setSendBlockedTip('主持人正在忙碌或当前不可发送，请稍候。')
+      }
+      return
+    }
+    setSendBlockedTip('')
+    const sent = draft
+    const voiceDisplay = Boolean(dictationUsed) && sent.includes(dictationUsed)
+    setSubmitting(true)
+    try {
+      if (await run({ command: 'host.send', payload: { text: sent, modelId: model, effort } })) {
+        setDraft(old => (old === sent ? '' : old))
+        setPolishedText('')
+        setDictationUsed(host.inputText)
+        lastAppliedDictationRef.current = host.inputText
+        preDictationDraftRef.current = ''
+        setSentEcho({ text: sent, voiceDisplay })
+      }
+    } finally {
+      setSubmitting(false)
+    }
+  }, [draft, canSendComposer, model, submitting, dictationUsed, run, effort, host.inputText])
 
   if (showLaunch && !session.hasSession) {
     return (
@@ -5616,20 +4077,10 @@ function ProductionHost({
     const zoom = material && released.includes(material) && approved.get(material)
     const open = (target: typeof side) => {
       setSide(target)
-      if (narrowDrawer) setStageControlOpen(true)
+      setHostMenuOpen(false)
+      if (narrowDrawer) setStageControlOpen(false)
     }
-    const close = closeDrawer
-    const marker = (title: NonNullable<typeof side>, icon: Parameters<typeof V2Icon>[0]['name']) => (
-      <button type="button" className={side === title ? 'ib on' : 'ib'} title={title} aria-label={title}
-        onClick={event => {
-          if (narrowDrawer && !stageControlOpen) drawerOpener.current = event.currentTarget
-          open(side === title && (!narrowDrawer || stageControlOpen) ? null : title)
-        }}>
-        <V2Icon name={icon} />
-      </button>
-    )
     const canGrant = tablet?.running && hasExclusiveCardsToGrant(tablet) && ((tablet.devices?.length ?? 0)>0 || (tablet.adminCount ?? 0)>0)
-    const showCountdown = hasCountdown
     const countdownSubdued = host.isSpeaking || host.isGenerating
     const speechButtons = (
     <div className="cap">
@@ -5756,222 +4207,213 @@ function ProductionHost({
     const sessionError = !session.statusIsSuccess ? (session.status ?? '').trim() : ''
     const tabletError = tablet?.error?.trim() ?? ''
     const stageErrors = [sessionError, tabletError].filter(Boolean)
-    const stageAsideHidden = showTruth || (narrowDrawer && (!stageControlOpen || logOpen))
-    const stageAsideBody = (
-      <>
-        {narrowDrawer && !side && (
-          <div className="cl0">
-            <button type="button" className="ib" aria-label="收起" onClick={close}><V2Icon name="x"/></button>
-          </div>
-        )}
-        {sessionError && (
-          <p role="alert" className="error-text" style={{ fontSize: 'var(--fs-13)' }}>{sessionError}</p>
-        )}
-        {tabletError && (
-          <p role="alert" className="error-text" style={{ fontSize: 'var(--fs-13)' }}>{tabletError}</p>
-        )}
-        {side && side !== '私发线索' ? <>
-          <h3>{side}<button type="button" className="ib" aria-label="收起" onClick={() => setSide(null)}><V2Icon name="x"/></button></h3>
-          <div className="scr">
-            {side === '指引' && <>
-              <p className="gd2">{session.guidance || '本环暂无指引'}</p>
-              {session.conditions.map((condition,k)=><p key={k} className="gd2">{condition}</p>)}
-              {phaseAudioAction && <ActionButton action={phaseAudioAction} run={run} variant="outline" testId="ctrl-phase-audio"/>}
-            </>}
-            {side === '已公开的线索' && <div className="mats">
-              {released.map((label,k) => {
-                const url=approved.get(label)
-                return url ? <button type="button" key={k} aria-label={'放大：'+label} onClick={() => setMaterial(label)}>
-                  <img src={url} alt={label} onError={() => failed(url)} /></button> : <p key={k}>{label}</p>
-              })}
-            </div>}
 
-            {side === '专属卡授权' && canGrant && <TabletGrants state={state} run={run}/>}
-            {side === '私密提交' && <SubmissionProgressSection submissionProgress={session.submissionProgress ?? []} state={state} reducedMotion={reducedMotion} run={run}/>}
-            {side === '私密音频' && session.privateAudio && <PrivateAudioSection
-              privateAudio={session.privateAudio} privateAudioAction={privateAudioAction} run={run}
-              drawer={{ seats: tablet?.seats ?? [], portraits, unavailable, onImageError: failed }}
-            />}
-            {side === '推理进度' && emergencyDmUnlocked && host.checkpointItems?.map(item => (
-              <button key={item.index} className="it2 goal" role="checkbox" type="button" aria-checked={item.solved}
-                disabled={isPending(`host.set-checkpoint:${item.index}`)}
-                aria-busy={isPending(`host.set-checkpoint:${item.index}`) || undefined}
-                onClick={() => fireLocked(`host.set-checkpoint:${item.index}`, () => run({command:'host.set-checkpoint',payload:{index:item.index,topic:item.label,solved:!item.solved}}))}>
-                <span/>{item.label}
-              </button>))}
-            {side === '应急主持' && (
-              emergencyDmUnlocked ? (
-                <div className="emergency-dm-panel" data-testid="emergency-dm-unlocked">
-                  <p className="emergency-dm-note" role="status">
-                    应急主持已解锁，当前屏幕可访问主持人私密控制。使用完毕后请及时重新锁定。
-                  </p>
-                  <div className="emergency-dm-actions">
-                    {(!!session.privateClueCards?.length || !!receipts.length) && (
-                      <button type="button" className="emergency-dm-btn" onClick={() => { if (narrowDrawer) setStageControlOpen(false); setSide('私发线索') }}>
-                        打开私发线索
-                      </button>
-                    )}
-                    {!!host.checkpointItems?.length && (
-                      <button type="button" className="emergency-dm-btn" onClick={() => setSide('推理进度')}>
-                        查看推理进度
-                      </button>
-                    )}
-                    <button type="button" className="emergency-dm-lock-btn" data-testid="emergency-dm-lock" onClick={lockEmergencyDm}>
-                      <Lock size={13} aria-hidden="true" />
-                      <span>重新锁定</span>
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="emergency-dm-panel" data-testid="emergency-dm-locked">
-                  <p className="emergency-dm-title">
-                    <Lock size={14} aria-hidden="true" />
-                    <span>应急主持抽屉已锁定</span>
-                  </p>
-                  <p className="emergency-dm-note" role="note">
-                    解锁后将在当前大屏显示私发线索、推理进度与提示议题等主持人私密信息，请确认玩家未注视屏幕。
-                  </p>
-                  <button
-                    type="button"
-                    className="emergency-dm-unlock-btn"
-                    data-testid="emergency-dm-unlock"
-                    onClick={() => setEmergencyDmUnlocked(true)}
-                  >
-                    <Unlock size={13} aria-hidden="true" />
-                    <span>解锁应急主持</span>
-                  </button>
-                </div>
-              )
-            )}
+    if (showTruth) {
+      return (
+        <section className={'sc on' + chatWidthClass} data-live-scene="truth" data-testid="host-reading-column" data-size={narrationSize}>
+          <div className="bd" aria-hidden="true" />
+          <div className="tru" data-testid="truth-reveal" data-lit={String(revealLit)}
+            data-title-formed={String(revealTitleFormed)} data-beam-open={String(revealBeamOpen)}
+            role="region" aria-label="真相揭秘" tabIndex={revealLit ? 0 : -1} aria-hidden={!revealLit}>
+            <HostBackdrop state={state} stage/>
+            <h1 data-testid="phase-title" title={session.phaseTitle || revealKick}>终章揭晓</h1>
+            <div className="ln0" role="region" aria-live="polite" tabIndex={0} aria-label={session.phaseTitle || revealKick}>
+              {revealLines.map((line,index) => {
+                const visible=index < shownLines
+                return <p key={index} data-testid={'truth-line-'+(index+1)} data-page-number={index+1}
+                  className={visible ? index===shownLines-1 ? 'on nw' : 'on' : ''}
+                  aria-hidden={!visible}><span className="sr-only">第 {index + 1} 页 / 共 {revealLineCount} 页：</span>{line}</p>
+              })}
+            </div>
+            <div className="ctl">
+              {speechButtons}
+            </div>
+            {shownLines < revealLineCount && <button className="cta go1" type="button" data-testid="truth-continue"
+              title={`显示下一段（${shownLines}/${revealLineCount}）`}
+              onClick={() => {
+                const next = Math.min(revealLineCount, shownLines + 1)
+                setReadAhead(next)
+                if (next >= revealLineCount) setRevealRecapVisible(true)
+              }}>继续</button>}
+            <PhaseTimeline stage phases={session.phases} stageGuidance={session.guidance} run={run}
+              revealMode revealActive revealNodeCount={revealNodeCount}
+              revealRecapVisible={revealRecapVisible} completeAction={shownLines >= revealLineCount ? completeAction : undefined}/>
           </div>
-        </> : <>
-          <div className="clk"><b className="num" title="仅当前环节计时"><PhaseClockText session={session} compact /></b></div>
-          {session.hasSession && (session.state === 'Playing' || session.state === 'Paused') && (
-            <RoundCountdownPresetBar disabled={false} activeCountdown={hasCountdown} countdownEnded={countdownEnded} run={run} />
-          )}
-          <div className="seats">
-            {liveSeatEntries.map(({ key, name, seat, portrait }, k) => {
-              const matched = findOnlineSeatDevice(seat)
-              const canManageAdmin = matched !== null
-              const isUnjoined = Boolean(seat && !seat.joined)
-              const isOffline = Boolean(seat && seat.joined && !seat.online)
-              const isDimmed = isUnjoined || isOffline
-              const isPopoverOpen = adminSeatKey === key && canManageAdmin
-              const statusLabel = seat ? [seat.admin && '管理员', isUnjoined && '未入座', isOffline && '离线'].filter(Boolean).join(' · ') : ''
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  data-testid={`ctrl-seat-${k + 1}`}
-                  className={'seat-btn' + (seat?.admin ? ' ad' : '') + (isDimmed ? ' off' : '') + (isPopoverOpen ? ' is-open' : '')}
-                  disabled={!canManageAdmin}
-                  aria-haspopup={canManageAdmin ? 'dialog' : undefined}
-                  aria-expanded={canManageAdmin ? isPopoverOpen : undefined}
-                  aria-label={canManageAdmin ? `${name}，${seat?.admin ? (seat.online ? '管理员' : '管理员，离线') : '在线'}，管理管理员权限` : statusLabel ? `${name}，${statusLabel}` : name}
-                  title={seat ? `${name} · ${seat.online ? (seat.admin ? '管理员' : '已连接') : isUnjoined ? '未入座' : seat.admin ? '管理员 · 离线' : '离线'}` : name}
-                  onClick={event => {
-                    if (!canManageAdmin) return
-                    if (isPopoverOpen) {
-                      closeAdminPopover(true)
-                      return
-                    }
-                    setAdminActionError('')
-                    adminTriggerRef.current = event.currentTarget
-                    setAdminAnchorRect(event.currentTarget.getBoundingClientRect())
-                    setAdminSeatKey(key)
-                  }}
-                >
-                  <div className="f">
-                    {portrait ? (
-                      <img src={portrait} alt="" draggable={false} />
-                    ) : (
-                      <span className="seat-initial">{Array.from(name)[0] ?? ''}</span>
-                    )}
-                  </div>
-                  <span>{name}</span>
-                  {isOffline && <small className="seat-off-tag">离线</small>}
-                  {!isOffline && seat && 'readPage' in seat && seat.readPage != null && seat.totalPages != null && seat.totalPages > 0 && (
-                    <small className="seat-off-tag" data-testid={`seat-read-progress-${k + 1}`}>
-                      {seat.readPage}/{seat.totalPages}页{seat.stopPointReady ? ' · 就绪' : ''}
-                    </small>
-                  )}
-                  {!isOffline && statusLabel && <span className="sr-only">{statusLabel}</span>}
-                </button>
-              )
-            })}
-          </div>
-          {seatAdminPopover}
-          <BgmChannelStrip stage host={host} run={run}/>
-          {!emergencyDmUnlocked && (
-            <button
-              type="button"
-              className="emergency-dm-banner"
-              data-testid="emergency-dm-lock-banner"
-              onClick={() => open('应急主持')}
-            >
-              <Lock size={12} aria-hidden="true" />
-              <span>应急主持已锁定</span>
-            </button>
-          )}
-          {!!released.length && (
-            <div className="released-clues-block" data-testid="released-clues-section">
-              <div
-                className="released-clues-hd"
-                data-testid="released-clues-heading"
-                style={{ fontSize: 'var(--fs-12)', fontWeight: 600, color: 'var(--ink2)', margin: '8px 0 6px' }}
-              >
-                已公开线索（{released.length}）
-              </div>
-              <button className="tab" type="button" aria-label={`看已公开的 ${released.length} 项线索`} title={`已公开 ${released.length} 项线索`} onClick={() => open('已公开的线索')}>
-                {released.slice(-9).map((label,k) => {
-                  const url = approved.get(label)
-                  return url ? <img src={url} alt="" key={k} draggable={false} onError={()=>failed(url)} style={{'--k': k} as CSSProperties}/>
-                  : <span key={k} className="card-name">{label}</span>
-                })}
-              </button>
+          {hostToast && (
+            <div data-testid="host-toast" role={hostToast.warn ? 'alert' : 'status'} className={(hostToastFading ? 't3 is-fading' : 't2') + (hostToast.warn ? ' is-warn' : '')}>
+              <span>{hostToast.text}</span>
             </div>
           )}
-          {narrowDrawer && stageControlOpen && <div className="ex">
-            <p className="gd2">{session.guidance || '本环暂无指引'}</p>
-            {session.conditions.map((condition,k)=><p key={k} className="gd2">{condition}</p>)}
-            {phaseAudioAction && <ActionButton action={phaseAudioAction} run={run} variant="outline" testId="ctrl-phase-audio"/>}
-            {canGrant && <TabletGrants state={state} run={run}/>}
-          </div>}
-        </>}
-      </>
-    )
-    return (
-      <section className={'sc on' + chatWidthClass} data-live-scene={showTruth ? 'truth' : 'host'} data-testid="host-reading-column" data-size={narrationSize} data-countdown={!showTruth && showCountdown ? 'true' : undefined}>
-        <div className="bd" aria-hidden="true" />
-        {showTruth ? <div className="tru" data-testid="truth-reveal" data-lit={String(revealLit)}
-          data-title-formed={String(revealTitleFormed)} data-beam-open={String(revealBeamOpen)}
-          role="region" aria-label="真相揭秘" tabIndex={revealLit ? 0 : -1} aria-hidden={!revealLit}>
-          <HostBackdrop state={state} stage/>
-          <h1 data-testid="phase-title" title={session.phaseTitle || revealKick}>终章揭晓</h1>
-          <div className="ln0" role="region" aria-live="polite" tabIndex={0} aria-label={session.phaseTitle || revealKick}>
-            {revealLines.map((line,index) => {
-              const visible=index < shownLines
-              return <p key={index} data-testid={'truth-line-'+(index+1)} data-page-number={index+1}
-                className={visible ? index===shownLines-1 ? 'on nw' : 'on' : ''}
-                aria-hidden={!visible}><span className="sr-only">第 {index + 1} 页 / 共 {revealLineCount} 页：</span>{line}</p>
-            })}
-          </div>
-          <div className="ctl">
-            {speechButtons}
-          </div>
-          {shownLines < revealLineCount && <button className="cta go1" type="button" data-testid="truth-continue"
-            title={`显示下一段（${shownLines}/${revealLineCount}）`}
-            onClick={() => {
-              const next = Math.min(revealLineCount, shownLines + 1)
-              setReadAhead(next)
-              if (next >= revealLineCount) setRevealRecapVisible(true)
-            }}>继续</button>}
-          <PhaseTimeline stage phases={session.phases} stageGuidance={session.guidance} run={run}
-            revealMode revealActive revealNodeCount={revealNodeCount}
-            revealRecapVisible={revealRecapVisible} completeAction={shownLines >= revealLineCount ? completeAction : undefined}/>
-        </div> : <>
-        <h1 className="sr-only">{session.title || '主持'}{session.phaseTitle ? ` · ${session.phaseTitle}` : ''}</h1>
-        <HostBackdrop state={state} stage/>
+          {!hostToast && stageErrors.length > 0 && (
+            <div data-testid="stage-error-toast" role="alert" className="t2 is-warn">
+              <span>{stageErrors.join('；')}</span>
+            </div>
+          )}
+          {!prepared && (
+            <HostChatLogPane
+              open={logOpen}
+              messages={host.messages}
+              sessionLabel={session.label}
+              sessionClock={session}
+              hasEarlierMessages={!!host.hasEarlierMessages}
+              isLoadingEarlierMessages={!!host.isLoadingEarlierMessages}
+              isHostSpeaking={host.isSpeaking}
+              logLineIndex={logLineIndex}
+              onLoadEarlier={handleLoadEarlierMessages}
+              onReplay={handleReplayMessage}
+              onCloseLog={onCloseLog}
+              triggerRef={logTriggerRef}
+            />
+          )}
+        </section>
+      )
+    }
+
+    const backdropHash = publicHostBackdropHash(state)
+    const hostArt = backdropHash ? { src: `/public-cover/${backdropHash}`, strength: backdropStrength / 100 } : null
+
+    const activeSpeakingId = (() => {
+      if (!host.isSpeaking) return null
+      if (host.speakingMessageId !== undefined) return host.speakingMessageId
+      for (let i = hostMessages.length - 1; i >= 0; i--) {
+        if (hostMessages[i].speechState === 'Speaking') return hostMessages[i].id
+      }
+      return latestNarrationMsg?.id ?? null
+    })()
+    const activeSpeechMsg = (activeSpeakingId ? hostMessages.find(m => m.id === activeSpeakingId) : null) ?? latestNarrationMsg
+    const latestNarrationIndexInAll = latestNarrationMsg ? host.messages.findIndex(m => m.id === latestNarrationMsg.id) : -1
+    const latestPlayerIndexInAll = latestPlayerMsg ? host.messages.findIndex(m => m.id === latestPlayerMsg.id) : -1
+    const hasPendingEchoAfterLatest = Boolean(sentEcho && !echoMsg)
+    const hasStreamedHostAfterPlayer = Boolean(latestNarrationMsg && !hasPendingEchoAfterLatest && latestNarrationIndexInAll > latestPlayerIndexInAll)
+    const showThinking = host.isGenerating && !hasStreamedHostAfterPlayer
+
+    const hostSpeech = (() => {
+      if (showThinking) {
+        return {
+          before: latestPlayerMsg?.text.trim() || prevHostMsg?.text.trim() || undefined,
+          sentences: ['主持人正在思考……'],
+          current: 0,
+          reading: false,
+        }
+      }
+      const rawText = activeSpeechMsg?.text.trim() ?? ''
+      if (!rawText) {
+        if (sessionError) {
+          return { sentences: [sessionError], current: 0, reading: false }
+        }
+        if (openingAction?.enabled) {
+          return { sentences: ['准备就绪，可以开始主持本环。'], current: 0, reading: false }
+        }
+        return {
+          sentences: [session.phaseTitle ? `当前环节：${phaseDisplayTitle(session.phaseTitle)}` : '等待主持人发言……'],
+          current: 0,
+          reading: false,
+        }
+      }
+      const spans = splitIntoStaticSentences(activeSpeechMsg!.text).filter(span => span.text.trim().length > 0)
+      const sentences = spans.length > 0 ? spans.map(span => span.text.trim()) : [rawText]
+      const reading = Boolean(host.isSpeaking)
+      let current = Math.max(0, sentences.length - 1)
+      if (reading) {
+        const range = resolveSentenceRange(activeSpeechMsg!.text, host.currentSpeechSentenceStart, host.currentSpeechSentenceText)
+        if (range) {
+          const matchedIdx = spans.findIndex(span => span.end > range.start)
+          if (matchedIdx >= 0) current = matchedIdx
+        } else if (typeof host.currentSpeechSentenceIndex === 'number') {
+          current = Math.max(0, Math.min(sentences.length - 1, host.currentSpeechSentenceIndex))
+        }
+      }
+      const activeIdxInNarration = activeSpeechMsg ? narrationMessages.findIndex(m => m.id === activeSpeechMsg.id) : -1
+      const beforeMsg = activeIdxInNarration > 0 ? narrationMessages[activeIdxInNarration - 1] : prevHostMsg
+      return {
+        before: beforeMsg?.text.trim() || undefined,
+        sentences,
+        current,
+        reading,
+      }
+    })()
+
+    const hostGroups: HostGroup[] = released.map((name, index) => ({
+      id: `${name}-${index}`,
+      name,
+      image: approved.get(name) ?? null,
+    }))
+
+    const latestOverallMsg = host.messages.at(-1)
+    const activeSpeakerName = latestOverallMsg && isPlayerAuthor(latestOverallMsg.author) ? latestOverallMsg.author : null
+    const hostSeats: HostSeat[] = liveSeatEntries.map(entry => ({
+      id: entry.key,
+      name: entry.name,
+      face: entry.portrait ?? null,
+      active: Boolean(activeSpeakerName && entry.name === activeSpeakerName),
+      offline: Boolean(entry.seat && (!entry.seat.joined || !entry.seat.online)),
+    }))
+    const handleSeatPress = (seatId: string) => {
+      const entry = liveSeatEntries.find(item => item.key === seatId)
+      if (!entry) return
+      const matched = findOnlineSeatDevice(entry.seat)
+      if (!matched) return
+      if (adminSeatKey === seatId) {
+        closeAdminPopover(true)
+        return
+      }
+      setAdminActionError('')
+      const btn = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null
+      adminTriggerRef.current = btn
+      setAdminAnchorRect(btn?.getBoundingClientRect() ?? new DOMRect(64, 600, 120, 46))
+      setAdminSeatKey(seatId)
+    }
+
+    const currentPhaseIdx = session.phases.findIndex(p => p.isCurrent)
+    const nextPhase = currentPhaseIdx >= 0 ? session.phases[currentPhaseIdx + 1] : undefined
+    const isCheckpointGateBlocked = Boolean(session.checkpointGateBlocked) && advanceAction?.command === 'session.advance' && !advanceAction.enabled
+    const checkpointBlockedReason = (() => {
+      if (!isCheckpointGateBlocked) return ''
+      if (session.conditions.length > 0) return `还有必过条件未达标：${session.conditions.join('、')}`
+      const unsolvedCount = (host.checkpointItems ?? []).filter(item => !item.solved).length
+      if (unsolvedCount > 0) return `当前环节还有 ${unsolvedCount} 项必过推理节点未达标，可按住强行推进。`
+      return '当前环节仍有必过推理节点未达标，可按住强行推进。'
+    })()
+    const hostNext = nextPhase && advanceAction ? {
+      label: phaseDisplayTitle(nextPhase.title),
+      disabled: advancePending || (!isCheckpointGateBlocked && !advanceAction.enabled),
+      onDone: () => {
+        if (advancePending || !advanceAction.enabled) return
+        setAdvancePending(true)
+        void run({ command: 'session.advance', payload: {} }).finally(() => setAdvancePending(false))
+      },
+      ...(isCheckpointGateBlocked ? {
+        blocked: {
+          reason: checkpointBlockedReason,
+          onForce: () => {
+            if (advancePending) return
+            setAdvancePending(true)
+            void run({ command: 'session.advance', payload: { overrideCheckpointGate: true } }).finally(() => setAdvancePending(false))
+          },
+        },
+      } : {}),
+    } : null
+
+    const mentionMatch = !mentionDismissed ? /(?:^|\s)@([^\s@]*)$/.exec(draft) : null
+    const mentionQuery = mentionMatch ? mentionMatch[1] : null
+    const mentionCandidates = mentionQuery !== null
+      ? liveSeatEntries.filter(entry => !mentionQuery || entry.name.toLowerCase().includes(mentionQuery.toLowerCase()))
+      : []
+    const insertMention = (name: string) => {
+      setDraft(prev => prev.replace(/(^|\s)@([^\s@]*)$/, `$1@${name} `))
+      setMentionDismissed(true)
+      window.requestAnimationFrame(() => composerInputRef.current?.focus())
+    }
+
+    const claudeGptCandidates = modelPicker.candidates.filter(isClaudeOrGptModel)
+    const contextPercent = host.contextUsage.match(/(\d{1,3})\s*%/)?.[1]
+    const contextPercentValue = contextPercent === undefined ? null : Math.min(100, Number(contextPercent))
+    const contextAlertLevel = (contextPercentValue ?? 0) >= 90 ? 'critical' : (contextPercentValue ?? 0) >= 80 ? 'warning' : 'normal'
+    const dictationTag = host.dictationProcessing ? '整理中' : host.isListening ? '正在听写' : polished ? '已整理' : (host.dictationHint || '')
+
+    const hostNotice = (
+      <>
+        {renderCorrectionBanner(true)}
         <HostCountdownDock
           countdownSnapshot={countdownSnapshot}
           countdownStatusText={countdownStatusText}
@@ -5982,177 +4424,586 @@ function ProductionHost({
           run={run}
         />
         {privateAudioAction?.enabled && privateAudioProposalKey && dismissedPrivateAudioKey !== privateAudioProposalKey && (
-          <div
-            className="fy-correction-banner"
-            role="region"
-            aria-label="专属音频分发确认"
-            data-testid="private-audio-proposal-banner"
-            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 14px', borderRadius: 12, border: '1px solid var(--hair)', background: 'var(--soft)' }}
-          >
-            <span style={{ fontSize: 'var(--fs-13)', color: 'var(--ink)' }}>
-              主持提议：本幕有专属音频待分发至各玩家平板私聊（{session.privateAudio || privateAudioAction.label}）
-            </span>
-            <span style={{ display: 'inline-flex', gap: 8, flexShrink: 0 }}>
-              <button
-                type="button"
-                className="tx"
-                data-testid="private-audio-proposal-dismiss"
-                onClick={() => setDismissedPrivateAudioKey(privateAudioProposalKey)}
-              >
+          <div className="fy-correction-banner" role="region" aria-label="专属音频分发确认" data-testid="private-audio-proposal-banner">
+            <span>主持提议：本幕有专属音频待分发至各玩家平板私聊（{session.privateAudio || privateAudioAction.label}）</span>
+            <span>
+              <button type="button" className="tx" data-testid="private-audio-proposal-dismiss"
+                onClick={() => setDismissedPrivateAudioKey(privateAudioProposalKey)}>
                 暂不分发
               </button>
-              <button
-                type="button"
-                className="cta press"
-                data-testid="private-audio-proposal-confirm"
+              <button type="button" className="bt" data-testid="private-audio-proposal-confirm"
                 disabled={isPending('session.dispatch-private-audio')}
-                onClick={() => void fireLocked('session.dispatch-private-audio', () => run({ command: 'session.dispatch-private-audio', payload: {} }))}
-              >
+                onClick={() => void fireLocked('session.dispatch-private-audio', () => run({ command: 'session.dispatch-private-audio', payload: {} }))}>
                 确认分发至私聊
               </button>
             </span>
           </div>
         )}
-        <HostSubtitleStage stage seats={seats} revealMode={false} {...subtitleStageProps} />
         <CueControlBar host={host} run={run} />
-        {renderCorrectionBanner(true)}
-        {((!correctionText && (!host.isGenerating || host.isSpeaking)) || floatPills) && (
-          <div className={floatPills ? 'ctl up' : 'ctl'}>
-            {!correctionText && (!host.isGenerating || host.isSpeaking) && speechButtons}
-            {floatPills?.showReplayPill && <button type="button" className="cap jl" data-testid="scroll-to-speaking" onClick={floatPills.onJumpSpeaking}>{floatPills.replayLabel}</button>}
-            {floatPills?.showJumpBottom && <button type="button" className="cap jl" data-testid="scroll-to-bottom" onClick={floatPills.onJumpBottom}>回到最新</button>}
+        {openingAction?.enabled && !subtitleText && !host.isGenerating && (
+          <div role="group" aria-label="开始本环主持">
+            <button type="button" className="bt" disabled={isPending('host.opening')}
+              onClick={() => fireLocked('host.opening', () => run({ command: 'host.opening', payload: {} }))}>
+              {openingAction.label || '请主持人开场'}
+            </button>
           </div>
         )}
-              <HostComposerDock stage {...composerDockProps} />
-        {narrowDrawer && !logOpen && !stageControlOpen && (
-          <button type="button" className={edgePulse ? 'edge pl' : 'edge'} ref={edgeRef} data-testid="host-control-edge"
-            aria-label="展开场控抽屉" aria-expanded={stageControlOpen}
-            onClick={() => { drawerOpener.current = null; setStageControlOpen(true) }}><i/></button>
+        {isDictating && (
+          <div role="status" data-testid="dictation-status">
+            <span>{dictationTag}{host.dictationPartial ? `：${host.dictationPartial}` : ''}</span>
+            <button type="button" className="tx" disabled={isPending('voice.cancel')} aria-busy={isPending('voice.cancel') || undefined} onClick={() => void cancelDictation()}>
+              取消
+            </button>
+          </div>
         )}
-        {narrowDrawer ? (
-          <PrimitiveSheet modal={false} open={stageControlOpen && !logOpen} onOpenChange={nextOpen => { if (!nextOpen) close(); else setStageControlOpen(true) }}>
-            <SheetContent
-              unstyled
-              side="right"
-              showCloseButton={false}
-              overlayClassName="mk dwm"
-              aria-describedby={undefined}
-              className="ans sb open in"
-              data-testid="host-control-drawer"
-            >
-              <SheetTitle className="sr-only">场控抽屉</SheetTitle>
-              {stageAsideBody}
-            </SheetContent>
-          </PrimitiveSheet>
-        ) : (
-          <aside className="ans" aria-label="主持状态栏" data-testid="stage-inspector">
-            {stageAsideBody}
-          </aside>
-        )}
-        <div className="tools"><div className="cap">
-          <button
-            type="button"
-            className={side === '应急主持' || emergencyDmUnlocked ? 'ib on' : 'ib'}
-            data-testid="emergency-dm-toggle"
-            aria-label={emergencyDmUnlocked ? '应急主持抽屉（已解锁）' : '应急主持抽屉（已锁定）'}
-            title={emergencyDmUnlocked ? '应急主持抽屉（已解锁）' : '应急主持抽屉（已锁定）'}
-            onClick={event => {
-              if (narrowDrawer && !stageControlOpen) drawerOpener.current = event.currentTarget
-              open(side === '应急主持' && (!narrowDrawer || stageControlOpen) ? null : '应急主持')
-            }}
-          >
-            {emergencyDmUnlocked ? <Unlock size={15} aria-hidden="true" /> : <Lock size={15} aria-hidden="true" />}
-          </button>
-          {emergencyDmUnlocked && (!!session.privateClueCards?.length || !!receipts.length) && <button type="button" className="ib" aria-label="私发线索" title="私发线索"
-              onClick={() => { if (narrowDrawer) setStageControlOpen(false); setSide('私发线索') }}><V2Icon name="card"/></button>}
-          {marker('指引','book')}
-          {!!session.privateAudio && marker('私密音频','ear')}
-          {!!session.submissionProgress?.length && marker('私密提交','pen')}
-          {emergencyDmUnlocked && !!host.checkpointItems?.length && marker('推理进度','chk')}
-          {canGrant && marker('专属卡授权','pad')}
-          {revealAction && <HoldActionButton action={revealAction} run={run} variant="outline" testId="ctrl-reveal"/>}
-          {revealActive ? <button className="tx" type="button" onClick={()=>setTruthConsole(false)}>回到揭晓</button> :
-            completeAction && <HoldActionButton action={completeAction} run={run} variant="default" testId="end-cta"/>}
-        </div></div>
-        <PhaseTimeline stage stageGuidance={session.guidance} phases={session.phases}
-          advanceAction={advanceAction} revertAction={revertAction}
-          checkpointGateBlocked={Boolean(session.checkpointGateBlocked)} run={run}/>
-        </>}
-              {hostToast && (
-                <div
-                  data-testid="host-toast"
-                  role={hostToast.warn ? 'alert' : 'status'}
-                  className={'fy-host-toast glass' + (hostToast.warn ? ' is-warn' : '') + (hostToastFading ? ' is-fading' : '')}
-                >
-                  <span>{hostToast.text}</span>
-                  {hostToast.warn && (
-                    <button
-                      type="button"
-                      className="fy-host-toast-close"
-                      aria-label="关闭警告提示"
-                      onClick={() => {
-                        setHostToast(null)
-                        setHostToastFading(false)
-                      }}
-                    >
-                      <X size={13} aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-              )}
-              {!hostToast && stageAsideHidden && stageErrors.length > 0 && (
-                <div
-                  data-testid="stage-error-toast"
-                  role="alert"
-                  className="fy-host-toast glass is-warn"
-                >
-                  <span>{stageErrors.join(' · ')}</span>
-                </div>
-              )}
-        {!prepared && (
-          <HostChatLogPane
-            open={logOpen}
-            messages={host.messages}
-            sessionLabel={session.label}
-            sessionClock={session}
-            hasEarlierMessages={!!host.hasEarlierMessages}
-            isLoadingEarlierMessages={!!host.isLoadingEarlierMessages}
-            isHostSpeaking={host.isSpeaking}
-            logLineIndex={logLineIndex}
-            onLoadEarlier={handleLoadEarlierMessages}
-            onReplay={handleReplayMessage}
-            onCloseLog={onCloseLog}
-            triggerRef={logTriggerRef}
+        {host.dictationClip && !isDictating && (
+          <AudioProgressPill
+            title="刚录好的语音"
+            url={host.dictationClip.url}
+            durationSeconds={host.dictationClip.durationSeconds}
+            presentation="waveform"
+            testId="dictation-clip"
+            ariaLabel="刚录好的语音"
+            onRemove={() => { void run({ command: 'voice.discard-clip', payload: {} }) }}
           />
         )}
-        {emergencyDmUnlocked && side === '私发线索' && <Dialog modal={false} open onOpenChange={value=>{if (!value) setSide(null)}}>
+        {latestNarrationMsg?.speechState === 'Failed' && (
+          <div role="status" data-testid="speech-fallback-note" className="t2">
+            <span>语音暂不可用，请看字幕</span>
+          </div>
+        )}
+        {revealActive && (
+          <div role="group" aria-label="真相揭晓入口">
+            <button type="button" className="bt" onClick={() => setTruthConsole(false)}>
+              回到揭晓
+            </button>
+          </div>
+        )}
+        {sendBlockedTip && <p role="alert" data-testid="composer-send-blocked-tip">{sendBlockedTip}</p>}
+        {hostToast && (
+          <div data-testid="host-toast" role={hostToast.warn ? 'alert' : 'status'} className={(hostToastFading ? 't3 is-fading' : 't2') + (hostToast.warn ? ' is-warn' : '')}>
+            <span>{hostToast.text}</span>
+            {hostToast.warn && (
+              <button type="button" className="tx" aria-label="关闭警告提示"
+                onClick={() => { setHostToast(null); setHostToastFading(false) }}>
+                关闭
+              </button>
+            )}
+          </div>
+        )}
+        {stageErrors.length > 0 && (
+          <div data-testid="stage-error-toast" role="alert" className="t2">
+            <span>{stageErrors.join('；')}</span>
+          </div>
+        )}
+      </>
+    )
+
+    return (
+      <HostStage
+        art={hostArt}
+        acts={hostActs}
+        onTrack={() => setPhaseCatalogOpen(v => !v)}
+        tools={{
+          log: { on: logOpen, onPress: onToggleLog },
+          tablets: { on: Boolean(qrOpen), onPress: onToggleTablets },
+          pause: {
+            on: shellPaused,
+            onPress: () => {
+              if (pauseResumeAction?.enabled && !isShellPending('session.pause-resume')) {
+                fireShellLocked('session.pause-resume', () => run({ command: 'session.pause-resume', payload: {} }))
+              }
+            },
+          },
+          more: { on: sessionMenuOpen, onPress: () => setSessionMenuOpen(v => !v) },
+        }}
+        onWindow={command => { void run({ command, payload: {} }) }}
+        speech={hostSpeech}
+        groups={hostGroups}
+        seats={hostSeats}
+        onSeat={handleSeatPress}
+        voice={{
+          playing: host.isSpeaking,
+          paused: Boolean(host.speechPaused),
+          speed: formatSpeechSpeed(speechSpeedDraft).replace(/x$/, '×'),
+          onPauseToggle: (host.isSpeaking || host.speechPaused) && !isPending('voice.pause-reading')
+            ? () => fireLocked('voice.pause-reading', () => run({ command: 'voice.pause-reading', payload: {} }))
+            : undefined,
+          onStop: (host.isSpeaking || host.speechPaused) && !isPending('voice.stop-reading')
+            ? handleStopReading
+            : undefined,
+          onReplay: replayableMessage && !host.isBusy && !isPending('host.replay')
+            ? () => handleReplayMessage(replayableMessage.id)
+            : undefined,
+          onSpeed: handleCycleSpeechSpeed,
+        }}
+        music={{
+          on: musicPopoverOpen,
+          onPress: () => setMusicPopoverOpen(v => !v),
+        }}
+        composer={{
+          value: draft,
+          onChange: nextValue => {
+            setDraft(nextValue)
+            setMentionDismissed(false)
+          },
+          onSubmit: () => { void submitComposer() },
+          canSubmit: canSendComposer,
+          disabled: submitting,
+          inputRef: composerInputRef,
+          popup: mentionCandidates.length > 0 ? (
+            <div className="mnu model-tray" role="listbox" aria-label="提及角色" data-testid="mention-popup">
+              {mentionCandidates.map(entry => (
+                <button
+                  key={entry.key}
+                  type="button"
+                  role="option"
+                  aria-selected={false}
+                  onMouseDown={event => event.preventDefault()}
+                  onClick={() => insertMention(entry.name)}
+                >
+                  {entry.name}
+                </button>
+              ))}
+            </div>
+          ) : undefined,
+        }}
+        model={{
+          name: displayHostModel(modelPicker.modelLabel),
+          open: modelPicker.menuOpen,
+          onPress: () => modelPicker.setMenuOpen(v => !v),
+        }}
+        mic={{
+          on: host.isListening,
+          disabled: !host.dictationAvailable || Boolean(host.dictationProcessing) || isPending('voice.toggle'),
+          onPress: () => { void handleVoiceToggle(true) },
+        }}
+        menu={{
+          open: hostMenuOpen,
+          onPress: () => setHostMenuOpen(v => !v),
+        }}
+        next={hostNext}
+        notice={hostNotice}
+      >
+        <PhaseTimeline
+          stage
+          v3CatalogOnly
+          catalogOpen={phaseCatalogOpen}
+          onCatalogOpenChange={setPhaseCatalogOpen}
+          stageGuidance={session.guidance}
+          phases={session.phases}
+          advanceAction={advanceAction}
+          revertAction={revertAction}
+          checkpointGateBlocked={Boolean(session.checkpointGateBlocked)}
+          run={run}
+        />
+        {seatAdminPopover}
+        {!prepared && logOpen && (
+          <Dialog open onOpenChange={openState => { if (!openState) onCloseLog() }}>
+            <DialogContent aria-describedby={undefined} className="max-w-2xl" data-testid="log-dialog">
+              <DialogTitle className="sr-only">本局记录</DialogTitle>
+              <HostChatLogPane
+                open
+                messages={host.messages}
+                sessionLabel={session.label}
+                sessionClock={session}
+                hasEarlierMessages={!!host.hasEarlierMessages}
+                isLoadingEarlierMessages={!!host.isLoadingEarlierMessages}
+                isHostSpeaking={host.isSpeaking}
+                logLineIndex={logLineIndex}
+                onLoadEarlier={handleLoadEarlierMessages}
+                onReplay={handleReplayMessage}
+                onCloseLog={onCloseLog}
+                triggerRef={logTriggerRef}
+              />
+            </DialogContent>
+          </Dialog>
+        )}
+        {musicPopoverOpen && (
+          <Dialog open onOpenChange={setMusicPopoverOpen}>
+            <DialogContent aria-describedby={undefined} data-testid="host-music-dialog">
+              <DialogTitle>曲目与背景音乐</DialogTitle>
+              <BgmChannelStrip stage host={host} run={run} />
+            </DialogContent>
+          </Dialog>
+        )}
+        {modelPicker.menuOpen && (
+          <Dialog open onOpenChange={modelPicker.setMenuOpen}>
+            <DialogContent aria-describedby={undefined} data-testid="composer-model-menu">
+              <DialogTitle>主持模型与思考档位</DialogTitle>
+              <div className="mdl-list" role="listbox" aria-label="主持模型">
+                {claudeGptCandidates.length > 0 ? claudeGptCandidates.map(candidate => (
+                  <button
+                    key={candidate.id}
+                    type="button"
+                    role="option"
+                    aria-selected={model === candidate.id}
+                    className={'mdl-opt press' + (model === candidate.id ? ' on' : '')}
+                    data-selected={model === candidate.id}
+                    onClick={() => {
+                      modelPicker.onSelectModel(candidate.id)
+                      playUiSound('done')
+                    }}
+                  >
+                    <HostModelMark label={candidate.label || candidate.id} decorative />
+                    <small>{modelMenuHint(candidate.label, candidate.provider)}</small>
+                  </button>
+                )) : <p>暂无可用的 Claude 或 GPT 模型</p>}
+              </div>
+              <div className="think-wrap">
+                <div className="mdl-sec">
+                  <span>思考档位</span>
+                  <b className="p3-effort-value">{modelPicker.effortLabel}</b>
+                </div>
+                <div className="think-labs">
+                  {(['default', 'low', 'medium', 'high', 'xhigh'] as const).map(value => (
+                    <button
+                      key={value}
+                      type="button"
+                      disabled={value !== 'default' && !modelPicker.supported.includes(value)}
+                      className={'press' + (modelPicker.selectedEffort === value ? ' on' : '')}
+                      onClick={() => modelPicker.onSelectEffort(value)}
+                    >
+                      {effortLabels[value]}
+                    </button>
+                  ))}
+                </div>
+                {modelPicker.effortStatus && <small className="p3-effort-status" role="status">{modelPicker.effortStatus}</small>}
+              </div>
+            </DialogContent>
+          </Dialog>
+        )}
+        {sessionMenuOpen && (
+          <Dialog open onOpenChange={setSessionMenuOpen}>
+            <DialogContent
+              aria-describedby={undefined}
+              data-testid="host-session-menu"
+              onEscapeKeyDown={event => {
+                if (event.target instanceof Element && event.target.getAttribute('data-armed') === 'true') {
+                  event.preventDefault()
+                }
+              }}
+            >
+              <DialogTitle>这一局</DialogTitle>
+              <div className="m-grp">
+                <p><PhaseClockText session={session} compact /> · {session.title}{session.phaseTitle ? ` · ${phaseDisplayTitle(session.phaseTitle)}` : ''}</p>
+                <button type="button" className="it2" onClick={() => { setSessionMenuOpen(false); onToggleLog() }}>本局记录</button>
+                {state.tablet && (
+                  <button type="button" className="it2" onClick={() => { setSessionMenuOpen(false); onToggleTablets() }}>
+                    {tabletDialogAvailable ? '连接平板' : '开启平板服务'}
+                  </button>
+                )}
+                {backdropHash && (
+                  <div role="group" aria-label="背景画面">
+                    <BackdropControl inline />
+                  </div>
+                )}
+                <button type="button" className="it2" onClick={() => { onToggleTheme() }}>
+                  {effectiveLight ? '切换暗色' : '切换日夜'}
+                </button>
+                {restartAction && isEmptyCommand(restartAction.command) && (
+                  <button type="button" className="it2" data-testid="topbar-restart-pill"
+                    disabled={!restartAction.enabled || isShellPending('session.restart')}
+                    aria-busy={isShellPending('session.restart') || undefined}
+                    onClick={() => { setSessionMenuOpen(false); fireShellLocked('session.restart', () => run({ command: 'session.restart', payload: {} })) }}>
+                    {restartAction.label || '重启本局'}
+                  </button>
+                )}
+                {revealActive && (
+                  <button type="button" className="it2" onClick={() => { setSessionMenuOpen(false); setTruthConsole(false) }}>
+                    回到揭晓
+                  </button>
+                )}
+                {!revealActive && completeAction && (
+                  <HoldActionButton action={completeAction} run={run} variant="default" testId="end-cta" />
+                )}
+                <button type="button" className="it2" onClick={() => { setSessionMenuOpen(false); onNavigate('library') }}>剧本库</button>
+                <button type="button" className="it2" onClick={() => { setSessionMenuOpen(false); onNavigate('settings') }}>设置</button>
+              </div>
+            </DialogContent>
+          </Dialog>
+        )}
+        {hostMenuOpen && (
+          <Dialog open onOpenChange={setHostMenuOpen}>
+            <DialogContent
+              aria-describedby={undefined}
+              data-testid="more-menu"
+              onEscapeKeyDown={event => {
+                if (event.target instanceof Element && event.target.getAttribute('data-armed') === 'true') {
+                  event.preventDefault()
+                }
+              }}
+            >
+              <DialogTitle>更多主持操作</DialogTitle>
+              <div className="m-grp">
+                {hintAction && (
+                  <button type="button" className="it2" disabled={!hintAction.enabled || isPending('host.request-hint')} onClick={triggerHint}>
+                    <Lightbulb size={15} aria-hidden="true" />
+                    <span data-testid="more-menu-item-1">{hintAction.label || '要一条提示'}</span>
+                  </button>
+                )}
+                {session.hasSession && (session.state === 'Playing' || session.state === 'Paused') && (
+                  <RoundCountdownPresetBar disabled={false} activeCountdown={hasCountdown} countdownEnded={countdownEnded} run={run} />
+                )}
+                <button type="button" className="it2" data-testid="emergency-dm-toggle" onClick={() => open('应急主持')}>
+                  {emergencyDmUnlocked ? <Unlock size={15} aria-hidden="true" /> : <Lock size={15} aria-hidden="true" />}
+                  <span>{emergencyDmUnlocked ? '应急主持（已解锁）' : '应急主持（已锁定）'}</span>
+                </button>
+                {emergencyDmUnlocked && (!!session.privateClueCards?.length || !!receipts.length) && (
+                  <button type="button" className="it2" onClick={() => open('私发线索')}>私发线索</button>
+                )}
+                <button type="button" className="it2" onClick={() => open('指引')}>主持指引</button>
+                {emergencyDmUnlocked && !!host.checkpointItems?.length && (
+                  <button type="button" className="it2" onClick={() => { setHostMenuOpen(false); setCheckpointsOpen(true) }}>
+                    <ListChecks size={15} aria-hidden="true" />
+                    <span>推理进度</span>
+                  </button>
+                )}
+                {!!released.length && (
+                  <button type="button" className="it2" onClick={() => open('已公开的线索')}>
+                    已公开线索（{released.length}）
+                  </button>
+                )}
+                {!!session.submissionProgress?.length && (
+                  <button type="button" className="it2" onClick={() => open('私密提交')}>私密提交</button>
+                )}
+                {!!session.privateAudio && (
+                  <button type="button" className="it2" onClick={() => open('私密音频')}>私密音频</button>
+                )}
+                {canGrant && (
+                  <button type="button" className="it2" onClick={() => open('专属卡授权')}>专属卡授权</button>
+                )}
+                <button type="button" className="it2" role="switch" aria-checked={Boolean(host.proactiveSpeechEnabled)}
+                  disabled={isPending('host.set-proactive')}
+                  aria-busy={isPending('host.set-proactive') || undefined}
+                  onClick={() => fireLocked('host.set-proactive', () => run({ command: 'host.set-proactive', payload: { enabled: !host.proactiveSpeechEnabled } }))}>
+                  <span>AI 主动说话：{host.proactiveSpeechEnabled ? '开' : '关'}</span>
+                </button>
+                <button type="button" className="it2" role="switch" aria-checked={host.tabletMentionOnly ?? true}
+                  disabled={isPending('host.set-mention-only')}
+                  aria-busy={isPending('host.set-mention-only') || undefined}
+                  onClick={() => fireLocked('host.set-mention-only', () => run({ command: 'host.set-mention-only', payload: { enabled: !(host.tabletMentionOnly ?? true) } }))}>
+                  <span>只在被 @ 时回应：{(host.tabletMentionOnly ?? true) ? '开' : '关'}</span>
+                </button>
+                <div role="group" aria-label="聊天字号">
+                  <span>聊天字号</span>
+                  {NARRATION_SIZE_OPTIONS.map(opt => (
+                    <button key={opt.value} type="button" data-testid={`narration-size-${opt.value}`}
+                      className={`gz gz-${opt.px}` + (narrationSize === opt.value ? ' on' : '')}
+                      aria-pressed={narrationSize === opt.value}
+                      onClick={() => onNarrationSizeChange(opt.value)}>
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                {host.canReplayScript && (
+                  <button type="button" className="it2" disabled={isPending('host.replay-script')}
+                    onClick={() => { setHostMenuOpen(false); fireLocked('host.replay-script', () => run({ command: 'host.replay-script', payload: {} })) }}>
+                    重播本幕台词
+                  </button>
+                )}
+                {host.scriptedPerformanceActive && (
+                  <button type="button" className="it2" disabled={isPending('host.skip-script')}
+                    onClick={() => { setHostMenuOpen(false); fireLocked('host.skip-script', () => run({ command: 'host.skip-script', payload: {} })) }}>
+                    跳过直读
+                  </button>
+                )}
+                {quickHostActions.map(action => (
+                  <button key={action.command} type="button" className="it2"
+                    disabled={!action.enabled || isPending(action.command)}
+                    onClick={() => {
+                      if (isEmptyCommand(action.command)) {
+                        const cmd = action.command
+                        setHostMenuOpen(false)
+                        fireLocked(cmd, () => run({ command: cmd, payload: {} }))
+                      }
+                    }}>
+                    {action.label}
+                  </button>
+                ))}
+                {host.contextUsage && (
+                  <div className={`ctx-row is-${contextAlertLevel}`}>
+                    <span>上下文用量：{contextPercentValue !== null ? `${contextPercentValue}%` : host.contextUsage}</span>
+                    {contextPercentValue !== null && (
+                      <div role="progressbar" aria-label="上下文用量" aria-valuemin={0} aria-valuemax={100} aria-valuenow={contextPercentValue} />
+                    )}
+                    {contextPercentValue !== null && contextPercentValue >= 80 && (
+                      <span role="status">{contextPercentValue >= 90 ? '上下文即将用尽' : '接近上下文上限'}</span>
+                    )}
+                    {compactAction && (
+                      <button type="button" className="it2" disabled={!compactAction.enabled || isPending(compactAction.command)}
+                        onClick={() => {
+                          if (isEmptyCommand(compactAction.command)) {
+                            const cmd = compactAction.command
+                            setHostMenuOpen(false)
+                            fireLocked(cmd, () => run({ command: cmd, payload: {} }))
+                          }
+                        }}>
+                        {compactAction.label || '整理上下文'}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {revealAction && <HoldActionButton action={revealAction} run={run} variant="outline" testId="ctrl-reveal" />}
+                <button type="button" className="it2" onClick={() => { setHostMenuOpen(false); setShortcutsOpen(true) }}>
+                  快捷键速查
+                </button>
+              </div>
+            </DialogContent>
+          </Dialog>
+        )}
+        {side && side !== '私发线索' && (
+          <Dialog open onOpenChange={openState => { if (!openState) setSide(null) }}>
+            <DialogContent
+              aria-describedby={undefined}
+              data-testid="host-side-dialog"
+              onEscapeKeyDown={event => {
+                if (event.target instanceof Element && event.target.getAttribute('data-armed') === 'true') {
+                  event.preventDefault()
+                }
+              }}
+            >
+              <DialogTitle>{side}</DialogTitle>
+              {side === '指引' && <>
+                <p className="gd2">{session.guidance || '本环暂无指引'}</p>
+                {session.conditions.map((condition, k) => <p key={k} className="gd2">{condition}</p>)}
+                {phaseAudioAction && <ActionButton action={phaseAudioAction} run={run} variant="outline" testId="ctrl-phase-audio" />}
+              </>}
+              {side === '已公开的线索' && <div className="mats">
+                {released.map((label, k) => {
+                  const url = approved.get(label)
+                  return url ? <button type="button" key={k} aria-label={'放大：' + label} onClick={() => setMaterial(label)}>
+                    <img src={url} alt={label} onError={() => failed(url)} /></button> : <p key={k}>{label}</p>
+                })}
+              </div>}
+              {side === '专属卡授权' && canGrant && <TabletGrants state={state} run={run} />}
+              {side === '私密提交' && <SubmissionProgressSection submissionProgress={session.submissionProgress ?? []} state={state} reducedMotion={reducedMotion} run={run} />}
+              {side === '私密音频' && session.privateAudio && <PrivateAudioSection
+                privateAudio={session.privateAudio} privateAudioAction={privateAudioAction} run={run}
+                drawer={{ seats: tablet?.seats ?? [], portraits, unavailable, onImageError: failed }}
+              />}
+              {side === '推理进度' && emergencyDmUnlocked && host.checkpointItems?.map(item => (
+                <button key={item.index} className="it2 goal" role="checkbox" type="button" aria-checked={item.solved}
+                  disabled={isPending(`host.set-checkpoint:${item.index}`)}
+                  onClick={() => fireLocked(`host.set-checkpoint:${item.index}`, () => run({ command: 'host.set-checkpoint', payload: { index: item.index, topic: item.label, solved: !item.solved } }))}>
+                  <span />{item.label}
+                </button>
+              ))}
+              {side === '应急主持' && (
+                emergencyDmUnlocked ? (
+                  <div className="emergency-dm-panel" data-testid="emergency-dm-unlocked">
+                    <p className="emergency-dm-note" role="status">
+                      应急主持已解锁，当前屏幕可访问主持人私密控制。使用完毕后请及时重新锁定。
+                    </p>
+                    <div className="emergency-dm-actions">
+                      {(!!session.privateClueCards?.length || !!receipts.length) && (
+                        <button type="button" className="emergency-dm-btn" onClick={() => setSide('私发线索')}>打开私发线索</button>
+                      )}
+                      {!!host.checkpointItems?.length && (
+                        <button type="button" className="emergency-dm-btn" onClick={() => setSide('推理进度')}>查看推理进度</button>
+                      )}
+                      <button type="button" className="emergency-dm-lock-btn" data-testid="emergency-dm-lock" onClick={lockEmergencyDm}>
+                        <Lock size={13} aria-hidden="true" />
+                        <span>重新锁定</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="emergency-dm-panel" data-testid="emergency-dm-locked">
+                    <p className="emergency-dm-title"><Lock size={14} aria-hidden="true" /><span>应急主持抽屉已锁定</span></p>
+                    <p className="emergency-dm-note" role="note">
+                      解锁后将在当前大屏显示私发线索、推理进度与提示议题等主持人私密信息，请确认玩家未注视屏幕。
+                    </p>
+                    <button type="button" className="emergency-dm-unlock-btn" data-testid="emergency-dm-unlock" onClick={() => setEmergencyDmUnlocked(true)}>
+                      <Unlock size={13} aria-hidden="true" />
+                      <span>解锁应急主持</span>
+                    </button>
+                  </div>
+                )
+              )}
+            </DialogContent>
+          </Dialog>
+        )}
+        {hintTopicsOpen && shouldOpenHintDialog && (
+          <Dialog open onOpenChange={openState => { if (!openState) setHintTopicsOpen(false) }}>
+            <DialogContent className="fy-revert-dialog fy-hint-topic-dialog" showCloseButton={false} aria-describedby={undefined}>
+              <DialogTitle>哪一项卡住了？</DialogTitle>
+              <div className="fy-hint-topic-list" role="list">
+                {effectiveHintTopics.map((topic, idx) => {
+                  const disabled = topic.isExhausted || topic.isSolved
+                  const dotCount = Math.max(1, Math.min(3, topic.maxHintLevel))
+                  const filledCount = Math.max(0, Math.min(dotCount, topic.hintLevelGiven))
+                  const statusText = topic.isSolved ? '已解' : topic.isExhausted ? '已用完' : null
+                  return (
+                    <button key={topic.topicLabel} type="button" className="fy-hint-topic-item" disabled={disabled}
+                      title={`已给 ${filledCount}/${dotCount} 档提示`}
+                      onClick={() => {
+                        if (disabled) return
+                        setHintTopicsOpen(false)
+                        void run({ command: 'host.request-hint', payload: { topic: topic.topicLabel } })
+                      }}>
+                      <span className="fy-hint-topic-label">{topic.topicLabel}</span>
+                      <span className="fy-hint-topic-meta">
+                        {statusText && <span className="fy-hint-topic-status">{statusText}</span>}
+                        <span className="fy-hint-topic-dots" data-testid={`hint-topic-dots-${idx}`} data-filled={filledCount} data-max={dotCount} aria-hidden="true">
+                          {Array.from({ length: dotCount }, (_, dotIdx) => (
+                            <span key={dotIdx} className={'fy-hint-topic-dot' + (dotIdx < filledCount ? ' is-filled' : '')} />
+                          ))}
+                        </span>
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            </DialogContent>
+          </Dialog>
+        )}
+        {checkpointsOpen && visibleCheckpoints.length > 0 && (
+          <Dialog open onOpenChange={openState => { if (!openState) setCheckpointsOpen(false) }}>
+            <DialogContent className="fy-revert-dialog fy-hint-topic-dialog" showCloseButton={false} aria-describedby={undefined}>
+              <DialogTitle>推理进度</DialogTitle>
+              <div className="fy-hint-topic-list" role="list">
+                {visibleCheckpoints.map(item => (
+                  <label key={item.index} className="fy-hint-topic-item fy-checkpoint-item">
+                    <span className={item.solved ? 'fy-checkpoint-label is-solved' : 'fy-checkpoint-label'}>{item.label}</span>
+                    <Checkbox checked={item.solved}
+                      onCheckedChange={checked => {
+                        void run({ command: 'host.set-checkpoint', payload: { index: item.index, topic: item.label, solved: checked === true } })
+                      }} />
+                  </label>
+                ))}
+              </div>
+            </DialogContent>
+          </Dialog>
+        )}
+        {emergencyDmUnlocked && side === '私发线索' && <Dialog modal={false} open onOpenChange={value => { if (!value) setSide(null) }}>
           <DialogContent aria-describedby={undefined} className="v2-send" hideOverlay positionerClassName="z-[16] top-[var(--v2-top-h)]" showCloseButton={false}>
             <DialogTitle className="sr-only">私发线索卡</DialogTitle>
-            <PrivateClueCards key={session.sessionId} session={session} seats={seats} compact={narrowDrawer} run={run} onClose={()=>setSide(null)} />
+            <PrivateClueCards key={session.sessionId} session={session} seats={seats} compact={narrowDrawer} run={run} onClose={() => setSide(null)} />
           </DialogContent>
         </Dialog>}
-        {zoom && <Dialog open onOpenChange={value=>{ if (!value) setMaterial(null) }}>
+        {zoom && <Dialog open onOpenChange={value => { if (!value) setMaterial(null) }}>
           <DialogContent aria-describedby={undefined}>
             <DialogTitle>{material}</DialogTitle>
-            <img src={zoom} alt="" className="public-material-view"/>
+            <img src={zoom} alt="" className="public-material-view" />
           </DialogContent>
         </Dialog>}
         {shortcutsOpen && (
           <Dialog open onOpenChange={setShortcutsOpen}>
             <DialogContent aria-describedby={undefined} data-testid="shortcuts-cheatsheet-dialog">
               <DialogTitle>主持台快捷键速查</DialogTitle>
-              <dl style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '8px 16px', margin: '12px 0 0', fontSize: 13 }}>
-                <dt><kbd>?</kbd></dt><dd style={{ margin: 0 }}>打开 / 关闭此快捷键速查表</dd>
-                <dt><kbd>M</kbd></dt><dd style={{ margin: 0 }}>背景音乐静音 / 取消静音</dd>
-                <dt><kbd>P</kbd></dt><dd style={{ margin: 0 }}>背景音乐播放 / 暂停</dd>
-                <dt><kbd>S</kbd></dt><dd style={{ margin: 0 }}>停止当前主持人朗读</dd>
-                <dt><kbd>T</kbd></dt><dd style={{ margin: 0 }}>空闲时快速开启 5 分钟倒计时</dd>
-                <dt><kbd>L</kbd></dt><dd style={{ margin: 0 }}>打开 / 关闭本局记录抽屉</dd>
+              <dl>
+                <dt><kbd>?</kbd></dt><dd>打开 / 关闭此快捷键速查表</dd>
+                <dt><kbd>M</kbd></dt><dd>背景音乐静音 / 取消静音</dd>
+                <dt><kbd>P</kbd></dt><dd>背景音乐播放 / 暂停</dd>
+                <dt><kbd>S</kbd></dt><dd>停止当前主持人朗读</dd>
+                <dt><kbd>T</kbd></dt><dd>空闲时快速开启 5 分钟倒计时</dd>
+                <dt><kbd>L</kbd></dt><dd>打开 / 关闭本局记录抽屉</dd>
               </dl>
             </DialogContent>
           </Dialog>
         )}
-      </section>
+      </HostStage>
     )
 }
 
@@ -6756,7 +5607,8 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const handleCloseLog = useCallback(() => setLogOpen(false), [])
   useEffect(() => {
     if (prevLogOpenRef.current && !logOpen) {
-      logTriggerRef.current?.focus({ preventScroll: true })
+      const target = logTriggerRef.current ?? document.querySelector<HTMLButtonElement>('[data-testid="v3-host"] button[aria-label="本局记录"]')
+      target?.focus({ preventScroll: true })
     }
     prevLogOpenRef.current = logOpen
   }, [logOpen])
@@ -6921,6 +5773,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     && state.session.phases.find(phase => phase.isCurrent)?.number === 1 && !state.session.sessionClockRunning && state.session.label === '0:00' && !state.host.countdownStatus
   const showBackdropControl = !!(state && inActiveHost && !launchScreen && publicHostBackdropHash(state))
   const showTruthTopbarReturn = !!(state && inActiveHost && !launchScreen && state.session.revealedText?.trim() && !truthConsole)
+  const isV3HostStage = Boolean(state && inActiveHost && !launchScreen && !showTruthTopbarReturn)
   const hasControls = !!state && hasStageControlContent(state)
   const showStageControlTrigger = inActiveHost && hasControls && narrowDrawer
   const showNarrowDrawerHandle = inActiveHost && hasControls && narrowDrawer && !logOpen
@@ -7254,8 +6107,8 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const motionAttr = (state.setup.motion === false || appReducedMotion) ? 'off' : 'on'
   const shellNode = (
       <div
-        id={isV2PilotPage ? 'dm-v2' : undefined}
-        className={isV2PilotPage ? 'app-shell' + (effectiveLight ? ' day' : '') + (compactView ? ' nw' : '') : 'app-shell fy-shell'}
+        id={isV2PilotPage && !isV3HostStage ? 'dm-v2' : undefined}
+        className={isV3HostStage ? 'app-shell' : isV2PilotPage ? 'app-shell' + (effectiveLight ? ' day' : '') + (compactView ? ' nw' : '') : 'app-shell fy-shell'}
         data-testid="production-app"
         style={stageTone}
         ref={shellRef}
@@ -7266,7 +6119,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
       >
 
         <SkipLink href="#main-content" />
-        {isV2PilotPage ? (
+        {isV3HostStage ? null : isV2PilotPage ? (
           // eslint-disable-next-line jsx-a11y/no-static-element-interactions
           <header className="top" data-testid="topbar" onMouseDown={handleHeaderMouseDown} onDoubleClick={handleHeaderDoubleClick}>
             <img className="logo" src={bootLogoUrl} alt="" />
@@ -7576,7 +6429,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
             </div>
           )
         })()}
-        <div className={isV2PilotPage ? 'v2-pc-stage v2-live-stage' + (showPauseWorld ? ' is-dimmed' : '') : 'world-live'} inert={showPauseWorld} aria-hidden={showPauseWorld || undefined}>
+        <div className={isV2PilotPage ? 'v2-pc-stage v2-live-stage' + (showPauseWorld ? ' is-dimmed' : '') : 'world-live'} inert={showPauseWorld && !isV3HostStage} aria-hidden={(showPauseWorld && !isV3HostStage) || undefined}>
         <main id="main-content" tabIndex={-1} className={isV2PilotPage ? 'v2-pc-stage' : 'app-main'}>
           {effectivePage === 'host' ? (
             <ProductionHost
@@ -7585,9 +6438,9 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               run={run}
               logOpen={logOpen}
               onCloseLog={handleCloseLog}
+              onToggleLog={() => setLogOpen(v => !v)}
               logTriggerRef={logTriggerRef}
               narrowDrawer={narrowDrawer}
-              showEdgeHandle={showNarrowDrawerHandle}
               stageControlOpen={stageControlOpen}
               setStageControlOpen={setStageControlOpen}
               model={model}
@@ -7614,6 +6467,18 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               enteredFromEmpty={enteredFromEmpty}
               qrOpen={qrOpen}
               onOpenQr={openQrModal}
+              onToggleTablets={() => {
+                if (tabletDialogAvailable) openQrModal()
+                else fireShellLocked('tablet.toggle', () => run({ command: 'tablet.toggle', payload: {} }))
+              }}
+              tabletDialogAvailable={tabletDialogAvailable}
+              onNavigate={navigate}
+              onToggleTheme={toggleTheme}
+              effectiveLight={effectiveLight}
+              pauseResumeAction={pauseResumeAction}
+              shellPaused={shellPaused}
+              isShellPending={isShellPending}
+              fireShellLocked={fireShellLocked}
               narrationSize={narrationSize}
               onNarrationSizeChange={setNarrationSize}
               truthConsole={truthConsole}

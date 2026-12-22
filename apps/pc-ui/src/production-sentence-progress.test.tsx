@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ProductionShell } from './ProductionShell'
 import { WebView2Adapter } from './webview2-adapter'
@@ -104,19 +104,28 @@ afterEach(cleanup)
 
 describe('放映厅句级字幕同步', () => {
   it('按当前朗读句推进高亮', async () => {
-    mount(makeSnapshot(true))
+    const { container } = mount(makeSnapshot(true))
 
-    const active = await screen.findByTestId('current-speech-sentence')
-    await waitFor(() => expect(active.textContent).toBe('请翻开角色本。'))
-    expect(active.className).toContain('is-current')
-    expect(screen.getByText('欢迎来到剧本。').className).not.toContain('is-current')
+    await waitFor(() => {
+      const say = container.querySelector('.say')
+      expect(say).not.toBeNull()
+      const spans = say!.querySelectorAll(':scope > span')
+      expect(spans).toHaveLength(2)
+      expect(spans[0].textContent).toBe('欢迎来到剧本。')
+      expect(spans[1].textContent).toBe('请翻开角色本。')
+      expect(spans[0].classList.contains('un')).toBe(false)
+      expect(spans[1].classList.contains('un')).toBe(false)
+    })
   })
 
   it('没有播放游标的旧快照仍按原样展示', async () => {
-    mount(makeSnapshot(false))
+    const { container } = mount(makeSnapshot(false))
 
-    const subtitle = await screen.findByTestId('current-subtitle')
-    expect(subtitle.textContent).toContain('欢迎来到剧本。请翻开角色本。')
-    expect(subtitle.querySelector('.is-current')).toBeNull()
+    await waitFor(() => {
+      const say = container.querySelector('.say')
+      expect(say).not.toBeNull()
+      expect(say!.textContent).toContain('欢迎来到剧本。请翻开角色本。')
+      expect(say!.querySelector('.un')).toBeNull()
+    })
   })
 })

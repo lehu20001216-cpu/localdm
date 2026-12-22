@@ -105,8 +105,12 @@ export function publicHostBackdropHash({ page, session }: BackdropState): string
     ? hash : undefined
 }
 
+export function useHostBackdropStrength(): number {
+  return useSyncExternalStore(subscribe, readStrength)
+}
+
 export function HostBackdrop({ state, stage }: { state: BackdropState; stage?: boolean }) {
-  const strength = useSyncExternalStore(subscribe, readStrength)
+  const strength = useHostBackdropStrength()
   const hash = publicHostBackdropHash(state)
   if (!strength || !hash) return null
   if (stage) return <img key={hash} className="ring" src={'/public-cover/'+hash} aria-hidden="true" draggable={false} alt="" onError={event => { event.currentTarget.hidden=true }} style={{ '--pic':strength } as import('react').CSSProperties} />

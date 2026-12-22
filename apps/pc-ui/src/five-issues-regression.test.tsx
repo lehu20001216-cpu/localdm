@@ -153,13 +153,13 @@ describe('Issue 2: 语速按钮连点合并与设置页滑块防抖回滚', () =
       return Promise.resolve({ accepted: true, command: req.command })
     })
 
-    const btn = screen.getByTestId('host-speech-speed-btn')
-    expect(btn).toHaveTextContent('1.0x')
+    const btn = screen.getByRole('button', { name: /朗读语速/ })
+    expect(btn).toHaveTextContent('1.0×')
 
     // Rapid 2 taps: 1.0 -> 1.25 -> 1.5
     fireEvent.click(btn)
     fireEvent.click(btn)
-    expect(btn).toHaveTextContent('1.5x')
+    expect(btn).toHaveTextContent('1.5×')
 
     // Only the first request should be in-flight while coalescing
     const speedCmds = () => sent.filter((c) => c.command === 'host.set-speech-speed')
@@ -173,15 +173,15 @@ describe('Issue 2: 语速按钮连点合并与设置页滑块防抖回滚', () =
     expect(speedCmds()).toHaveLength(2)
     expect((speedCmds()[1] as { payload: { speed: number } }).payload.speed).toBe(1.5)
 
-    // Reject second request -> reverts to host snapshot value (1.0x)
+    // Reject second request -> reverts to host snapshot value (1.0×)
     await act(async () => {
       deferreds.shift()?.reject(new Error('speed-failed'))
     })
-    expect(btn).toHaveTextContent('1.0x')
+    expect(btn).toHaveTextContent('1.0×')
 
     // Idle sync with incoming host snapshot
     push(makeHostSnapshot({ setup: { modelId: 'claude/sonnet-5.5', voiceId: 'v1', speechSpeed: 1.25 } }))
-    expect(btn).toHaveTextContent('1.25x')
+    expect(btn).toHaveTextContent('1.25×')
   })
 
   it('设置页 settings-speech-speed-slider 拖拽时防抖、忽略陈旧快照、松手立即提交、失败回滚', async () => {
@@ -372,6 +372,7 @@ describe('Issue 3: HoldButton 异步状态复位与离线管理员撤销', () =>
       return Promise.resolve({ accepted: true, command: req.command })
     })
 
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '专属卡授权' }))
     const clearBtn = screen.getByTestId('ctrl-clear-admins')
 
@@ -427,7 +428,11 @@ describe('Issue 3: HoldButton 异步状态复位与离线管理员撤销', () =>
 
     vi.useFakeTimers()
 
-    for (const [testId, cmd] of [['ctrl-reveal', 'session.reveal'], ['end-cta', 'session.complete']] as const) {
+    for (const [menuName, testId, cmd] of [
+      ['更多主持操作', 'ctrl-reveal', 'session.reveal'],
+      ['这一局', 'end-cta', 'session.complete'],
+    ] as const) {
+      fireEvent.click(screen.getByRole('button', { name: menuName }))
       const btn = screen.getByTestId(testId)
       const countFor = () => sent.filter((c) => c.command === cmd).length
 
@@ -456,6 +461,8 @@ describe('Issue 3: HoldButton 异步状态复位与离线管理员撤销', () =>
       await act(async () => { deferreds[cmd].shift()?.resolve({ accepted: true, command: cmd }) })
       expect(btn).not.toHaveAttribute('aria-busy')
       expect(btn).not.toBeDisabled()
+
+      fireEvent.keyDown(document, { key: 'Escape' })
     }
   })
 
@@ -499,12 +506,13 @@ describe('Issue 3: HoldButton 异步状态复位与离线管理员撤销', () =>
       return { accepted: true, command: req.command }
     })
 
-    // Offline non-admin seat stays disabled
-    const offlinePlainBtn = screen.getByRole('button', { name: /乙/ })
-    expect(offlinePlainBtn).toBeDisabled()
+    // Offline non-admin seat stays non-interactive (clicking does not open popover)
+    const offlinePlainBtn = screen.getByRole('button', { name: '乙，平板离线' })
+    fireEvent.click(offlinePlainBtn)
+    expect(screen.queryByTestId('seat-admin-popover')).toBeNull()
 
     // Offline admin seat is clickable and opens popover with offline admin badge & no grant button
-    const offlineAdminBtn = screen.getByRole('button', { name: /甲/ })
+    const offlineAdminBtn = screen.getByRole('button', { name: '甲，平板离线' })
     expect(offlineAdminBtn).not.toBeDisabled()
     fireEvent.click(offlineAdminBtn)
 

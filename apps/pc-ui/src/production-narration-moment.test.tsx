@@ -79,20 +79,21 @@ describe('主持人朗读的原位句级高亮与实时语音控制', () => {
       },
     } as unknown as WebView2Adapter
 
-    render(<ProductionShell adapter={adapter} />)
+    const { container } = render(<ProductionShell adapter={adapter} />)
     await act(async () => { await Promise.resolve() })
 
     // 1. 直接绑定后端 isSpeaking：首帧即呈现朗读声纹状态与「停止朗读」主控
-    const wave = screen.getByTestId('host-speech-wave')
-    expect(screen.getByRole('status', { name: '正在朗读' }).classList.contains('run')).toBe(true)
-    const stopBtn = wave
-    expect(stopBtn.getAttribute('aria-label')).toBe('停止朗读')
+    expect(container.querySelector('.wv.run')).not.toBeNull()
+    const stopBtn = screen.getByRole('button', { name: '停止朗读' })
 
-    // 2. 任意普通句子（非硬编码例句）也可原位高亮，推进句游标后更新当前句
-    const subtitle = screen.getByTestId('current-subtitle')
-    const currentSentenceBefore = subtitle.querySelector('[data-testid="current-speech-sentence"]')
-    expect(currentSentenceBefore?.classList.contains('is-current')).toBe(true)
-    expect(currentSentenceBefore?.textContent).toBe('第一句已读完。')
+    // 2. 任意普通句子（非硬编码例句）也可原位推进已读/未读，推进句游标后更新未读标记
+    const say = container.querySelector('.say')!
+    const spansBefore = say.querySelectorAll(':scope > span')
+    expect(spansBefore).toHaveLength(3)
+    expect(spansBefore[0].textContent).toBe('第一句已读完。')
+    expect(spansBefore[0].classList.contains('un')).toBe(false)
+    expect(spansBefore[1].classList.contains('un')).toBe(true)
+    expect(spansBefore[2].classList.contains('un')).toBe(true)
 
     // 推进到第 2 句
     const secondSentence = '第二句正在朗读中，地点甲和地点乙线索卡马上出现在你的平板上。'
@@ -110,9 +111,11 @@ describe('主持人朗读的原位句级高亮与实时语音控制', () => {
       await Promise.resolve()
     })
 
-    const currentSentenceAfter = subtitle.querySelector('[data-testid="current-speech-sentence"]')
-    expect(currentSentenceAfter?.classList.contains('is-current')).toBe(true)
-    expect(currentSentenceAfter?.textContent).toBe(secondSentence)
+    const spansAfter = say.querySelectorAll(':scope > span')
+    expect(spansAfter[0].classList.contains('un')).toBe(false)
+    expect(spansAfter[1].textContent).toBe(secondSentence)
+    expect(spansAfter[1].classList.contains('un')).toBe(false)
+    expect(spansAfter[2].classList.contains('un')).toBe(true)
 
     fireEvent.click(stopBtn)
     expect(sent).toContainEqual({ command: 'voice.stop-reading', payload: {} })

@@ -149,63 +149,56 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-describe('窄窗场控抽屉（<=1100px）对齐第二版原稿', () => {
-  it('1040px 与 1100px 收进右侧抽屉，1101px 保持宽窗常驻右栏', async () => {
+describe('窄窗适配（<1180px）对齐 v3 HostStage', () => {
+  it('1040px 与 1100px 切入窄窗（.nar）并将本局记录/连接平板收进「这一局」菜单，1280px 保持宽窗顶栏按钮', async () => {
     setViewportWidth(1040)
     const first = mountHost(createHostSnapshot())
-    const edge1040 = await screen.findByRole('button', { name: '展开场控抽屉' })
-    expect(edge1040.getAttribute('aria-expanded')).toBe('false')
-    expect(screen.queryByTestId('host-control-drawer')).toBeNull()
+    const stage1040 = await screen.findByTestId('v3-host')
+    expect(stage1040.classList.contains('nar')).toBe(true)
+    expect(screen.queryByRole('button', { name: '本局记录' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '连接平板' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+    expect(screen.getByRole('button', { name: '本局记录' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '连接平板' })).toBeTruthy()
     first.adapter.dispose()
     cleanup()
 
     setViewportWidth(1100)
     const second = mountHost(createHostSnapshot())
-    expect(await screen.findByRole('button', { name: '展开场控抽屉' })).toBeTruthy()
+    expect((await screen.findByTestId('v3-host')).classList.contains('nar')).toBe(true)
     second.adapter.dispose()
     cleanup()
 
-    setViewportWidth(1101)
+    setViewportWidth(1280)
     const third = mountHost(createHostSnapshot())
-    await screen.findByTestId('stage-inspector')
-    expect(screen.queryByRole('button', { name: '展开场控抽屉' })).toBeNull()
+    const stage1280 = await screen.findByTestId('v3-host')
+    expect(stage1280.classList.contains('nar')).toBe(false)
+    expect(screen.getByRole('button', { name: '本局记录' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '连接平板' })).toBeTruthy()
     third.adapter.dispose()
   })
 
-  it('窄窗抽屉支持展开、收起、Esc 关闭归还焦点、子面板不重复关闭键且换环自动收起', async () => {
+  it('窄窗下主持指引弹窗支持打开、Esc 关闭且不阻断换环同步', async () => {
     setViewportWidth(1040)
     const { adapter, publish } = mountHost(createHostSnapshot(1))
 
-    const edge = await screen.findByRole('button', { name: '展开场控抽屉' })
-    fireEvent.click(edge)
+    await screen.findByTestId('v3-host')
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+    fireEvent.click(screen.getByRole('button', { name: '主持指引' }))
 
-    const drawer = screen.getByTestId('host-control-drawer')
-    expect(drawer.classList.contains('ans')).toBe(true)
-    expect(drawer.classList.contains('sb')).toBe(true)
-    expect(drawer.classList.contains('open')).toBe(true)
-    expect(drawer.classList.contains('in')).toBe(true)
-    expect(within(drawer).getByText('本环主持指引')).toBeTruthy()
-    expect(within(drawer).getAllByRole('button', { name: '收起' })).toHaveLength(1)
+    const dialog = screen.getByRole('dialog', { name: '指引' })
+    expect(within(dialog).getByText('本环主持指引')).toBeTruthy()
 
-    // 打开子面板「指引」时，不出现重复的收起按钮
-    fireEvent.click(screen.getByRole('button', { name: '指引' }))
-    expect(within(drawer).getAllByRole('button', { name: '收起' })).toHaveLength(1)
-
-    // Esc 退出抽屉并将焦点归还给边缘把手
     fireEvent.keyDown(window, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByTestId('host-control-drawer')).toBeNull())
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: '展开场控抽屉' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '指引' })).toBeNull())
 
-    // 重新展开后推进到下一环，抽屉应自动收起
-    fireEvent.click(screen.getByRole('button', { name: '展开场控抽屉' }))
-    expect(screen.getByTestId('host-control-drawer')).toBeTruthy()
     publish(createHostSnapshot(2))
-    await waitFor(() => expect(screen.queryByTestId('host-control-drawer')).toBeNull())
+    await waitFor(() => expect(screen.getByRole('button', { name: '全部环节目录' }).textContent).toContain('搜证'))
 
     adapter.dispose()
   })
 
-  it('窄窗抽屉收起时以兜底横幅展示会话与平板错误，展开后改为抽屉内联提示且不重复 alert', async () => {
+  it('窄窗下以 stage-error-toast 展示会话与平板错误且不重复 alert', async () => {
     setViewportWidth(1040)
     const snap = createHostSnapshot(1)
     snap.session.status = '本环写入失败'
@@ -213,20 +206,11 @@ describe('窄窗场控抽屉（<=1100px）对齐第二版原稿', () => {
     snap.tablet = { ...snap.tablet!, error: '平板端口占用' }
     const { adapter } = mountHost(snap)
 
-    const edge = await screen.findByRole('button', { name: '展开场控抽屉' })
-    const fallback = screen.getByTestId('stage-error-toast')
+    const fallback = await screen.findByTestId('stage-error-toast')
     expect(fallback.getAttribute('role')).toBe('alert')
     expect(fallback.textContent).toContain('本环写入失败')
     expect(fallback.textContent).toContain('平板端口占用')
     expect(screen.getAllByRole('alert')).toHaveLength(1)
-
-    fireEvent.click(edge)
-    const drawer = screen.getByTestId('host-control-drawer')
-    expect(screen.queryByTestId('stage-error-toast')).toBeNull()
-    const drawerAlerts = within(drawer).getAllByRole('alert')
-    expect(drawerAlerts).toHaveLength(2)
-    expect(drawerAlerts[0].textContent).toBe('本环写入失败')
-    expect(drawerAlerts[1].textContent).toBe('平板端口占用')
 
     adapter.dispose()
   })

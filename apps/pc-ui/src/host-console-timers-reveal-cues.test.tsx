@@ -169,6 +169,7 @@ describe('主持台倒计时手动控制、部分揭晓、演出播控条与实�
 
     render(<ProductionShell adapter={adapter} />)
 
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByTestId('countdown-preset-10'))
     await waitFor(() => {
       expect(commands).toContainEqual({ command: 'host.countdown-start', payload: { minutes: 10 } })
@@ -238,6 +239,7 @@ describe('主持台倒计时手动控制、部分揭晓、演出播控条与实�
     render(<ProductionShell adapter={makeAdapter(snapshot, commands)} />)
 
     // 打开私密提交抽屉
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '私密提交' }))
 
     const chips = screen.getAllByTestId('submission-seat-status')
@@ -292,7 +294,7 @@ describe('主持台倒计时手动控制、部分揭晓、演出播控条与实�
     expect(screen.getByTestId('cue-error')).toHaveTextContent('云端合成超时')
     fireEvent.click(screen.getByTestId('cue-resume'))
     fireEvent.click(screen.getByTestId('cue-skip-one'))
-    fireEvent.click(screen.getByTestId('host-speech-speed-btn'))
+    fireEvent.click(screen.getByRole('button', { name: /朗读语速/ }))
 
     await waitFor(() => {
       expect(commands).toContainEqual({ command: 'host.resume-script', payload: {} })
@@ -304,7 +306,7 @@ describe('主持台倒计时手动控制、部分揭晓、演出播控条与实�
     const moreBtn = screen.queryByRole('button', { name: '更多主持操作' })
     if (moreBtn) {
       fireEvent.click(moreBtn)
-      const menu = screen.getByRole('menu')
+      const menu = screen.getByTestId('more-menu')
       expect(menu).not.toHaveTextContent('继续演出')
       expect(menu).not.toHaveTextContent('跳过当前步')
       expect(menu).not.toHaveTextContent('暂停演出')

@@ -250,6 +250,7 @@ describe('平板扫码入座面板', () => {
   }, 15000)
 
   it('准备开局时若无在线管理员则仅在按钮上方提示且不重复；有在线管理员及非准备页（进行中/暂停/完结/剧本库）不显示管理员提示', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1440 })
     // 1. Host Prepared 但无在线管理员：仅 pairing-admin-hint 提示，pairing-hint 不重复显示管理员提示
     const noAdminSnapshot = makeSnapshot(['一号位', '二号位'], true, 'http://10.0.12.8:5189/', 'host', 6, {
       hasAdminOnline: false,

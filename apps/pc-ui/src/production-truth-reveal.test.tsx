@@ -284,14 +284,13 @@ describe('真相揭秘复盘时序', () => {
 
     // 4. 真实双向切换：真相揭秘 -> 主持控台 -> 回到揭晓
     fireEvent.click(returnHostBtn)
-    expect(container.querySelector('[data-live-scene="host"]')).not.toBeNull()
+    expect(screen.getByTestId('v3-host')).toBeTruthy()
     expect(container.querySelector('[data-live-scene="truth"]')).toBeNull()
-    expect(within(topbarCap as HTMLElement).queryByRole('button', { name: '返回主持场控' })).toBeNull()
 
     const backToRevealBtn = screen.getByRole('button', { name: '回到揭晓' })
     fireEvent.click(backToRevealBtn)
     expect(container.querySelector('[data-live-scene="truth"]')).not.toBeNull()
-    expect(within(topbarCap as HTMLElement).getByRole('button', { name: '返回主持场控' })).toBeTruthy()
+    expect(within(container.querySelector('header.top .cap') as HTMLElement).getByRole('button', { name: '返回主持场控' })).toBeTruthy()
   })
 
   it('PC 08 五段剧本（序章/上篇/下篇/终局/终章）在逐段揭晓与复盘态均无重复且高亮终章', async () => {

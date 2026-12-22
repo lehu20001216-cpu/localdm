@@ -62,48 +62,48 @@ function seating(joinedRoles: string[]): PcShellSnapshot['tablet'] {
 }
 
 describe('放映厅用户行为守卫', () => {
-  it('已入座的两人同名，跳过空位后只在各自席位显示头像和身份', () => {
+  it('已入座的两人同名，跳过空位后只在各自席位显示头像和离线状态', () => {
     openRoom(seating(['同名', '同名']))
-    const first = screen.getByTestId('ctrl-seat-1')
-    const second = screen.getByTestId('ctrl-seat-2')
-    expect(first).toHaveTextContent('管理员')
-    expect(first).not.toHaveTextContent('离线')
-    expect(second).toHaveTextContent('离线')
-    expect(second).not.toHaveTextContent('管理员')
-    expect(first.querySelector('img')).toHaveAttribute('src', '/seat-image/' + 'a'.repeat(64))
-    expect(second.querySelector('img')).toHaveAttribute('src', '/seat-image/' + 'c'.repeat(64))
+    const seats = within(screen.getByRole('list', { name: '在座的人' })).getAllByRole('listitem')
+    expect(seats).toHaveLength(2)
+    expect(seats[0]).not.toHaveClass('off')
+    expect(seats[1]).toHaveClass('off')
+    expect(seats[0].querySelector('img')).toHaveAttribute('src', '/seat-image/' + 'a'.repeat(64))
+    expect(seats[1].querySelector('img')).toHaveAttribute('src', '/seat-image/' + 'c'.repeat(64))
   })
 
   it.each([['同名'], ['同名', '其他']])('名册与入座序列不符时保留名字，不冒认身份', (...names) => {
     openRoom(seating(names))
-    const row = screen.getByTestId('ctrl-seat-1')
-    expect(row).toHaveTextContent('同名')
-    expect(row).not.toHaveTextContent(/管理员|离线/)
-    expect(row.querySelector('img')).toBeNull()
+    const seats = within(screen.getByRole('list', { name: '在座的人' })).getAllByRole('listitem')
+    expect(seats[0]).toHaveTextContent('同名')
+    expect(seats[0]).not.toHaveClass('off')
+    expect(seats[0].querySelector('img')).toBeNull()
   })
 
-  it('场控、正文、输入同时可读；收起与重开指引不丢输入', () => {
-    // 宽屏实测另外覆盖字体加载、面板表面与阅读列避让。
+  it('正文与输入同时可读；打开与关闭指引不丢输入', () => {
     openRoom()
-    const panel = screen.getByRole('complementary', { name: '主持状态栏' })
-    expect(panel).toBeVisible()
-    const input = screen.getByRole('textbox', { name: '主持输入' })
-    expect(screen.getByTestId('current-subtitle')).toBeVisible()
+    expect(screen.getByTestId('v3-host')).toBeVisible()
+    const input = screen.getByRole('textbox', { name: '对主持人说' })
     expect(input).toBeVisible()
     fireEvent.change(input, { target: { value: '待发送' } })
-    const toggle = screen.getByRole('button', { name: '指引' })
-    fireEvent.click(toggle)
-    expect(within(panel).getByText('示例说明')).toBeVisible()
-    fireEvent.click(within(panel).getByRole('button', { name: '收起' }))
-    expect(within(panel).queryByText('示例说明')).toBeNull()
-    fireEvent.click(toggle)
-    expect(within(panel).getByText('示例说明')).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+    fireEvent.click(screen.getByRole('button', { name: '主持指引' }))
+    expect(within(screen.getByRole('dialog', { name: '指引' })).getByText('示例说明')).toBeVisible()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: '指引' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+    fireEvent.click(screen.getByRole('button', { name: '主持指引' }))
+    expect(within(screen.getByRole('dialog', { name: '指引' })).getByText('示例说明')).toBeVisible()
+    fireEvent.keyDown(window, { key: 'Escape' })
     expect(input).toHaveValue('待发送')
   })
 
   it('退回须二次确认，打开和取消均零调用，按满仅调用一次', async () => {
     vi.useFakeTimers()
     const reverts = openRoom()
+    fireEvent.click(screen.getByRole('button', { name: '全部环节目录' }))
     const trigger = screen.getByRole('button', { name: /^退回上一环/ })
     fireEvent.click(trigger)
     const review = screen.getByRole('dialog', { name: '退回上一环' })
@@ -114,7 +114,9 @@ describe('放映厅用户行为守卫', () => {
     fireEvent.click(within(review).getByRole('button', { name: '取消' }))
     expect(screen.queryByRole('dialog', { name: '退回上一环' })).toBeNull()
     expect(reverts()).toHaveLength(0)
-    fireEvent.click(trigger)
+
+    fireEvent.click(screen.getByRole('button', { name: '全部环节目录' }))
+    fireEvent.click(screen.getByRole('button', { name: /^退回上一环/ }))
     const hold = screen.getByRole('button', { name: '按住退回' })
     fireEvent.pointerDown(hold, { button: 0, pointerId: 1 })
     act(() => vi.advanceTimersByTime(899))
@@ -125,7 +127,7 @@ describe('放映厅用户行为守卫', () => {
     expect(reverts()).toEqual([{ command: 'session.revert', payload: {} }])
   })
 
-  it('PC v2 进行中展示失败的 session.status 与 tablet.error 警告，忽略成功态与空白文本，且不干扰 host-toast', () => {
+  it('进行中展示失败的 session.status 与 tablet.error 警告，忽略成功态与空白文本，且不干扰 host-toast', () => {
     const renderWithErrors = (opts: {
       status?: string
       statusIsSuccess?: boolean
@@ -170,14 +172,13 @@ describe('放映厅用户行为守卫', () => {
       render(createElement(ProductionShell, { adapter }))
     }
 
-    // 1. 宽屏下同时失败时在侧栏内展示两条 alert，不重复渲染兜底横幅
+    // 1. 同时失败时在 stage-error-toast 中展示两条错误，不重复 alert
     renderWithErrors({ status: '保存进度失败', statusIsSuccess: false, tabletError: '局域网服务异常' })
-    const inspector = screen.getByTestId('stage-inspector')
-    const alerts = within(inspector).getAllByRole('alert')
-    expect(alerts).toHaveLength(2)
-    expect(alerts[0]).toHaveTextContent('保存进度失败')
-    expect(alerts[1]).toHaveTextContent('局域网服务异常')
-    expect(screen.queryByTestId('stage-error-toast')).toBeNull()
+    const alert = screen.getByTestId('stage-error-toast')
+    expect(alert).toHaveAttribute('role', 'alert')
+    expect(alert).toHaveTextContent('保存进度失败')
+    expect(alert).toHaveTextContent('局域网服务异常')
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
 
     // 2. statusIsSuccess 为 true 或仅空白字符时不渲染 alert
     renderWithErrors({ status: '已保存', statusIsSuccess: true, tabletError: '   ' })
@@ -186,7 +187,7 @@ describe('放映厅用户行为守卫', () => {
     renderWithErrors({ status: '   ', statusIsSuccess: false, tabletError: null })
     expect(screen.queryByRole('alert')).toBeNull()
 
-    // 3. 真相揭晓隐藏侧栏时，若无 hostToast 则展示兜底 stage-error-toast
+    // 3. 真相揭晓态若无 hostToast 则展示兜底 stage-error-toast
     renderWithErrors({ status: '推进失败', statusIsSuccess: false, tabletError: '平板断连', revealedText: '真相第一段' })
     const fallback = screen.getByTestId('stage-error-toast')
     expect(fallback).toHaveAttribute('role', 'alert')

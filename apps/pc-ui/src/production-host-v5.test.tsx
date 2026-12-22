@@ -122,35 +122,29 @@ function renderV5(snapshot: PcShellSnapshot) {
   return { sent }
 }
 
-describe('PC 主持台 v5 整页重构与降噪', () => {
-  it('顶栏收净、展示本环计时且无记录或平板扫码按钮；模型选择器在底部单行胶囊内；平板扫码小图标位于右栏', () => {
+describe('PC 主持台 v3 整页接线与降噪', () => {
+  it('顶栏收净并保留全部环节目录、暂停、这一局入口，模型选择器位于底部输入栏', () => {
     const snapshot = makeV5Snapshot()
     renderV5(snapshot)
 
-    const topbar = screen.getByTestId('topbar')
-    expect(within(topbar).queryByRole('button', { name: '记录' })).toBeNull()
-    expect(within(topbar).queryByRole('button', { name: '平板扫码' })).toBeNull()
-    expect(within(topbar).queryByTestId('topbar-model-pill')).toBeNull()
-    expect(within(topbar).getByTestId('topbar-timer')).toHaveTextContent('请将我深埋 · 开场交流')
-    expect(within(topbar).getByTestId('topbar-pause-pill')).toHaveAttribute('aria-label', '暂停本局')
-    expect(within(topbar).getByTestId('host-connect-tablet')).toBeVisible()
+    expect(screen.getByTestId('v3-host')).toBeVisible()
+    expect(screen.getByRole('button', { name: '全部环节目录' })).toHaveTextContent('开场交流')
+    expect(screen.getByRole('button', { name: '暂停本局' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '这一局' })).toBeVisible()
+    expect(screen.getByRole('button', { name: /主持模型/ })).toHaveTextContent('GPT 6.2')
 
-    const composer = screen.getByTestId('composer')
-    expect(within(composer).getByTestId('composer-model-pill')).toHaveTextContent('GPT 6.2')
-
-    const inspector = screen.getByTestId('stage-inspector')
-    expect(within(inspector).getByText('1:30')).toBeVisible()
-    // 本环无待发/已公开材料时不暴露旧版材料折叠区
-    expect(screen.queryByTestId('inspector-sec-materials')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+    fireEvent.click(screen.getByRole('button', { name: '本局记录' }))
+    expect(screen.getByText('1:30')).toBeVisible()
   })
 
   it('T5 主持页底部保留模型选择入口并展示模型名', () => {
     const snapshot = makeV5Snapshot()
     renderV5(snapshot)
-    const pill = screen.getByTestId('composer-model-pill')
+    const pill = screen.getByRole('button', { name: /主持模型/ })
     expect(pill).toBeVisible()
     expect(pill.textContent?.trim().length).toBeGreaterThan(0)
-    expect(pill.querySelector('.host-model-mark svg[aria-hidden="true"]')).toBeVisible()
+    expect(pill.querySelector('svg[aria-hidden="true"]')).toBeVisible()
     expect(pill).toHaveTextContent('GPT 6.2')
   })
 
@@ -163,15 +157,16 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
       { id: 'codex/gpt-6-luna', provider: 'Codex CLI', label: 'GPT-6 Luna', availability: 'Unavailable' },
     ]
     const { sent } = renderV5(snapshot)
-    const pill = screen.getByRole('button', { name: /模型与思考档位/ })
+    const pill = screen.getByRole('button', { name: /主持模型/ })
     expect(pill).toHaveTextContent(/^GPT 6\.2 Sol$/)
     fireEvent.click(pill)
     const menu = screen.getByTestId('composer-model-menu')
     expect(within(menu).queryByRole('option', { name: /Luna/i })).toBeNull()
     expect(within(menu).getByRole('option', { name: /GPT 6\.2 Sol/ })).toBeEnabled()
     fireEvent.click(within(menu).getByRole('option', { name: /Claude Opus 5\.5/ }))
+    fireEvent.keyDown(document, { key: 'Escape' })
     expect(pill).toHaveTextContent('Claude Opus 5.5')
-    const input = screen.getByRole('textbox', { name: '主持输入' })
+    const input = screen.getByRole('textbox', { name: '对主持人说' })
     fireEvent.change(input, { target: { value: '测试输入' } })
     await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })
     expect(sent).toContainEqual(expect.objectContaining({
@@ -184,7 +179,7 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     snapshot.setup.modelId = 'internal-endpoint/private-model'
     snapshot.setup.models = []
     renderV5(snapshot)
-    const pill = screen.getByTestId('composer-model-pill')
+    const pill = screen.getByRole('button', { name: /主持模型/ })
     expect(pill).toHaveTextContent('当前模型')
     expect(pill).not.toHaveTextContent(/internal|private|-/)
   })
@@ -193,19 +188,18 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     const snapshot = makeV5Snapshot()
     snapshot.session.publicCoverHash = 'd'.repeat(64)
     renderV5(snapshot)
-    const toggle = screen.getByRole('button', { name: '背景画面浓淡' })
-    const image = () => document.querySelector('img[src="/public-cover/' + snapshot.session.publicCoverHash + '"]')
-    expect(image()).toBeVisible()
-    fireEvent.click(toggle)
+    const artDiv = () => document.querySelector('.v3 > .art') as HTMLElement | null
+    expect(artDiv()).not.toBeNull()
+    expect(artDiv()?.style.backgroundImage).toContain('/public-cover/' + snapshot.session.publicCoverHash)
+
+    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
     const slider = screen.getByRole('slider', { name: '主持背景画面浓淡' })
-    expect(slider).toHaveFocus()
     fireEvent.change(slider, { target: { value: '0' } })
-    expect(image()).toBeNull()
+    expect(artDiv()).toBeNull()
     expect(slider).toHaveAttribute('aria-valuetext', '已关闭')
     fireEvent.change(slider, { target: { value: '60' } })
-    expect(image()).toBeVisible()
-    fireEvent.keyDown(slider, { key: 'Escape' })
-    expect(toggle).toHaveFocus()
+    expect(artDiv()).not.toBeNull()
+    fireEvent.keyDown(document, { key: 'Escape' })
     localStorage.clear()
   })
 
@@ -247,16 +241,11 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     expect(bg()).toBe(original)
   })
 
-  it('P2 过滤旧存档恢复系统消息，运维状态改为右上角 3 秒自动淡出 Toast', () => {
+  it('P2 运维状态展示右上角 3 秒自动淡出 Toast，本局记录保留完整对话', () => {
     vi.useFakeTimers()
     const snapshot = makeV5Snapshot()
     snapshot.host.status = '已恢复「请将我深埋」进度至「开场交流」。'
     renderV5(snapshot)
-
-    const scroll = screen.getByTestId('chat-scroll')
-    expect(scroll).not.toHaveTextContent('已恢复「请将我深埋」到「开场交流」。')
-    expect(scroll).toHaveTextContent('第一环 · 开场布置')
-    expect(scroll).toHaveTextContent('小野可可')
 
     const toast = screen.getByTestId('host-toast')
     expect(toast).toHaveTextContent('已恢复「请将我深埋」进度至「开场交流」。')
@@ -267,9 +256,15 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
 
     act(() => vi.advanceTimersByTime(300))
     expect(screen.queryByTestId('host-toast')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+    fireEvent.click(screen.getByRole('button', { name: '本局记录' }))
+    const logScroll = screen.getByTestId('history-scroll')
+    expect(logScroll).toHaveTextContent('第一环 · 开场布置')
+    expect(logScroll).toHaveTextContent('小野可可')
   })
 
-  it('按 speakingMessageId 精准高亮旧句重播，且上滑后展示无箭头「回到最新」与「第X环重播中」胶囊', () => {
+  it('按 speakingMessageId 精准展示正在朗读的句子进度并支持停止朗读', () => {
     const snapshot = makeV5Snapshot()
     snapshot.host.isSpeaking = true
     snapshot.host.speakingMessageId = 'm-old'
@@ -278,32 +273,15 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     snapshot.host.currentSpeechSentenceStart = '请先摆放简介海报。'.length
     const { sent } = renderV5(snapshot)
 
-    const oldRow = document.querySelector('[data-msg-id="m-old"]') as HTMLElement
-    expect(oldRow).not.toBeNull()
-    expect(within(oldRow).getByTestId('current-speech-sentence')).toHaveTextContent('每位玩家面前各放一份线索。')
-    expect(within(oldRow).getByRole('button', { name: '停止朗读' })).toBeInTheDocument()
+    const say = document.querySelector('[data-testid="v3-host"] .say') as HTMLElement
+    expect(say).not.toBeNull()
+    expect(say.textContent).toContain('请先摆放简介海报。')
+    expect(say.textContent).toContain('每位玩家面前各放一份线索。')
 
-    // 当前最新字幕区展示 m-now，朗读条提供停止控制
-    const nowRow = document.querySelector('[data-msg-id="m-now"]') as HTMLElement
-    expect(nowRow).toHaveAttribute('data-testid', 'current-subtitle')
-    const stopBtn = screen.getByTestId('host-speech-wave')
+    const stopBtn = screen.getByRole('button', { name: '停止朗读' })
     expect(stopBtn).toBeInTheDocument()
-
-    // 停止朗读可点击
     fireEvent.click(stopBtn)
     expect(sent).toContainEqual({ command: 'voice.stop-reading', payload: {} })
-
-    // 模拟上滑离开底部
-    const chatScroll = screen.getByTestId('chat-scroll')
-    Object.defineProperty(chatScroll, 'scrollHeight', { value: 1200, configurable: true })
-    Object.defineProperty(chatScroll, 'clientHeight', { value: 400, configurable: true })
-    Object.defineProperty(chatScroll, 'scrollTop', { value: 100, writable: true, configurable: true })
-    fireEvent.scroll(chatScroll)
-
-    expect(screen.getByTestId('scroll-to-speaking')).toHaveTextContent('第一环重播中')
-    const backLatest = screen.getByTestId('scroll-to-bottom')
-    expect(backLatest).toHaveTextContent('回到最新')
-    expect(backLatest.textContent).not.toMatch(/[✓✔→←›↑↓]/)
   })
 
   it.each([
@@ -313,6 +291,7 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     snapshot.host.currentBgmId = current
     snapshot.host.currentBgmName = null
     const { sent } = renderV5(snapshot)
+    fireEvent.click(screen.getByRole('button', { name: '曲目' }))
     fireEvent.click(screen.getByRole('button', { name: '下一首' }))
     expect(sent).toEqual([{ command: 'host.select-bgm', payload: { trackId: next } }])
   })
@@ -321,6 +300,7 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     const snapshot = makeV5Snapshot()
     snapshot.host.bgmTracks = snapshot.host.bgmTracks?.slice(0, 1)
     const { sent } = renderV5(snapshot)
+    fireEvent.click(screen.getByRole('button', { name: '曲目' }))
     const next = screen.getByRole('button', { name: '下一首' })
     expect(next).toBeDisabled()
     fireEvent.click(next)
@@ -328,13 +308,15 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     cleanup()
     snapshot.host.bgmTracks = []
     renderV5(snapshot)
+    fireEvent.click(screen.getByRole('button', { name: '曲目' }))
     expect(screen.queryByRole('button', { name: '下一首' })).toBeNull()
     expect(screen.getByRole('button', { name: '暂停背景音乐' })).toBeEnabled()
   })
 
-  it('左弹 BGM 曲库 Popover 支持切歌及 Esc / 外部点击关闭', async () => {
+  it('BGM 曲库 Popover 支持切歌及 Esc / 外部点击关闭', async () => {
     const snapshot = makeV5Snapshot()
     const { sent } = renderV5(snapshot)
+    fireEvent.click(screen.getByRole('button', { name: '曲目' }))
 
     const bgmStrip = screen.getByTestId('bgm-channel-strip')
     expect(within(bgmStrip).queryByRole('combobox')).toBeNull()
@@ -346,19 +328,26 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     fireEvent.keyDown(pop, { key: 'Escape' })
     expect(screen.queryByTestId('bgm-popover')).toBeNull()
 
-    fireEvent.keyDown(within(bgmStrip).getByTestId('bgm-list-toggle'), { key: 'Enter' })
+    if (!screen.queryByTestId('bgm-channel-strip')) {
+      fireEvent.click(screen.getByRole('button', { name: '曲目' }))
+    }
+    const strip2 = screen.getByTestId('bgm-channel-strip')
+    fireEvent.keyDown(within(strip2).getByTestId('bgm-list-toggle'), { key: 'Enter' })
     expect(screen.getByTestId('bgm-popover')).toBeVisible()
     await new Promise(resolve => setTimeout(resolve, 0))
     fireEvent.pointerDown(document.body)
     expect(screen.queryByTestId('bgm-popover')).toBeNull()
 
-    fireEvent.keyDown(within(bgmStrip).getByTestId('bgm-list-toggle'), { key: 'Enter' })
+    if (!screen.queryByTestId('bgm-channel-strip')) {
+      fireEvent.click(screen.getByRole('button', { name: '曲目' }))
+    }
+    fireEvent.keyDown(within(screen.getByTestId('bgm-channel-strip')).getByTestId('bgm-list-toggle'), { key: 'Enter' })
     fireEvent.click(within(screen.getByTestId('bgm-popover')).getByRole('menuitemradio', { name: /Spring Thaw/ }))
     expect(sent).toContainEqual({ command: 'host.select-bgm', payload: { trackId: 'bgm-2' } })
     expect(screen.queryByTestId('bgm-popover')).toBeNull()
   })
 
-  it('历史与当前主持消息的重播/停止按钮均内联位于 p.dm-text 末尾与光标之后且可点击', () => {
+  it('当前主持台词朗读中可停止，历史主持消息可在本局记录中重播', () => {
     const snapshot = makeV5Snapshot()
     snapshot.host.isSpeaking = true
     snapshot.host.speakingMessageId = 'm-now'
@@ -367,17 +356,16 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     snapshot.host.currentSpeechSentenceStart = '先聊聊各自的线索。'.length
     const { sent } = renderV5(snapshot)
 
-    const oldRow = document.querySelector('[data-msg-id="m-old"]') as HTMLElement
-    const oldBtn = within(oldRow).getByRole('button', { name: '重播这一段' })
-    expect(oldRow.lastElementChild).toBe(oldBtn)
-    fireEvent.click(oldBtn)
-    expect(sent).toContainEqual({ command: 'host.replay', payload: { text: 'm-old' } })
-
-    const nowRow = document.querySelector('[data-msg-id="m-now"]') as HTMLElement
-    expect(within(nowRow).getByTestId('current-speech-sentence')).toHaveTextContent('随后再发角色本。')
-    const nowStop = screen.getByTestId('host-speech-wave')
+    const nowStop = screen.getByRole('button', { name: '停止朗读' })
     fireEvent.click(nowStop)
     expect(sent).toContainEqual({ command: 'voice.stop-reading', payload: {} })
+
+    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+    fireEvent.click(screen.getByRole('button', { name: '本局记录' }))
+    const logScroll = screen.getByTestId('history-scroll')
+    const replayButtons = within(logScroll).getAllByRole('button', { name: /重播/ })
+    fireEvent.click(replayButtons[0])
+    expect(sent).toContainEqual({ command: 'host.replay', payload: { text: 'm-old' } })
   })
 
   it('旧快照不显示待发或发放按钮，保留公开材料与揭晓操作', () => {
@@ -410,10 +398,12 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     expect(screen.queryByRole('button', { name: '发放材料' })).toBeNull()
     expect(screen.queryByText('待发线索A')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: /看已公开的 3 项线索/ }))
-    expect(screen.getByText('已发线索1')).toBeVisible()
-    expect(screen.getByText('已发线索2')).toBeVisible()
-    expect(screen.getByText('已发线索3')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+    fireEvent.click(screen.getByRole('button', { name: /已公开线索（3）/ }))
+    const dialog = screen.getByTestId('host-side-dialog')
+    expect(within(dialog).getByText('已发线索1')).toBeVisible()
+    expect(within(dialog).getByText('已发线索2')).toBeVisible()
+    expect(within(dialog).getByText('已发线索3')).toBeVisible()
 
     const done = makeV5Snapshot()
     done.session = {
@@ -425,54 +415,56 @@ describe('PC 主持台 v5 整页重构与降噪', () => {
     current = done
     act(() => { listener?.() })
 
-    expect(screen.getByText('待发线索A')).toBeVisible()
+    expect(within(screen.getByTestId('host-side-dialog')).getByText('待发线索A')).toBeVisible()
   })
 
-  it('PC 06 主持主控台线索卡区不渲染孤立计数数字且保留全部真实场控入口', async () => {
-    const released = ['线索1', '线索2', '线索3', '线索4', '线索5', '线索6']
-    const snapshot = makeV5Snapshot()
-    snapshot.session = {
-      ...snapshot.session,
-      releasedMaterials: released,
-      releasedMaterialImages: released.map((materialId, index) => ({
-        materialId,
-        imageUrl: `/public-card-image/${'0'.repeat(63)}${index}`,
-      })),
-      actions: [
-        { command: 'session.advance', label: '进入下一环', enabled: true },
-        { command: 'session.revert', label: '退回上一环', enabled: true },
-        { command: 'session.pause-resume', label: '暂停本局', enabled: true },
-      ],
+  it('PC 06 主持主控台保留全部真实场控入口：BGM、朗读播控、流程推进、全部环节目录与本局记录', async () => {
+    const prevWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
+    try {
+      const released = ['线索1', '线索2', '线索3', '线索4', '线索5', '线索6']
+      const snapshot = makeV5Snapshot()
+      snapshot.session = {
+        ...snapshot.session,
+        releasedMaterials: released,
+        releasedMaterialImages: released.map((materialId, index) => ({
+          materialId,
+          imageUrl: `/public-card-image/${'0'.repeat(63)}${index}`,
+        })),
+        actions: [
+          { command: 'session.advance', label: '进入下一环', enabled: true },
+          { command: 'session.revert', label: '退回上一环', enabled: true },
+          { command: 'session.pause-resume', label: '暂停本局', enabled: true },
+        ],
+      }
+      snapshot.host = {
+        ...snapshot.host,
+        currentBgmId: 'bgm-1',
+        currentBgmName: 'Cruel night',
+        bgmPaused: false,
+        bgmMuted: false,
+        bgmVolume: 70,
+        canToggleBgmMute: true,
+        bgmTracks: [{ id: 'bgm-1', title: 'Cruel night', phaseTitle: '序章' }],
+      }
+
+      renderV5(snapshot)
+      expect(screen.getByTestId('v3-host')).toBeVisible()
+      expect(screen.getByRole('button', { name: '全部环节目录' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: '本局记录' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: /按住进入单独搜证/ })).toBeTruthy()
+
+      fireEvent.click(screen.getByRole('button', { name: '曲目' }))
+      expect(screen.getByTestId('bgm-channel-strip')).toBeTruthy()
+      expect(screen.getByTestId('bgm-play-toggle')).toBeTruthy()
+      fireEvent.keyDown(document, { key: 'Escape' })
+
+      fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+      fireEvent.click(screen.getByRole('button', { name: /已公开线索（6）/ }))
+      expect(screen.getByRole('heading', { name: /已公开的线索/ })).toBeTruthy()
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: prevWidth, configurable: true })
     }
-    snapshot.host = {
-      ...snapshot.host,
-      currentBgmId: 'bgm-1',
-      currentBgmName: 'Cruel night',
-      bgmPaused: false,
-      bgmMuted: false,
-      bgmVolume: 70,
-      canToggleBgmMute: true,
-      bgmTracks: [{ id: 'bgm-1', title: 'Cruel night', phaseTitle: '序章' }],
-    }
-
-    renderV5(snapshot)
-    const scene = document.querySelector('[data-live-scene="host"]')
-    expect(scene).not.toBeNull()
-
-    const clueStrip = screen.getByRole('button', { name: '看已公开的 6 项线索' })
-    expect(clueStrip.querySelector('b')).toBeNull()
-    expect(clueStrip.textContent?.trim()).toBe('')
-    expect(clueStrip.querySelectorAll('img')).toHaveLength(6)
-
-    // 保留全部真实主控台入口：BGM、朗读播控、流程推进、本局记录抽屉
-    expect(screen.getByTestId('bgm-channel-strip')).toBeTruthy()
-    expect(screen.getByTestId('bgm-play-toggle')).toBeTruthy()
-    expect(screen.getByTestId('flow-cta')).toBeTruthy()
-    expect(screen.getByTestId('catalog-pill')).toBeTruthy()
-    expect(screen.getByRole('button', { name: '本局记录' })).toBeTruthy()
-
-    fireEvent.click(clueStrip)
-    expect(screen.getByRole('heading', { name: /已公开的线索/ })).toBeTruthy()
   })
 })
 

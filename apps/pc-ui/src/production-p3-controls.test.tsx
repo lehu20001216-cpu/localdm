@@ -103,7 +103,7 @@ describe('生产主持台 P3', () => {
       number: i + 1, title, isCurrent: i === 4, isPast: i < 4, status: '',
     }))
     renderHost(snapshot)
-    fireEvent.click(screen.getByTestId('catalog-pill'))
+    fireEvent.click(screen.getByRole('button', { name: '全部环节目录' }))
     const catalog = screen.getByRole('dialog', { name: '全部环节目录' })
     expect(catalog).toHaveTextContent('终局')
     expect(catalog).toHaveTextContent('终章')
@@ -142,7 +142,7 @@ describe('生产主持台 P3', () => {
     snapshot.session.actions = [{ command: 'session.advance', label: '进入开场交流', enabled: true }]
     const { sent } = renderHost(snapshot)
 
-    const pill = screen.getByTestId('catalog-pill')
+    const pill = screen.getByRole('button', { name: '全部环节目录' })
     fireEvent.click(pill)
     const catalog = screen.getByRole('dialog', { name: '全部环节目录' })
     expect(catalog).toBeVisible()
@@ -162,12 +162,17 @@ describe('生产主持台 P3', () => {
     fireEvent.click(screen.getByRole('button', { name: '收起目录' }))
     expect(screen.queryByRole('dialog', { name: '全部环节目录' })).toBeNull()
 
-    // 点击推进按钮时立即执行推进
-    fireEvent.click(pill)
-    expect(screen.getByRole('dialog', { name: '全部环节目录' })).toBeVisible()
-    fireEvent.click(screen.getByTestId('flow-cta'))
-    expect(sent).toContainEqual({ command: 'session.advance', payload: {} })
-    expect(screen.queryByRole('dialog', { name: '全部环节目录' })).toBeNull()
+    // 长按推进按钮执行推进
+    vi.useFakeTimers()
+    try {
+      const advanceBtn = screen.getByRole('button', { name: /按住进入/ })
+      fireEvent.pointerDown(advanceBtn, { button: 0, pointerId: 1 })
+      act(() => { vi.advanceTimersByTime(920) })
+      fireEvent.pointerUp(advanceBtn, { button: 0, pointerId: 1 })
+      expect(sent).toContainEqual({ command: 'session.advance', payload: {} })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('prefers-reduced-motion 下关闭态目录与弹窗保持不可见', () => {
@@ -189,20 +194,18 @@ describe('生产主持台 P3', () => {
     renderHost(snapshot)
 
     expect(screen.queryByRole('dialog', { name: '全部环节目录' })).toBeNull()
-    expect(screen.getByTestId('catalog-pill')).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('button', { name: '全部环节目录' })).toBeVisible()
   })
 
   it('模型菜单默认选 Medium 并保留手动档位选择', () => {
     const snapshot = makeSnapshot()
     renderHost(snapshot)
 
-    fireEvent.keyDown(screen.getByRole('button', { name: /模型与思考档位/ }), { key: 'Enter' })
+    fireEvent.click(screen.getByRole('button', { name: /主持模型/ }))
     const menu = screen.getByRole('dialog', { name: '主持模型与思考档位' })
-    const slider = within(menu).getByRole('slider', { name: '思考档位' })
     expect(menu.querySelector('.p3-effort-value')).toHaveTextContent('Medium')
-    fireEvent.change(slider, { target: { value: '3' } })
+    fireEvent.click(within(menu).getByRole('button', { name: 'High' }))
 
-    expect(slider).toHaveValue('3')
     expect(menu.querySelector('.p3-effort-value')).toHaveTextContent('High')
     fireEvent.click(within(menu).getByRole('option', { name: /Opus 4.6/ }))
     expect(menu.querySelector('.p3-effort-value')).toHaveTextContent('High')
@@ -211,7 +214,7 @@ describe('生产主持台 P3', () => {
   it('未手动调整时，主持 IPC 发送 Medium 档位', async () => {
     const snapshot = makeSnapshot()
     const { sent } = renderHost(snapshot)
-    const textarea = screen.getByRole('textbox', { name: '主持输入' })
+    const textarea = screen.getByRole('textbox', { name: '对主持人说' })
     fireEvent.change(textarea, { target: { value: '合成测试消息' } })
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
 
@@ -224,7 +227,7 @@ describe('生产主持台 P3', () => {
     const snapshot = makeSnapshot()
     snapshot.setup.models[0] = { ...snapshot.setup.models[0], supportedReasoningEfforts: null }
     renderHost(snapshot)
-    fireEvent.keyDown(screen.getByRole('button', { name: /模型与思考档位/ }), { key: 'Enter' })
+    fireEvent.click(screen.getByRole('button', { name: /主持模型/ }))
     const menu = screen.getByRole('dialog', { name: '主持模型与思考档位' })
     expect(within(menu).getByRole('status')).toHaveTextContent('档位能力未知')
     expect(within(menu).getByRole('button', { name: 'Default' })).toBeEnabled()
@@ -234,11 +237,11 @@ describe('生产主持台 P3', () => {
     const unsupported = makeSnapshot()
     unsupported.setup.models[0] = { ...unsupported.setup.models[0], supportedReasoningEfforts: [] }
     renderHost(unsupported)
-    fireEvent.keyDown(screen.getByRole('button', { name: /模型与思考档位/ }), { key: 'Enter' })
+    fireEvent.click(screen.getByRole('button', { name: /主持模型/ }))
     expect(within(screen.getByRole('dialog', { name: '主持模型与思考档位' })).getByRole('status')).toHaveTextContent('没有可确认的可调档位')
   })
 
-  it('右侧 Inspector 背景音乐胶囊支持左弹曲库切歌/播放暂停/静音/音量调节，更多菜单保留上下文百分比', () => {
+  it('曲目弹窗支持切歌/播放暂停/静音/音量调节，更多菜单保留上下文百分比', () => {
     const snapshot = makeSnapshot()
     snapshot.host.currentBgmId = 'bgm-1-continue'
     snapshot.host.currentBgmName = '雨夜低语'
@@ -253,11 +256,13 @@ describe('生产主持台 P3', () => {
     snapshot.host.contextUsage = '上下文 84%'
     const { sent } = renderHost(snapshot)
 
-    fireEvent.keyDown(screen.getByRole('button', { name: '更多主持操作' }), { key: 'Enter' })
-    const menu = screen.getByRole('menu')
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+    const menu = screen.getByTestId('more-menu')
     expect(within(menu).getByRole('progressbar', { name: '上下文用量' })).toHaveAttribute('aria-valuenow', '84')
     expect(within(menu).queryByRole('menuitem', { name: '静音背景音乐' })).toBeNull()
+    fireEvent.keyDown(document, { key: 'Escape' })
 
+    fireEvent.click(screen.getByRole('button', { name: '曲目' }))
     const bgmStrip = screen.getByTestId('bgm-channel-strip')
     expect(bgmStrip).not.toHaveTextContent('bgm-1-continue')
     fireEvent.click(within(bgmStrip).getByTestId('bgm-mute-toggle'))
@@ -283,8 +288,8 @@ describe('生产主持台 P3', () => {
     snapshot.host.actions = [{ command: 'host.compact', label: '整理上下文', enabled: true }]
     renderHost(snapshot)
 
-    fireEvent.keyDown(screen.getByRole('button', { name: '更多主持操作' }), { key: 'Enter' })
-    const menu = screen.getByRole('menu')
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+    const menu = screen.getByTestId('more-menu')
     expect(within(menu).getByRole('progressbar', { name: '上下文用量' })).toHaveAttribute('aria-valuenow', String(percent))
     if (warning) expect(within(menu).getByRole('status')).toHaveTextContent(warning)
     else expect(within(menu).queryByText(/接近上下文上限|上下文即将用尽/)).not.toBeInTheDocument()
@@ -296,8 +301,8 @@ describe('生产主持台 P3', () => {
     snapshot.host.actions = [{ command: 'host.compact', label: '整理上下文', enabled: true }]
     const { sent } = renderHost(snapshot)
 
-    fireEvent.keyDown(screen.getByRole('button', { name: '更多主持操作' }), { key: 'Enter' })
-    const compact = within(screen.getByRole('menu')).getByRole('menuitem', { name: '整理上下文' })
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+    const compact = within(screen.getByTestId('more-menu')).getByRole('button', { name: '整理上下文' })
     expect(compact).toBeEnabled()
     fireEvent.click(compact)
     expect(sent).toContainEqual({ command: 'host.compact', payload: {} })
@@ -309,9 +314,9 @@ describe('生产主持台 P3', () => {
     snapshot.host.actions = [{ command: 'host.compact', label: '整理上下文', enabled: false }]
     const { sent } = renderHost(snapshot)
 
-    fireEvent.keyDown(screen.getByRole('button', { name: '更多主持操作' }), { key: 'Enter' })
-    const compact = within(screen.getByRole('menu')).getByRole('menuitem', { name: '整理上下文' })
-    expect(compact).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+    const compact = within(screen.getByTestId('more-menu')).getByRole('button', { name: '整理上下文' })
+    expect(compact).toBeDisabled()
     fireEvent.click(compact)
     expect(sent).toEqual([])
   })
@@ -323,7 +328,7 @@ describe('生产主持台 P3', () => {
     snapshot.host.actions = [{ command: 'host.confirm-correction', label: '同意', enabled: true }]
     renderHost(snapshot)
 
-    const stage = screen.getByTestId('host-reading-column')
+    const stage = screen.getByTestId('v3-host')
     expect(stage).toHaveTextContent('第一轮搜证')
     expect(stage).toHaveTextContent('公开讨论')
   })
@@ -357,7 +362,7 @@ describe('生产主持台 P3', () => {
 
     render(<ProductionShell adapter={adapter} />)
     expect(screen.getByTestId('countdown-timer')).toHaveTextContent(/0?2:35/)
-    expect(screen.getByRole('button', { name: /推进.*进入第一轮搜证/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: /按住进入开场/ })).toBeVisible()
 
     cleanup()
     const ended = makeSnapshot()
@@ -366,7 +371,7 @@ describe('生产主持台 P3', () => {
     expect(screen.getByText('阅读时间到')).toBeVisible()
   })
 
-  it('识别分位玩家发言、展示流程已调整铭牌并在右栏展示清晰背景音乐状态而不污染输入区', () => {
+  it('识别分位玩家发言、展示流程已调整铭牌并在曲目弹窗展示清晰背景音乐状态而不污染输入区', () => {
     const snapshot = makeSnapshot()
     snapshot.host.currentBgmName = '示例环境音'
     snapshot.host.bgmMuted = true
@@ -380,15 +385,21 @@ describe('生产主持台 P3', () => {
 
     expect(screen.queryByTestId('host-status')).toBeNull()
     expect(screen.queryByTestId('host-toast')).toBeNull()
+    expect(screen.getByTestId('v3-host').querySelector('.say')).toHaveTextContent('新主句')
+
+    fireEvent.click(screen.getByRole('button', { name: '曲目' }))
     expect(screen.getByTestId('bgm-mute-toggle')).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByTestId('current-subtitle')).toHaveTextContent('新主句')
-    expect(screen.getByTestId('chat-scroll')).toHaveTextContent('二号位')
-    expect(screen.getByTestId('chat-scroll')).toHaveTextContent('旧主句')
-    expect(screen.getByTestId('chat-scroll')).toHaveTextContent('由「第一轮搜证」调至「公开讨论」。')
-    expect(screen.getByTestId('stage-inspector')).toBeVisible()
+    fireEvent.keyDown(document, { key: 'Escape' })
+
+    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+    fireEvent.click(screen.getByRole('button', { name: '本局记录' }))
+    const log = screen.getByTestId('history-scroll')
+    expect(log).toHaveTextContent('二号位')
+    expect(log).toHaveTextContent('旧主句')
+    expect(log).toHaveTextContent('由「第一轮搜证」调至「公开讨论」。')
   })
 
-  it('主舞台区移除大号标题与静态状态栏，改为顶栏环节计时、右上角 Toast、居中滚动列与外部底栏时间轴', () => {
+  it('v3 主持舞台展示顶部环节轨、右上角 Toast、中央台词与底部输入栏', () => {
     const snapshot = makeSnapshot()
     snapshot.session.phaseElapsedSeconds = 90
     snapshot.host.status = '已恢复《请将我深埋》进度至『开场说明』。'
@@ -401,12 +412,16 @@ describe('生产主持台 P3', () => {
     ]
     renderHost(snapshot)
 
-    expect(document.getElementById('dm-v2')).toBeTruthy()
-    expect(screen.getByTestId('topbar-timer')).toHaveTextContent('第一轮搜证')
+    const host = screen.getByTestId('v3-host')
+    expect(host).toBeVisible()
+    expect(host).toHaveTextContent('第一轮搜证')
     expect(screen.getByTestId('host-toast')).toHaveTextContent('已恢复《请将我深埋》进度至『开场说明』。')
-    expect(screen.getByTestId('chat-scroll')).toHaveTextContent('旧旁白内容')
-    expect(screen.getByTestId('current-subtitle')).toHaveTextContent('大厅线索已准备好。')
-    expect(screen.getByTestId('composer')).toBeVisible()
+    expect(host.querySelector('.say')).toHaveTextContent('大厅线索已准备好。')
+    expect(screen.getByRole('textbox', { name: '对主持人说' })).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+    fireEvent.click(screen.getByRole('button', { name: '本局记录' }))
+    expect(screen.getByTestId('history-scroll')).toHaveTextContent('旧旁白内容')
   })
 
   it('听写完成后直接写入可编辑输入框，整理中禁用麦克风且取消/Esc 原子退出', async () => {
@@ -432,7 +447,7 @@ describe('生产主持台 P3', () => {
     } as unknown as WebView2Adapter
 
     render(<ProductionShell adapter={adapter} />)
-    expect(screen.getByRole('button', { name: /听写中/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '语音输入' })).toBeDisabled()
 
     snapshot = {
       ...snapshot,
@@ -440,7 +455,7 @@ describe('生产主持台 P3', () => {
     }
     listeners.forEach(fn => fn())
 
-    const textarea = await screen.findByRole('textbox', { name: '主持输入' }) as HTMLTextAreaElement
+    const textarea = await screen.findByRole('textbox', { name: '对主持人说' }) as HTMLTextAreaElement
     await waitFor(() => expect(textarea.value).toBe('请打开大厅线索。'))
 
     fireEvent.change(textarea, { target: { value: '请打开大厅线索，再发手机卡。' } })
@@ -450,7 +465,7 @@ describe('生产主持台 P3', () => {
     await waitFor(() => expect(sent).toContainEqual({ command: 'voice.cancel', payload: {} }))
   })
 
-  it('窄窗抽屉保留揭晓真相与复盘操作，私密提交已揭晓按钮禁用，暂停态不锁顶栏控制', async () => {
+  it('窄窗下更多菜单保留揭晓真相，暂停态不锁窗口控制与剧本库入口', async () => {
     const origMatchMedia = window.matchMedia
     const origInnerWidth = window.innerWidth
     Object.defineProperty(window, 'innerWidth', { value: 980, writable: true, configurable: true })
@@ -475,15 +490,15 @@ describe('生产主持台 P3', () => {
         allCollected: true, revealed: true, unlockMaterialIds: [],
       }]
       const { sent } = renderHost(snapshot)
-      const handle = screen.getByTestId('host-control-edge')
-      fireEvent.click(handle)
-      const drawer = screen.getByRole('dialog', { name: '场控抽屉' })
-      expect(drawer).toBeVisible()
+      expect(screen.getByTestId('v3-host')).toHaveClass('nar')
+      fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+      expect(within(screen.getByTestId('more-menu')).getByTestId('ctrl-reveal')).toBeVisible()
 
       cleanup()
       snapshot.session.state = 'Paused'
       const paused = renderHost(snapshot)
       fireEvent.click(screen.getByRole('button', { name: '关闭' }))
+      fireEvent.click(screen.getByRole('button', { name: '这一局' }))
       fireEvent.click(screen.getByRole('button', { name: '剧本库' }))
       expect(paused.sent).toContainEqual({ command: 'window.close', payload: {} })
       expect(paused.sent).toContainEqual({ command: 'nav.library', payload: {} })
@@ -494,7 +509,7 @@ describe('生产主持台 P3', () => {
     }
   })
 
-  it('支持可调字幕字号、chatWidth 宽度类、Ctrl 缩放快捷键及静态句 span 原位渲染', async () => {
+  it('支持可调字幕字号、Ctrl 缩放快捷键及静态句 span 原位渲染', async () => {
     localStorage.setItem('localdm.pc.narrationSize', 'comfort')
     const snapshot = makeSnapshot()
     snapshot.setup.chatWidth = 'Wide'
@@ -509,13 +524,16 @@ describe('生产主持台 P3', () => {
     }]
     const { sent } = renderHost(snapshot)
 
-    const hostEl = document.getElementById('dm-v2') as HTMLElement
-    expect(hostEl).not.toBeNull()
-    expect(screen.getByTestId('host-reading-column')).toHaveAttribute('data-size', 'comfort')
+    const hostEl = screen.getByTestId('v3-host')
+    expect(hostEl).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+    expect(screen.getByTestId('narration-size-comfort')).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.keyDown(document, { key: 'Escape' })
 
-    const sentenceSpans = [...document.querySelectorAll('[data-testid="current-subtitle"] span.l')] as HTMLElement[]
-    expect(sentenceSpans.length).toBeGreaterThanOrEqual(1)
-    expect(sentenceSpans.map(s => s.textContent).join('')).toBe('「第一句。」' + '甲'.repeat(240) + '。')
+    const stage = hostEl.querySelector('.stage') as HTMLElement
+    expect(stage).not.toBeNull()
+    expect(stage.textContent).toContain('「第一句。」' + '甲'.repeat(240) + '。')
+    expect(hostEl.querySelectorAll('.say span.ln').length).toBeGreaterThanOrEqual(1)
 
     fireEvent.keyDown(window, { key: '=', ctrlKey: true })
     await waitFor(() => expect(sent).toContainEqual({ command: 'window.zoom', payload: { zoom: 1.1 } }))
@@ -546,8 +564,9 @@ describe('生产主持台 P3', () => {
       </>
     )
 
-    const readingCol = screen.getByTestId('host-reading-column')
-    expect(readingCol).toHaveAttribute('data-size', 'theater')
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+    expect(screen.getByTestId('narration-size-theater')).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.keyDown(document, { key: 'Escape' })
 
     fireEvent.click(screen.getByRole('button', { name: '外观' }))
     expect(screen.getByTestId('appearance-narration-30')).toHaveAttribute('aria-pressed', 'true')
@@ -555,22 +574,22 @@ describe('生产主持台 P3', () => {
     // Settings -> Stage immediate sync
     fireEvent.click(screen.getByTestId('appearance-narration-16'))
     expect(localStorage.getItem('localdm.pc.narrationSize')).toBe('compact')
-    expect(readingCol).toHaveAttribute('data-size', 'compact')
     expect(screen.getByText('第一轮搜证开始。').className).toContain('preview-fs-16')
 
     // Stage -> Settings immediate sync via custom event and storage event
     act(() => {
       window.dispatchEvent(new CustomEvent('localdm:narration-size', { detail: 'comfort' }))
     })
-    expect(readingCol).toHaveAttribute('data-size', 'comfort')
     expect(screen.getByTestId('appearance-narration-24')).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByText('第一轮搜证开始。').className).toContain('preview-fs-24')
 
     act(() => {
       window.dispatchEvent(new StorageEvent('storage', { key: 'localdm.pc.narrationSize', newValue: '20px' }))
     })
-    expect(readingCol).toHaveAttribute('data-size', 'standard')
     expect(screen.getByTestId('appearance-narration-20')).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+    expect(screen.getByTestId('narration-size-standard')).toHaveAttribute('aria-pressed', 'true')
 
     localStorage.removeItem('localdm.pc.narrationSize')
   })
@@ -637,17 +656,18 @@ describe('生产主持台 P3', () => {
     expect(screen.queryByText('--')).toBeNull()
 
     // 主持说话时不写死高亮二号位或显示 +3
-    expect(screen.getByTestId('ctrl-seat-2')).not.toHaveClass('talk')
+    const seatItems = within(screen.getByRole('list', { name: '在座的人' })).getAllByRole('listitem')
+    expect(seatItems[1]).not.toHaveClass('on')
     expect(document.querySelector('.fy-seat-plus')).toBeNull()
 
     // 28 环目录不含写死的第 9/11/15/27 环台词
-    fireEvent.click(screen.getByTestId('catalog-pill'))
+    fireEvent.click(screen.getByRole('button', { name: '全部环节目录' }))
     const dir = screen.getByRole('dialog', { name: '全部环节目录' })
     expect(dir.innerHTML).not.toContain('开放一楼大厅与书房搜证')
     expect(dir.innerHTML).not.toContain('解锁二楼密室与阁楼')
   })
 
-  it('Live Transcript 支持全量历史、加载更早记录、Sticky Auto-Scroll 锁定与回到底部，右栏多区独立折叠且永不隐藏发牌按钮', () => {
+  it('本局记录支持全量历史与加载更早记录，主舞台保留当前主持台词', () => {
     const snapshot = makeSnapshot()
     snapshot.host.hasEarlierMessages = true
     snapshot.host.messages = Array.from({ length: 8 }, (_, index) => ({
@@ -671,35 +691,16 @@ describe('生产主持台 P3', () => {
     }
     const { sent } = renderHost(snapshot)
 
-    // 1. 全量消息均在中央对话流（历史区 + 当前主字幕）渲染，且带加载更早记录入口
-    const chatScroll = screen.getByTestId('chat-scroll')
-    const currentSub = screen.getByTestId('current-subtitle')
+    expect(screen.getByTestId('v3-host').querySelector('.say')).toHaveTextContent('历史对话第 7 条内容')
+
+    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+    fireEvent.click(screen.getByRole('button', { name: '本局记录' }))
+    const logScroll = screen.getByTestId('history-scroll')
     for (let i = 1; i <= 8; i++) {
-      if (i === 7) expect(currentSub).toHaveTextContent(`历史对话第 ${i} 条内容`)
-      else expect(chatScroll).toHaveTextContent(`历史对话第 ${i} 条内容`)
+      expect(logScroll).toHaveTextContent(`历史对话第 ${i} 条内容`)
     }
-    fireEvent.click(screen.getByTestId('transcript-load-earlier'))
+    fireEvent.click(screen.getByRole('button', { name: '读取更早记录' }))
     expect(sent).toContainEqual({ command: 'host.load-earlier-messages', payload: {} })
-
-    // 2. 向上滚动回看历史时锁定视角并出现「回到最新」按钮，点击后恢复跟随
-    Object.defineProperty(chatScroll, 'scrollHeight', { value: 1200, configurable: true })
-    Object.defineProperty(chatScroll, 'clientHeight', { value: 400, configurable: true })
-    Object.defineProperty(chatScroll, 'scrollTop', { value: 800, writable: true, configurable: true })
-    fireEvent.scroll(chatScroll)
-    expect(screen.queryByTestId('scroll-to-bottom')).toBeNull()
-    chatScroll.scrollTop = 776
-    fireEvent.scroll(chatScroll)
-    expect(screen.getByTestId('scroll-to-bottom')).toBeVisible()
-    chatScroll.scrollTop = 100
-    fireEvent.scroll(chatScroll)
-    const jumpBtn = screen.getByTestId('scroll-to-bottom')
-    expect(jumpBtn).toBeVisible()
-    fireEvent.click(jumpBtn)
-    expect(chatScroll.scrollTop).toBe(1200)
-    expect(screen.queryByTestId('scroll-to-bottom')).toBeNull()
-
-    const inspector = screen.getByTestId('stage-inspector')
-    expect(inspector).toBeVisible()
   })
 
   it('BGM 音量滑块快速拖动合并派发、抑制拖动中旧快照回弹，并在松手/失焦/卸载时补发最终值', async () => {
@@ -730,6 +731,7 @@ describe('生产主持台 P3', () => {
     } as unknown as WebView2Adapter
 
     const { unmount } = render(<ProductionShell adapter={adapter} />)
+    fireEvent.click(screen.getByRole('button', { name: '曲目' }))
     const slider = screen.getByTestId('bgm-volume-slider') as HTMLInputElement
 
     // 快速 0..100 拖动：前缘立即发 1，中间合并，松手补发 100

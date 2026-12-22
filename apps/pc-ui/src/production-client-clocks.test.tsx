@@ -101,6 +101,7 @@ describe('客户端独立时钟组件', () => {
   })
 
   it('Playing 时按秒递增环节与整局计时，Paused/Revealed/Completed 冻结，切环立即归零', () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1440 })
     vi.useFakeTimers()
     const baseTime = new Date('2026-12-16T10:00:00.000Z')
     vi.setSystemTime(baseTime)
@@ -187,6 +188,7 @@ describe('客户端独立时钟组件', () => {
   })
 
   it('本地 1 秒时钟跳动仅重绘叶子时钟节点，不触发上层宿主与消息列表重绘', () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1440 })
     vi.useFakeTimers()
     const baseTime = new Date('2026-12-16T10:00:00.000Z')
     vi.setSystemTime(baseTime)

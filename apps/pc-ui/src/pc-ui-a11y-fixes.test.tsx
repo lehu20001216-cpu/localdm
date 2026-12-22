@@ -129,8 +129,8 @@ describe('PC UI 无障碍修复回归测试', () => {
 
     render(<ProductionShell adapter={adapter} />)
 
-    const seat1 = screen.getByTestId('ctrl-seat-1') as HTMLButtonElement
-    const seat2 = screen.getByTestId('ctrl-seat-2') as HTMLButtonElement
+    const seat1 = screen.getByRole('button', { name: '一号位' }) as HTMLButtonElement
+    const seat2 = screen.getByRole('button', { name: '二号位' }) as HTMLButtonElement
     seat1.focus()
     fireEvent.click(seat1)
 
@@ -322,34 +322,37 @@ describe('PC UI 无障碍修复回归测试', () => {
 
     render(<ProductionShell adapter={adapter} />)
 
-    // HostDial 推进按钮
-    const flowCta = screen.getByTestId('flow-cta')
-    expect(flowCta).toHaveTextContent('推进')
-    expect(flowCta).toHaveAccessibleName(/推进/)
+    // HostStage 推进按钮
+    const holdBtn = screen.getByRole('button', { name: /按住进入/ })
+    expect(holdBtn).toHaveTextContent('搜证')
+    expect(holdBtn).toHaveAccessibleName(/搜证/)
 
     // Host 模型选择器按钮及其选项：图标为装饰性，不以「模型图标」前缀污染可访问名称
-    const modelPill = screen.getByTestId('composer-model-pill')
+    const modelPill = screen.getByRole('button', { name: /主持模型，GPT 6\.2 Sol/ })
     expect(modelPill).toHaveTextContent('GPT 6.2 Sol')
-    expect(modelPill).toHaveAccessibleName(/^GPT 6\.2 Sol/)
-    expect(modelPill.querySelector('.host-model-mark svg')).toHaveAttribute('aria-hidden', 'true')
+    expect(modelPill.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
     fireEvent.click(modelPill)
     const hostModelOption = screen.getByRole('option', { name: /^GPT 6\.2 Sol/ })
     expect(hostModelOption.querySelector('.host-model-mark svg')).toHaveAttribute('aria-hidden', 'true')
     fireEvent.keyDown(hostModelOption, { key: 'Escape' })
 
-    // BGM 切歌按钮
+    // BGM 切歌按钮（在曲目弹层内）
+    fireEvent.click(screen.getByRole('button', { name: '曲目' }))
     const bgmToggle = screen.getByTestId('bgm-list-toggle')
     expect(bgmToggle).toHaveTextContent('雨夜低语')
     expect(bgmToggle).toHaveAccessibleName(/雨夜低语/)
+    fireEvent.keyDown(bgmToggle, { key: 'Escape' })
 
-    // 私密提交已揭晓按钮
+    // 私密提交已揭晓按钮（在更多主持操作内）
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '私密提交' }))
     const revealedBtn = screen.getByRole('button', { name: '已揭晓' })
     expect(revealedBtn).toHaveTextContent('已揭晓')
     expect(revealedBtn).toHaveAccessibleName(/已揭晓/)
+    fireEvent.keyDown(revealedBtn, { key: 'Escape' })
 
-    // Host 更多菜单字幕字号按钮（4 档，stage 模式下显示「字」）
-    fireEvent.keyDown(screen.getByRole('button', { name: '更多主持操作' }), { key: 'Enter' })
+    // Host 更多菜单字幕字号按钮（4 档）
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     for (const { value, label } of [
       { value: 'compact', label: '紧凑' },
       { value: 'standard', label: '标准' },
@@ -357,8 +360,8 @@ describe('PC UI 无障碍修复回归测试', () => {
       { value: 'theater', label: '剧场' },
     ]) {
       const hostSizeBtn = screen.getByTestId(`narration-size-${value}`)
-      expect(hostSizeBtn).toHaveTextContent('字')
-      expect(hostSizeBtn).toHaveAccessibleName(`字号 ${label}`)
+      expect(hostSizeBtn).toHaveTextContent(label)
+      expect(hostSizeBtn).toHaveAccessibleName(label)
     }
 
     cleanup()
