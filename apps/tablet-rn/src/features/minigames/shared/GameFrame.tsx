@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useSyncExternalStore } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { WebDialogContainer } from '../../../components/WebDialogContainer';
 import { V2_LAYERS } from '../../../v2/layers';
 import { Button, IconButton, T, Tap, TextTap } from '../../../v3/kit';
 import { INK, MARK, SONG, useV3 } from '../../../v3/theme';
@@ -153,7 +154,7 @@ export function GameFrame({
       )}
 
       {helpOpen && !!help && (
-        <View testID={`${id}-help-modal`} accessibilityViewIsModal style={[StyleSheet.absoluteFill, styles.layer, styles.center, { padding: 24 }]}>
+        <WebDialogContainer visible onClose={() => setHelpOpen(false)} accessibilityLabel={`${title}怎么玩`} testID={`${id}-help-modal`} accessibilityViewIsModal style={[StyleSheet.absoluteFill, styles.layer, styles.center, { padding: 24 }]}>
           <Pressable accessibilityLabel="关闭玩法说明" onPress={() => setHelpOpen(false)} style={[StyleSheet.absoluteFill, { backgroundColor: c.veil }]} />
           <View style={[styles.help, { backgroundColor: c.sf }]}>
             <T song bold size={28}>{`${title}怎么玩`}</T>
@@ -162,7 +163,7 @@ export function GameFrame({
             </ScrollView>
             <Button testID={`${id}-help-close-btn`} label="知道了" onPress={() => setHelpOpen(false)} />
           </View>
-        </View>
+        </WebDialogContainer>
       )}
     </View>
   );
