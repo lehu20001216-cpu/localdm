@@ -2808,24 +2808,30 @@ requirements:
     status: 未完成
   - id: REQ-0704
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 D7，平板时间线）屏 t39「时间线」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t39 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/t39.webp 同尺寸并排看，布局、字级、颜色、构件一致：横着是时间，竖着是人，用笔直接写进格子，对不上的涂黄。原有功能仍点得到：增、删、改、移动泳道和时间，插入时间；框选贴共享黑板；拉长、挂到别人；末尾能一直往后加，加完自动滚过去；横竖都能滚；时间列不限个数
+    when: 用验收方在 src/v3/Timeline.tsx 写好的 t39 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/t39.webp 同尺寸并排看，布局、字级、颜色、构件一致：横着是时间，竖着是人，用笔直接写进格子，对不上的涂黄。原有功能仍点得到：增、删、改、移动泳道和时间，插入时间；框选贴共享黑板；拉长、挂到别人；末尾能一直往后加，加完自动滚过去；横竖都能滚；时间列不限个数。store 直接传 app 里 bind 好的那个；people 是这本所有角色，自己排第一；线索的次序、图和组名跟线索页用同一份。以前写的笔迹、时间和事件原样还在
     allowed_paths:
     - apps/tablet-rn/src/screens/TimelineScreen.tsx
+    - apps/tablet-rn/src/components/TimelineStrokeSurface.tsx
+    - apps/tablet-rn/src/data/personalTimelineStore.ts
+    - apps/tablet-rn/src/data/appState.ts
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
     status: 未完成
   - id: REQ-0705
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 D7，平板时间线）屏 t40「写一格」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t40 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/t40.webp 同尺寸并排看，布局、字级、颜色、构件一致：点一格就放大，直接用笔写，写完缩回去。原有功能仍点得到：写在格子里、看出处
+    when: 用验收方在 src/v3/Timeline.tsx 写好的 t40 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/t40.webp 同尺寸并排看，布局、字级、颜色、构件一致：点一格就放大，直接用笔写，写完缩回去。原有功能仍点得到：写在格子里、看出处。clip 传 AppClipboard 里现在的东西；onSource 沿用现在的规则：收回的、没翻开的、没拆到的页不去，用 tip 说明原因
     allowed_paths:
     - apps/tablet-rn/src/screens/TimelineScreen.tsx
+    - apps/tablet-rn/src/components/TimelineStrokeSurface.tsx
+    - apps/tablet-rn/src/data/personalTimelineStore.ts
+    - apps/tablet-rn/src/data/appState.ts
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
@@ -3015,12 +3021,15 @@ requirements:
     status: 未完成
   - id: REQ-0719
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 D7，平板时间线）屏 t39v「时间线 · 竖」仍是旧界面
-    when: 用验收方在 src/v3 写好的 t39v 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/t39v.webp 同尺寸并排看，布局、字级、颜色、构件一致：三列时间六个人，一屏放下，左右滑看更早更晚。原有功能仍点得到：增、删、改、移动泳道和时间，插入时间；框选贴共享黑板；拉长、挂到别人；末尾能一直往后加，加完自动滚过去；横竖都能滚
+    when: 用验收方在 src/v3/Timeline.tsx 写好的 t39v 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/t39v.webp 同尺寸并排看，布局、字级、颜色、构件一致：三列时间六个人，一屏放下，左右滑看更早更晚。原有功能仍点得到：增、删、改、移动泳道和时间，插入时间；框选贴共享黑板；拉长、挂到别人；末尾能一直往后加，加完自动滚过去；横竖都能滚。store 直接传 app 里 bind 好的那个；people 是这本所有角色，自己排第一；线索的次序、图和组名跟线索页用同一份。以前写的笔迹、时间和事件原样还在
     allowed_paths:
     - apps/tablet-rn/src/screens/TimelineScreen.tsx
+    - apps/tablet-rn/src/components/TimelineStrokeSurface.tsx
+    - apps/tablet-rn/src/data/personalTimelineStore.ts
+    - apps/tablet-rn/src/data/appState.ts
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
