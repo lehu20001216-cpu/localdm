@@ -37,10 +37,12 @@ test('样式和设计稿是同一份', () => {
 })
 
 test('窗口多大都按稿子的比例放，窄窗换排法', () => {
-  expect(fitScreen(1600, 860)).toEqual({ narrow: false, zoom: 1 })
+  expect(fitScreen(1600, 860)).toEqual({ narrow: false, zoom: 1, low: false })
   expect(fitScreen(1920, 1032).zoom).toBeCloseTo(1.2)
-  expect(fitScreen(1000, 820)).toEqual({ narrow: true, zoom: 1 })
+  expect(fitScreen(1000, 820)).toEqual({ narrow: true, zoom: 1, low: false })
   expect(fitScreen(500, 400).zoom).toBe(0.72)
+  // 1280×720 放大到 200%
+  expect(fitScreen(640, 360)).toEqual({ narrow: true, zoom: 0.72, low: true })
 })
 
 test('话按逗号断行、不丢字，太长就换成长话排法', () => {
@@ -184,6 +186,10 @@ test('选中的书排第一，人数对的在前；向右一直按能翻到每�
   expect(arrange(SHELF, 'd', 6)).toMatchObject({ order: [{ id: 'd' }, { id: 'a' }, { id: 'c' }, { id: 'b' }], fits: 2 })
   const open = vi.fn()
   render(<Shelf onOpen={open} />)
+  // 还没点过任何东西，左右键也管用
+  fireEvent.keyDown(document.body, { key: 'ArrowRight' })
+  expect(chosen()?.[0]).toBe('丙')
+  fireEvent.keyDown(screen.getByRole('listbox'), { key: 'ArrowLeft' })
   const seen = Array.from({ length: 4 }, () => { fireEvent.keyDown(screen.getByRole('listbox'), { key: 'ArrowRight' }); return chosen()?.[0] })
   expect(seen).toEqual(['丙', '乙', '丁', '甲'])
   fireEvent.keyDown(screen.getByRole('listbox'), { key: 'ArrowLeft' })

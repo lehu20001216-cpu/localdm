@@ -236,7 +236,8 @@ internal sealed class PcDevWebSocketBridge : IAsyncDisposable
                 var (replyTask, rotatedMessage) = await _dispatcher.InvokeAsync(() =>
                 {
                     if (_disposed) return (Task.FromResult<string?>(null), (string?)null);
-                    var task = client.Endpoint.HandleAsync(_bridgeOrigin, _bridgeOrigin, RefreshRevision(), json, ct);
+                    // 和正式版一样比上次推出去的版本；重算会因计时跳秒把命令误判成过期
+                    var task = client.Endpoint.HandleAsync(_bridgeOrigin, _bridgeOrigin, _snapshotRevision, json, ct);
                     string? rotated = null;
                     if (client.Endpoint.NeedsEpochRotation)
                     {

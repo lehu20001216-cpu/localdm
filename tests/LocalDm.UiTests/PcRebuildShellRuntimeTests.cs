@@ -103,18 +103,10 @@ public sealed class PcRebuildShellRuntimeTests
                 do
                 {
                     raw = await browser.ExecuteScriptAsync("""
-                        (()=>{const chat=document.querySelector('[data-testid="chat-scroll"]');if(!chat)return null;
-                        const r=chat.getBoundingClientRect();
-                        const subtitle=document.querySelector('[data-testid="current-subtitle"]');
-                        const composerEl=document.querySelector('[data-testid="composer"]');
-                        const stage=document.getElementById('dm-v2');
-                        let top=r.top,bottom=r.bottom;
-                        if(stage&&subtitle&&composerEl){
-                          const sr=subtitle.getBoundingClientRect();
-                          const cr=composerEl.getBoundingClientRect();
-                          if(r.height>0&&sr.height>0&&cr.top>sr.top){top=Math.min(r.top,sr.top);bottom=Math.max(r.bottom,sr.bottom,cr.top);}
-                        }
-                        return {visible:Math.max(0,Math.min(innerHeight,bottom)-Math.max(0,top)),
+                        (()=>{const words=document.querySelector('[data-testid="v3-host"] main');if(!words)return null;
+                        const composerEl=document.querySelector('[data-testid="v3-host"] textarea[aria-label="对主持人说"]');
+                        const r=words.getBoundingClientRect(),end=composerEl?.getBoundingClientRect().top??innerHeight;
+                        return {visible:Math.max(0,Math.min(innerHeight,r.bottom,end)-Math.max(0,r.top)),
                         width:innerWidth,documentWidth:document.documentElement.scrollWidth,
                         composer:!!composerEl,
                         production:!!document.querySelector('[data-testid="production-app"]')};})()
