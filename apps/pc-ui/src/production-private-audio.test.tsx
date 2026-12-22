@@ -5,7 +5,10 @@ import { ProductionShell } from './ProductionShell'
 import type { PcAction, PcActionRequest, PcShellSnapshot } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
 
-afterEach(cleanup)
+afterEach(() => {
+  vi.useRealTimers()
+  cleanup()
+})
 
 function createSnapshot(actions: PcAction[], privateAudio?: string): PcShellSnapshot {
   return {
@@ -71,9 +74,13 @@ function renderHost(snapshot: PcShellSnapshot) {
 }
 
 function unlockEmergencyDm() {
+  vi.useFakeTimers()
   fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
-  fireEvent.click(screen.getByTestId('emergency-dm-toggle'))
-  fireEvent.click(screen.getByTestId('emergency-dm-unlock'))
+  const hold = screen.getByRole('button', { name: '按住打开' })
+  fireEvent.pointerDown(hold, { button: 0, pointerId: 1 })
+  act(() => { vi.advanceTimersByTime(950) })
+  fireEvent.pointerUp(hold, { pointerId: 1 })
+  vi.useRealTimers()
   fireEvent.keyDown(document, { key: 'Escape' })
 }
 

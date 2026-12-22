@@ -50,7 +50,8 @@ public sealed record PcSessionState(bool HasSession, string? SessionId, int Revi
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PhaseClockBaseElapsedSeconds = null);
 public sealed record PcMessageAudio(string Kind, string Label, string Url, double DurationSeconds);
 public sealed record PcHostMessage(string Id, string Author, string Text, string SpeechState, string SpeechNote, bool CanReplay,
-    PcMessageAudio? Audio = null, bool IsError = false);
+    PcMessageAudio? Audio = null, bool IsError = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PhaseTitle = null);
 public sealed record PcDictationClip(string Id, string Url, double DurationSeconds);
 public sealed record PcBgmTrack(string Id, string Title, string PhaseTitle);
 public sealed record PcCheckpointItem(int Index, string Label, bool Solved);
@@ -451,7 +452,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 host.HasPendingCorrection ? host.PendingCorrectionText : null,
                 host.Messages.Select(m => new PcHostMessage(m.Id, m.AuthorName, m.Text,
                     m.SpeechState.ToString(), m.SpeechNote, m.CanReplay && m.ReplayCommand?.CanExecute(null) == true,
-                    MessageAudio(m), m.IsError)).ToArray(),
+                    MessageAudio(m), m.IsError, host.TryGetMessagePhaseTitle(m.Id))).ToArray(),
                 hostActions, host.DictationPartial, host.DictationLevel, host.DictationProcessing, host.CountdownStatus,
                 host.CurrentSpeechSentenceIndex, host.CurrentSpeechSentenceText, host.CurrentSpeechSentenceStart,
                 host.CurrentBgmName, host.IsBgmMuted, host.IsScriptedPerformanceActive,
@@ -630,7 +631,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.HostCountdownPause => host.PauseCountdown(),
             PcCommand.HostCountdownResume => host.ResumeCountdown(),
             PcCommand.HostCountdownExtend => request.CountdownMinutes is { } extMins && host.ExtendCountdown(extMins),
+            PcCommand.HostCountdownReduce => request.CountdownMinutes is { } reduceMins && host.ReduceCountdown(reduceMins),
             PcCommand.HostCountdownCancel => host.CancelCountdown(),
+            PcCommand.HostExportLog => ExportHostLog(host),
             PcCommand.HostSetSpeechSpeed => request.SpeechSpeed is { } speed && setup.SetSpeechSpeed(speed),
             PcCommand.HostSetAutonomyMode => SetAutonomyMode(request.Text),
             PcCommand.HostCompact => Run(host.CompactCommand, host.CanCompact),
@@ -1262,10 +1265,35 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         catch (Exception) { shell.Host.ReportProblem("音色试听未完成，请重试。"); }
     }
 
+    private bool ExportHostLog(HostViewModel host)
+    {
+        if (owner is null) return false;
+        var text = host.BuildExportLogText();
+        var rawTitle = host.Session.PublicTitle;
+        var safeTitle = string.IsNullOrWhiteSpace(rawTitle)
+            ? "本局"
+            : string.Concat(rawTitle.Trim().Select(ch => System.IO.Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
+        using var _ = SuspendSnapshots();
+        var dialog = new SaveFileDialog
+        {
+            Title = "导出本局记录",
+            FileName = $"{safeTitle}-本局记录.txt",
+            DefaultExt = ".txt",
+            Filter = "文本文件 (*.txt)|*.txt",
+            OverwritePrompt = true,
+            AddExtension = true,
+        };
+        if (dialog.ShowDialog(owner) != true) return true;
+        if (!string.Equals(System.IO.Path.GetExtension(dialog.FileName), ".txt", StringComparison.OrdinalIgnoreCase))
+            return false;
+        System.IO.File.WriteAllText(dialog.FileName, text, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        return true;
+    }
+
     private bool ConfirmRestart(bool keepSeats)
     {
         var session = shell.Host.Session;
-        if (!session.IsRestartConfirming || !session.CanRestart) return false;
+        if (session.Projection is null || session.IsStartVisible || !session.CanRestart) return false;
         session.ConfirmRestart(keepSeats);
         return true;
     }

@@ -115,6 +115,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private HostProposal? _pendingProposal;
     private int _pendingRevision;
     private readonly RoundCountdownTimer _roundCountdown = new();
+    private readonly Dictionary<string, string> _messagePhaseTitles = new(StringComparer.Ordinal);
     private DispatcherTimer? _countdownTimer;
     private string _countdownStatus = string.Empty;
     private bool _countdownPausedBySession;
@@ -2002,6 +2003,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
     private void ResetPublicHistory()
     {
+        _messagePhaseTitles.Clear();
         ClearPendingHintTopic();
         UpdateHintTopics(CurrentPhase(), null);
         _oldestPublicMessageSequence = null;
@@ -5085,6 +5087,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                         streamingMessage.SetSpeech(
                             settings.AutoRead ? ChatSpeechState.Speaking : ChatSpeechState.Ready,
                             settings.AutoRead ? "正在生成并朗读…" : "正在生成…");
+                        RecordMessagePhaseTitle(streamingMessage);
                         Messages.Add(streamingMessage);
                         OnPropertyChanged(nameof(HasConversation));
                         OnPropertyChanged(nameof(ShowSuggestions));
@@ -5627,6 +5630,20 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         return true;
     }
 
+    public bool ReduceCountdown(int minutes)
+    {
+        var now = CountdownClock();
+        if (!_roundCountdown.Reduce(minutes, now))
+        {
+            return false;
+        }
+
+        var snap = _roundCountdown.GetSnapshot(now);
+        EnsureCountdownTickTimer(snap is { Status: RoundCountdownStatus.Running });
+        SyncCountdownProperties(notifyExpiredStatus: false);
+        return true;
+    }
+
     public bool CancelCountdown()
     {
         var cancelled = _roundCountdown.Cancel();
@@ -6031,8 +6048,49 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         AddMessage(new ChatMessage(ChatAuthor.Event, text) { IsError = true });
     }
 
+    public string? TryGetMessagePhaseTitle(string messageId)
+        => !string.IsNullOrEmpty(messageId) && _messagePhaseTitles.TryGetValue(messageId, out var phaseTitle)
+            ? phaseTitle
+            : null;
+
+    public string BuildExportLogText(DateTimeOffset? exportedAt = null)
+    {
+        var sb = new System.Text.StringBuilder();
+        var title = string.IsNullOrWhiteSpace(_session.PublicTitle) ? "本局记录" : _session.PublicTitle.Trim();
+        var timestamp = (exportedAt ?? DateTimeOffset.Now).ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+        sb.AppendLine($"{title} — 本局记录（导出时间：{timestamp}）");
+        sb.AppendLine();
+        foreach (var msg in Messages)
+        {
+            if (string.IsNullOrWhiteSpace(msg.Text))
+            {
+                continue;
+            }
+
+            var phaseTitle = TryGetMessagePhaseTitle(msg.Id);
+            if (!string.IsNullOrWhiteSpace(phaseTitle))
+            {
+                sb.Append('[').Append(phaseTitle).Append("] ");
+            }
+
+            sb.Append(msg.AuthorName).Append('：').AppendLine(msg.Text.Trim());
+        }
+
+        return sb.ToString();
+    }
+
+    private void RecordMessagePhaseTitle(ChatMessage message)
+    {
+        var phaseTitle = _session.Projection?.CurrentPhase.Title;
+        if (!string.IsNullOrWhiteSpace(phaseTitle))
+        {
+            _messagePhaseTitles[message.Id] = phaseTitle.Trim();
+        }
+    }
+
     private void AddMessage(ChatMessage message, string? turnModelId = null)
     {
+        RecordMessagePhaseTitle(message);
         Messages.Add(message);
         OnPropertyChanged(nameof(HasConversation));
         OnPropertyChanged(nameof(ShowSuggestions));

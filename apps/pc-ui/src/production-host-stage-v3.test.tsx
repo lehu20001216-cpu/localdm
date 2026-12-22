@@ -194,7 +194,7 @@ describe('v3 HostStage 完整接线与五态验证（REQ-0635 / 0645 / 0664 / 06
     renderHost(makeHostSnapshot({ session: { publicCoverHash: 'b'.repeat(64) } }))
     expect(screen.getByTestId('v3-host').querySelector('.art')).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '这一局' }))
-    fireEvent.change(screen.getByRole('slider', { name: '主持背景画面浓淡' }), { target: { value: '0' } })
+    fireEvent.change(screen.getByRole('slider', { name: '背景画面浓淡' }), { target: { value: '0' } })
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.getByTestId('v3-host').querySelector('.art')).toBeNull()
   })
@@ -376,22 +376,99 @@ describe('v3 HostStage 完整接线与五态验证（REQ-0635 / 0645 / 0664 / 06
       const host = screen.getByTestId('v3-host')
       expect(host).toHaveClass('nar')
 
-      // 窄窗顶栏不直接露出本局记录和连接平板，收进「这一局」
+      // 窄窗顶栏不直接露出本局记录和连接平板，收进「更多」
       expect(screen.queryByRole('button', { name: '本局记录' })).toBeNull()
       expect(screen.queryByRole('button', { name: '连接平板' })).toBeNull()
-      fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+      fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
       expect(screen.getByRole('button', { name: '本局记录' })).toBeVisible()
       expect(screen.getByRole('button', { name: '连接平板' })).toBeVisible()
       fireEvent.keyDown(document, { key: 'Escape' })
 
       // 模型菜单仅保留 Claude 与 GPT
       fireEvent.click(screen.getByRole('button', { name: /主持模型/ }))
-      const menu = screen.getByTestId('composer-model-menu')
-      expect(within(menu).getByRole('option', { name: /Claude Sonnet 4\.6/ })).toBeVisible()
-      expect(within(menu).getByRole('option', { name: /GPT 5/ })).toBeVisible()
-      expect(within(menu).queryByRole('option', { name: /Qwen Local/ })).toBeNull()
+      const menu = screen.getByRole('dialog', { name: '主持模型' })
+      expect(within(menu).getByRole('button', { name: /Claude Sonnet 4\.6/ })).toBeVisible()
+      expect(within(menu).getByRole('button', { name: /GPT 5/ })).toBeVisible()
+      expect(within(menu).queryByRole('button', { name: /Qwen Local/ })).toBeNull()
     } finally {
       Object.defineProperty(window, 'innerWidth', { value: prevWidth, configurable: true, writable: true })
     }
+  })
+
+  it('B1 倒计时减 5 分钟、读本进度（p26）与本局记录分段导出（p29）', () => {
+    const snap = makeHostSnapshot({
+      host: {
+        countdown: { status: 'Running', totalSeconds: 900, remainingSeconds: 600, targetUtc: null, version: 1 },
+        messages: [
+          { id: 'm1', author: 'DM', text: '开场白。', speechState: 'Done', speechNote: '', canReplay: true, phaseTitle: '开场说明' },
+          { id: 'm2', author: '二号位', text: '我搜查了书房。', speechState: 'Done', speechNote: '', canReplay: false, phaseTitle: '第一轮搜证' },
+        ],
+      },
+      tablet: {
+        running: true,
+        summary: '2 / 2',
+        status: '运行中',
+        error: null,
+        localUrl: 'http://127.0.0.1:5188',
+        joinedRoles: ['一号位', '二号位'],
+        seats: [
+          { roleId: 'r1', name: '一号位', joined: true, image: null, holding: false, device: '平板1', admin: true, online: true, readPage: 4, totalPages: 10 },
+          { roleId: 'r2', name: '二号位', joined: true, image: null, holding: false, device: '平板2', admin: false, online: true, readPage: 10, totalPages: 10, stopPointReady: true },
+        ],
+      },
+    })
+    const { sent } = renderHost(snap)
+    // p26 读本计时
+    expect(screen.getByLabelText('读本计时')).toBeVisible()
+    expect(screen.getByRole('timer')).toHaveTextContent('10:00')
+    fireEvent.click(screen.getByRole('button', { name: '减 5 分钟' }))
+    expect(sent).toContainEqual({ command: 'host.countdown-reduce', payload: { minutes: 5 } })
+
+    // p29 本局记录分段与导出
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+    fireEvent.click(screen.getByRole('button', { name: '本局记录' }))
+    const logDialog = screen.getByRole('dialog', { name: '本局记录' })
+    expect(logDialog).toHaveTextContent('开场说明')
+    expect(logDialog).toHaveTextContent('第一轮搜证')
+    fireEvent.click(within(logDialog).getByRole('button', { name: '导出记录' }))
+    expect(sent).toContainEqual({ command: 'host.export-log', payload: {} })
+  })
+
+  it('B1 暂停全屏（p33）与「这一局」按住重开（p34）', () => {
+    vi.useFakeTimers()
+    const { sent, pushSnapshot } = renderHost(makeHostSnapshot({
+      session: {
+        actions: [
+          { command: 'session.pause-resume', label: '暂停本局', enabled: true },
+          { command: 'session.restart', label: '重启本局', enabled: true },
+          { command: 'session.complete', label: '结束本局', enabled: true },
+        ],
+      },
+    }))
+
+    // p34 这一局：按住从头再来直接发 session.confirm-restart
+    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+    const sessionDialog = screen.getByRole('dialog', { name: '这一局' })
+    const restartBtn = within(sessionDialog).getByRole('button', { name: '按住重开' })
+    fireEvent.pointerDown(restartBtn, { button: 0, pointerId: 1 })
+    act(() => { vi.advanceTimersByTime(1000) })
+    fireEvent.pointerUp(restartBtn, { button: 0, pointerId: 1 })
+    expect(sent).toContainEqual({ command: 'session.confirm-restart', payload: { keepSeats: true } })
+
+    // p33 暂停全屏替换主持舞台
+    pushSnapshot(makeHostSnapshot({
+      session: {
+        state: 'Paused',
+        actions: [{ command: 'session.pause-resume', label: '继续本局', enabled: true }],
+      },
+      host: {
+        countdown: { status: 'Paused', totalSeconds: 600, remainingSeconds: 300, targetUtc: null, version: 2 },
+      },
+    }))
+    expect(screen.getByTestId('v3-pause')).toBeVisible()
+    expect(screen.queryByTestId('v3-host')).toBeNull()
+    expect(screen.getByText(/停在「第一轮搜证」/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '接着玩' }))
+    expect(sent).toContainEqual({ command: 'session.pause-resume', payload: {} })
   })
 })

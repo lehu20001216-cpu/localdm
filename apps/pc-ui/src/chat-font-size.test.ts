@@ -34,8 +34,8 @@ describe('PC 端聊天字号 4 档统一缩放守卫 (#74)', () => {
     expect(liveHouseCss).not.toMatch(/font-size\s*:\s*min\(var\(--host-say-fs\)/)
   })
 
-  it('舞台「更多菜单」4 档字号按钮挂齐 gz-${opt.px} 且定义严格递增字号', () => {
-    expect(productionShellTsx).toContain('`gz gz-${opt.px}`')
+  it('舞台「更多菜单」接入 4 档字号选项且旧舞台样式仍保留严格递增字号定义', () => {
+    expect(productionShellTsx).toContain('NARRATION_SIZE_OPTIONS.map')
     expect(liveHouseCss).toMatch(/#dm-v2 \.more0 \.ln \.gz\.gz-16\s*\{[^}]*font-size\s*:/)
     expect(liveHouseCss).toMatch(/#dm-v2 \.more0 \.ln \.gz\.gz-20\s*\{[^}]*font-size\s*:/)
     expect(liveHouseCss).toMatch(/#dm-v2 \.more0 \.ln \.gz\.gz-24\s*\{[^}]*font-size\s*:/)

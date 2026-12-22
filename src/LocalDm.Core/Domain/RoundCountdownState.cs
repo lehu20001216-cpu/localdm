@@ -162,6 +162,46 @@ public sealed class RoundCountdownTimer
         }
     }
 
+    public bool Reduce(int minutes, DateTimeOffset now)
+    {
+        if (minutes < MinMinutes || minutes > MaxMinutes)
+        {
+            return false;
+        }
+
+        var delta = minutes * 60;
+        lock (_gate)
+        {
+            if (_status is not (RoundCountdownStatus.Running or RoundCountdownStatus.Paused))
+            {
+                return false;
+            }
+
+            var currentRemaining = _status == RoundCountdownStatus.Running
+                ? ComputeRemainingLocked(now)
+                : _remainingAtAnchorSeconds;
+            if (currentRemaining < delta)
+            {
+                return false;
+            }
+
+            var nextRemaining = currentRemaining - delta;
+            if (nextRemaining < 60)
+            {
+                return false;
+            }
+
+            _remainingAtAnchorSeconds = nextRemaining;
+            if (_status == RoundCountdownStatus.Running)
+            {
+                _activeSinceUtc = now;
+            }
+
+            _version++;
+            return true;
+        }
+    }
+
     public bool Cancel()
     {
         lock (_gate)

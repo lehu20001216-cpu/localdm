@@ -43,7 +43,7 @@ function makeHostSnapshot(overrides?: {
 }
 
 describe('生产主持台倒计时', () => {
-  it('把倒计时显示在环内', () => {
+  it('把倒计时显示在主持舞台', () => {
     const snapshot = makeHostSnapshot({ countdownStatus: '倒计时 04:59', messages: [] })
     const adapter = {
       getShellState: () => snapshot,
@@ -55,11 +55,10 @@ describe('生产主持台倒计时', () => {
 
     render(<ProductionShell adapter={adapter} />)
 
-    expect(screen.getByText('04:59')).toBeVisible()
-    expect(screen.getByTestId('countdown-ring')).toBeVisible()
+    expect(screen.getByRole('timer')).toHaveTextContent('4:59')
   })
 
-  it('阅读倒计时进行中与到期后均停靠在旁白上方，旁白内容与重播播控条保持可见且可交互', async () => {
+  it('倒计时进行中与到期后均保持旁白内容与重播播控条可见且可交互', async () => {
     const commands: Array<{ command: string; payload?: unknown }> = []
     let snapshot = makeHostSnapshot({ countdownStatus: '倒计时 00:25' })
     const listeners = new Set<() => void>()
@@ -76,11 +75,9 @@ describe('生产主持台倒计时', () => {
 
     render(<ProductionShell adapter={adapter} />)
 
-    const banner = screen.getByTestId('countdown-ring')
-    expect(banner).toBeVisible()
-    expect(banner.classList.contains('is-warn')).toBe(true)
-    expect(screen.getByTestId('countdown-timer').textContent).toBe('00:25')
-    expect(screen.getByTestId('countdown-title').textContent).toBe('搜证')
+    const timer = screen.getByRole('timer')
+    expect(timer).toBeVisible()
+    expect(timer).toHaveTextContent('0:25')
     // 旁白与重播按钮同时保持挂载可见
     expect(screen.getByTestId('v3-host')).toHaveTextContent('各位请先翻开第一幕剧本。')
     const replayBtn = screen.getByRole('button', { name: '重播这一句' }) as HTMLButtonElement
@@ -88,12 +85,12 @@ describe('生产主持台倒计时', () => {
     expect(replayBtn.disabled).toBe(false)
     fireEvent.click(replayBtn)
     await waitFor(() => expect(commands.some(c => c.command === 'host.replay')).toBe(true))
-    expect(screen.getByTestId('countdown-ring')).toBeVisible()
+    expect(screen.getByRole('timer')).toBeVisible()
 
     // 倒计时结束后仍保持旁白与重播可见
     snapshot = makeHostSnapshot({ countdownStatus: '倒计时结束' })
     listeners.forEach(listener => listener())
-    await waitFor(() => expect(screen.getByTestId('countdown-timeup').textContent).toBe('阅读时间到'))
+    await waitFor(() => expect(screen.getByRole('timer')).toHaveTextContent('时间到'))
     expect(screen.getByTestId('v3-host')).toHaveTextContent('各位请先翻开第一幕剧本。')
     expect(screen.getByRole('button', { name: '重播这一句' })).toBeVisible()
   })
@@ -282,12 +279,12 @@ describe('生产主持台倒计时', () => {
     await waitFor(() => expect(screen.queryByTestId('seat-admin-popover')).toBeNull())
   })
 
-  it('AI 主持朗读与生成期间倒计时横幅保持挂载、控件可交互、警告与到期态清晰可见且右侧预设防误触覆盖', async () => {
+  it('AI 主持朗读与生成期间倒计时保持挂载、控件可交互、暂停与到期态清晰可见且进行中不展示新建预设防止误触覆盖', async () => {
     const commands: Array<{ command: string; payload?: unknown }> = []
     let snapshot: PcShellSnapshot = {
-      ...makeHostSnapshot({ countdownStatus: '倒计时 04:32' }),
+      ...makeHostSnapshot({ countdownStatus: '倒计时 06:32' }),
       host: {
-        ...makeHostSnapshot({ countdownStatus: '倒计时 04:32' }).host,
+        ...makeHostSnapshot({ countdownStatus: '倒计时 06:32' }).host,
         isSpeaking: true,
         isGenerating: false,
       },
@@ -306,38 +303,35 @@ describe('生产主持台倒计时', () => {
 
     render(<ProductionShell adapter={adapter} />)
 
-    // 朗读期间倒计时栏保持可见、带 subdued 样式
-    const banner = screen.getByTestId('countdown-ring')
-    expect(banner).toBeVisible()
-    expect(banner.classList.contains('is-subdued')).toBe(true)
-    expect(banner.classList.contains('is-warn')).toBe(true)
-    expect(screen.getByTestId('countdown-timer')).toHaveTextContent('04:32')
-    expect(screen.getByText('不足五分钟')).toBeVisible()
+    // 朗读期间 SmallClock 保持可见且显示剩余时间
+    const timer = screen.getByRole('timer')
+    expect(timer).toBeVisible()
+    expect(timer).toHaveTextContent('6:32')
 
-    // 更多主持操作里的预设条显示倒计时进行中，且 5/10/15 分钟按钮禁用不触发 host.countdown-start
+    // 倒计时运行中从「更多主持操作」打开「倒计时」侧面板：只展示调整按钮，不展示新建预设按钮防误触覆盖
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
-    expect(screen.getByTestId('countdown-presets-active')).toHaveTextContent('倒计时进行中')
-    for (const mins of [5, 10, 15]) {
-      const btn = screen.getByTestId(`countdown-preset-${mins}`) as HTMLButtonElement
-      expect(btn.disabled).toBe(true)
-      fireEvent.click(btn)
-    }
-    expect(commands.filter(c => c.command === 'host.countdown-start')).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: /倒计时/ }))
+    expect(screen.getByRole('dialog', { name: '倒计时' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: '计时 5 分钟' })).toBeNull()
+    fireEvent.keyDown(document, { key: 'Escape' })
 
-    // 朗读期间点击暂停、+1分钟、+5分钟、取消计时均可派发对应命令
-    fireEvent.click(screen.getByTestId('countdown-toggle-pause'))
+    // 朗读期间点击暂停、+1 分钟、+5 分钟、-5 分钟、不计时了均可派发对应命令
+    fireEvent.click(screen.getByRole('button', { name: '停一下' }))
     await waitFor(() => expect(commands).toContainEqual({ command: 'host.countdown-pause', payload: {} }))
 
-    fireEvent.click(screen.getByTestId('countdown-extend-1'))
+    fireEvent.click(screen.getByRole('button', { name: '加 1 分钟' }))
     await waitFor(() => expect(commands).toContainEqual({ command: 'host.countdown-extend', payload: { minutes: 1 } }))
 
-    fireEvent.click(screen.getByTestId('countdown-extend-5'))
+    fireEvent.click(screen.getByRole('button', { name: '加 5 分钟' }))
     await waitFor(() => expect(commands).toContainEqual({ command: 'host.countdown-extend', payload: { minutes: 5 } }))
 
-    fireEvent.click(screen.getByTestId('countdown-cancel'))
+    fireEvent.click(screen.getByRole('button', { name: '减 5 分钟' }))
+    await waitFor(() => expect(commands).toContainEqual({ command: 'host.countdown-reduce', payload: { minutes: 5 } }))
+
+    fireEvent.click(screen.getByRole('button', { name: '不计时了' }))
     await waitFor(() => expect(commands).toContainEqual({ command: 'host.countdown-cancel', payload: {} }))
 
-    // 生成中 + 已暂停态：显示已暂停并允许点击继续计时
+    // 生成中 + 已暂停态：显示停着并允许点击接着计时
     snapshot = {
       ...makeHostSnapshot({ countdownStatus: '倒计时 03:00（已暂停）' }),
       host: {
@@ -354,12 +348,11 @@ describe('生产主持台倒计时', () => {
       },
     }
     act(() => { listeners.forEach(listener => listener()) })
-    await waitFor(() => expect(screen.getByTestId('countdown-paused-badge')).toBeVisible())
-    expect(screen.getByTestId('countdown-ring').classList.contains('is-subdued')).toBe(true)
-    fireEvent.click(screen.getByTestId('countdown-toggle-pause'))
+    await waitFor(() => expect(screen.getByRole('button', { name: '接着计时' })).toBeVisible())
+    fireEvent.click(screen.getByRole('button', { name: '接着计时' }))
     await waitFor(() => expect(commands).toContainEqual({ command: 'host.countdown-resume', payload: {} }))
 
-    // 朗读期间到期态：显示阅读时间到并保留警告强调样式
+    // 朗读期间到期态：显示时间到
     snapshot = {
       ...makeHostSnapshot({ countdownStatus: '倒计时结束。' }),
       host: {
@@ -369,8 +362,6 @@ describe('生产主持台倒计时', () => {
       },
     }
     act(() => { listeners.forEach(listener => listener()) })
-    await waitFor(() => expect(screen.getByTestId('countdown-timeup')).toHaveTextContent('阅读时间到'))
-    expect(screen.getByTestId('countdown-ring').classList.contains('is-ended')).toBe(true)
-    expect(screen.getByTestId('countdown-presets-active')).toHaveTextContent('倒计时已到期')
+    await waitFor(() => expect(screen.getByRole('timer')).toHaveTextContent('时间到'))
   })
 })

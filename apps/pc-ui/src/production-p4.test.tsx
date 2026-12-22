@@ -132,7 +132,7 @@ describe('主持台 p4 场景', () => {
     }]
     renderHost(snapshot)
     await screen.findByTestId('v3-host')
-    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '本局记录' }))
 
     const capsule = await screen.findByTestId('log-audio-voice-1')
@@ -149,7 +149,7 @@ describe('主持台 p4 场景', () => {
     }]
     renderHost(snapshot)
     await screen.findByTestId('v3-host')
-    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '本局记录' }))
 
     const capsule = await screen.findByTestId('log-audio-expired-voice')
@@ -167,8 +167,8 @@ describe('主持台 p4 场景', () => {
     }
     const { sent } = renderHost(snapshot)
 
-    const overlay = await screen.findByTestId('pause-overlay')
-    fireEvent.click(within(overlay).getByRole('button', { name: '恢复本局' }))
+    const overlay = await screen.findByTestId('v3-pause')
+    fireEvent.click(within(overlay).getByRole('button', { name: '接着玩' }))
     await waitFor(() => expect(sent.map(command => command.command)).toContain('session.pause-resume'))
   })
 
@@ -186,7 +186,7 @@ describe('主持台 p4 场景', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: '更多主持操作' }))
     fireEvent.click(await screen.findByRole('button', { name: '专属卡授权' }))
-    const toggle = await screen.findByRole('switch', { name: '陈默的 iPad 专属卡授权' })
+    const toggle = await screen.findByRole('switch', { name: /陈默的 iPad/ })
     expect(screen.queryByRole('region', {name:'发言队列'})).toBeNull()
     expect(screen.queryByTestId('inspector-sec-floor-queue')).toBeNull()
     fireEvent.click(toggle)
@@ -210,12 +210,12 @@ describe('主持台 p4 场景', () => {
       renderHost(snapshot)
 
       fireEvent.click(await screen.findByRole('button', { name: '更多主持操作' }))
-      fireEvent.click(await screen.findByRole('button', { name: /已公开线索（1）/ }))
-      const dialog = await screen.findByTestId('host-side-dialog')
+      fireEvent.click(await screen.findByRole('button', { name: /已公开的线索/ }))
+      const dialog = await screen.findByRole('dialog', { name: '已公开的线索' })
       expect(dialog).toBeVisible()
       expect(within(dialog).getByText('地点甲 · 3 张')).toBeVisible()
-      fireEvent.keyDown(window, { key: 'Escape' })
-      await waitFor(() => expect(screen.queryByTestId('host-side-dialog')).toBeNull())
+      fireEvent.keyDown(document, { key: 'Escape' })
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '已公开的线索' })).toBeNull())
     } finally {
       Object.defineProperty(window, 'innerWidth', { value: prevWidth, configurable: true })
     }

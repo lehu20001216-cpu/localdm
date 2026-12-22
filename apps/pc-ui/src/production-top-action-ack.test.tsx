@@ -58,10 +58,15 @@ function mount(onCommand: (request: PcActionRequest) => Promise<void>) {
 }
 
 it('回到书库前等待宿主确认页面，再读取一次书单', async () => {
+  vi.useFakeTimers()
   const sent = vi.fn(async () => {})
   const ui = mount(sent)
   fireEvent.click(screen.getByRole('button', { name: '这一局' }))
-  fireEvent.click(screen.getByRole('button', { name: '剧本库' }))
+  const switchBtn = screen.getByRole('button', { name: /按住换本/ })
+  fireEvent.pointerDown(switchBtn, { button: 0, pointerId: 1 })
+  await act(async () => { vi.advanceTimersByTime(950); await Promise.resolve() })
+  fireEvent.pointerUp(switchBtn, { pointerId: 1 })
+  vi.useRealTimers()
   expect(sent).toHaveBeenCalledWith({ command: 'nav.library', payload: {} })
   expect(ui.list).not.toHaveBeenCalled()
   ui.publishLibrary()
@@ -105,7 +110,13 @@ it('窄窗下主持指引与本局记录均可在菜单中打开并用 Escape �
   Object.defineProperty(window, 'innerWidth', { value: 960, configurable: true })
   try {
     mount(async () => {})
+    vi.useFakeTimers()
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+    const hold = screen.getByRole('button', { name: '按住打开' })
+    fireEvent.pointerDown(hold, { button: 0, pointerId: 1 })
+    act(() => { vi.advanceTimersByTime(950) })
+    fireEvent.pointerUp(hold, { pointerId: 1 })
+    vi.useRealTimers()
     fireEvent.click(screen.getByRole('button', { name: '主持指引' }))
     const dialog = screen.getByRole('dialog', { name: '指引' })
     expect(dialog).toBeVisible()

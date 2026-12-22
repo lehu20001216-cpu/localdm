@@ -18,7 +18,7 @@ public enum PcCommand
     WindowZoom, WindowMinimize, WindowMaximize, WindowClose, WindowDrag,
     SettingsRecordVoice, SettingsCancelVoice, SettingsFindVoice, SettingsDeleteVoice, SettingsFeedback, SettingsExperience, SettingsExportExperience, LibraryCover,
     SettingsCheckDiagnostics, SettingsOpenDictationFolder, LibraryResume,
-    HostCountdownStart, HostCountdownPause, HostCountdownResume, HostCountdownExtend, HostCountdownCancel, HostSetSpeechSpeed,
+    HostCountdownStart, HostCountdownPause, HostCountdownResume, HostCountdownExtend, HostCountdownReduce, HostCountdownCancel, HostExportLog, HostSetSpeechSpeed,
     LibrarySaveStopPoints, LibraryReanalyzeStopPoints, LibraryReplaceRoleAvatar
 }
 public sealed record PcPackageKey(string PackageId, string PackageVersion, string Identity);
@@ -62,6 +62,7 @@ public sealed class PcIpcGuard
         ["host.countdown-pause"] = PcCommand.HostCountdownPause,
         ["host.countdown-resume"] = PcCommand.HostCountdownResume,
         ["host.countdown-cancel"] = PcCommand.HostCountdownCancel,
+        ["host.export-log"] = PcCommand.HostExportLog,
         ["host.flow-state"] = PcCommand.HostFlowState,
         ["host.compact"] = PcCommand.HostCompact, ["host.confirm-correction"] = PcCommand.HostConfirmCorrection,
         ["host.dismiss-correction"] = PcCommand.HostDismissCorrection,
@@ -382,6 +383,21 @@ public sealed class PcIpcGuard
                         || !payload.GetProperty("minutes").TryGetInt32(out var parsedMinutes)
                         || parsedMinutes is < 1 or > 120) return false;
                     countdownMinutes = parsedMinutes;
+                    break;
+                case "host.countdown-reduce":
+                    command = PcCommand.HostCountdownReduce;
+                    if (!HasRequiredAndOptionalKeys(payload, [], ["minutes"])) return false;
+                    if (payload.TryGetProperty("minutes", out var reduceMinutesProp))
+                    {
+                        if (reduceMinutesProp.ValueKind != JsonValueKind.Number
+                            || !reduceMinutesProp.TryGetInt32(out var parsedReduceMinutes)
+                            || parsedReduceMinutes is < 1 or > 60) return false;
+                        countdownMinutes = parsedReduceMinutes;
+                    }
+                    else
+                    {
+                        countdownMinutes = 5;
+                    }
                     break;
                 case "host.set-speech-speed":
                     command = PcCommand.HostSetSpeechSpeed;

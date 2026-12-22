@@ -289,8 +289,8 @@ describe('平板扫码入座面板', () => {
     expect(screen.getByTestId('pairing-hint').textContent).not.toContain('管理员')
     unmountWithAdmin()
 
-    // 3. Host 非 Prepared 状态（Playing / Paused / Finished），即使有平板接入且无在线管理员，也隐藏开始本局且不显示管理员提示
-    for (const sessionState of ['Playing', 'Paused', 'Finished'] as const) {
+    // 3. Host 非 Prepared 状态（Playing / Finished），即使有平板接入且无在线管理员，也隐藏开始本局且不显示管理员提示；Paused 进入全屏暂停页无配对入口
+    for (const sessionState of ['Playing', 'Finished'] as const) {
       const nonPreparedSnapshot = makeSnapshot(['一号位'], true, 'http://10.0.12.8:5189/', 'host', 6, {
         sessionState,
         hasAdminOnline: false,
@@ -310,6 +310,23 @@ describe('平板扫码入座面板', () => {
       expect(screen.getByTestId('pairing-hint').textContent).not.toContain('管理员')
       expect(screen.getByTestId('pairing-close')).toBeTruthy()
       unmountState()
+    }
+    {
+      const pausedSnapshot = makeSnapshot(['一号位'], true, 'http://10.0.12.8:5189/', 'host', 6, {
+        sessionState: 'Paused',
+        hasAdminOnline: false,
+      })
+      const pausedAdapter = {
+        getShellState: () => pausedSnapshot,
+        subscribeShell: () => () => {},
+        readShellState: async () => pausedSnapshot,
+        dispose: () => {},
+        command: async () => ({ accepted: true, command: 'noop' }),
+      } as unknown as WebView2Adapter
+      const { unmount: unmountPaused } = render(<ProductionShell adapter={pausedAdapter} />)
+      expect(screen.getByTestId('v3-pause')).toBeTruthy()
+      expect(screen.queryByTestId('pairing-admin-hint')).toBeNull()
+      unmountPaused()
     }
 
     // 4. Library 页面（非 Host 视图）即使有平板接入且无在线管理员，开始按钮照稿显示但置灰且不显示管理员提示

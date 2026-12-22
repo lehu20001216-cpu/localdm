@@ -85,9 +85,15 @@ public sealed class HostCountdownPropertyChangedTests : IDisposable
         Assert.True(host.ExtendCountdown(1));
         Assert.Equal(1, snapshotChanges);
 
+        // Extend enough to test Reduce -> fires CountdownSnapshot
+        Assert.True(host.ExtendCountdown(10));
+        snapshotChanges = 0;
+        Assert.True(host.ReduceCountdown(5));
+        Assert.Equal(1, snapshotChanges);
+
         // Expire -> fires CountdownSnapshot
         snapshotChanges = 0;
-        now = now.AddMinutes(5);
+        now = now.AddMinutes(15);
         host.TickCountdown();
         Assert.Equal(1, snapshotChanges);
         Assert.Equal(RoundCountdownStatus.Expired, host.CountdownSnapshot?.Status);

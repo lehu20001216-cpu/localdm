@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
 import type { PcActionRequest, PcShellSnapshot } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
@@ -144,94 +144,78 @@ function renderWithInteractiveMock(initial: PcShellSnapshot) {
   return { sent, getSnapshot: () => current }
 }
 
-describe('主持页「这一局」菜单中的「重启本局」按钮', () => {
-  it.each(['Playing', 'Paused'])('%s 状态下重启先展示确认条，取消不重启', async state => {
-    const { sent } = renderWithInteractiveMock(makeSnapshot({ session: { state } }))
+describe('主持页「这一局」菜单中的「重开本局」按钮', () => {
+  it('Playing 状态下重开需按住 900ms 确认，短按松手不触发重启', async () => {
+    vi.useFakeTimers()
+    try {
+      const { sent } = renderWithInteractiveMock(makeSnapshot({ session: { state: 'Playing' } }))
 
-    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
-    const restartBtn = screen.getByTestId('topbar-restart-pill')
-    expect(restartBtn).toBeEnabled()
+      fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+      const restartBtn = screen.getByRole('button', { name: /按住重开/ })
+      expect(restartBtn).toBeEnabled()
 
-    await act(async () => {
-      fireEvent.click(restartBtn)
-    })
-
-    expect(sent.map(r => r.command)).toEqual(['session.restart'])
-
-    const alertBar = screen.getByRole('alert')
-    expect(alertBar).toHaveClass('fy-restart-bar')
-    expect(alertBar.closest('.world-live')).toBeNull()
-    expect(alertBar).toBeVisible()
-    expect(alertBar).toHaveTextContent('会清掉这一局的进度、对话和平板上的角色认领，回到开局前。不能撤销。')
-    expect(within(alertBar).getByTestId('restart-live-counts')).toHaveTextContent(/已入座 \d+ 位 · 已解封 \d+ 页 · 对话 \d+ 条/)
-
-    const cancelBtn = within(alertBar).getByRole('button', { name: '取消重新开始' })
-    const holdBtn = within(alertBar).getByTestId('restart-confirm-hold')
-    expect(cancelBtn).toBeVisible()
-    expect(holdBtn).toBeVisible()
-
-    // Single click / early release does not trigger confirm-restart
-    fireEvent.pointerDown(holdBtn, { button: 0, pointerId: 1 })
-    fireEvent.pointerUp(holdBtn, { button: 0, pointerId: 1 })
-    expect(sent.some(r => r.command === 'session.confirm-restart')).toBe(false)
-
-    await act(async () => {
-      fireEvent.click(cancelBtn)
-    })
-
-    expect(sent.map(r => r.command)).toEqual(['session.restart', 'session.cancel-restart'])
-    expect(sent.some(r => r.command === 'session.confirm-restart')).toBe(false)
-    expect(screen.queryByRole('alert')).toBeNull()
+      // Single click / early release does not trigger confirm-restart
+      fireEvent.pointerDown(restartBtn, { button: 0, pointerId: 1 })
+      act(() => { vi.advanceTimersByTime(500) })
+      fireEvent.pointerUp(restartBtn, { button: 0, pointerId: 1 })
+      expect(sent).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
-  it('按住 900ms 确认重开并支持保留座位重玩与完全重置模式', async () => {
+  it('按住 900ms 确认重开并支持保留座位重玩与清空重新选座模式', async () => {
     vi.useFakeTimers()
     try {
       const { sent } = renderWithInteractiveMock(makeSnapshot({
         session: { seatedCount: 3, unsealedPagesCount: 7, messageCount: 12 },
       }))
       fireEvent.click(screen.getByRole('button', { name: '这一局' }))
-      await act(async () => {
-        fireEvent.click(screen.getByTestId('topbar-restart-pill'))
-      })
-      const alertBar = screen.getByRole('alert')
-      expect(within(alertBar).getByTestId('restart-live-counts')).toHaveTextContent('已入座 3 位 · 已解封 7 页 · 对话 12 条')
-      // Seated > 0 defaults to keep-seats replay mode
-      expect(within(alertBar).getByTestId('restart-mode-keep-seats')).toHaveAttribute('aria-pressed', 'true')
-      const holdBtn = within(alertBar).getByTestId('restart-confirm-hold')
-      fireEvent.pointerDown(holdBtn, { button: 0, pointerId: 1 })
+      const keepBtn = screen.getByRole('button', { name: /按住重开/ })
+      fireEvent.pointerDown(keepBtn, { button: 0, pointerId: 1 })
       act(() => { vi.advanceTimersByTime(500) })
-      fireEvent.pointerUp(holdBtn, { button: 0, pointerId: 1 })
+      fireEvent.pointerUp(keepBtn, { button: 0, pointerId: 1 })
       expect(sent.some(r => r.command === 'session.confirm-restart')).toBe(false)
 
       // Hold for 900ms confirms with keepSeats: true
-      fireEvent.pointerDown(holdBtn, { button: 0, pointerId: 2 })
-      await act(async () => { vi.advanceTimersByTime(920) })
+      fireEvent.pointerDown(keepBtn, { button: 0, pointerId: 2 })
+      await act(async () => { vi.advanceTimersByTime(950); await Promise.resolve() })
       expect(sent).toContainEqual({ command: 'session.confirm-restart', payload: { keepSeats: true } })
+
+      // Clear mode sends keepSeats: false
+      fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+      const clearBtn = screen.getByRole('button', { name: /按住清空/ })
+      fireEvent.pointerDown(clearBtn, { button: 0, pointerId: 3 })
+      await act(async () => { vi.advanceTimersByTime(950); await Promise.resolve() })
+      expect(sent).toContainEqual({ command: 'session.confirm-restart', payload: { keepSeats: false } })
     } finally {
       vi.useRealTimers()
     }
   })
 
   it('由 session.restart 的存在性与 enabled 状态驱动', async () => {
-    const { sent } = renderWithInteractiveMock(
-      makeSnapshot({
-        session: {
-          actions: [
-            { command: 'session.pause-resume', label: '暂停本局', enabled: true },
-            { command: 'session.restart', label: '重新开始', enabled: false },
-          ],
-        },
-      }),
-    )
+    vi.useFakeTimers()
+    try {
+      const { sent } = renderWithInteractiveMock(
+        makeSnapshot({
+          session: {
+            actions: [
+              { command: 'session.pause-resume', label: '暂停本局', enabled: true },
+              { command: 'session.restart', label: '重新开始', enabled: false },
+            ],
+          },
+        }),
+      )
 
-    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
-    const restartBtn = screen.getByTestId('topbar-restart-pill')
-    expect(restartBtn).toBeDisabled()
-    await act(async () => {
-      fireEvent.click(restartBtn)
-    })
-    expect(sent).toEqual([])
+      fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+      const restartBtn = screen.getByRole('button', { name: /按住重开/ })
+      expect(restartBtn).toBeDisabled()
+      fireEvent.pointerDown(restartBtn, { button: 0, pointerId: 1 })
+      act(() => { vi.advanceTimersByTime(950) })
+      expect(sent).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('缺少 session.restart 或处于 Prepared / 开局准备屏 / 非主持页时不显示重启按钮', () => {
@@ -270,7 +254,7 @@ describe('主持页「这一局」菜单中的「重启本局」按钮', () => {
       renderWithInteractiveMock(makeSnapshot(override))
       const more = screen.queryByRole('button', { name: '这一局' })
       if (more) fireEvent.click(more)
-      expect(screen.queryByTestId('topbar-restart-pill')).toBeNull()
+      expect(screen.queryByRole('button', { name: /按住重开/ })).toBeNull()
     }
   })
 
@@ -280,9 +264,8 @@ describe('主持页「这一局」菜单中的「重启本局」按钮', () => {
     try {
       renderWithInteractiveMock(makeSnapshot())
       fireEvent.click(screen.getByRole('button', { name: '这一局' }))
-      const restartBtn = screen.getByTestId('topbar-restart-pill')
+      const restartBtn = screen.getByRole('button', { name: /按住重开/ })
       expect(restartBtn).toBeEnabled()
-      expect(restartBtn).toHaveTextContent('重新开始')
     } finally {
       Object.defineProperty(window, 'innerWidth', { value: prevWidth, configurable: true })
     }

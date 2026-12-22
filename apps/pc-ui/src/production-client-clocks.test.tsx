@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { Profiler } from 'react'
 import { ProductionShell } from './ProductionShell'
 import type { PcShellSnapshot } from './pc-shell-contract'
@@ -100,107 +100,84 @@ describe('客户端独立时钟组件', () => {
     vi.useRealTimers()
   })
 
-  it('Playing 时按秒递增环节与整局计时，Paused/Revealed/Completed 冻结，切环立即归零', () => {
+  it('Running 时按秒递减倒计时，Paused/Expired 冻结', () => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1440 })
     vi.useFakeTimers()
     const baseTime = new Date('2026-12-16T10:00:00.000Z')
     vi.setSystemTime(baseTime)
 
-    const { adapter, push } = createControllableAdapter(makeSnapshot({
-      state: 'Playing',
-      label: '1:00',
-      sessionElapsedBaseSeconds: 60,
-      sessionClockRunning: true,
-      sessionActiveSinceUtc: baseTime.toISOString(),
-      phaseClockBaseElapsedSeconds: 60,
-    }))
+    const initial = makeSnapshot({ state: 'Playing' })
+    initial.host = {
+      ...initial.host,
+      countdown: {
+        status: 'Running',
+        totalSeconds: 300,
+        remainingSeconds: 300,
+        targetUtc: new Date(baseTime.getTime() + 300_000).toISOString(),
+        version: 1,
+      },
+    }
+    const { adapter, push } = createControllableAdapter(initial)
 
     render(<ProductionShell adapter={adapter} />)
 
-    // 打开本局记录以观察整局计时
-    fireEvent.click(screen.getByRole('button', { name: '本局记录' }))
+    expect(screen.getByRole('timer')).toHaveTextContent('5:00')
 
-    expect(screen.getByTitle('仅当前环节计时')).toHaveTextContent('0:00')
-    expect(screen.getByTestId('log-session-clock')).toHaveTextContent('1:00')
-
-    // Playing 期间每过 1 秒本地推进
+    // Running 期间每过 1 秒本地递减
     act(() => { vi.advanceTimersByTime(5000) })
-    expect(screen.getByTitle('仅当前环节计时')).toHaveTextContent('0:05')
-    expect(screen.getByTestId('log-session-clock')).toHaveTextContent('1:05')
+    expect(screen.getByRole('timer')).toHaveTextContent('4:55')
 
-    // 暂停：立即冻结在 0:05 / 1:05，后续推进 30 秒不变
-    act(() => {
-      push(makeSnapshot({
-        state: 'Paused',
-        label: '1:05',
-        phaseElapsedSeconds: 5,
-        sessionElapsedBaseSeconds: 65,
-        sessionClockRunning: false,
-        sessionActiveSinceUtc: null,
-        phaseClockBaseElapsedSeconds: 60,
-      }))
-    })
-    act(() => { vi.advanceTimersByTime(30000) })
-    expect(screen.getByTitle('仅当前环节计时')).toHaveTextContent('0:05')
-    expect(screen.getByTestId('log-session-clock')).toHaveTextContent('1:05')
-
-    // 恢复并切换到第 2 环：环节计时归零，整局计时继续从 1:05 递增
-    const phase2Start = new Date(Date.now())
-    act(() => {
-      push(makeSnapshot({
-        state: 'Playing',
-        label: '1:05',
-        phaseTitle: '第 2 环 · 讨论',
-        phases: [
-          { number: 1, title: '搜证', isCurrent: false, isPast: true, status: '' },
-          { number: 2, title: '讨论', isCurrent: true, isPast: false, status: '' },
-        ],
-        phaseElapsedSeconds: 0,
-        sessionElapsedBaseSeconds: 65,
-        sessionClockRunning: true,
-        sessionActiveSinceUtc: phase2Start.toISOString(),
-        phaseClockBaseElapsedSeconds: 65,
-      }))
-    })
-    expect(screen.getByTitle('仅当前环节计时')).toHaveTextContent('0:00')
-    expect(screen.getByTestId('log-session-clock')).toHaveTextContent('1:05')
-
-    act(() => { vi.advanceTimersByTime(3000) })
-    expect(screen.getByTitle('仅当前环节计时')).toHaveTextContent('0:03')
-    expect(screen.getByTestId('log-session-clock')).toHaveTextContent('1:08')
-
-    // Revealed 与 Completed 均保持冻结
-    for (const terminalState of ['Revealed', 'Completed'] as const) {
-      act(() => {
-        push(makeSnapshot({
-          state: terminalState,
-          label: '1:08',
-          phaseElapsedSeconds: 3,
-          sessionElapsedBaseSeconds: 68,
-          sessionClockRunning: false,
-          sessionActiveSinceUtc: null,
-          phaseClockBaseElapsedSeconds: 65,
-        }))
-      })
-      act(() => { vi.advanceTimersByTime(15000) })
-      expect(screen.getByTestId('log-session-clock')).toHaveTextContent('1:08')
+    // 暂停：立即冻结在 4:55，后续推进 30 秒不变
+    const paused = makeSnapshot({ state: 'Playing' })
+    paused.host = {
+      ...paused.host,
+      countdown: {
+        status: 'Paused',
+        totalSeconds: 300,
+        remainingSeconds: 295,
+        targetUtc: null,
+        version: 2,
+      },
     }
+    act(() => { push(paused) })
+    act(() => { vi.advanceTimersByTime(30000) })
+    expect(screen.getByRole('timer')).toHaveTextContent('4:55')
+
+    // 到期：显示时间到并保持冻结
+    const expired = makeSnapshot({ state: 'Playing' })
+    expired.host = {
+      ...expired.host,
+      countdown: {
+        status: 'Expired',
+        totalSeconds: 300,
+        remainingSeconds: 0,
+        targetUtc: null,
+        version: 3,
+      },
+    }
+    act(() => { push(expired) })
+    act(() => { vi.advanceTimersByTime(15000) })
+    expect(screen.getByRole('timer')).toHaveTextContent('时间到')
   })
 
-  it('本地 1 秒时钟跳动仅重绘叶子时钟节点，不触发上层宿主与消息列表重绘', () => {
+  it('倒计时跳动时本局记录中的消息节点保持挂载不销毁重建', () => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1440 })
     vi.useFakeTimers()
     const baseTime = new Date('2026-12-16T10:00:00.000Z')
     vi.setSystemTime(baseTime)
 
-    const { adapter } = createControllableAdapter(makeSnapshot({
-      state: 'Playing',
-      label: '0:00',
-      sessionElapsedBaseSeconds: 0,
-      sessionClockRunning: true,
-      sessionActiveSinceUtc: baseTime.toISOString(),
-      phaseClockBaseElapsedSeconds: 0,
-    }))
+    const initial = makeSnapshot({ state: 'Playing' })
+    initial.host = {
+      ...initial.host,
+      countdown: {
+        status: 'Running',
+        totalSeconds: 300,
+        remainingSeconds: 300,
+        targetUtc: new Date(baseTime.getTime() + 300_000).toISOString(),
+        version: 1,
+      },
+    }
+    const { adapter } = createControllableAdapter(initial)
 
     let profilerCommits = 0
     render(
@@ -210,15 +187,14 @@ describe('客户端独立时钟组件', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: '本局记录' }))
-    const logItemEl = screen.getByTestId('log-line-1')
+    const logRegion = screen.getByRole('log', { name: '说过的话' })
+    const logItemEl = within(logRegion).getByText('欢迎来到本局。')
     const commitsAfterOpen = profilerCommits
 
-    // 推进 10 秒：时钟文本更新，但对话消息节点保持同一实例且上层不重跑整树
+    // 推进 10 秒：倒计时更新，对话消息节点保持同一实例
     act(() => { vi.advanceTimersByTime(10000) })
-    expect(screen.getByTitle('仅当前环节计时')).toHaveTextContent('0:10')
-    expect(screen.getByTestId('log-session-clock')).toHaveTextContent('0:10')
-    expect(screen.getByTestId('log-line-1')).toBe(logItemEl)
-    // Profiler 仅观测叶子时钟提交，不应产生额外整树重绘或销毁重建
+    expect(screen.getByRole('timer')).toHaveTextContent('4:50')
+    expect(within(logRegion).getByText('欢迎来到本局。')).toBe(logItemEl)
     expect(profilerCommits).toBeGreaterThan(commitsAfterOpen)
   })
 })

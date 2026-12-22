@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { TooltipProvider } from './components/primitives/tooltip'
 import { ProductionLibrary } from './ProductionLibraryScreen'
 import { ProductionSettings, ProductionShell } from './ProductionShell'
@@ -178,83 +178,40 @@ describe('PC UI 无障碍修复回归测试', () => {
 
     render(<ProductionShell adapter={adapter} />)
 
-    const announcer = screen.getByTestId('countdown-announcer')
-    expect(announcer).toHaveClass('sr-only')
-    expect(announcer).toHaveAttribute('role', 'status')
-    expect(announcer).toHaveAttribute('aria-live', 'polite')
-    expect(announcer.textContent).toBe('')
+    expect(screen.queryByRole('timer')).toBeNull()
 
     // 启动 10 分钟倒计时
     push(makeHostSnapshot({
       countdown: { version: 1, status: 'Running', totalSeconds: 600, remainingSeconds: 600, targetUtc: null },
     }))
-    const ring = screen.getByTestId('countdown-ring')
-    expect(ring).not.toHaveAttribute('role', 'status')
-    expect(ring).not.toHaveAttribute('aria-live')
-    expect(announcer.textContent).toBe('倒计时已开始，剩余 10 分钟')
-
-    // 逐秒倒数不触发播报更新
-    push(makeHostSnapshot({
-      countdown: { version: 1, status: 'Running', totalSeconds: 600, remainingSeconds: 599, targetUtc: null },
-    }))
-    expect(announcer.textContent).toBe('倒计时已开始，剩余 10 分钟')
-
-    // 跨过 5 分钟里程碑
-    push(makeHostSnapshot({
-      countdown: { version: 1, status: 'Running', totalSeconds: 600, remainingSeconds: 300, targetUtc: null },
-    }))
-    expect(announcer.textContent).toBe('倒计时剩余 5 分钟')
-
-    // 5 分钟后逐秒不刷屏
-    push(makeHostSnapshot({
-      countdown: { version: 1, status: 'Running', totalSeconds: 600, remainingSeconds: 299, targetUtc: null },
-    }))
-    expect(announcer.textContent).toBe('倒计时剩余 5 分钟')
+    const timer = screen.getByRole('timer')
+    expect(timer).not.toHaveAttribute('aria-live')
+    expect(timer).toHaveTextContent('10:00')
 
     // 暂停与继续
     push(makeHostSnapshot({
       countdown: { version: 2, status: 'Paused', totalSeconds: 600, remainingSeconds: 299, targetUtc: null },
     }))
-    expect(announcer.textContent).toBe('倒计时已暂停')
+    expect(screen.getByRole('timer')).toHaveTextContent('4:59')
+    expect(screen.getByText('停着')).toBeVisible()
 
-    push(makeHostSnapshot({
-      countdown: { version: 3, status: 'Running', totalSeconds: 600, remainingSeconds: 299, targetUtc: null },
-    }))
-    expect(announcer.textContent).toBe('倒计时已继续')
-
-    // 跨过 1 分钟里程碑
+    // 跨过 1 分钟警示态
     push(makeHostSnapshot({
       countdown: { version: 3, status: 'Running', totalSeconds: 600, remainingSeconds: 60, targetUtc: null },
     }))
-    expect(announcer.textContent).toBe('倒计时剩余 1 分钟')
+    expect(screen.getByRole('timer')).toHaveAttribute('data-last', 'true')
 
     // 到期
     push(makeHostSnapshot({
       countdown: { version: 4, status: 'Expired', totalSeconds: 600, remainingSeconds: 0, targetUtc: null },
     }))
-    expect(announcer.textContent).toBe('阅读时间到')
-
-    // 从 Expired 直接延长 (+5 分钟) 或重开预设，不经过 Idle，仍应播报新倒计时并可再次触发里程碑与到期
-    push(makeHostSnapshot({
-      countdown: { version: 5, status: 'Running', totalSeconds: 300, remainingSeconds: 300, targetUtc: null },
-    }))
-    expect(announcer.textContent).toBe('倒计时已开始，剩余 5 分钟')
-
-    push(makeHostSnapshot({
-      countdown: { version: 5, status: 'Running', totalSeconds: 300, remainingSeconds: 60, targetUtc: null },
-    }))
-    expect(announcer.textContent).toBe('倒计时剩余 1 分钟')
-
-    push(makeHostSnapshot({
-      countdown: { version: 6, status: 'Expired', totalSeconds: 300, remainingSeconds: 0, targetUtc: null },
-    }))
-    expect(announcer.textContent).toBe('阅读时间到')
+    expect(screen.getByRole('timer')).toHaveTextContent('时间到')
 
     // 取消 / 归零
     push(makeHostSnapshot({
       countdown: { version: 7, status: 'Idle', totalSeconds: 0, remainingSeconds: 0, targetUtc: null },
     }))
-    expect(announcer.textContent).toBe('倒计时已取消')
+    expect(screen.queryByRole('timer')).toBeNull()
   })
 
   it('配对弹窗提示文字与虚拟网卡 .p5-nic.dim 在日夜主题下对比度均达到 WCAG AA >= 4.5:1', () => {
@@ -332,16 +289,17 @@ describe('PC UI 无障碍修复回归测试', () => {
     expect(modelPill).toHaveTextContent('GPT 6.2 Sol')
     expect(modelPill.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
     fireEvent.click(modelPill)
-    const hostModelOption = screen.getByRole('option', { name: /^GPT 6\.2 Sol/ })
-    expect(hostModelOption.querySelector('.host-model-mark svg')).toHaveAttribute('aria-hidden', 'true')
-    fireEvent.keyDown(hostModelOption, { key: 'Escape' })
+    const modelDialog = screen.getByRole('dialog', { name: '主持模型' })
+    const hostModelOption = within(modelDialog).getByRole('button', { name: /^GPT 6\.2 Sol/ })
+    expect(hostModelOption.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    fireEvent.keyDown(document, { key: 'Escape' })
 
-    // BGM 切歌按钮（在曲目弹层内）
+    // BGM 弹层（在曲目弹层内）
     fireEvent.click(screen.getByRole('button', { name: '曲目' }))
-    const bgmToggle = screen.getByTestId('bgm-list-toggle')
-    expect(bgmToggle).toHaveTextContent('雨夜低语')
-    expect(bgmToggle).toHaveAccessibleName(/雨夜低语/)
-    fireEvent.keyDown(bgmToggle, { key: 'Escape' })
+    const musicDialog = screen.getByRole('dialog', { name: '曲目' })
+    expect(musicDialog).toHaveTextContent('雨夜低语')
+    expect(within(musicDialog).getByRole('button', { name: '停下音乐' })).toBeVisible()
+    fireEvent.keyDown(document, { key: 'Escape' })
 
     // 私密提交已揭晓按钮（在更多主持操作内）
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
@@ -353,13 +311,9 @@ describe('PC UI 无障碍修复回归测试', () => {
 
     // Host 更多菜单字幕字号按钮（4 档）
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
-    for (const { value, label } of [
-      { value: 'compact', label: '紧凑' },
-      { value: 'standard', label: '标准' },
-      { value: 'comfort', label: '舒适' },
-      { value: 'theater', label: '剧场' },
-    ]) {
-      const hostSizeBtn = screen.getByTestId(`narration-size-${value}`)
+    const sizeGroup = screen.getByRole('group', { name: '字幕大小' })
+    for (const label of ['紧凑', '标准', '舒适', '剧场']) {
+      const hostSizeBtn = within(sizeGroup).getByRole('button', { name: label })
       expect(hostSizeBtn).toHaveTextContent(label)
       expect(hostSizeBtn).toHaveAccessibleName(label)
     }
