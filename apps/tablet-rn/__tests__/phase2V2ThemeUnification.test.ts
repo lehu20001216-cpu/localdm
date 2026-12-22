@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { MINIGAME_PALETTE } from '../src/features/minigames/shared/palette';
+import { PALETTE } from '../src/features/minigames/shared/palette';
+import { DIM, MARK } from '../src/v3/colors';
 
 const SRC_ROOT = path.resolve(__dirname, '..', 'src');
 
@@ -9,24 +10,11 @@ function readSrc(rel: string): string {
 }
 
 describe('Phase 2 V2 视觉母版统一与日夜双主题守卫', () => {
-  it('MINIGAME_PALETTE 暗色与亮色均对齐 V2 深墨绿/暖金纸面母版令牌', () => {
-    expect(MINIGAME_PALETTE.dark.bg).toBe('#090c0b');
-    expect(MINIGAME_PALETTE.dark.surface).toBe('#131816');
-    expect(MINIGAME_PALETTE.dark.ink).toBe('#f4ece1');
-    expect(MINIGAME_PALETTE.dark.accent).toBe('#edd19a');
-    expect(MINIGAME_PALETTE.dark.spiderCardFaceBg).toBe('#E5DDD0');
-
-    expect(MINIGAME_PALETTE.light.bg).toBe('#ebe8e1');
-    expect(MINIGAME_PALETTE.light.surface).toBe('#f5f3ed');
-    expect(MINIGAME_PALETTE.light.surfaceElevated).toBe('#faf8f3');
-    expect(MINIGAME_PALETTE.light.cardBorder).toBe('#c8c2b6');
-    expect(MINIGAME_PALETTE.light.ink).toBe('#241815');
-    expect(MINIGAME_PALETTE.light.accent).toBe('#7c5a1c');
-
-    const serialized = JSON.stringify(MINIGAME_PALETTE);
-    expect(serialized).not.toContain('#B3261E');
-    expect(serialized).not.toContain('#FCE8E6');
-    expect(serialized).not.toContain('#141716');
+  it('小游戏的底色、字色和荧光笔色都取自第三版配色', () => {
+    expect(PALETTE.bg).toBe(DIM.bg);
+    expect(PALETTE.surface).toBe(DIM.sf);
+    expect(PALETTE.ink).toBe(DIM.fg);
+    expect(PALETTE.accent).toBe(MARK);
   });
 
   it('TimelineScreen 不再包含亮蓝裁切框或写死深灰弹层色值', () => {

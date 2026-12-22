@@ -226,7 +226,7 @@ describe('minigames boundary & isolation gate', () => {
       expect(v2.map((x) => x.rule)).toContain('ui-no-main-app-store');
 
       const v3 = validateMinigameSource(
-        'shared/GameShellHeader.tsx',
+        'shared/GameFrame.tsx',
         "import { resolveMinigameRoomId } from '../host/bridge';",
       );
       expect(v3.map((x) => x.rule)).toContain('ui-no-main-app-store');

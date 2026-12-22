@@ -130,7 +130,6 @@ export function WaitingScreen() {
             >
               <MinigameEntryButton
                 variant="capsule"
-                theme={palette.isDark ? 'dark' : 'light'}
                 testID="waiting-minigame-entry-btn"
                 onPress={() => miniGames.openMinigames()}
               />

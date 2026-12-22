@@ -2,9 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { safeDispatch, safeTimeout } from '../../host/safeDispatch';
 import { safeHaptics } from '../../host/safeHaptics';
-import { GameShellHeader } from '../../shared/GameShellHeader';
+import { GameFrame } from '../../shared/GameFrame';
+import { useMinigameOverlays } from '../../shared/useMinigameOverlays';
 import { GestureSurface } from '../../shared/GestureSurface';
-import { getMinigamePalette } from '../../shared/palette';
+import { PALETTE as p } from '../../shared/palette';
 import type { GameProps, HostEventType } from '../../types';
 import {
   createInitialDevDummyState,
@@ -17,7 +18,7 @@ import {
  * 仅 __DEV__ 可见的 Stage 0 故障演练与地基验收假游戏。
  */
 export function DevDummyGame({
-  theme,
+  onSetTimerPaused,
   paused,
   elapsedMs,
   initialState,
@@ -30,7 +31,7 @@ export function DevDummyGame({
   onSimulateHostEvent,
   onWriteRawCorruptedSave,
 }: GameProps<DevDummyState>) {
-  const p = getMinigamePalette(theme);
+  const overlays = useMinigameOverlays({ paused, canPause: true, onSetTimerPaused });
   const [state, setState] = useState<DevDummyState>(
     () => initialState ?? createInitialDevDummyState(),
   );
@@ -104,17 +105,8 @@ export function DevDummyGame({
   };
 
   return (
-    <View testID="dev-dummy-game" style={[styles.root, { backgroundColor: p.bg }]}>
-      <GameShellHeader
-        title="开发验收假游戏（Stage 0）"
-        theme={theme}
-        elapsedMs={elapsedMs}
-        paused={paused}
-        onExitToLobby={onExitToLobby}
-        onResetGame={handleReset}
-        onReturnToMain={onReturnToMain}
-      />
-
+    <GameFrame id="dev-dummy" title="故障演练" placement="bottom" pad={18} overlays={overlays} elapsedMs={elapsedMs}
+      onExitToLobby={onExitToLobby} onResetGame={handleReset} onReturnToMain={onReturnToMain} board={
       <ScrollView contentContainerStyle={styles.content}>
         <View style={[styles.card, { backgroundColor: p.surface, borderColor: p.cardBorder }]}>
           <Text style={[styles.cardTitle, { color: p.ink }]}>状态机与存档验收</Text>
@@ -242,7 +234,7 @@ export function DevDummyGame({
           </View>
         ) : null}
       </ScrollView>
-    </View>
+      } />
   );
 }
 

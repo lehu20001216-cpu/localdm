@@ -1,3 +1,5 @@
+import { boardRoom, SIDE_WIDTH } from '../../../shared/boardRoom';
+
 export interface SudokuLayoutInput {
   viewportWidth: number;
   viewportHeight: number;
@@ -5,41 +7,36 @@ export interface SudokuLayoutInput {
 
 export interface SudokuLayout {
   controlsPlacement: 'side' | 'bottom';
+  pad: number;
   cellSize: number;
   boardSize: number;
+  keyWidth: number;
+  keyHeight: number;
 }
 
-export const SUDOKU_BOARD_MARGIN = 16;
 export const MIN_SUDOKU_CELL_SIZE = 34;
-export const MAX_SUDOKU_CELL_SIZE = 62;
+export const MAX_SUDOKU_CELL_SIZE = 96;
+/** 右手边三乘三的键距，和竖屏排成一行时的键距 */
+export const KEY_GAP = 12;
+export const KEY_GAP_ROW = 6;
 
-const HEADER_RESERVED_HEIGHT = 76;
-const SIDE_CONTROLS_WIDTH = 310;
-const BOTTOM_CONTROLS_HEIGHT = 270;
+/** 竖屏：一行数字键加一行工具 */
+const BOTTOM_CONTROLS = 168;
+/** 横屏：标题、大钟、提示和工具那几行一共占多高 */
+const SIDE_REST = 250;
 
-export function computeSudokuLayout(input: SudokuLayoutInput): SudokuLayout {
-  const safeW = Number.isFinite(input.viewportWidth) && input.viewportWidth > 0 ? input.viewportWidth : 1024;
-  const safeH = Number.isFinite(input.viewportHeight) && input.viewportHeight > 0 ? input.viewportHeight : 768;
-
-  const isLandscape = safeW >= safeH;
-  const controlsPlacement: 'side' | 'bottom' = isLandscape && safeW >= 820 ? 'side' : 'bottom';
-
-  const availW = Math.max(
-    240,
-    safeW - SUDOKU_BOARD_MARGIN * 2 - (controlsPlacement === 'side' ? SIDE_CONTROLS_WIDTH : 0) - 24,
-  );
-  const availH = Math.max(
-    240,
-    safeH - HEADER_RESERVED_HEIGHT - SUDOKU_BOARD_MARGIN * 2 - (controlsPlacement === 'bottom' ? BOTTOM_CONTROLS_HEIGHT : 0) - 24,
-  );
-
-  const rawCell = Math.floor(Math.min(availW, availH) / 9);
-  const cellSize = Math.max(MIN_SUDOKU_CELL_SIZE, Math.min(MAX_SUDOKU_CELL_SIZE, rawCell));
-  const boardSize = cellSize * 9;
-
+export function computeSudokuLayout({ viewportWidth, viewportHeight }: SudokuLayoutInput): SudokuLayout {
+  const { controlsPlacement, pad, width, height } = boardRoom(viewportWidth, viewportHeight, BOTTOM_CONTROLS);
+  const side = controlsPlacement === 'side';
+  // 外框 2 点粗，两边一共 4 点
+  const fit = Math.floor((Math.min(width, height) - 4) / 9);
+  const cellSize = Math.max(MIN_SUDOKU_CELL_SIZE, Math.min(MAX_SUDOKU_CELL_SIZE, fit));
   return {
     controlsPlacement,
+    pad,
     cellSize,
-    boardSize,
+    boardSize: cellSize * 9,
+    keyWidth: Math.floor(side ? (SIDE_WIDTH - KEY_GAP * 2) / 3 : (width - KEY_GAP_ROW * 8) / 9),
+    keyHeight: side ? Math.max(52, Math.min(92, Math.floor((height - SIDE_REST) / 3) - KEY_GAP)) : 72,
   };
 }

@@ -6,19 +6,16 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
   type ViewStyle,
 } from 'react-native';
 import { safeDispatch, safeTimeout } from '../../../host/safeDispatch';
 import { safeHaptics } from '../../../host/safeHaptics';
-import { GameShellHeader, MinigameElapsedText } from '../../../shared/GameShellHeader';
-import {
-  MinigameHelpModal,
-  MinigamePauseOverlay,
-  useMinigameOverlays,
-} from '../../../shared/MinigameOverlays';
-import { getMinigamePalette } from '../../../shared/palette';
+import { T } from '../../../../../v3/kit';
+import { HEI } from '../../../../../v3/theme';
+import { bigNumber, GameFrame, MinigameElapsedText, useGameViewport } from '../../../shared/GameFrame';
+import { PALETTE } from '../../../shared/palette';
+import { useMinigameOverlays } from '../../../shared/useMinigameOverlays';
 import type { GameProps } from '../../../types';
 import {
   BOARD_COLS,
@@ -35,7 +32,7 @@ import {
   type Match3State,
   type SwapResolution,
 } from '../core';
-import { computeMatch3Layout, MATCH3_BOARD_MARGIN } from './layout';
+import { computeMatch3Layout } from './layout';
 import { Match3PieceSvg, PIECE_SHAPE_LABELS } from './Match3PieceSvg';
 
 const STEP_CLEAR_MS = 160;
@@ -48,7 +45,6 @@ function cellKey(row: number, col: number): string {
 }
 
 export function Match3Game({
-  theme,
   paused,
   elapsedMs,
   initialState,
@@ -60,8 +56,7 @@ export function Match3Game({
   onReturnToMain,
   onReportFatalError,
 }: GameProps<Match3PersistedState>) {
-  const palette = getMinigamePalette(theme);
-  const { width: viewportWidth, height: viewportHeight } = useWindowDimensions();
+  const { viewportWidth, viewportHeight } = useGameViewport();
 
   const [state, setState] = useState<Match3State>(() => {
     const restored = initialState ? deserializeMatch3State(initialState) : null;
@@ -76,19 +71,12 @@ export function Match3Game({
   const [cascadeBanner, setCascadeBanner] = useState<string | null>(null);
   const [isSwiping, setIsSwiping] = useState(false);
 
-  const {
-    manualPaused,
-    setManualPaused,
-    isEffectivePaused,
-    helpOpen,
-    handleTogglePause,
-    openHelp,
-    closeHelp,
-  } = useMinigameOverlays({
+  const overlays = useMinigameOverlays({
     paused,
     canPause: true,
     onSetTimerPaused,
   });
+  const { setManualPaused, isEffectivePaused } = overlays;
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -150,7 +138,7 @@ export function Match3Game({
         setInvalidKeys(
           new Set([cellKey(resolution.a.row, resolution.a.col), cellKey(resolution.b.row, resolution.b.col)]),
         );
-        setCascadeBanner('无效交换，已弹回原位（不计步）');
+        setCascadeBanner('这样换连不上');
         safeHaptics('warning');
 
         scheduleTimer(() => {
@@ -223,7 +211,7 @@ export function Match3Game({
         animatingRef.current = false;
         setAnimating(false);
         if (resolution.shuffled) {
-          setCascadeBanner('当前无可走步数，已自动洗牌生成新稳态盘面');
+          setCascadeBanner('没有能走的了，重新洗了一遍');
           safeHaptics('medium');
         }
         const acked = match3Reducer(stateRef.current, { type: 'ACK_RESOLUTION' }, Math.random);
@@ -367,279 +355,123 @@ export function Match3Game({
         } as unknown as ViewStyle)
       : null;
 
-  const controlsPanel = (
-    <View
-      testID={`match3-controls-${layout.controlsPlacement}`}
-      style={[
-        styles.controlsPanel,
-        layout.controlsPlacement === 'side' ? styles.controlsSide : styles.controlsBottom,
-        { backgroundColor: palette.surface, borderColor: palette.cardBorder },
-      ]}
-    >
-      <View style={styles.hudGrid}>
-        <View style={[styles.hudCard, { backgroundColor: palette.surfaceElevated, borderColor: palette.cardBorder }]}>
-          <Text style={[styles.hudLabel, { color: palette.inkSubtle }]}>本局得分</Text>
-          <Text testID="match3-score" style={[styles.hudValue, { color: palette.accent }]}>
-            {state.score}
-          </Text>
-        </View>
-        <View style={[styles.hudCard, { backgroundColor: palette.surfaceElevated, borderColor: palette.cardBorder }]}>
-          <Text style={[styles.hudLabel, { color: palette.inkSubtle }]}>本房最高</Text>
-          <Text testID="match3-best-score" style={[styles.hudValue, { color: palette.ink }]}>
-            {state.bestScore}
-          </Text>
-        </View>
-        <View style={[styles.hudCard, { backgroundColor: palette.surfaceElevated, borderColor: palette.cardBorder }]}>
-          <Text style={[styles.hudLabel, { color: palette.inkSubtle }]}>步数</Text>
-          <Text testID="match3-moves" style={[styles.hudValue, { color: palette.ink }]}>
-            {state.moves}
-          </Text>
-        </View>
-        <View style={[styles.hudCard, { backgroundColor: palette.surfaceElevated, borderColor: palette.cardBorder }]}>
-          <Text style={[styles.hudLabel, { color: palette.inkSubtle }]}>用时</Text>
-          <MinigameElapsedText
-            fallbackElapsedMs={elapsedMs}
-            testID="match3-elapsed"
-            style={[styles.hudValue, { color: palette.ink }]}
-          />
-        </View>
-      </View>
-
-      <View style={[styles.tipBox, { backgroundColor: palette.infoBg, borderColor: palette.infoBorder }]}>
-        <Text testID="match3-status-text" style={[styles.tipText, { color: palette.ink }]}>
-          {animating && invalidKeys.size === 0
-            ? '连消结算播放中，已锁定输入防乱序...'
-            : cascadeBanner ?? '滑动或先后点击相邻徽章交换位置；3 连起消，连锁倍率累加。'}
-        </Text>
-      </View>
+  const side = layout.controlsPlacement === 'side';
+  const facts = (
+    <View style={[styles.facts, !side && styles.factsRow]}>
+      <T dim={2} size={17}>{'最高 '}<Text testID="match3-best-score">{state.bestScore}</Text></T>
+      <T dim={2} size={17}>{'走了 '}<Text testID="match3-moves">{state.moves}</Text>{' 步'}</T>
+      <MinigameElapsedText testID="minigame-header-timer" fallbackElapsedMs={elapsedMs} style={[styles.clock, { color: PALETTE.inkMuted }]} />
     </View>
   );
 
   return (
-    <View testID="match3-game" style={[styles.root, { backgroundColor: palette.bg }]}>
-      <GameShellHeader
-        title="消消乐 · 无限模式"
-        theme={theme}
-        elapsedMs={elapsedMs}
-        paused={isEffectivePaused}
-        requireResetConfirm={state.moves > 0}
-        canPause
-        onTogglePause={handleTogglePause}
-        onOpenHelp={openHelp}
-        onExitToLobby={onExitToLobby}
-        onResetGame={handleRestart}
-        onReturnToMain={onReturnToMain}
-      />
-
-      <View
-        testID={`match3-workspace-${layout.controlsPlacement}`}
-        style={[
-          styles.workspace,
-          layout.controlsPlacement === 'side' ? styles.workspaceRow : styles.workspaceColumn,
-        ]}
-      >
-        <View style={styles.boardArea}>
-          <ScrollView
-            testID="match3-board-scroll"
-            scrollEnabled={layout.needsVerticalScroll && !isSwiping}
-            showsVerticalScrollIndicator={layout.needsVerticalScroll}
-            contentContainerStyle={styles.scrollCenter}
+    <GameFrame
+      id="match3"
+      title="消消乐"
+      placement={layout.controlsPlacement}
+      pad={layout.pad}
+      overlays={overlays}
+      elapsedMs={elapsedMs}
+      headline={<Text testID="match3-score" accessibilityLabel={`得分 ${state.score}`} style={[bigNumber(side), { color: PALETTE.ink }]}>{state.score}</Text>}
+      notice={cascadeBanner}
+      noticeTestID="match3-status-text"
+      requireResetConfirm={state.moves > 0}
+      onExitToLobby={onExitToLobby}
+      onResetGame={handleRestart}
+      onReturnToMain={onReturnToMain}
+      help={HELP}
+      board={
+        <ScrollView
+          testID="match3-board-scroll"
+          scrollEnabled={layout.needsVerticalScroll && !isSwiping}
+          showsVerticalScrollIndicator={layout.needsVerticalScroll}
+          contentContainerStyle={styles.scrollCenter}
+        >
+          <View
+            testID="match3-board"
+            {...panResponder.panHandlers}
+            style={[webBoardStyle, { width: layout.boardWidth, height: layout.boardHeight, gap: layout.cellGap }]}
           >
-            <View
-              testID="match3-board"
-              {...panResponder.panHandlers}
-              style={[
-                styles.boardContainer,
-                webBoardStyle,
-                {
-                  margin: MATCH3_BOARD_MARGIN,
-                  width: layout.boardWidth + 16,
-                  height: layout.boardHeight + 16,
-                  backgroundColor: palette.match3BoardBg,
-                  borderColor: palette.cardBorder,
-                },
-              ]}
-            >
-              {Array.from({ length: BOARD_ROWS }, (_, row) => (
-                <View
-                  key={`m3-r-${row}`}
-                  style={[
-                    styles.boardRow,
-                    {
-                      gap: layout.cellGap,
-                      marginBottom: row < BOARD_ROWS - 1 ? layout.cellGap : 0,
-                    },
-                  ]}
-                >
-                  {Array.from({ length: BOARD_COLS }, (_, col) => {
-                    const piece = displayBoard[row]?.[col] ?? 0;
-                    const key = cellKey(row, col);
-                    const isSelected =
-                      state.selected !== null &&
-                      state.selected.row === row &&
-                      state.selected.col === col;
-                    const isClearing = clearingKeys.has(key);
-                    const isInvalid = invalidKeys.has(key);
+            {Array.from({ length: BOARD_ROWS }, (_, row) => (
+              <View key={`m3-r-${row}`} style={[styles.boardRow, { gap: layout.cellGap }]}>
+                {Array.from({ length: BOARD_COLS }, (_, col) => {
+                  const piece = displayBoard[row]?.[col] ?? 0;
+                  const key = cellKey(row, col);
+                  const isSelected =
+                    state.selected !== null &&
+                    state.selected.row === row &&
+                    state.selected.col === col;
+                  const isClearing = clearingKeys.has(key);
+                  const isInvalid = invalidKeys.has(key);
 
-                    return (
-                      <Pressable
-                        key={`m3-c-${row}-${col}`}
-                        testID={`match3-cell-${row}-${col}`}
-                        accessibilityRole="button"
-                        accessibilityLabel={`第 ${row + 1} 行第 ${col + 1} 列，${PIECE_SHAPE_LABELS[piece]}${isSelected ? '，已选中' : ''}`}
-                        accessibilityState={{ disabled: animating || isEffectivePaused }}
-                        disabled={animating || isEffectivePaused}
-                        onPressIn={() => {
-                          if (!animatingRef.current && !pausedRef.current) {
-                            swipeOriginRef.current = { row, col };
-                            setSwipingActive(true);
-                          }
-                        }}
-                        onPressOut={() => {
-                          if (!panActiveRef.current) {
-                            swipeOriginRef.current = null;
-                            setSwipingActive(false);
-                          }
-                        }}
-                        onPress={() => handleCellPress(row, col)}
-                        style={[
-                          styles.cell,
-                          {
-                            width: layout.cellSize,
-                            height: layout.cellSize,
-                            backgroundColor: isInvalid
-                              ? palette.match3InvalidBg
-                              : isClearing
-                                ? palette.match3ClearHighlightBg
-                                : palette.match3CellBg,
-                            borderColor: isInvalid
-                              ? palette.danger
-                              : isSelected
-                                ? palette.match3SelectedBorder
-                                : palette.cardBorder,
-                            borderWidth: isSelected || isInvalid || isClearing ? 2.5 : 1,
-                            opacity: isClearing ? 0.55 : 1,
-                          },
-                        ]}
-                      >
-                        <Match3PieceSvg piece={piece} size={layout.cellSize} palette={palette} />
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              ))}
-            </View>
-          </ScrollView>
-
-          <MinigamePauseOverlay
-            visible={isEffectivePaused}
-            manualPaused={manualPaused}
-            palette={palette}
-            testIDPrefix="match3"
-            body="计时已暂停，当前棋盘已安全保存。随时点击继续返回本局。"
-            onResume={handleTogglePause}
-          />
-        </View>
-
-        {controlsPanel}
-      </View>
-
-      <MinigameHelpModal
-        visible={helpOpen}
-        palette={palette}
-        testIDPrefix="match3"
-        title="消消乐玩法说明"
-        body={
-          '• 操作方式：支持在棋子上向四方向滑动交换，或先后点击两个相邻棋子完成交换；无效交换会弹回且不计步。\n' +
-          '• 计分规则：3 连得 30 分、4 连得 60 分、5 连及以上得 100 分；第 n 次连锁得分乘以 n 倍。\n' +
-          '• 自动洗牌：每次稳定后自动检测可行步，若无步可走将自动洗牌至无现成连消且至少有一步可走的稳定盘面。\n' +
-          '• 稳态存档：交换结算结果立即落盘，动画播放期间锁定输入；中途切出主局后返回直接恢复最终稳态，本房最高分随存档保留。\n' +
-          '• 复古徽章：6 种棋子外形与颜色均不相同，亮暗主题与色觉障碍场景下均可清晰辨认。'
-        }
-        onClose={closeHelp}
-      />
-    </View>
+                  return (
+                    <Pressable
+                      key={`m3-c-${row}-${col}`}
+                      testID={`match3-cell-${row}-${col}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`第 ${row + 1} 行第 ${col + 1} 列，${PIECE_SHAPE_LABELS[piece]}${isSelected ? '，已选中' : ''}`}
+                      accessibilityState={{ disabled: animating || isEffectivePaused }}
+                      disabled={animating || isEffectivePaused}
+                      onPressIn={() => {
+                        if (!animatingRef.current && !pausedRef.current) {
+                          swipeOriginRef.current = { row, col };
+                          setSwipingActive(true);
+                        }
+                      }}
+                      onPressOut={() => {
+                        if (!panActiveRef.current) {
+                          swipeOriginRef.current = null;
+                          setSwipingActive(false);
+                        }
+                      }}
+                      onPress={() => handleCellPress(row, col)}
+                      style={[
+                        styles.cell,
+                        {
+                          width: layout.cellSize,
+                          height: layout.cellSize,
+                          borderRadius: layout.cellSize * 0.2,
+                          backgroundColor: isInvalid
+                            ? PALETTE.match3InvalidBg
+                            : isClearing
+                              ? PALETTE.match3ClearHighlightBg
+                              : PALETTE.match3CellBg,
+                          borderColor: isInvalid
+                            ? PALETTE.danger
+                            : isSelected
+                              ? PALETTE.match3SelectedBorder
+                              : 'transparent',
+                          opacity: isClearing ? 0.55 : 1,
+                        },
+                      ]}
+                    >
+                      <Match3PieceSvg piece={piece} size={layout.cellSize} />
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ))}
+          </View>
+        </ScrollView>
+      }
+    >
+      {facts}
+    </GameFrame>
   );
 }
 
+const HELP = [
+  '把一颗棋子往旁边推，或者先后点两颗挨着的，让它们换位置。',
+  '换完有三颗以上连成一线就会消掉。连不上的会弹回去，不算步数。',
+  '三颗 30 分，四颗 60 分，五颗以上 100 分。掉下来接着又消掉的，第几次连着消就乘几倍。',
+  '没有能走的了会自动重新洗牌。',
+].join('\n');
+
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
-  workspace: {
-    flex: 1,
-  },
-  workspaceRow: {
-    flexDirection: 'row',
-  },
-  workspaceColumn: {
-    flexDirection: 'column',
-  },
-  boardArea: {
-    flex: 1,
-    position: 'relative',
-  },
-  scrollCenter: {
-    flexGrow: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  boardContainer: {
-    padding: 7,
-    borderRadius: 16,
-    borderWidth: 1,
-  },
-  boardRow: {
-    flexDirection: 'row',
-  },
-  cell: {
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  controlsPanel: {
-    padding: 14,
-    gap: 12,
-  },
-  controlsSide: {
-    width: 268,
-    borderLeftWidth: 1,
-    justifyContent: 'flex-start',
-  },
-  controlsBottom: {
-    borderTopWidth: 1,
-  },
-  hudGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  hudCard: {
-    flexGrow: 1,
-    flexBasis: '45%',
-    borderRadius: 12,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    gap: 2,
-  },
-  hudLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  hudValue: {
-    fontSize: 18,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  tipBox: {
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 12,
-  },
-  tipText: {
-    fontSize: 12,
-    lineHeight: 18,
-    fontWeight: '600',
-  },
+  scrollCenter: { flexGrow: 1, alignItems: 'center', justifyContent: 'center' },
+  boardRow: { flexDirection: 'row' },
+  cell: { alignItems: 'center', justifyContent: 'center', borderWidth: 2.5 },
+  facts: { gap: 8 },
+  factsRow: { flexDirection: 'row', justifyContent: 'center', gap: 28, minHeight: 40, alignItems: 'center' },
+  clock: { fontFamily: HEI, fontWeight: '500', fontSize: 17, fontVariant: ['tabular-nums'] },
 });

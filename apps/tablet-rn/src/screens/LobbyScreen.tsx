@@ -5,7 +5,6 @@ import { useAppState } from '../data/AppStateContext';
 import { MINIGAMES_WAITING_ENTRY_ENABLED } from '../features/minigames/featureFlags';
 import { useOptionalMiniGames } from '../features/minigames/host/MiniGameContext';
 import { MinigameEntryButton } from '../features/minigames/shared/MinigameEntryButton';
-import { useTheme } from '../theme/ThemeContext';
 import type { AdminActionContext, PackageSummary } from '../data/models';
 import { playSfx } from '../utils/sfx';
 import { AdminTakeoverModal } from '../v2-pages/AdminTakeoverModal';
@@ -31,7 +30,6 @@ const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
 export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } = {}) {
   const app = useAppState();
   const controls = useTabletControls();
-  const palette = useTheme();
   const miniGames = useOptionalMiniGames();
   const insets = useContext(SafeAreaInsetsContext) ?? ZERO_INSETS;
   const [view, setView] = useState<{ api: typeof app.api; generation: number; instance?: string; packages: PackageSummary[] } | null>(null);
@@ -183,7 +181,6 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
             >
               <MinigameEntryButton
                 variant="capsule"
-                theme={palette.isDark ? 'dark' : 'light'}
                 testID="lobby-minigame-entry-btn"
                 onPress={() => miniGames.openMinigames()}
               />
