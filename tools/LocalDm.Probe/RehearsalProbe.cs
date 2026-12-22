@@ -405,7 +405,7 @@ public static class RehearsalProbe
         return new ProbeCheckOutcome(failures == 0, total, failures);
     }
 
-    /// <summary>4. 多卡附带权限与边界校验：验证 1–3 张放行、超限 400、未授权/未发放/跨角色 403。</summary>
+    /// <summary>4. 多卡附带权限与边界校验：验证 1–3 张放行、没发放的公开卡放行、超限 400、未授权/跨角色 403。</summary>
     public static ProbeCheckOutcome MultiCardSanitizerCheck(ScriptPackage package)
     {
         _ = package;
@@ -449,7 +449,7 @@ public static class RehearsalProbe
         Check(!unknown.Ok && unknown.HttpStatus == 400 && unknown.Code == "INVALID_CARD");
 
         var unreleased = ChatBlockSanitizer.ValidatePlayerAttachments(["unreleased-1"], publicCtx);
-        Check(!unreleased.Ok && unreleased.HttpStatus == 403 && unreleased.Code == "CARD_FORBIDDEN");
+        Check(unreleased.Ok && unreleased.Cards.Count == 1);
 
         var publicExclusive = ChatBlockSanitizer.ValidatePlayerAttachments(["priv-a"], publicCtx);
         Check(!publicExclusive.Ok && publicExclusive.HttpStatus == 403 && publicExclusive.Code == "CARD_FORBIDDEN");
