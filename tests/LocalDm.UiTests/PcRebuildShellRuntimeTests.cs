@@ -103,10 +103,10 @@ public sealed class PcRebuildShellRuntimeTests
                 do
                 {
                     raw = await browser.ExecuteScriptAsync("""
-                        (()=>{const words=document.querySelector('[data-testid="v3-host"] main');if(!words)return null;
-                        const composerEl=document.querySelector('[data-testid="v3-host"] textarea[aria-label="对主持人说"]');
-                        const r=words.getBoundingClientRect(),end=composerEl?.getBoundingClientRect().top??innerHeight;
-                        return {visible:Math.max(0,Math.min(innerHeight,r.bottom,end)-Math.max(0,r.top)),
+                        (()=>{const host=document.querySelector('[data-testid="v3-host"]'),words=host?.querySelector('.stage .say,.read');if(!words)return null;
+                        const composerEl=host.querySelector('textarea[aria-label="对主持人说"]');
+                        const top=host.querySelector('header').getBoundingClientRect().bottom,end=composerEl?.getBoundingClientRect().top??innerHeight;
+                        return {visible:words.getBoundingClientRect().top<end?Math.min(innerHeight,end)-Math.max(0,top):0,
                         width:innerWidth,documentWidth:document.documentElement.scrollWidth,
                         composer:!!composerEl,
                         production:!!document.querySelector('[data-testid="production-app"]')};})()

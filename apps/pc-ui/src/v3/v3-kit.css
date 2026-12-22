@@ -368,12 +368,14 @@
 .v3.nar .bars{left:36px;right:36px;top:auto;bottom:206px;width:auto;height:calc(100% - 640px);min-height:240px;gap:14px}
 .v3.nar .bars .fc{width:52px;height:52px;margin:12px 0 6px}
 /* 又窄又矮（放大到 200%）：进度条收成一行头像，线索去「更多」里看 */
-.v3.nar.low .read{top:78px}
+.v3.nar.low .read{top:70px}
+.v3.nar.low .read>.s:first-child:not(.big){display:none}
+.v3.nar.low .read .clk0{margin-top:0;padding-top:0}
 .v3.nar.low .read .big,.v3.nar.low .read .big.long,.v3.nar.low .read .big.end{font-size:88px}
 .v3.nar.low .mins b,.v3.nar.low .mins input{font-size:56px}
 .v3.nar.low .bars{bottom:196px;height:auto;min-height:0}
 .v3.nar.low .bars .bar{display:none}
-.v3.nar.low .bars .fc{width:36px;height:36px;margin:4px 0 2px}
+.v3.nar.low .bars .fc{width:32px;height:32px;margin:2px 0 0}
 .v3.nar.low .stage{top:78px;max-height:calc(100% - 330px)}
 .v3.nar.low .stage .say{font-size:min(var(--say,34px),34px)}
 .v3.nar.low .stage.long,.v3.nar.low .stage.long:has(+.note>:not(.sr-only)){height:calc(100% - 330px);max-height:none;padding:16px 0 24px}
@@ -387,6 +389,7 @@
 .v3.nar .tunes{left:24px;bottom:196px;max-height:calc(100% - 274px)}
 .v3.nar .mdls,.v3.nar .more{right:24px;bottom:196px;max-height:calc(100% - 274px)}
 .v3.nar .side{right:24px;bottom:196px}
+.v3.nar.low .tunes,.v3.nar.low .mdls,.v3.nar.low .more,.v3.nar.low .side{bottom:20px;max-height:calc(100% - 90px)}
 .v3.nar .ask{left:36px;font-size:44px}
 .v3.nar .sub1{left:36px;top:172px}
 .v3.nar .acts{right:36px;top:112px}
