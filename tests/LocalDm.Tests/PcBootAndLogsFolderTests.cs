@@ -3,6 +3,7 @@ using System.Text.Json;
 using LocalDm.App.PcUi;
 using LocalDm.App.ViewModels;
 using LocalDm.Core.Diagnostics;
+using LocalDm.Core.Domain;
 using LocalDm.Core.Game;
 using LocalDm.Core.Hosting;
 using LocalDm.Core.Ports;
