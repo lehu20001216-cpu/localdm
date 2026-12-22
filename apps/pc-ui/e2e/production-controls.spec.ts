@@ -369,7 +369,9 @@ test('P1-2: 空格提前松键待停止补发、失焦与离页停止录音，�
   })).toBe(1)
 
   // 4. host.status 独立渲染且失败状态使用 --warn（不与 session.status 混淆）
-  await page.getByRole('button', { name: '主持', exact: true }).click()
+  await expect(page.getByTestId('v3-library')).toBeVisible()
+  await page.locator('[data-testid="v3-library"] nav[aria-label="主导航"]').getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByTestId('topbar-nav').getByRole('button', { name: '主持', exact: true }).click()
   await expect(page.getByTestId('v3-host')).toBeVisible()
 
   await page.evaluate(() => {
@@ -421,18 +423,39 @@ test('顶栏支持左键拖动、双击最大化且交互按钮排除在外', as
   expect(v3HeaderStyles.trackBtn).toBe('no-drag')
   expect(v3HeaderStyles.winBtn).toBe('no-drag')
 
-  // 切到剧本库页验证外壳顶栏的左键拖动与双击最大化命令分发
+  // 切到剧本库页验证 v3 书架顶栏的 app-region 拖动与按钮排除规则
   await navigateFromHost(page, '剧本库')
+  await expect(page.getByTestId('v3-library')).toBeVisible()
+  const v3LibraryHeaderStyles = await page.evaluate(() => {
+    const header = document.querySelector('[data-testid="v3-library"] > header.top')!
+    const navBtn = header.querySelector('nav button')!
+    const winBtn = header.querySelector('.win button')!
+    const getRegion = (el: Element) => {
+      const s = getComputedStyle(el)
+      return s.getPropertyValue('app-region') || s.getPropertyValue('-webkit-app-region')
+    }
+    return {
+      header: getRegion(header),
+      navBtn: getRegion(navBtn),
+      winBtn: getRegion(winBtn),
+    }
+  })
+  expect(v3LibraryHeaderStyles.header).toBe('drag')
+  expect(v3LibraryHeaderStyles.navBtn).toBe('no-drag')
+  expect(v3LibraryHeaderStyles.winBtn).toBe('no-drag')
+
+  // 切到设置页验证外壳顶栏的左键拖动与双击最大化命令分发
+  await page.locator('[data-testid="v3-library"] nav[aria-label="主导航"]').getByRole('button', { name: '设置', exact: true }).click()
   const topbar = page.getByTestId('topbar')
   await expect(topbar).toBeVisible()
 
   await page.evaluate(() => (window as unknown as { __testBridge: { clearCommands: () => void } }).__testBridge.clearCommands())
-  await page.getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByTestId('topbar-nav').getByRole('button', { name: '设置', exact: true }).click()
   const afterButtonClick = await page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())
   expect(afterButtonClick).not.toContain('window.drag')
 
   const headerBox = (await topbar.boundingBox())!
-  const lastNavBox = (await page.getByRole('button', { name: '设置', exact: true }).boundingBox())!
+  const lastNavBox = (await page.getByTestId('topbar-nav').getByRole('button', { name: '设置', exact: true }).boundingBox())!
   const winBox = (await topbar.locator('.win').boundingBox())!
   const dragX = Math.round((lastNavBox.x + lastNavBox.width + winBox.x) / 2)
   const dragY = Math.round(headerBox.y + headerBox.height / 2)
@@ -681,5 +704,6 @@ test('全部环节目录与窄屏场控抽屉打开时，直接点击顶栏导�
   await expect(moreMenu).toHaveCount(0)
 
   await navigateFromHost(page, '剧本库')
-  await expect(page.getByTestId('topbar-nav').getByRole('button', { name: '剧本库' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByTestId('v3-library')).toBeVisible()
+  await expect(page.locator('[data-testid="v3-library"] nav[aria-label="主导航"]').getByRole('button', { name: '剧本', exact: true })).toHaveAttribute('aria-current', 'page')
 })

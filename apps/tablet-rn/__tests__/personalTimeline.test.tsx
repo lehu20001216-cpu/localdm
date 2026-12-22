@@ -1035,6 +1035,6 @@ describe('TimelineScreen 第三版接线与完整交互集成测试', () => {
     // 3. 点人名 -> 点「我的笔记」-> 打开人物笔记弹窗
     await press('line-name-lane-me');
     await press('line-notes');
-    expect(byTestId('timeline-role-notes-overlay')).not.toBeNull();
+    expect(byTestId('person-notes')).not.toBeNull();
   });
 });

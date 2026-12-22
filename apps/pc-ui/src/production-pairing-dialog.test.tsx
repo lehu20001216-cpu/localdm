@@ -343,7 +343,7 @@ describe('平板扫码入座面板', () => {
     } as unknown as WebView2Adapter
 
     render(<ProductionShell adapter={adapter3} />)
-    fireEvent.click(screen.getByTestId('library-connect-tablet'))
+    fireEvent.click(screen.getByRole('button', { name: '连接平板' }))
     expect((screen.getByTestId('pairing-cta') as HTMLButtonElement).disabled).toBe(true)
     expect(screen.queryByTestId('pairing-admin-hint')).toBeNull()
     expect(screen.getByTestId('pairing-hint').textContent).not.toContain('管理员')
@@ -380,7 +380,7 @@ describe('平板扫码入座面板', () => {
     } as unknown as WebView2Adapter
 
     render(<ProductionShell adapter={adapter} />)
-    const btn = screen.getByTestId('library-connect-tablet')
+    const btn = screen.getByRole('button', { name: '连接平板' })
     expect(btn.getAttribute('aria-label')).toBe('连接平板')
     fireEvent.click(btn)
     expect(screen.getByRole('dialog', { name: '平板扫码连接' })).toBeTruthy()

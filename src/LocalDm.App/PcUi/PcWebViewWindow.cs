@@ -740,9 +740,38 @@ public sealed class PcWebViewWindow : Window
                 core.WebMessageReceived += async (_, e) =>
                 {
                     if (_closed || !_documentLoaded || _endpoint is not { } endpoint) return;
+                    var router = _router;
+                    string? dropFolder = null;
+                    if (router is not null && e.AdditionalObjects is { Count: > 0 } additionalObjects)
+                    {
+                        foreach (var obj in additionalObjects)
+                        {
+                            if (obj is CoreWebView2File file && !string.IsNullOrWhiteSpace(file.Path) && Directory.Exists(file.Path))
+                            {
+                                dropFolder = file.Path;
+                                break;
+                            }
+                        }
+                    }
                     try
                     {
-                        var response = await endpoint.HandleAsync(e.Source, core.Source, RefreshRevision(), e.WebMessageAsJson);
+                        string? response;
+                        if (router is not null)
+                        {
+                            router.SetPendingHostDropFolder(dropFolder);
+                            try
+                            {
+                                response = await endpoint.HandleAsync(e.Source, core.Source, RefreshRevision(), e.WebMessageAsJson);
+                            }
+                            finally
+                            {
+                                router.ClearPendingHostDropFolder();
+                            }
+                        }
+                        else
+                        {
+                            response = await endpoint.HandleAsync(e.Source, core.Source, RefreshRevision(), e.WebMessageAsJson);
+                        }
                         if (_closed || !_documentLoaded) return;
                         if (response is not null && IsAllowedDocumentSource(core.Source))
                             core.PostWebMessageAsJson(response);

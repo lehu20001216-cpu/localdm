@@ -148,6 +148,7 @@ jest.mock('react-native', () => {
         ListFooterComponent ?? null,
       ),
     ),
+    KeyboardAvoidingView: ({ children }: { children?: React.ReactNode }) => children,
     Pressable: ({ children, testID, style, onPress, disabled, accessibilityLabel, accessibilityRole }: any) => {
       const flat = mockFlattenStyle(typeof style === 'function' ? style({ pressed: false }) : style);
       if (testID) mockCapturedStyles.set(testID, flat);

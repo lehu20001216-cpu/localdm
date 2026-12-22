@@ -1,0 +1,18 @@
+{
+  "requirement": "REQ-0613",
+  "claims": [
+    {
+      "statement": "电脑书架 p03 已接入第三版 Library 组件（零改 v3/ 与 v3.css），外壳隐藏旧顶栏消除双顶栏，恢复真实封面并在坏图时退回底色竖排书名，支持键盘与滚轮切书、点封面/回车主动作、续局停点与损坏计数提示，沙盒 Vitest/Playwright 与截图已验证，待 Windows 真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "apps/pc-ui/src/ProductionLibraryScreen.tsx",
+        "apps/pc-ui/src/ProductionShell.tsx",
+        "apps/pc-ui/src/production-library-v3.test.tsx",
+        "docs/acceptance/evidence/REQ-0613/verification-summary.txt"
+      ],
+      "commit": "f5792b23a028e8251793ace2a3d4fe8217e8e819",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

@@ -395,13 +395,13 @@ describe('PC UI 无障碍修复回归测试', () => {
       />,
     )
 
-    // #gocta 可见文案为「开局」，可访问名称与可见文案一致
-    const ctaBtn = await screen.findByTestId('shelf-detail-cta')
+    // 主按钮可见文案为「开局」，可访问名称与可见文案一致
+    const ctaBtn = await screen.findByRole('button', { name: '开局' })
     expect(ctaBtn).toHaveTextContent('开局')
     expect(ctaBtn).toHaveAccessibleName('开局')
 
     // 打开剧本详情抽屉并切换「原件」按钮，两种状态下可访问名称均包含可见文案「原件」
-    fireEvent.click(screen.getByTestId('shelf-detail-source'))
+    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
     const sourceToggle = await screen.findByRole('button', { name: '查看原件源页' })
     expect(sourceToggle).toHaveTextContent('原件')
     expect(sourceToggle).toHaveAccessibleName(/原件/)

@@ -7,6 +7,7 @@ using LocalDm.Core.Domain;
 using LocalDm.Core.Game;
 using LocalDm.Core.Hosting;
 using LocalDm.Core.Ports;
+using LocalDm.Infrastructure.Import;
 using LocalDm.Infrastructure.Storage;
 
 namespace LocalDm.Tests;
@@ -65,6 +66,9 @@ public sealed class PcRebuildShellCommandTests
         Assert.False(Check("window.zoom", new { zoom = 100 }, out _));
         Assert.True(Check("wizard.choose-folder", new { }, out _));
         Assert.False(Check("wizard.choose-folder", new { path = "synthetic" }, out _));
+        Assert.True(Check("wizard.drop-folder", new { }, out var dropFolder));
+        Assert.Equal(PcCommand.WizardDropFolder, dropFolder!.Command);
+        Assert.False(Check("wizard.drop-folder", new { path = "synthetic" }, out _));
     }
 
     [Fact]
@@ -230,6 +234,77 @@ public sealed class PcRebuildShellCommandTests
                 new PcPackageKey(noPathPkg.PackageId, noPathPkg.Version, noPathPkg.Identity)));
             Assert.Null(noPathReceipt);
             Assert.Null(refined);
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task WizardDropFolderRequiresHostStagedDirectoryAndConsumesOnce()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "localdm-drop-test-" + Guid.NewGuid().ToString("N"));
+        var dropDir = Path.Combine(tempRoot, "script-folder");
+        var dropFile = Path.Combine(tempRoot, "not-a-dir.txt");
+        Directory.CreateDirectory(dropDir);
+        await File.WriteAllTextAsync(dropFile, "x", TestContext.Current.CancellationToken);
+        try
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var context = await SessionContext.OpenAsync(tempRoot, ct);
+            var store = (SessionStore)context.Store;
+            var gateway = new StubGateway();
+            var tts = new StubTts();
+            var director = new HostDirector(gateway, tts);
+            using var host = new HostViewModel(
+                director,
+                () => context.Settings.Load(),
+                new HostIntentRouter(),
+                new CommandDispatcher(store),
+                store,
+                tts);
+            var packagesDir = Path.Combine(tempRoot, "packages");
+            var library = new LibraryViewModel(packagesDir);
+            var setup = new SetupViewModel(context.Settings, gateway, tts, director);
+            var wizard = new ImportWizardViewModel(
+                tempRoot,
+                packagesDir,
+                () => new ScriptImportService(new ScriptImportOptions { DataRoot = tempRoot }),
+                new LocalDm.Core.Import.FlowDrafter(gateway),
+                () => "test-model");
+            var shell = new ShellViewModel(library, setup, host, wizard);
+            var router = new PcShellCommandRouter(shell);
+            var epoch = Guid.NewGuid();
+            PcRequest MakeDrop() => new(Guid.NewGuid(), epoch, 1, PcCommand.WizardDropFolder, null);
+
+            // 1. No host-staged folder -> rejected
+            Assert.Null(router.Dispatch(MakeDrop()));
+            Assert.NotSame(wizard, shell.Current);
+            Assert.Equal(string.Empty, wizard.FolderPath);
+
+            // 2. Non-existent path or plain file -> rejected
+            router.SetPendingHostDropFolder(Path.Combine(tempRoot, "missing-dir"));
+            Assert.Null(router.Dispatch(MakeDrop()));
+            Assert.NotSame(wizard, shell.Current);
+            Assert.Equal(string.Empty, wizard.FolderPath);
+
+            router.SetPendingHostDropFolder(dropFile);
+            Assert.Null(router.Dispatch(MakeDrop()));
+            Assert.NotSame(wizard, shell.Current);
+            Assert.Equal(string.Empty, wizard.FolderPath);
+
+            // 3. Real host-staged directory -> accepted, opens wizard, consumed once
+            router.SetPendingHostDropFolder(dropDir);
+            var receipt = Assert.IsType<PcCommandReceipt>(router.Dispatch(MakeDrop()));
+            Assert.True(receipt.Accepted);
+            Assert.Equal(nameof(PcCommand.WizardDropFolder), receipt.Command);
+            Assert.Same(wizard, shell.Current);
+            Assert.Equal(dropDir, wizard.FolderPath);
+
+            // 4. Subsequent dispatch without re-staging -> rejected
+            Assert.Null(router.Dispatch(MakeDrop()));
+            Assert.Equal(dropDir, wizard.FolderPath);
         }
         finally
         {

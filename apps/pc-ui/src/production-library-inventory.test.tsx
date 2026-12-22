@@ -122,7 +122,7 @@ describe('PC 剧本详情页导入清单、BGM 与勘误', () => {
       },
     )
 
-    const detailBtn = await screen.findByRole('button', { name: /详情/ })
+    const detailBtn = await screen.findByRole('button', { name: '看原件' })
     fireEvent.click(detailBtn)
 
     // 概览页只显示「官方勘误」入口按钮，不直接挤压简介
@@ -190,7 +190,7 @@ describe('PC 剧本详情页导入清单、BGM 与勘误', () => {
   it('BGM 无曲目时显示「未登记官方歌单」', async () => {
     mountWithInventory(undefined)
 
-    const detailBtn = await screen.findByRole('button', { name: /详情/ })
+    const detailBtn = await screen.findByRole('button', { name: '看原件' })
     fireEvent.click(detailBtn)
 
     fireEvent.click(await screen.findByRole('tab', { name: 'BGM' }))
@@ -201,7 +201,7 @@ describe('PC 剧本详情页导入清单、BGM 与勘误', () => {
   it('旧包无清单时正常加载并显示「旧版导入，无清单」', async () => {
     mountWithInventory(undefined)
 
-    const detailBtn = await screen.findByRole('button', { name: /详情/ })
+    const detailBtn = await screen.findByRole('button', { name: '看原件' })
     fireEvent.click(detailBtn)
 
     const tab = await screen.findByRole('tab', { name: '导入清单' })
