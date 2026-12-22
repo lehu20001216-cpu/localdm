@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PersonalTimelineStore } from '../../data/personalTimelineStore';
+import { SharedBoardStore, type SharedBoardStroke } from '../../data/sharedBoardStore';
 import { MiniGameLobby } from '../../features/minigames/lobby/MiniGameLobby';
 import { getGameById } from '../../features/minigames/registry';
 import type { GameId } from '../../features/minigames/types';
@@ -14,6 +15,7 @@ import { V2Provider } from '../../v2/theme';
 import { T } from '../kit';
 import type { ContentBox } from '../pageFlip';
 import type { Tone } from '../Reader';
+import { Board, type BoardProps, type BoardTab } from '../Board';
 import type { Clue } from '../clueLayout';
 import { Clues } from '../Clues';
 import { PickView, type PickRole, type PickViewProps } from '../Pick';
@@ -29,6 +31,7 @@ import { useV3 } from '../theme';
  * one 一页一页、missing 图没到、cover 封面、notes 便签、errata 勘误、none 一页都没有、big 很厚的本。
  * 线索：t20、t21、t22、t23、t24、t25、t26、t55 换一本，clue-many 一组很多，clue-none 没有卡。
  * 时间线：t39、t40 写一格、line-none 刚开局、line-many 列多人多，打字、连格、挂线索都有。
+ * 黑板：t36、t37，t38 点「更多」，board-none 空的，board-many 贴了很多，board-off 没传上去。
  * 选角：t05、t06、t07、t54 换一本，pick-taken 有人了，pick-off 可接管，pick-back 被请回来，pick-many 人多，pick-bare 什么图都没有，pick-full 人齐了。
  * 小游戏：t48、t48-in 开本以后，t49 或 play-sudoku、play-minesweeper、play-match3、play-spider。
  * 另加 &tone=night 换纸色、&stage=failed 换导出状态、&day=1 亮灯。
@@ -52,7 +55,7 @@ export default function Demo() {
   useEffect(() => { void ensureLocalFonts().finally(() => setReady(true)); }, []);
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <SafeAreaProvider>{ready && <V2Provider dark={query.get('day') !== '1'} glass="solid" reduced={query.get('still') === '1'} rail>{/^(t0[567]|t54|pick)/.test(state) ? <Pick /> : /^(t2[0-6]|t55|clue)/.test(state) ? <Look /> : /^(t39|t40|line)/.test(state) ? <Line /> : /^(t48|t49|play)/.test(state) ? <Play /> : <Read />}</V2Provider>}</SafeAreaProvider>
+      <SafeAreaProvider>{ready && <V2Provider dark={query.get('day') !== '1'} glass="solid" reduced={query.get('still') === '1'} rail>{/^(t3[678]|board)/.test(state) ? <Slate /> : /^(t0[567]|t54|pick)/.test(state) ? <Pick /> : /^(t2[0-6]|t55|clue)/.test(state) ? <Look /> : /^(t39|t40|line)/.test(state) ? <Line /> : /^(t48|t49|play)/.test(state) ? <Play /> : <Read />}</V2Provider>}</SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }
@@ -225,3 +228,58 @@ function Line() {
 }
 const demoImage = (id: string, side: 'front' | 'back') => file(`${id.split('x')[0]}-${side === 'back' ? 'b' : 'f'}`);
 const demoGroup = (key: string) => GROUPS.find(g => g[0] === key)?.[1] ?? key;
+
+// ---------- 黑板 ----------
+const wave = (id: string, author: string, color: string, points: readonly (readonly [number, number])[]): SharedBoardStroke => ({
+  id, authorRoleId: author, color, width: 3.2, highlighter: false, boundElementId: null,
+  points: points.slice(1).flatMap(([x, y], i) => Array.from({ length: 12 }, (_, k) => { const [a, b] = points[i]!, t = k / 12, e = t * t * (3 - 2 * t); return { x: 5600 + a + (x - a) * t, y: 5700 + b + (y - b) * e, timeOffset: 0 }; })),
+}) as SharedBoardStroke;
+const boards = { shared: new SharedBoardStore(), mine: new SharedBoardStore() };
+const theirs = new Set<string>();
+const boardsReady = (async () => {
+  await boards.shared.bind('demo', 'r0', Date.now());
+  await boards.mine.bind('demo-mine', 'r0', Date.now());
+  if (state === 'board-none') return;
+  const card = (store: SharedBoardStore, id: string, x: number, y: number, width: number) => store.addCardReference({ cardId: id, sourceLabel: '案发现场', x: 5600 + x, y: 5700 + y, width, height: width / 0.71 })!;
+  const note = (store: SharedBoardStore, text: string, x: number, y: number, width: number) => store.addTextBox({ text, x: 5600 + x, y: 5700 + y, width, height: 60 })!;
+  card(boards.shared, 'c5-0', 0, 0, 200);
+  theirs.add(card(boards.shared, 'c4-1', 440, 10, 190).id);
+  note(boards.shared, '门是从里面开的，那锁是谁换的？', 350, 370, 230);
+  theirs.add(note(boards.shared, '十点二十，两个人的说法对不上', 700, 370, 210).id);
+  if (state === 'board-many') for (let i = 0; i < 24; i++) {
+    const el = i % 3 ? note(boards.shared, ['她没说去过二楼', '再问一次钥匙的事，上次的回答和门卫说的不一样，要对一下是哪天', '灯是谁关的'][i % 3]!, (i % 8) * 270, 620 + Math.floor(i / 8) * 330, 220) : card(boards.shared, i === 9 ? '收回了' : `c5-${i % 7}`, (i % 8) * 270, 600 + Math.floor(i / 8) * 330, 190);
+    if (i % 2) theirs.add(el.id);
+  }
+  note(boards.mine, '我没说去过二楼，先别让人看见这张', 0, 0, 260);
+  boards.mine.addSticker({ imageDataUri: String((file('本0-2') as { uri: string }).uri), sourceLabel: '角色本 第 3 页', sourcePage: 3, x: 5600, y: 5900, width: 260, height: 190 });
+  card(boards.mine, 'c0-0', 370, -20, 230);
+})();
+const OTHERS = [wave('a', 'r2', '#f4f1e6', [[210, 140], [330, 110], [440, 148]]), wave('b', 'r3', '#f5d76e', [[620, 220], [680, 290], [650, 390]]), wave('c', 'r2', '#f4f1e6', [[180, 260], [240, 380], [350, 430]])];
+
+function Slate() {
+  const [, bump] = useState(0);
+  const [tab, setTab] = useState<BoardTab>(state === 't37' ? 'mine' : 'shared');
+  const [tip, setTip] = useState<BoardProps['tip']>(query.get('tip') ? { text: query.get('tip')! } : null);
+  const [ready, setReady] = useState(false), [clip, setClip] = useState<string | null>(null);
+  useEffect(() => { void boardsReady.then(() => setReady(true)); const off = [boards.shared, boards.mine].map(b => b.subscribe(() => bump(n => n + 1))); return () => off.forEach(f => f()); }, []);
+  if (!ready) return null;
+  const board = boards[tab], shared = tab === 'shared';
+  const items = board.elements.map(x => (theirs.has(x.id) ? { ...x, authorRoleId: 'r2' } : x));
+  return (
+    <Board tab={tab} onTab={setTab} tip={tip} page={3} clues={CLUES} image={demoImage} groupName={demoGroup}
+      frame={{ onSection: noop, fresh: ['talk'], seat: { name: '小野', avatar: file('脸-0'), admin: false }, onSeat: noop, onDevices: noop,
+        phase: { number: 2, name: '第一轮搜证，你还能查三次' }, onPhase: noop, network: state === 'board-off' ? 'offline' : 'online', onReconnect: noop, onSettings: noop }}
+      people={state === 'board-none' ? [] : CAST.slice(1, state === 'board-many' ? 6 : 3).map((x, i) => ({ ...x, writing: i === 1 && state !== 'board-many' }))}
+      sync={state === 'board-off' ? { text: '3 处没传上去，连上后自动补', onRetry: query.get('retry') ? noop : undefined } : null}
+      currentRoleId="r0" items={items} ownStrokes={board.ownStrokes} otherStrokes={shared && state !== 'board-none' ? OTHERS : []} canUndo={board.canUndo} canRedo={board.canRedo}
+      resolveRoleName={id => CAST.find(x => x.id === id)?.name ?? id}
+      resolveCardDisplay={id => ({ card: id === '收回了' ? null : { cardId: id, displayName: '案发现场', hasBack: false } as never, view: { showBack: id !== 'c5-4' } as never, frontUri: String((demoImage(id, 'front') as { uri: string }).uri), backUri: null })}
+      hasClipboardItem={!!clip || !!query.get('clip')} onCopyElement={x => { setClip(x.text ?? '卡'); setTip({ text: '已复制，两块黑板都能贴' }); }} onCopyLasso={noop} onPasteAt={(x, y) => board.addTextBox({ text: clip ?? '贴过来的字', x, y })}
+      onPasteText={(text, at) => board.addTextBox({ text, ...at, autoWidth: true })} onCommitStroke={(points, color) => board.commitStroke({ points, color })} onEraseAt={(x, y) => board.eraseOwnStrokesAt(x, y)}
+      onDeleteStroke={id => board.deleteOwnStroke(id)} onMoveElement={(id, x, y) => board.moveElement(id, x, y)} onResizeElement={(id, at, auto) => board.resizeElement(id, at, auto)}
+      onCreateTextBox={(rect, autoWidth) => board.addTextBox({ text: '', ...rect, autoWidth })?.id ?? null} onUpdateElementText={(id, text) => board.updateElementText(id, text)} onDeleteElement={id => board.deleteElement(id)}
+      onMoveLasso={(sel, dx, dy) => board.moveLassoSelection(sel, dx, dy)} onOpenCard={noop} onJumpToSource={noop} onUndo={() => board.undo()} onRedo={() => board.redo()} onWriting={noop} onSaveImage={noop}
+      onClear={() => { board.clearMine(); setTip({ text: '清掉了', onUndo: () => { board.undo(); setTip(null); } }); }}
+      onClue={(clue, at) => board.addCardReference({ cardId: clue.id, sourceLabel: demoGroup(clue.group), x: at.x - 100, y: at.y - 140, width: 200, height: 282 })} />
+  );
+}

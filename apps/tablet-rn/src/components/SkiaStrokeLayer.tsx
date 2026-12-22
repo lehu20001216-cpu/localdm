@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { Canvas, Path, Skia } from '@shopify/react-native-skia';
+import { Canvas, Group, Path, Skia } from '@shopify/react-native-skia';
 import type { BoardStrokePoint } from '../data/personalBoardStore';
 import type { SharedBoardStroke } from '../data/sharedBoardStore';
 import {
@@ -13,6 +13,8 @@ export interface SkiaStrokeLayerProps {
   testID?: string;
   width: number;
   height: number;
+  /** 屏幕位置 = 画布位置 * k + (x, y) */
+  view: { x: number; y: number; k: number };
   strokes: readonly SharedBoardStroke[];
   opacity?: number;
   livePoints?: readonly BoardStrokePoint[];
@@ -54,6 +56,7 @@ export function SkiaStrokeLayer({
   testID,
   width,
   height,
+  view,
   strokes,
   opacity = 1,
   livePoints,
@@ -106,6 +109,7 @@ export function SkiaStrokeLayer({
   return (
     <View testID={testID} pointerEvents="none" style={[StyleSheet.absoluteFill, { width, height }]}>
       <Canvas style={{ width, height }}>
+        <Group transform={[{ translateX: view.x }, { translateY: view.y }, { scale: view.k }]}>
         {renderedStrokes.map((item) => (
           <Path
             key={item.id}
@@ -145,6 +149,7 @@ export function SkiaStrokeLayer({
             />
           </>
         ) : null}
+        </Group>
       </Canvas>
     </View>
   );

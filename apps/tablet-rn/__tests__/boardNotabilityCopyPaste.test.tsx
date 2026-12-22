@@ -55,7 +55,7 @@ jest.mock('../src/data/nativeBridge', () => ({
     applyStrokes: jest.fn(async () => true),
     clearCanvas: jest.fn(async () => true),
     syncUndoState: jest.fn(async () => true),
-    scrollToPoint: jest.fn(async () => true),
+    showRect: jest.fn(async () => true),
   },
 }));
 jest.mock('expo-modules-core', () => ({
@@ -111,11 +111,12 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, createAnimatedComponent: (C: unknown) => C },
-    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
+    Easing: { bezier: () => ({}), inOut: () => ({}), out: () => ({}), cubic: () => ({}), linear: () => ({}) },
     Extrapolation: { CLAMP: 'clamp' },
     ReduceMotion: { Never: 'never' },
     interpolate: (v: number) => v,
     useSharedValue: (v: number) => ({ value: v }),
+    useDerivedValue: (f: () => unknown) => ({ value: f() }),
     useAnimatedStyle: (fn: () => unknown) => fn(),
     useAnimatedProps: () => ({}),
     useAnimatedReaction: () => {},
@@ -157,6 +158,7 @@ jest.mock('react-native', () => {
     Pressable,
     TouchableOpacity: Pressable,
     ScrollView,
+    KeyboardAvoidingView: View,
     TextInput,
     Image,
     Modal,
@@ -243,6 +245,8 @@ async function setupMockApp() {
         {
           cardId: 'card-timeline-1',
           displayName: '时间线卡一',
+          groupName: '一层',
+          sourceOrder: 1,
           isAvailable: true,
           hasBack: false,
         },
@@ -306,7 +310,10 @@ describe('黑板精确复制粘贴（复现粘贴内容不对）', () => {
         );
       });
 
-      const pasteBtn = container.querySelector('[data-testid="personal-board-paste-btn"]') as HTMLElement | null;
+      await act(async () => {
+        (container.querySelector('[data-testid="shared-tool-more"]') as HTMLElement).click();
+      });
+      const pasteBtn = container.querySelector('[data-testid="shared-tool-paste"]') as HTMLElement | null;
       expect(pasteBtn).not.toBeNull();
       await act(async () => {
         pasteBtn!.click();
@@ -429,7 +436,7 @@ describe('黑板精确复制粘贴（复现粘贴内容不对）', () => {
     // 统一缩放范围
     expect(clampBoardZoom(0.1)).toBe(BOARD_MIN_ZOOM);
     expect(clampBoardZoom(5.0)).toBe(BOARD_MAX_ZOOM);
-    expect(BOARD_MIN_ZOOM).toBe(0.5);
+    expect(BOARD_MIN_ZOOM).toBe(0.2);
     expect(BOARD_MAX_ZOOM).toBe(3.0);
   });
 

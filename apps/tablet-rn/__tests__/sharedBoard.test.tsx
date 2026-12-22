@@ -30,7 +30,7 @@ const mockBoardCanvasBridge = {
   applyStrokes: jest.fn(async () => true),
   clearCanvas: jest.fn(async () => true),
   syncUndoState: jest.fn(async () => true),
-  scrollToPoint: jest.fn(async () => true),
+  showRect: jest.fn(async () => true),
 };
 
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
@@ -101,9 +101,12 @@ jest.mock('expo-glass-effect', () => ({
   isLiquidGlassAvailable: () => false,
 }));
 jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
-jest.mock('expo-image', () => ({
-  Image: Object.assign(() => null, { prefetch: jest.fn(async () => true) }),
-}));
+jest.mock('expo-image', () => {
+  const R = require('react');
+  const Image = ({ testID, source }: Record<string, any>) =>
+    R.createElement('img', { 'data-testid': testID, src: source?.uri ?? '', 'data-headers': source?.headers ? JSON.stringify(source.headers) : '' });
+  return { Image: Object.assign(Image, { prefetch: jest.fn(async () => true) }) };
+});
 jest.mock('react-native-svg', () => {
   const R = require('react');
   const box = ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
@@ -152,11 +155,12 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, createAnimatedComponent: (C: unknown) => C },
-    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
+    Easing: { bezier: () => ({}), inOut: () => ({}), out: () => ({}), cubic: () => ({}), linear: () => ({}) },
     Extrapolation: { CLAMP: 'clamp' },
     ReduceMotion: { Never: 'never' },
     interpolate: (v: number) => v,
     useSharedValue: (v: number) => ({ value: v }),
+    useDerivedValue: (f: () => unknown) => ({ value: f() }),
     useAnimatedStyle: (fn: () => unknown) => fn(),
     useAnimatedProps: () => ({}),
     useAnimatedReaction: () => {},
@@ -211,6 +215,7 @@ jest.mock('react-native', () => {
     Pressable,
     TouchableOpacity: Pressable,
     ScrollView,
+    KeyboardAvoidingView: View,
     TextInput,
     Image,
     Modal,
@@ -604,12 +609,12 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
       root.render(React.createElement(BoardScreen));
     });
 
-    // 默认进入「我的」页，且切换顺序为「我的」在左、「共享」在右
+    // 默认进入「我的」页，且切换顺序按第三版：「大家的」在左、「我的」在右
     const subTabBar = container.querySelector('[data-testid="board-subtab-bar"]');
     const tabs = subTabBar ? Array.from(subTabBar.querySelectorAll('[data-testid^="board-subtab-"]')) : [];
     expect(tabs.map((el: any) => el.getAttribute('data-testid'))).toEqual([
-      'board-subtab-mine',
       'board-subtab-shared',
+      'board-subtab-mine',
     ]);
     expect(container.querySelector('[data-testid="board-mine-container"]')).not.toBeNull();
     expect(container.textContent).toContain('我的私人记录');
@@ -621,16 +626,17 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
       sharedBtn.click();
     });
 
-    // Bare online viewer avatars rendered without bordered pill or count label
+    // 只列别的在看的人，不写人数
     expect(container.querySelector('[data-testid="shared-board-viewers"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="shared-board-viewer-role-a"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="shared-board-viewer-role-a"]')).toBeNull();
     expect(container.querySelector('[data-testid="shared-board-viewer-role-b"]')).not.toBeNull();
     expect(container.textContent).not.toContain('2 人在看');
     // Live clue card rendered
-    expect(container.textContent).toContain('书房钥匙');
-    // Author attribution badges rendered
-    expect(container.querySelector(`[data-testid="shared-board-author-${ownNote!.id}"]`)?.textContent).toBe('我写的');
-    expect(container.querySelector('[data-testid="shared-board-author-el-other-1"]')?.textContent).toBe('陈管家 写的');
+    expect(container.querySelector('[data-testid^="shared-card-live-"]')).not.toBeNull();
+    // 自己写的靠纸色认，不署名；别人写的署名
+    expect(container.querySelector(`[data-testid="shared-board-element-${ownNote!.id}"]`)).not.toBeNull();
+    expect(container.querySelector(`[data-testid="shared-board-author-${ownNote!.id}"]`)).toBeNull();
+    expect(container.querySelector('[data-testid="shared-board-author-el-other-1"]')?.textContent).toBe('陈管家');
 
     // Recall card-1 -> renders「已收回」
     mockApp.catalog.cards = [];
@@ -639,14 +645,13 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
     });
     expect(container.textContent).toContain('已收回');
 
-    // Toggle to「我的」sub-tab -> embeds Batch 2 PersonalBoardPanel with same store data
+    // Toggle to「我的」sub-tab
     const mineBtn = container.querySelector('[data-testid="board-subtab-mine"]') as HTMLElement;
     expect(mineBtn).not.toBeNull();
     await act(async () => {
       mineBtn.click();
     });
     expect(container.querySelector('[data-testid="board-mine-container"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="personal-board-panel"]')).not.toBeNull();
     expect(container.textContent).toContain('我的私人记录');
 
     await act(async () => {
@@ -693,12 +698,11 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
         null,
         React.createElement(SharedBoardCanvas, {
           currentRoleId: 'role-a',
-          elements: [],
+          items: [],
           ownStrokes,
           otherStrokes,
           toolMode: 'pen',
           penColor: '#f4f1e6',
-          zoomScale: 1,
           hasClipboardItem: false,
           lassoSelection: null,
           resolveRoleName: (r) => r,
@@ -848,7 +852,7 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
     expect(store.elements.map((e) => e.id)).toContain('el-remote-11');
   });
 
-  test('P0-4: iOS native SharedBoardCanvas aligns events, sticker/card DTOs, toolPicker, syncUndoState, and lasso mode', async () => {
+  test('P0-4: iOS native SharedBoardCanvas aligns events, sticker/card DTOs, pen tool, syncUndoState, and lasso mode', async () => {
     mockPlatformOS = 'ios';
     mockNativeBoardAvailable = true;
 
@@ -922,13 +926,11 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
         null,
         React.createElement(SharedBoardCanvas, {
           currentRoleId: 'role-a',
-          elements,
+          items: elements,
           ownStrokes: [],
           otherStrokes: [],
           toolMode,
           penColor: '#f4f1e6',
-          zoomScale: 1,
-          showToolPicker: true,
           canUndo: true,
           canRedo: false,
           hasClipboardItem: true,
@@ -973,20 +975,25 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
     });
 
     expect(mockLastNativeBoardProps).not.toBeNull();
-    expect(mockLastNativeBoardProps!.showToolPicker).toBe(true);
+    expect(mockLastNativeBoardProps!.tool).toBe('pen');
+    expect(mockLastNativeBoardProps!.penColor).toBe('#f4f1e6');
+    // 黑板只认笔
+    expect(mockLastNativeBoardProps!.allowFingerDrawing).toBe(false);
     expect(mockLastNativeBoardProps!.readOnly).toBe(false);
     expect(mockBoardCanvasBridge.syncUndoState).toHaveBeenCalledWith(expect.any(String), true, false);
 
     // Sticker kind must stay 'sticker' (not 'capture'); cards carry imageDataUri/showBack/recalled
     const parsedElements = JSON.parse(mockLastNativeBoardProps!.elementsJson);
     expect(parsedElements[0].kind).toBe('sticker');
-    expect(parsedElements[0].canDelete).toBe(true);
+    expect(parsedElements[0].own).toBe(true);
+    expect(parsedElements[0].authorLabel).toBeUndefined();
     expect(parsedElements[1]).toMatchObject({
       kind: 'card',
       imageDataUri: 'http://host/back.png',
       showBack: true,
       recalled: false,
-      canDelete: false,
+      own: false,
+      authorLabel: '陈管家',
     });
     expect(parsedElements[2]).toMatchObject({
       kind: 'card',
@@ -1010,10 +1017,12 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
     });
     expect(onSyncNativeOwnStrokes).toHaveBeenCalledTimes(1);
 
-    // onElementDeleteRequested allows own, blocks other
+    // 自己放的按住能拿掉
     await act(async () => {
-      mockLastNativeBoardProps!.onElementDeleteRequested({ nativeEvent: { id: 'el-text-other' } });
-      mockLastNativeBoardProps!.onElementDeleteRequested({ nativeEvent: { id: 'el-sticker-1' } });
+      mockLastNativeBoardProps!.onElementLongPress({ nativeEvent: { id: 'el-sticker-1', x: 60, y: 70 } });
+    });
+    await act(async () => {
+      (container.querySelector('[data-testid="shared-board-menu-delete"]') as HTMLElement).click();
     });
     expect(onDeleteElement).toHaveBeenCalledTimes(1);
     expect(onDeleteElement).toHaveBeenCalledWith('el-sticker-1');
@@ -1022,7 +1031,7 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
     await act(async () => {
       mockLastNativeBoardProps!.onElementJumpSource({ nativeEvent: { id: 'el-sticker-1' } });
     });
-    expect(onJumpToSource).toHaveBeenCalledWith(elements[0]);
+    expect(onJumpToSource).toHaveBeenCalledWith(expect.objectContaining({ id: 'el-sticker-1', sourcePage: 2 }));
 
     // onElementSelected opens live card or opens text editor (including others' text!)
     await act(async () => {
@@ -1040,6 +1049,7 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
       mockLastNativeBoardProps!.onElementLongPress({ nativeEvent: { id: 'el-text-other', x: 90, y: 100 } });
     });
     expect(container.querySelector('[data-testid="shared-board-attribution-menu"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="shared-board-attribution-author"]')?.textContent).toBe('陈管家写的');
     expect(container.querySelector('[data-testid="shared-board-menu-delete"]')).toBeNull();
 
     await act(async () => {
@@ -1052,19 +1062,18 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
     });
     expect(onPasteAt).toHaveBeenCalledWith(120, 140);
 
-    // Switching to lasso mode disables PencilKit drawing & toolPicker and mounts lasso overlay
+    // Switching to lasso mode disables PencilKit drawing and mounts lasso overlay
     await act(async () => {
       root.render(renderNative('lasso'));
     });
     expect(mockLastNativeBoardProps!.readOnly).toBe(true);
-    expect(mockLastNativeBoardProps!.showToolPicker).toBe(false);
     expect(container.querySelector('[data-testid="shared-board-native-lasso-overlay"]')).not.toBeNull();
 
-    // 默认浏览模式不弹苹果笔工具栏，否则它停靠在底部盖住导航
+    // 看的时候拿起笔照样能写
     await act(async () => {
       root.render(renderNative('scroll'));
     });
-    expect(mockLastNativeBoardProps!.showToolPicker).toBe(false);
+    expect(mockLastNativeBoardProps!.readOnly).toBe(false);
 
     await act(async () => {
       root.unmount();
@@ -1450,12 +1459,11 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
           null,
           React.createElement(SharedBoardCanvas, {
             currentRoleId: 'role-a',
-            elements: [],
+            items: [],
             ownStrokes: [],
             otherStrokes: [],
             toolMode: 'lasso',
             penColor: '#f4f1e6',
-            zoomScale: 1,
             hasClipboardItem: false,
             lassoSelection: {
               rect: { x: 100, y: 120, width: 220, height: 180 },
@@ -1542,12 +1550,11 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
         null,
         React.createElement(SharedBoardCanvas, {
           currentRoleId: 'role-a',
-          elements,
+          items: elements,
           ownStrokes: [],
           otherStrokes: [],
           toolMode: 'lasso',
           penColor: '#f4f1e6',
-          zoomScale: 1,
           hasClipboardItem: false,
           lassoSelection,
           resolveRoleName: (r) => r,
@@ -1594,7 +1601,7 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
     await act(async () => {
       drawCfg.onPanResponderRelease();
     });
-    expect(onSelectLasso).toHaveBeenCalledWith({ x: 300, y: 150, width: 200, height: 100 });
+    expect(onSelectLasso).toHaveBeenCalledWith(expect.objectContaining({ rect: { x: 300, y: 150, width: 200, height: 100 } }));
 
     // Render with committed world lassoSelection and verify viewport positioning & scaled drag delta
     await act(async () => {
@@ -1722,7 +1729,7 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
           null,
           React.createElement(SharedBoardCanvas, {
             currentRoleId: 'role-a',
-            elements: [
+            items: [
               {
                 id: 'el-timeline-text',
                 kind: 'text',
@@ -1755,7 +1762,6 @@ describe('Batch 3: SharedBoardStore & SharedBoard UI', () => {
             otherStrokes: [],
             toolMode: 'scroll',
             penColor: '#f4f1e6',
-            zoomScale: 1,
             hasClipboardItem: false,
             lassoSelection: null,
             resolveRoleName: () => '林医生',

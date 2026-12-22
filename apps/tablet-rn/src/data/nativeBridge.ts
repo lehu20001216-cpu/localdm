@@ -342,9 +342,8 @@ export interface BoardCanvasNativeModule {
   exportStrokes?(instanceId?: string | null): Promise<{ json: string; strokeCount: number; pointCount: number }>;
   applyStrokes?(instanceId: string | null, json: string): Promise<{ applied: boolean; strokeCount: number; pointCount: number }>;
   syncUndoState?(instanceId: string | null, canUndo: boolean, canRedo: boolean): Promise<void>;
-  setToolPickerVisible?(instanceId: string | null, visible: boolean): Promise<void>;
   clearCanvas?(instanceId?: string | null): Promise<void>;
-  scrollToPoint?(instanceId: string | null, x: number, y: number): Promise<void>;
+  showRect?(instanceId: string | null, x: number, y: number, width: number, height: number): Promise<void>;
 }
 
 let cachedBoardCanvas: BoardCanvasNativeModule | null | undefined;
@@ -389,15 +388,6 @@ export const BoardCanvasBridge = {
       // ignore
     }
   },
-  async setToolPickerVisible(instanceId: string, visible: boolean): Promise<void> {
-    const mod = getNativeBoardCanvasModule();
-    if (!mod?.setToolPickerVisible) return;
-    try {
-      await mod.setToolPickerVisible(instanceId, visible);
-    } catch {
-      // ignore
-    }
-  },
   async clearCanvas(instanceId = 'personal'): Promise<void> {
     const mod = getNativeBoardCanvasModule();
     if (!mod?.clearCanvas) return;
@@ -407,11 +397,12 @@ export const BoardCanvasBridge = {
       // ignore
     }
   },
-  async scrollToPoint(instanceId: string, x: number, y: number): Promise<void> {
+  /** 让这一块露在眼前，不放大到超过原大 */
+  async showRect(instanceId: string, r: { x: number; y: number; width: number; height: number }): Promise<void> {
     const mod = getNativeBoardCanvasModule();
-    if (!mod?.scrollToPoint) return;
+    if (!mod?.showRect) return;
     try {
-      await mod.scrollToPoint(instanceId, x, y);
+      await mod.showRect(instanceId, r.x, r.y, r.width, r.height);
     } catch {
       // ignore
     }
