@@ -524,4 +524,96 @@ describe('命令重试安全、选书栅栏、设置串行与 MinerU 探测',()=
       q.adapter.dispose()
     }
   })
+
+  it('兼容并校验 v3 原件扩展字段（previewAudioUrl、groupName、handbookSources、truthSources、roleBookSources）',async()=>{
+    const {adapter,sent,receive}=setup()
+    const book={packageId:'pkg-v3',packageVersion:'1.0',identity:'a'.repeat(64)}
+    try {
+      const previewPromise=adapter.previewLibrary(book)
+      await flushMicrotasks()
+      receive({
+        version:1,
+        requestId:sent[0].requestId,
+        epoch,
+        revision:1,
+        ok:true,
+        data:{
+          key:book,
+          title:'扩展测试剧本',
+          playerCount:6,
+          canStart:true,
+          materialCount:3,
+          synopsis:'公开简介',
+          roles:[{name:'甲',description:'甲简介'}],
+          phases:[{title:'开场'}],
+          bgmSummary:{
+            tracks:[
+              {order:1,title:'有效曲',artist:'乐师',matchedAudioPath:'audio/a.mp3',previewAudioUrl:'/audio/library/pkg-v3/'+'a'.repeat(64)+'/1',usedInPhases:['开场'],isUnused:false},
+              {order:2,title:'缺音频曲',artist:null,matchedAudioPath:null,previewAudioUrl:null,usedInPhases:[],isUnused:true},
+            ],
+            unmatchedTrackTitles:['缺音频曲'],
+          },
+        },
+      })
+      const previewResult=await previewPromise
+      expect(previewResult.bgmSummary?.tracks[0].previewAudioUrl).toBe('/audio/library/pkg-v3/'+'a'.repeat(64)+'/1')
+      expect(previewResult.bgmSummary?.tracks[1].previewAudioUrl).toBeNull()
+
+      // 非 /audio/library/ 前缀的试听地址必须被 fail-closed 拒绝
+      const badPreviewPromise=adapter.previewLibrary(book)
+      await flushMicrotasks()
+      receive({
+        version:1,
+        requestId:sent[1].requestId,
+        epoch,
+        revision:1,
+        ok:true,
+        data:{
+          key:book,
+          title:'扩展测试剧本',
+          playerCount:6,
+          canStart:true,
+          materialCount:3,
+          synopsis:'公开简介',
+          roles:[{name:'甲',description:'甲简介'}],
+          phases:[{title:'开场'}],
+          bgmSummary:{
+            tracks:[
+              {order:1,title:'非法外链曲',artist:null,matchedAudioPath:'audio/b.mp3',previewAudioUrl:'https://evil.example/b.mp3',usedInPhases:[],isUnused:true},
+            ],
+            unmatchedTrackTitles:[],
+          },
+        },
+      })
+      await expect(badPreviewPromise).rejects.toThrow('invalid-response')
+
+      const introPromise=adapter.getIntroReview(book)
+      await flushMicrotasks()
+      receive({
+        version:1,
+        requestId:sent[2].requestId,
+        epoch,
+        revision:1,
+        ok:true,
+        data:{
+          key:book,
+          synopsisText:'公开简介',
+          synopsisStatus:'confirmed',
+          synopsisSources:[{fileId:'f-syn',fileName:'手册.pdf',pageNumber:1}],
+          handbookSources:[{fileId:'f-hb',fileName:'组织者手册.pdf',pageNumber:1},{fileId:'f-hb',fileName:'组织者手册.pdf',pageNumber:2}],
+          truthSources:[{fileId:'f-tr',fileName:'真相手册.pdf',pageNumber:1}],
+          roleBookSources:[{fileId:'f-rb',fileName:'甲角色本.pdf',pageNumber:1,groupName:'甲'}],
+          clueSources:[{fileId:'f-cl',fileName:'线索卡.pdf',pageNumber:1,groupName:'第一轮搜证'}],
+          roles:[{roleId:'r1',displayName:'甲',description:'甲简介',status:'confirmed',imageUrl:null,sources:[]}],
+        },
+      })
+      const introResult=await introPromise
+      expect(introResult.handbookSources).toHaveLength(2)
+      expect(introResult.truthSources).toHaveLength(1)
+      expect(introResult.roleBookSources?.[0].groupName).toBe('甲')
+      expect(introResult.clueSources?.[0].groupName).toBe('第一轮搜证')
+    } finally {
+      adapter.dispose()
+    }
+  })
 })

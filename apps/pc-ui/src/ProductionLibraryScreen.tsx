@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, MutableRefObject } from 'react'
 import { playUiSound } from './ui-sound'
 import {
   libraryRowKey,
@@ -13,14 +12,43 @@ import {
   writePersistedPeople,
   writePersistedSelection,
 } from './shelf-layout'
+import { groupPhases } from './phase-groups'
 import { Library } from './v3/Library'
-import type { Book, BookAction, LibraryProps } from './v3/Library'
 import { fitScreen } from './v3/kit'
+import type { Book, BookAction, LibraryProps } from './v3/Library'
+import {
+  ErrataSheet,
+  FilesTab,
+  FlowTab,
+  MusicTab,
+  Originals,
+  OverviewTab,
+  PagesTab,
+  PageViewer,
+  RoleSheet,
+  RolesTab,
+} from './v3/Originals'
+import type {
+  FileInfo,
+  Intro,
+  OriginalsTab,
+  Page,
+  PageKind,
+  Picture,
+  RoleInfo,
+  Song,
+  Stops,
+} from './v3/Originals'
 import { LibraryCoverPicker } from './LibraryCoverPicker'
-import { Dialog, DialogContent, DialogTitle } from './components/primitives/dialog'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/primitives/tabs'
-import type { PcIntroRoleReview, PcIntroSource, PcLibraryIntroReview, PcLibraryPreview, PcLibraryRow, PcRoleStagePlan } from './webview2-adapter'
-import type { WebView2Adapter } from './webview2-adapter'
+import type {
+  PcIntroRoleReview,
+  PcIntroSource,
+  PcInventoryEntry,
+  PcLibraryIntroReview,
+  PcLibraryPreview,
+  PcLibraryRow,
+  WebView2Adapter,
+} from './webview2-adapter'
 import type { PcActionRequest, PcQuarantinedPackage } from './pc-shell-contract'
 import { usePendingActions } from './usePendingActions'
 import {
@@ -29,39 +57,94 @@ import {
   setCachedIntroReview,
   useCachedSourcePreview,
 } from './useSourceThumbnails'
-import { BgmTracklistTab, ErrataOverlay, ImportInventoryTab } from './DetailSupplementalTabs'
-import './generated/v2-pc.css'
-import './styles/v2-detail-signed.css'
 
 type Run = (request: PcActionRequest) => Promise<boolean>
-type DrawerView = 'ov' | 'roles' | 'flow' | 'bgm' | 'inventory' | 'source'
-
-const cnDigits = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
-function cnNumber(value: number): string {
-  if (value <= 10) return cnDigits[value] ?? String(value)
-  if (value < 20) return '十' + (cnDigits[value - 10] ?? '')
-  return (cnDigits[Math.floor(value / 10)] ?? '') + '十' + (value % 10 ? (cnDigits[value % 10] ?? '') : '')
-}
-
-function statusLabel(status: 'confirmed' | 'pending' | 'missing' | undefined) {
-  return status === 'confirmed' ? '已公开' : status === 'pending' ? '待确认' : '待确认'
-}
-
-function V2Svg({ path, className = 'i li' }: { path: string; className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-      <g dangerouslySetInnerHTML={{ __html: path }} />
-    </svg>
-  )
-}
-
-const ICON_X = '<path d="M18 6 6 18" /><path d="m6 6 12 12" />'
-const ICON_PRV = '<path d="m15 18-6-6 6-6" />'
-const ICON_NX2 = '<path d="m9 18 6-6-6-6" />'
 
 const NO_ROWS: readonly PcLibraryRow[] = []
 export const CATALOG_LOAD_TIMEOUT_MS = 10_000
 export const PREVIEW_LOAD_TIMEOUT_MS = 10_000
+
+const INVENTORY_GROUP_ORDER = [
+  'Handbook',
+  'Role',
+  'ClueCard',
+  'Audio',
+  'CoverCandidate',
+  'RolePoster',
+  'Errata',
+  'BgmTracklist',
+  'BgmUsage',
+  'ReferenceLink',
+  'Excluded',
+] as const
+
+const INVENTORY_GROUP_LABELS: Record<string, string> = {
+  Pending: '待定用途',
+  Unused: '未用到',
+  Excluded: '被排除',
+  CoverCandidate: '封面候选',
+  RolePoster: '角色海报',
+  Errata: '勘误',
+  BgmTracklist: 'BGM 歌单',
+  BgmUsage: 'BGM 用法',
+  ReferenceLink: '参考链接',
+  Audio: '音频',
+  Handbook: '手册',
+  Role: '角色本',
+  ClueCard: '线索卡',
+}
+
+type OriginalPageRecord = {
+  id: string
+  kindId: 'roles' | 'clues' | 'handbook' | 'truth'
+  groupName: string
+  name: string
+  source: PcIntroSource
+  twoSided: boolean
+}
+
+type ViewerState = {
+  title: string
+  pages: readonly OriginalPageRecord[]
+  at: number
+  pair: boolean
+}
+
+function sourceCacheKey(fileId: string, pageNumber: number): string {
+  return `${fileId}::${pageNumber}`
+}
+
+function parseClueGroupName(source: PcIntroSource): string {
+  if (source.groupName && source.groupName.trim()) return source.groupName.trim()
+  const parts = source.fileName.split(' · ').map(part => part.trim()).filter(Boolean)
+  if (parts.length >= 3) return parts[1]
+  return ''
+}
+
+function formatClueLabel(source: PcIntroSource): string {
+  const parts = source.fileName.split(' · ').map(part => part.trim()).filter(Boolean)
+  if (parts.length >= 3) return parts.slice(2).join(' · ')
+  return source.fileName
+}
+
+function extractHandbookJumpPage(docs: readonly { plainText: string }[], totalHandbookPages: number): number | null {
+  if (totalHandbookPages <= 0) return null
+  for (const doc of docs) {
+    const match = doc.plainText.match(/手册\s*第\s*(\d+)\s*页/)
+    if (!match) continue
+    const page = Number(match[1])
+    if (Number.isInteger(page) && page >= 1 && page <= totalHandbookPages) {
+      return page
+    }
+  }
+  return null
+}
+
+function mapIntroStatus(status: 'confirmed' | 'pending' | 'missing' | undefined): Intro['status'] {
+  if (status === 'confirmed') return 'open'
+  if (status === 'pending') return 'wait'
+  return 'none'
+}
 
 export type ProductionLibraryActiveSession = Readonly<{
   title: string
@@ -97,13 +180,11 @@ export function ProductionLibrary({
   const rows = catalog ?? NO_ROWS
   const [selected, setSelected] = useState<PcLibraryRow | null>(null)
   const [people, setPeople] = useState<number>(() => readPersistedPeople() ?? 0)
-  const [failedCovers, setFailedCovers] = useState<Record<string, boolean>>({})
   const [allOpen, setAllOpen] = useState(false)
   const [previewCache, setPreviewCache] = useState<Record<string, PcLibraryPreview>>({})
   const [introReviewCache, setIntroReviewCache] = useState<Record<string, PcLibraryIntroReview>>(() => getIntroReviewSnapshot())
   const [localLastPlayed, setLocalLastPlayed] = useState<Record<string, number>>(() => readLocalLastPlayed())
   const [error, setError] = useState('')
-  const [avatarError, setAvatarError] = useState('')
   const [quarantinedCount, setQuarantinedCount] = useState(0)
   const [quarantinedPackages, setQuarantinedPackages] = useState<readonly PcQuarantinedPackage[]>([])
   const catalogReqRef = useRef(0)
@@ -114,28 +195,51 @@ export function ProductionLibrary({
   const previewTimeoutRef = useRef<number | null>(null)
   const previewRetryTimerRef = useRef<number | null>(null)
   const introRetryTimerRef = useRef<number | null>(null)
+
+  type DrawerView = 'detail' | 'source' | 'role' | 'errata' | 'cover'
+
   const [drawerOpen, setDrawerOpen] = useState(false)
-  const [view, setView] = useState<DrawerView>('ov')
+  const [tab, setTab] = useState<OriginalsTab>('over')
+  const [pageKind, setPageKind] = useState<string>('roles')
   const [coverOpen, setCoverOpen] = useState(false)
   const [errataOpen, setErrataOpen] = useState(false)
-  const [coverHost, setCoverHost] = useState<HTMLDivElement | null>(null)
   const [roleId, setRoleId] = useState<string | null>(null)
-  const [flowIndex, setFlowIndex] = useState(0)
+  const [viewer, setViewer] = useState<ViewerState | null>(null)
+  const [sourceImages, setSourceImages] = useState<Record<string, Picture>>({})
+  const inFlightSourcesRef = useRef(new Set<string>())
 
-  const drawerHostRef = useRef<HTMLDivElement | null>(null)
-  const bd1Ref = useRef<HTMLDivElement | null>(null)
-  const drawerCloseRef = useRef<HTMLButtonElement | null>(null)
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+  const [playingTrackOrder, setPlayingTrackOrder] = useState<number | null>(null)
+  const [musicError, setMusicError] = useState('')
+
+  const [narrow, setNarrow] = useState(() => (typeof window !== 'undefined' ? fitScreen(window.innerWidth, window.innerHeight).narrow : false))
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onResize = () => setNarrow(fitScreen(window.innerWidth, window.innerHeight).narrow)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
   const drawerTriggerRef = useRef<HTMLElement | null>(null)
-  const shouldFocusDrawerRef = useRef(false)
   const shouldReturnDrawerFocusRef = useRef(false)
-  const roleCardRefs = useRef<Record<string, HTMLButtonElement | null>>({})
-  const roleBackBtnRef = useRef<HTMLButtonElement | null>(null)
-  const pendingRoleFocusRef = useRef<string | null>(null)
-  const shouldFocusRoleDetailRef = useRef(false)
-  const sourceTrigger = useRef<HTMLButtonElement | null>(null)
-  const [sourceChip, setSourceChip] = useState<SourcePageEntry | null>(null)
-  const closeLightboxRef = useRef<(() => void) | null>(null)
   const prevResetNonceRef = useRef(resetDetailNonce ?? 0)
+
+  const stopAudio = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.onended = null
+      audioRef.current.onerror = null
+      try {
+        audioRef.current.pause()
+        audioRef.current.src = ''
+      } catch {
+        // ignore audio cleanup failures in headless environments
+      }
+      audioRef.current = null
+    }
+    setPlayingTrackOrder(null)
+  }, [])
+
+  useEffect(() => () => stopAudio(), [stopAudio])
 
   const clearCatalogTimers = useCallback(() => {
     if (catalogTimeoutRef.current !== null) {
@@ -186,6 +290,7 @@ export function ProductionLibrary({
       if (list.length === 0) {
         setSelected(null)
         setDrawerOpen(false)
+        setCoverOpen(false)
         return
       }
       const persistedPeople = readPersistedPeople() ?? 0
@@ -323,6 +428,14 @@ export function ProductionLibrary({
     }
   }, [adapter, clearPreviewTimers, loadPreviewForRow, selected])
 
+  // 切页、关详情、开选封面或换书时停止音乐试听
+  useEffect(() => {
+    if (!drawerOpen || coverOpen || tab !== 'music') {
+      stopAudio()
+      setMusicError('')
+    }
+  }, [drawerOpen, coverOpen, tab, selectedKey, stopAudio])
+
   const sortedRows = useMemo(
     () => sortShelfRows(rows, true, localLastPlayed),
     [rows, localLastPlayed],
@@ -331,23 +444,25 @@ export function ProductionLibrary({
 
   const selectBook = useCallback((row: PcLibraryRow) => {
     setError('')
-    pendingRoleFocusRef.current = null
-    shouldFocusRoleDetailRef.current = false
     const nextKey = libraryRowKey(row.key)
     const isSameSelection = selectedKey === nextKey
     if (!isSameSelection) {
+      stopAudio()
       setSelected({ ...row })
-      setView('ov')
+      setTab('over')
+      setPageKind('roles')
       setCoverOpen(false)
       setErrataOpen(false)
       setRoleId(null)
-      setFlowIndex(0)
+      setViewer(null)
+      setSourceImages({})
+      inFlightSourcesRef.current.clear()
       writePersistedSelection(row)
       if (typeof adapter.command === 'function') {
         void adapter.command({ command: 'library.select', payload: row.key }).catch(() => {})
       }
     }
-  }, [adapter, selectedKey])
+  }, [adapter, selectedKey, stopAudio])
 
   const handlePeopleChange = useCallback((next: number) => {
     setPeople(next)
@@ -362,153 +477,35 @@ export function ProductionLibrary({
 
   const openDrawer = useCallback((trigger?: HTMLElement | null) => {
     drawerTriggerRef.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
-    shouldFocusDrawerRef.current = true
     setDrawerOpen(true)
+    setCoverOpen(false)
     playUiSound('tap')
   }, [])
 
   const closeDrawer = useCallback((returnFocus = true) => {
-    pendingRoleFocusRef.current = null
-    shouldFocusRoleDetailRef.current = false
+    stopAudio()
     shouldReturnDrawerFocusRef.current = returnFocus
     setDrawerOpen(false)
-    setSourceChip(null)
-    setView('ov')
+    setTab('over')
     setCoverOpen(false)
     setErrataOpen(false)
     setRoleId(null)
-  }, [])
-
-  function changeView(next: DrawerView) {
-    if (next === view) return
-    pendingRoleFocusRef.current = null
-    shouldFocusRoleDetailRef.current = false
-    setView(next)
-    setCoverOpen(false)
-    setErrataOpen(false)
-    if (next !== 'roles') setRoleId(null)
-    if (bd1Ref.current) bd1Ref.current.scrollTop = 0
-    playUiSound('tap')
-  }
-
-  async function confirmIntro(kind: 'synopsis' | 'role', targetRoleId: string, text: string, clearImage = false) {
-    if (!selected) throw new Error('no-selection')
-    const key = libraryRowKey(selected.key)
-    const updated = await adapter.confirmIntro({ package: selected.key, kind, roleId: targetRoleId, text, clearImage })
-    setCachedIntroReview(key, updated)
-    setIntroReviewCache(prev => ({ ...prev, [key]: updated }))
-    void adapter.previewLibrary(selected.key).then(refreshed => {
-      setPreviewCache(prev => ({ ...prev, [key]: refreshed }))
-    }).catch(() => {})
-  }
-
-  async function saveStopPoints(targetRoleId: string, endPages: number[]) {
-    if (!selected) throw new Error('no-selection')
-    const key = libraryRowKey(selected.key)
-    const updated = await adapter.saveStopPoints({ package: selected.key, roleId: targetRoleId, endPages })
-    setCachedIntroReview(key, updated)
-    setIntroReviewCache(prev => ({ ...prev, [key]: updated }))
-  }
-
-  async function reanalyzeStopPoints() {
-    if (!selected) throw new Error('no-selection')
-    const key = libraryRowKey(selected.key)
-    const updated = await adapter.reanalyzeStopPoints(selected.key)
-    setCachedIntroReview(key, updated)
-    setIntroReviewCache(prev => ({ ...prev, [key]: updated }))
-  }
-
-  async function replaceRoleAvatar(targetRoleId: string, file: File) {
-    if (!selected) throw new Error('no-selection')
-    setAvatarError('')
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('read-failed'))
-      reader.onerror = () => reject(new Error('read-failed'))
-      reader.readAsDataURL(file)
-    })
-    const key = libraryRowKey(selected.key)
-    const updated = await adapter.replaceRoleAvatar({ package: selected.key, roleId: targetRoleId, dataUrl })
-    setCachedIntroReview(key, updated)
-    setIntroReviewCache(prev => ({ ...prev, [key]: updated }))
-  }
-
-  function openSource(category: string, source: PcIntroSource, trigger: HTMLButtonElement) {
-    sourceTrigger.current = trigger
-    setSourceChip({ category, source })
-    playUiSound('land')
-  }
-
-  const closeSource = useCallback(() => {
-    setSourceChip(null)
-    sourceTrigger.current?.focus({ preventScroll: true })
-    sourceTrigger.current = null
-  }, [])
-
-  const previewSource = useCachedSourcePreview(adapter, selected, selectedKey, drawerOpen)
-
-  const roleList = useMemo(() => {
-    if (introReview) return introReview.roles.map((role, index) => ({ id: role.roleId, name: role.displayName, sub: statusLabel(role.status), review: role as PcIntroRoleReview, index }))
-    return (preview?.roles ?? []).map((role, index) => ({
-      id: role.name,
-      name: role.name,
-      sub: role.description ? '公开简介已备' : '暂无公开介绍',
-      review: undefined as PcIntroRoleReview | undefined,
-      index,
-    }))
-  }, [introReview, preview])
-  const activeRole = roleId ? roleList.find(role => role.id === roleId) ?? null : null
-  const pages = useMemo(() => sourcePages(introReview), [introReview])
-
-  function openRole(role: { id: string }) {
-    pendingRoleFocusRef.current = null
-    shouldFocusRoleDetailRef.current = true
-    setAvatarError('')
-    setRoleId(role.id)
-    playUiSound('tap')
-  }
-
-  const closeRole = useCallback(() => {
-    const key = roleId
-    if (!key) return
-    pendingRoleFocusRef.current = key
-    setRoleId(null)
-    playUiSound('tap')
-  }, [roleId])
+    setViewer(null)
+  }, [stopAudio])
 
   useEffect(() => {
-    if (drawerOpen) {
-      if (!shouldFocusDrawerRef.current) return
-      shouldFocusDrawerRef.current = false
-      drawerCloseRef.current?.focus()
-      return
-    }
+    if (drawerOpen) return
     if (!shouldReturnDrawerFocusRef.current) return
     shouldReturnDrawerFocusRef.current = false
     const rawTarget = drawerTriggerRef.current
     drawerTriggerRef.current = null
-    const target = rawTarget && rawTarget !== document.body && rawTarget.isConnected && !rawTarget.closest('[inert]')
+    const target = rawTarget && rawTarget !== document.body && rawTarget.isConnected
       ? rawTarget
       : document.querySelector<HTMLElement>('.now1 button.tx')
-    if (target && target.isConnected && !target.closest('[inert]')) {
+    if (target && target.isConnected) {
       target.focus()
     }
   }, [drawerOpen])
-
-  useEffect(() => {
-    if (!drawerOpen || view !== 'roles') return
-    if (roleId) {
-      if (!shouldFocusRoleDetailRef.current) return
-      shouldFocusRoleDetailRef.current = false
-      roleBackBtnRef.current?.focus()
-      return
-    }
-    if (pendingRoleFocusRef.current) {
-      const targetKey = pendingRoleFocusRef.current
-      pendingRoleFocusRef.current = null
-      roleCardRefs.current[targetKey]?.focus()
-    }
-  }, [drawerOpen, view, roleId])
 
   useEffect(() => {
     const nextNonce = resetDetailNonce ?? 0
@@ -518,22 +515,101 @@ export function ProductionLibrary({
     if (drawerOpen) closeDrawer(false)
   }, [resetDetailNonce, allOpen, drawerOpen, closeDrawer])
 
+  const previewSource = useCachedSourcePreview(adapter, selected, selectedKey, drawerOpen)
+
+  // 切换书本或收到新的 introReview 时，把已有缓存 URL 预填入 sourceImages
   useEffect(() => {
-    if (empty || !selected || !drawerOpen) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || allOpen) return
-      if (closeLightboxRef.current) return
-      if (view === 'roles' && roleId) {
-        event.preventDefault()
-        closeRole()
+    if (!selectedKey || !introReview) return
+    const seeded: Record<string, Picture> = {}
+    const collect = (list?: readonly PcIntroSource[] | null) => {
+      if (!list) return
+      for (const s of list) {
+        const cached = getCachedSourceThumbnailUrl(selectedKey, s)
+        if (cached) seeded[sourceCacheKey(s.fileId, s.pageNumber)] = cached
+      }
+    }
+    collect(introReview.synopsisSources)
+    collect(introReview.clueSources)
+    collect(introReview.handbookSources)
+    collect(introReview.truthSources)
+    collect(introReview.roleBookSources)
+    for (const role of introReview.roles) collect(role.sources)
+    if (Object.keys(seeded).length > 0) {
+      setSourceImages(prev => ({ ...seeded, ...prev }))
+    }
+  }, [selectedKey, introReview])
+
+  const requestSourceImage = useCallback((source: PcIntroSource, forceRetry = false) => {
+    if (!selected || !drawerOpen) return
+    const key = sourceCacheKey(source.fileId, source.pageNumber)
+    if (!forceRetry) {
+      const cached = getCachedSourceThumbnailUrl(selectedKey, source)
+      if (cached) {
+        setSourceImages(prev => (prev[key] === cached ? prev : { ...prev, [key]: cached }))
         return
       }
-      event.preventDefault()
-      closeDrawer(true)
+      if (inFlightSourcesRef.current.has(key)) return
+    } else {
+      setSourceImages(prev => {
+        const next = { ...prev }
+        delete next[key]
+        return next
+      })
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [empty, selected, drawerOpen, allOpen, view, roleId, closeRole, closeDrawer])
+
+    const requestBookKey = selectedKey
+    inFlightSourcesRef.current.add(key)
+    void previewSource(source).then(url => {
+      if (selectedKey !== requestBookKey) return
+      setSourceImages(prev => ({ ...prev, [key]: url || null }))
+    }).catch(() => {
+      if (selectedKey !== requestBookKey) return
+      setSourceImages(prev => ({ ...prev, [key]: null }))
+    }).finally(() => {
+      inFlightSourcesRef.current.delete(key)
+    })
+  }, [drawerOpen, previewSource, selected, selectedKey])
+
+  const confirmIntro = useCallback(async (kind: 'synopsis' | 'role', targetRoleId: string, text: string, clearImage = false) => {
+    if (!selected) throw new Error('no-selection')
+    const key = libraryRowKey(selected.key)
+    const updated = await adapter.confirmIntro({ package: selected.key, kind, roleId: targetRoleId, text, clearImage })
+    setCachedIntroReview(key, updated)
+    setIntroReviewCache(prev => ({ ...prev, [key]: updated }))
+    void adapter.previewLibrary(selected.key).then(refreshed => {
+      setPreviewCache(prev => ({ ...prev, [key]: refreshed }))
+    }).catch(() => {})
+  }, [adapter, selected])
+
+  const saveStopPoints = useCallback(async (targetRoleId: string, endPages: number[]) => {
+    if (!selected) throw new Error('no-selection')
+    const key = libraryRowKey(selected.key)
+    const updated = await adapter.saveStopPoints({ package: selected.key, roleId: targetRoleId, endPages })
+    setCachedIntroReview(key, updated)
+    setIntroReviewCache(prev => ({ ...prev, [key]: updated }))
+  }, [adapter, selected])
+
+  const reanalyzeStopPoints = useCallback(async () => {
+    if (!selected) throw new Error('no-selection')
+    const key = libraryRowKey(selected.key)
+    const updated = await adapter.reanalyzeStopPoints(selected.key)
+    setCachedIntroReview(key, updated)
+    setIntroReviewCache(prev => ({ ...prev, [key]: updated }))
+  }, [adapter, selected])
+
+  const replaceRoleAvatar = useCallback(async (targetRoleId: string, file: File) => {
+    if (!selected) throw new Error('no-selection')
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => (typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('read-failed')))
+      reader.onerror = () => reject(new Error('read-failed'))
+      reader.readAsDataURL(file)
+    })
+    const key = libraryRowKey(selected.key)
+    const updated = await adapter.replaceRoleAvatar({ package: selected.key, roleId: targetRoleId, dataUrl })
+    setCachedIntroReview(key, updated)
+    setIntroReviewCache(prev => ({ ...prev, [key]: updated }))
+  }, [adapter, selected])
 
   const startOrContinue = useCallback((row: PcLibraryRow) => {
     if (!row.canStart) {
@@ -545,45 +621,6 @@ export function ProductionLibrary({
       return run({ command: 'library.open', payload: row.key })
     })
   }, [fireLocked, run])
-
-  function renderDetailCover(row: PcLibraryRow) {
-    const key = libraryRowKey(row.key)
-    const url = shelfCoverUrl(row.coverUrl)
-    const accent = row.accentColor && /^#[a-f0-9]{6}$/i.test(row.accentColor) ? row.accentColor : null
-    if (url && !failedCovers[key]) {
-      return (
-        <span className="pic" aria-hidden="true">
-          <img
-            src={url}
-            alt=""
-            draggable={false}
-            onError={() => setFailedCovers(prev => ({ ...prev, [key]: true }))}
-          />
-        </span>
-      )
-    }
-    const chars = Math.max(1, [...row.title].length)
-    return (
-      <span className="pic" aria-hidden="true">
-        <span
-          className="nc"
-          data-gl={accent ? undefined : '0'}
-          style={accent ? ({ '--c': accent } as CSSProperties) : undefined}
-        >
-          <b
-            style={{
-              fontSize: `${Math.max(12, Math.min(30, 112 / chars))}cqw`,
-              maxHeight: '74%',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-            }}
-          >
-            {row.title}
-          </b>
-        </span>
-      </span>
-    )
-  }
 
   const matchedStoppedKey = useMemo(() => {
     if (!activeSession || !activeSession.phaseTitle.trim()) return null
@@ -632,15 +669,26 @@ export function ProductionLibrary({
     })
   }, [catalog, sortedRows, previewCache, introReviewCache, matchedStoppedKey, activeSession, getRowProgress])
 
+  const selectedBook = useMemo<Book | null>(() => {
+    if (!selected) return null
+    return v3Books?.find(book => book.id === selectedKey) ?? {
+      id: selectedKey,
+      title: selected.title,
+      players: selected.playerCount,
+      cover: shelfCoverUrl(selected.coverUrl),
+      tone: selected.accentColor ?? null,
+    }
+  }, [selected, selectedKey, v3Books])
+
   const selectedProgress = selected ? getRowProgress(selected) : undefined
+  const isActiveBook = Boolean(activeSession && matchedStoppedKey === selectedKey)
 
   const actions: readonly BookAction[] = useMemo(() => {
     if (!selected) return []
     if (selectedProgress !== undefined) {
       return [{ label: '看原件', onPress: () => openDrawer() }]
     }
-    // 没玩完的直接接着玩，不重新装载
-    if (activeSession && matchedStoppedKey === selectedKey) {
+    if (isActiveBook && activeSession) {
       return [
         { label: '接着玩', onPress: activeSession.onContinue },
         ...(activeSession.onRestart ? [{ label: '重新开局', onPress: activeSession.onRestart }] : []),
@@ -658,7 +706,7 @@ export function ProductionLibrary({
         onPress: () => openDrawer(),
       },
     ]
-  }, [selected, selectedKey, selectedProgress, activeSession, matchedStoppedKey, startOrContinue, startPending, openDrawer])
+  }, [selected, selectedProgress, isActiveBook, activeSession, startOrContinue, startPending, openDrawer])
 
   const handleOpenBook = useMemo(() => {
     if (!selected || selectedProgress !== undefined) return undefined
@@ -711,38 +759,612 @@ export function ProductionLibrary({
   const v3Tone: 'lit' | 'dim' = lightTheme === false ? 'dim' : 'lit'
 
   const readinessLabel = selected?.readinessSummary?.trim() || '准备未完成'
-  const readinessBlockers = !selected || selected.canStart
-    ? []
-    : (preview?.readinessBlockers?.filter(item => item.trim().length > 0) ?? []).length > 0
-      ? preview!.readinessBlockers!.filter(item => item.trim().length > 0)
-      : [readinessLabel]
+  const readinessBlockers = useMemo(() => {
+    if (!selected || selected.canStart) return []
+    const list = preview?.readinessBlockers?.filter(item => item.trim().length > 0) ?? []
+    return list.length > 0 ? list : [readinessLabel]
+  }, [preview, readinessLabel, selected])
 
-  const drawerSubtitle = view === 'source'
-    ? '原件源页 · 按分类浏览'
-    : [
-        `${selected ? cnNumber(selected.playerCount) : ''}人`,
-        preview?.phases.length ? `${cnNumber(preview.phases.length)}环` : null,
-        selected?.canStart ? null : readinessLabel,
-      ].filter(Boolean).join('　')
-
-  const currentPhase = preview?.phases[flowIndex] ?? preview?.phases[0] ?? null
-  const synopsisSources = introReview?.synopsisSources ?? []
-
-  const [topBarOffsetPx, setTopBarOffsetPx] = useState(() =>
-    typeof window === 'undefined' ? 64 : Math.ceil(64 * fitScreen(window.innerWidth, window.innerHeight).zoom),
-  )
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    const update = () => {
-      const next = Math.ceil(64 * fitScreen(window.innerWidth, window.innerHeight).zoom)
-      setTopBarOffsetPx(prev => (prev === next ? prev : next))
+  // 四类原件结构化列表（角色本、线索卡、手册、真相）
+  const originalCatalog = useMemo(() => {
+    const recordsById = new Map<string, OriginalPageRecord>()
+    const register = (record: OriginalPageRecord) => {
+      recordsById.set(record.id, record)
+      return record
     }
-    window.addEventListener('resize', update)
-    return () => window.removeEventListener('resize', update)
+
+    const roleRecords: OriginalPageRecord[] = []
+    if (introReview?.roleBookSources && introReview.roleBookSources.length > 0) {
+      const nameOf = new Map(introReview.roles.map(role => [role.roleId, role.displayName]))
+      for (const source of introReview.roleBookSources) {
+        const role = source.groupName?.trim() // 宿主给的是角色编号
+        const groupName = role ? nameOf.get(role) ?? role : source.fileName
+        const id = `roles:${groupName}:${source.fileId}:${source.pageNumber}`
+        roleRecords.push(register({
+          id,
+          kindId: 'roles',
+          groupName,
+          name: `${groupName} 第 ${source.pageNumber} 页`,
+          source,
+          twoSided: false,
+        }))
+      }
+    } else if (introReview) {
+      for (const role of introReview.roles) {
+        for (const source of role.sources) {
+          const id = `roles:${role.roleId}:${source.fileId}:${source.pageNumber}`
+          if (recordsById.has(id)) continue
+          roleRecords.push(register({
+            id,
+            kindId: 'roles',
+            groupName: role.displayName,
+            name: `${role.displayName} 第 ${source.pageNumber} 页`,
+            source,
+            twoSided: false,
+          }))
+        }
+      }
+    }
+
+    const clueRecords: OriginalPageRecord[] = []
+    for (const source of introReview?.clueSources ?? []) {
+      const id = `clues:${source.fileId}:${source.pageNumber}`
+      if (recordsById.has(id)) continue
+      clueRecords.push(register({
+        id,
+        kindId: 'clues',
+        groupName: parseClueGroupName(source),
+        name: formatClueLabel(source),
+        source,
+        twoSided: source.fileId.startsWith('pc-clue:two:'),
+      }))
+    }
+
+    const handbookSourceList = introReview?.handbookSources && introReview.handbookSources.length > 0
+      ? introReview.handbookSources
+      : (introReview?.synopsisSources ?? [])
+    const handbookFileNames = new Set(handbookSourceList.map(s => s.fileName))
+    const handbookRecords: OriginalPageRecord[] = []
+    for (const source of handbookSourceList) {
+      const id = `handbook:${source.fileId}:${source.pageNumber}`
+      if (recordsById.has(id)) continue
+      handbookRecords.push(register({
+        id,
+        kindId: 'handbook',
+        groupName: handbookFileNames.size > 1 ? source.fileName : '',
+        name: `第 ${source.pageNumber} 页`,
+        source,
+        twoSided: false,
+      }))
+    }
+
+    const truthSourceList = introReview?.truthSources ?? []
+    const truthFileNames = new Set(truthSourceList.map(s => s.fileName))
+    const truthRecords: OriginalPageRecord[] = []
+    for (const source of truthSourceList) {
+      const id = `truth:${source.fileId}:${source.pageNumber}`
+      if (recordsById.has(id)) continue
+      truthRecords.push(register({
+        id,
+        kindId: 'truth',
+        groupName: truthFileNames.size > 1 ? source.fileName : '',
+        name: `第 ${source.pageNumber} 页`,
+        source,
+        twoSided: false,
+      }))
+    }
+
+    return {
+      recordsById,
+      byKind: {
+        roles: roleRecords,
+        clues: clueRecords,
+        handbook: handbookRecords,
+        truth: truthRecords,
+      },
+    }
+  }, [introReview])
+
+  const resolvePageImage = useCallback((source: PcIntroSource): Picture => {
+    const key = sourceCacheKey(source.fileId, source.pageNumber)
+    if (Object.hasOwn(sourceImages, key)) return sourceImages[key]
+    const cached = getCachedSourceThumbnailUrl(selectedKey, source)
+    return cached ?? undefined
+  }, [selectedKey, sourceImages])
+
+  const toV3Page = useCallback((record: OriginalPageRecord): Page => ({
+    id: record.id,
+    name: record.name,
+    image: resolvePageImage(record.source),
+    twoSided: record.twoSided || undefined,
+    back: record.twoSided
+      ? resolvePageImage({ ...record.source, pageNumber: 2, thumbnailUrl: undefined })
+      : undefined,
+  }), [resolvePageImage])
+
+  const pageKinds: readonly PageKind[] = useMemo(() => {
+    const buildGroups = (records: readonly OriginalPageRecord[]) => {
+      const map = new Map<string, Page[]>()
+      for (const rec of records) {
+        const list = map.get(rec.groupName)
+        const page = toV3Page(rec)
+        if (list) list.push(page)
+        else map.set(rec.groupName, [page])
+      }
+      return Array.from(map.entries()).map(([name, pages]) => ({ name, pages }))
+    }
+
+    return [
+      { id: 'roles', label: '角色本', shape: 'page', groups: buildGroups(originalCatalog.byKind.roles) },
+      { id: 'clues', label: '线索卡', shape: 'card', groups: buildGroups(originalCatalog.byKind.clues) },
+      { id: 'handbook', label: '手册', shape: 'page', groups: buildGroups(originalCatalog.byKind.handbook) },
+      { id: 'truth', label: '真相', shape: 'page', groups: buildGroups(originalCatalog.byKind.truth) },
+    ]
+  }, [originalCatalog, toV3Page])
+
+  const openSource = useCallback((source: PcIntroSource, title: string, pair: boolean) => {
+    const record: OriginalPageRecord = {
+      id: `single:${source.fileId}:${source.pageNumber}`,
+      kindId: 'handbook',
+      groupName: '',
+      name: `${source.fileName} 第 ${source.pageNumber} 页`,
+      source,
+      twoSided: source.fileId.startsWith('pc-clue:two:'),
+    }
+    setViewer({ title, pages: [record], at: 0, pair })
+    playUiSound('land')
   }, [])
 
+  const openOriginalPageById = useCallback((id: string) => {
+    const target = originalCatalog.recordsById.get(id)
+    if (!target) return
+    const list = originalCatalog.byKind[target.kindId]
+    const index = list.findIndex(item => item.id === id)
+    if (index < 0) return
+    const title = target.kindId === 'roles'
+      ? '角色本'
+      : target.kindId === 'clues'
+        ? '线索卡'
+        : target.kindId === 'handbook'
+          ? '组织者手册'
+          : '真相'
+    setViewer({
+      title,
+      pages: list,
+      at: index,
+      pair: target.kindId === 'handbook',
+    })
+    playUiSound('land')
+  }, [originalCatalog])
+
+  const handlePageNeed = useCallback((id: string, back = false) => {
+    const record = originalCatalog.recordsById.get(id)
+      ?? viewer?.pages.find(p => p.id === id)
+    if (!record) return
+    const source = back && record.twoSided
+      ? { ...record.source, pageNumber: 2, thumbnailUrl: undefined }
+      : record.source
+    requestSourceImage(source, false)
+  }, [originalCatalog, requestSourceImage, viewer])
+
+  const handlePageRetry = useCallback((id: string, back = false) => {
+    const record = originalCatalog.recordsById.get(id)
+      ?? viewer?.pages.find(p => p.id === id)
+    if (!record) return
+    const source = back && record.twoSided
+      ? { ...record.source, pageNumber: 2, thumbnailUrl: undefined }
+      : record.source
+    requestSourceImage(source, true)
+  }, [originalCatalog, requestSourceImage, viewer])
+
+  // p07 概览数据
+  const overviewIntro = useMemo<Intro | undefined>(() => {
+    if (!introReview) return undefined
+    const firstSource = introReview.synopsisSources[0]
+    return {
+      text: introReview.synopsisText ?? '',
+      status: mapIntroStatus(introReview.synopsisStatus),
+      onSave: text => confirmIntro('synopsis', '', text),
+      source: firstSource
+        ? {
+            label: `${firstSource.fileName} 第 ${firstSource.pageNumber} 页`,
+            onOpen: () => openSource(firstSource, '剧本简介出处', false),
+          }
+        : undefined,
+    }
+  }, [confirmIntro, introReview, openSource])
+
+  const overviewKinds = useMemo(() => {
+    const items: { id: 'roles' | 'clues' | 'handbook' | 'truth'; label: string; unit: string }[] = [
+      { id: 'roles', label: '角色本', unit: '页' },
+      { id: 'clues', label: '线索卡', unit: '张' },
+      { id: 'handbook', label: '手册', unit: '页' },
+      { id: 'truth', label: '真相', unit: '页' },
+    ]
+    return items.map(item => {
+      const list = originalCatalog.byKind[item.id]
+      const first = list[0]
+      return {
+        id: item.id,
+        label: item.label,
+        count: list.length > 0 ? `${list.length} ${item.unit}` : '还没有',
+        image: first ? resolvePageImage(first.source) : null,
+        onNeed: first ? () => requestSourceImage(first.source) : undefined,
+        onOpen: () => {
+          setPageKind(item.id)
+          setTab('pages')
+          playUiSound('tap')
+        },
+      }
+    })
+  }, [originalCatalog, requestSourceImage, resolvePageImage])
+
+  // p08 角色数据
+  const roleEntries = useMemo(() => {
+    if (introReview) {
+      return introReview.roles.map(role => ({
+        id: role.roleId,
+        name: role.displayName,
+        review: role as PcIntroRoleReview,
+      }))
+    }
+    return (preview?.roles ?? []).map(role => ({
+      id: role.name,
+      name: role.name,
+      review: undefined as PcIntroRoleReview | undefined,
+    }))
+  }, [introReview, preview])
+
+  const v3Roles: readonly RoleInfo[] = useMemo(() => roleEntries.map(role => {
+    const firstSource = role.review?.sources[0]
+    return {
+      id: role.id,
+      name: role.name,
+      image: role.review?.imageUrl ?? null,
+      intro: {
+        text: role.review?.description ?? '',
+        status: mapIntroStatus(role.review?.status),
+        onSave: role.review ? text => confirmIntro('role', role.id, text) : undefined,
+        source: firstSource
+          ? {
+              label: `${firstSource.fileName} 第 ${firstSource.pageNumber} 页`,
+              onOpen: () => openSource(firstSource, `${role.name}简介出处`, false),
+            }
+          : undefined,
+      },
+    }
+  }), [confirmIntro, openSource, roleEntries])
+
+  const activeRoleEntry = roleId ? roleEntries.find(r => r.id === roleId) ?? null : null
+  const activeV3Role = roleId ? v3Roles.find(r => r.id === roleId) ?? null : null
+
+  const activeRoleStops = useMemo<Stops | undefined>(() => {
+    if (!activeRoleEntry) return undefined
+    const plan = introReview?.roleReadingStages?.find(p => p.roleId === activeRoleEntry.id)
+    if (!plan || plan.totalPages <= 0) return undefined
+    return {
+      total: plan.totalPages,
+      list: plan.stages.map(st => ({
+        label: st.label,
+        page: st.endPage,
+        why: st.stopEvidence ?? (plan.source === 'reviewed' ? '管理员确认' : plan.source === 'ai' ? 'AI 识别' : undefined),
+      })),
+      onSave: pages => saveStopPoints(activeRoleEntry.id, pages),
+      onAgain: () => reanalyzeStopPoints(),
+    }
+  }, [activeRoleEntry, introReview, reanalyzeStopPoints, saveStopPoints])
+
+  // p09 流程数据（使用现成 groupPhases，不编造 gives 与 notes）
+  const flowActs = useMemo(() => {
+    const phases = preview?.phases ?? []
+    if (phases.length === 0) return []
+    const grouped = groupPhases(phases)
+    return grouped.map(group => ({
+      name: grouped.length === 1 && group.label === '流程' ? '' : group.label,
+      phases: phases.slice(group.start, group.end).map((phase, offset) => ({
+        id: `${group.start + offset}`,
+        title: phase.title,
+      })),
+    }))
+  }, [preview])
+
+  // p11 音乐试听
+  const toggleTrack = useCallback((order: number, audioUrl: string) => {
+    if (playingTrackOrder === order) {
+      stopAudio()
+      return
+    }
+    stopAudio()
+    setMusicError('')
+    const audio = new Audio(audioUrl)
+    audio.onended = () => {
+      if (audioRef.current === audio) {
+        audioRef.current = null
+        setPlayingTrackOrder(null)
+      }
+    }
+    audio.onerror = () => {
+      if (audioRef.current === audio) {
+        audioRef.current = null
+        setPlayingTrackOrder(null)
+        setMusicError('这首歌放不出来，请检查包内音频文件')
+      }
+    }
+    audioRef.current = audio
+    setPlayingTrackOrder(order)
+    void audio.play().catch(() => {
+      if (audioRef.current === audio) {
+        audioRef.current = null
+        setPlayingTrackOrder(null)
+        setMusicError('这首歌放不出来，请检查包内音频文件')
+      }
+    })
+  }, [playingTrackOrder, stopAudio])
+
+  const v3Songs: readonly Song[] = useMemo(() => {
+    const tracks = preview?.bgmSummary?.tracks ?? []
+    return tracks.map(track => {
+      const missing = !track.matchedAudioPath
+      const playUrl = !missing ? track.previewAudioUrl ?? null : null
+      return {
+        id: String(track.order),
+        title: track.title,
+        artist: track.artist || undefined,
+        where: track.usedInPhases,
+        missing,
+        playing: playingTrackOrder === track.order,
+        onPlay: playUrl ? () => toggleTrack(track.order, playUrl) : undefined,
+      }
+    })
+  }, [playingTrackOrder, preview, toggleTrack])
+
+  // p12 清单数据（不传批量归类回调，仅展示与同类合并）
+  const filesData = useMemo(() => {
+    const inv = preview?.importInventory
+    if (!inv) return { total: null as number | null, ask: [] as Parameters<typeof FilesTab>[0]['ask'], groups: [] as Parameters<typeof FilesTab>[0]['groups'] }
+
+    const toFileInfo = (entry: PcInventoryEntry): FileInfo => {
+      const notes = [
+        entry.relativePath !== entry.fileName ? entry.relativePath : '',
+        entry.assignedRoleId ? `角色：${entry.assignedRoleId}` : '',
+        entry.duplicateSources && entry.duplicateSources.length > 0 ? '另有副本' : '',
+        entry.reason || '',
+      ].filter(Boolean)
+      return {
+        id: entry.relativePath,
+        name: entry.fileName,
+        note: notes.length > 0 ? notes.join(' · ') : undefined,
+      }
+    }
+
+    const pendingEntries = inv.entries.filter(e => !e.isUnused && e.disposition === 'Pending')
+    const unusedEntries = inv.entries.filter(e => Boolean(e.isUnused))
+    const ask: { id: string; title: string; note?: string; files: FileInfo[] }[] = []
+    if (pendingEntries.length > 0) {
+      ask.push({
+        id: 'Pending',
+        title: `${pendingEntries.length} 个文件待定用途`,
+        note: selected?.canStart ? '已原样保留登记，点开可查看文件名' : '点左边「接着整理」回导入向导归类',
+        files: pendingEntries.map(toFileInfo),
+      })
+    }
+    if (unusedEntries.length > 0) {
+      ask.push({
+        id: 'Unused',
+        title: `${unusedEntries.length} 个文件没用上`,
+        note: selected?.canStart ? '已保留在剧本目录，点开可查看文件名' : '点左边「接着整理」可在导入向导核对',
+        files: unusedEntries.map(toFileInfo),
+      })
+    }
+
+    const byDisposition = new Map<string, PcInventoryEntry[]>()
+    for (const entry of inv.entries) {
+      if (entry.isUnused || entry.disposition === 'Pending') continue
+      const list = byDisposition.get(entry.disposition)
+      if (list) list.push(entry)
+      else byDisposition.set(entry.disposition, [entry])
+    }
+    const orderedKeys = [
+      ...INVENTORY_GROUP_ORDER.filter(k => byDisposition.has(k)),
+      ...[...byDisposition.keys()].filter(k => !(INVENTORY_GROUP_ORDER as readonly string[]).includes(k)),
+    ]
+    const groups = orderedKeys.map(disposition => {
+      const items = byDisposition.get(disposition) ?? []
+      const label = INVENTORY_GROUP_LABELS[disposition] ?? items[0]?.dispositionLabel ?? disposition
+      return {
+        id: disposition,
+        label,
+        files: items.map(toFileInfo),
+      }
+    })
+    return { total: inv.entries.length, ask, groups }
+  }, [preview, selected?.canStart])
+
+  // p13 官方勘误
+  const errataDocs = useMemo(() => {
+    const raw = preview?.errataDocuments ?? []
+    return raw.map(doc => ({
+      title: doc.title,
+      lines: doc.plainText.split(/\r?\n/).map(line => line.trim()).filter(Boolean),
+    }))
+  }, [preview])
+
+  const errataJump = useMemo(() => {
+    const raw = preview?.errataDocuments ?? []
+    const handbookList = originalCatalog.byKind.handbook
+    const pageNum = extractHandbookJumpPage(raw, handbookList.length)
+    if (pageNum === null) return undefined
+    return {
+      label: `翻到手册第 ${pageNum} 页`,
+      onOpen: () => {
+        setErrataOpen(false)
+        setViewer({
+          title: '组织者手册',
+          pages: handbookList,
+          at: pageNum - 1,
+          pair: true,
+        })
+      },
+    }
+  }, [originalCatalog, preview])
+
+  // Originals 侧栏元数据与操作
+  const originalsNote = useMemo(() => {
+    if (!selected) return ''
+    return [
+      `${selected.playerCount} 人`,
+      preview?.phases.length ? `${preview.phases.length} 环` : null,
+      isActiveBook
+        ? '本局进行中，暂不可换封面'
+        : !selected.canStart
+          ? readinessLabel
+          : selected.coverUrl
+            ? '封面已就绪'
+            : null,
+    ].filter(Boolean).join(' · ')
+  }, [isActiveBook, preview, readinessLabel, selected])
+
+  const originalsStart = useMemo(() => {
+    if (!selected || selectedProgress !== undefined) return undefined
+    if (isActiveBook && activeSession) {
+      return { label: '接着玩', onPress: activeSession.onContinue }
+    }
+    return {
+      label: selected.canStart ? '开局' : '接着整理',
+      onPress: () => startOrContinue(selected),
+      busy: startPending,
+    }
+  }, [activeSession, isActiveBook, selected, selectedProgress, startOrContinue, startPending])
+
+  const canChangeCover = Boolean(selected && selected.canStart && !isActiveBook && selectedProgress === undefined)
+
+  const originalsBody = useMemo(() => {
+    switch (tab) {
+      case 'over':
+        return (
+          <OverviewTab
+            blockers={readinessBlockers}
+            intro={overviewIntro}
+            kinds={overviewKinds}
+            errata={errataDocs.length > 0 ? { onOpen: () => setErrataOpen(true) } : undefined}
+          />
+        )
+      case 'roles':
+        return (
+          <RolesTab
+            roles={v3Roles}
+            onOpen={id => {
+              setRoleId(id)
+              playUiSound('tap')
+            }}
+          />
+        )
+      case 'flow':
+        return <FlowTab acts={flowActs} />
+      case 'pages':
+        return (
+          <PagesTab
+            kinds={pageKinds}
+            kind={pageKind}
+            onKind={id => {
+              setPageKind(id)
+              playUiSound('tap')
+            }}
+            onNeed={id => handlePageNeed(id, false)}
+            onOpen={openOriginalPageById}
+          />
+        )
+      case 'music':
+        return <MusicTab songs={v3Songs} error={musicError || undefined} />
+      case 'files':
+        return <FilesTab total={filesData.total} ask={filesData.ask} groups={filesData.groups} />
+    }
+  }, [
+    errataDocs.length,
+    filesData,
+    flowActs,
+    handlePageNeed,
+    musicError,
+    openOriginalPageById,
+    overviewIntro,
+    overviewKinds,
+    pageKind,
+    pageKinds,
+    readinessBlockers,
+    tab,
+    v3Roles,
+    v3Songs,
+  ])
+
+  const pageSlot = useMemo(() => {
+    if (empty || !selected || !selectedBook || !drawerOpen) return undefined
+    if (coverOpen) {
+      return (
+        <LibraryCoverPicker
+          key={selectedKey}
+          adapter={adapter}
+          book={selected.key}
+          hasCover={Boolean(selected.coverUrl)}
+          onChange={choice => {
+            const update = (row: PcLibraryRow) => libraryRowKey(row.key) === selectedKey
+              ? { ...row, coverUrl: choice.coverUrl, accentColor: choice.accentColor }
+              : row
+            setRows(previous => previous?.map(update) ?? null)
+            setSelected(previous => (previous ? update(previous) : null))
+          }}
+          onBack={() => setCoverOpen(false)}
+        />
+      )
+    }
+    return (
+      <Originals
+        book={selectedBook}
+        note={originalsNote}
+        start={originalsStart}
+        onCover={canChangeCover ? () => setCoverOpen(true) : undefined}
+        tab={tab}
+        onTab={next => {
+          setTab(next)
+          playUiSound('tap')
+        }}
+        onClose={() => closeDrawer(true)}
+        body={originalsBody}
+      />
+    )
+  }, [
+    adapter,
+    canChangeCover,
+    closeDrawer,
+    coverOpen,
+    drawerOpen,
+    empty,
+    originalsBody,
+    originalsNote,
+    originalsStart,
+    selected,
+    selectedBook,
+    selectedKey,
+    tab,
+  ])
+
+  const viewerPages = useMemo<readonly Page[]>(() => {
+    if (!viewer) return []
+    return viewer.pages.map(toV3Page)
+  }, [toV3Page, viewer])
+
+  const drawerView: DrawerView = !drawerOpen
+    ? 'detail'
+    : coverOpen
+      ? 'cover'
+      : viewer
+        ? 'source'
+        : errataOpen
+          ? 'errata'
+          : activeV3Role
+            ? 'role'
+            : 'detail'
+
   return (
-    <>
     <Library
       tone={v3Tone}
       top={resolvedTop}
@@ -759,917 +1381,45 @@ export function ProductionLibrary({
       importing={Boolean(importing || openWizardPending)}
       error={libraryError}
       damaged={damagedCount}
-    />
-      {!empty && selected && drawerOpen && (
-        <div
-          ref={drawerHostRef}
-          id="dm-v2"
-          className={'v2-pc-viewport open' + (lightTheme ? ' day' : '')}
-          style={{ position: 'fixed', inset: 0, zIndex: 40, pointerEvents: 'none' }}
-        >
-        <div
-          className="v2-dt-backdrop"
-          data-state="open"
-          role="region"
-          aria-label={`${selected.title} — 剧本详情`}
-          data-testid="shelf-detail"
-          style={{ top: `${topBarOffsetPx}px`, pointerEvents: 'auto' }}
-        >
-            <div className="bd" aria-hidden="true" />
-            <div className="v2-pc-stage">
-              <Tabs
-                unstyled
-                className="dt"
-                style={{ paddingTop: 'var(--v2-space-4)' }}
-                value={view === 'source' ? '' : view}
-                onValueChange={next => { if (next) changeView(next as DrawerView) }}
-              >
-                <div className="dt-aside">
-                  <div className="cover">{renderDetailCover(selected)}</div>
-                  <h2 className="nm0" data-testid="shelf-detail-title" title={selected.title}>{selected.title}</h2>
-                  <p className="fa" data-testid="shelf-detail-meta">{drawerSubtitle}</p>
-                  {selected.canStart && (
-                    <div className="cve cover-picker-row" data-testid="shelf-cover-picker">
-                      <LibraryCoverPicker
-                        key={selectedKey}
-                        adapter={adapter}
-                        book={selected.key}
-                        host={coverHost}
-                        open={coverOpen}
-                        onOpenChange={setCoverOpen}
-                        onChange={choice => {
-                          const update = (row: PcLibraryRow) => libraryRowKey(row.key) === selectedKey
-                            ? { ...row, coverUrl: choice.coverUrl, accentColor: choice.accentColor }
-                            : row
-                          setRows(previous => previous?.map(update) ?? null)
-                          setSelected(previous => previous && update(previous))
-                        }}
-                      />
-                    </div>
-                  )}
-                </div>
-
-                <div className="dt-head">
-                  <div className="tabs">
-                    <TabsList unstyled aria-label="剧本详情分区" style={{ display: 'contents' }}>
-                      <TabsTrigger unstyled value="ov" className={view === 'ov' ? 'on' : ''} onClick={() => changeView('ov')}>概览</TabsTrigger>
-                      <TabsTrigger unstyled value="roles" className={view === 'roles' ? 'on' : ''} onClick={() => changeView('roles')}>角色</TabsTrigger>
-                      <TabsTrigger unstyled value="flow" className={view === 'flow' ? 'on' : ''} onClick={() => changeView('flow')}>流程</TabsTrigger>
-                      <TabsTrigger unstyled value="bgm" className={view === 'bgm' ? 'on' : ''} onClick={() => changeView('bgm')}>BGM</TabsTrigger>
-                      <TabsTrigger unstyled value="inventory" className={view === 'inventory' ? 'on' : ''} onClick={() => changeView('inventory')}>导入清单</TabsTrigger>
-                    </TabsList>
-                    <button
-                      type="button"
-                      id="preview-seg-source"
-                      aria-controls="preview-panel-source"
-                      aria-pressed={view === 'source'}
-                      aria-label={view === 'source' ? '原件，返回剧本详情' : '查看原件源页'}
-                      className={view === 'source' ? 'on' : ''}
-                      onClick={() => changeView(view === 'source' ? 'ov' : 'source')}
-                    >
-                      原件
-                    </button>
-                  </div>
-
-                  <div className="bk">
-                    <button
-                      ref={drawerCloseRef}
-                      type="button"
-                      className="ib"
-                      aria-label="收起详情"
-                      onClick={() => closeDrawer(true)}
-                    >
-                      <V2Svg path={ICON_X} />
-                    </button>
-                  </div>
-                </div>
-
-                <div ref={bd1Ref} className={'bd1 sb' + (coverOpen ? ' is-cover' : '')}>
-                  <div className="cover-panel" ref={setCoverHost} />
-                  <TabsContent
-                    unstyled
-                    forceMount
-                    value="ov"
-                    className="dt-pane"
-                    data-pane="ov"
-                    aria-hidden={view !== 'ov'}
-                    inert={view !== 'ov'}
-                  >
-                    {!selected.canStart && readinessBlockers.length > 0 && (
-                      <section className="v2-readiness-banner" data-testid="readiness-blockers" aria-label="待完成准备项">
-                        <div className="v2-readiness-head">
-                          <span className="v2-readiness-dot" aria-hidden="true" />
-                          <span>尚有准备项待完成</span>
-                        </div>
-                        <ul className="v2-readiness-list">
-                          {readinessBlockers.map((blocker, idx) => (
-                            <li key={`${idx}-${blocker}`}>{blocker}</li>
-                          ))}
-                        </ul>
-                      </section>
-                    )}
-                    <IntroCard
-                      key={`${selectedKey}:synopsis`}
-                      label="剧本简介"
-                      status={introReview?.synopsisStatus}
-                      text={introReview?.synopsisText ?? preview?.synopsis ?? ''}
-                      emptyText="暂无已授权简介"
-                      sources={synopsisSources}
-                      onPreview={previewSource}
-                      openSource={(source, trigger) => openSource('公开资料', source, trigger)}
-                      onConfirm={text => confirmIntro('synopsis', '', text)}
-                      testId="synopsis"
-                    />
-                    {preview?.errataDocuments && preview.errataDocuments.length > 0 && (
-                      <div className="sta">
-                        <button
-                          type="button"
-                          className="tx"
-                          data-testid="errata-trigger"
-                          aria-expanded={errataOpen}
-                          onClick={() => setErrataOpen(true)}
-                        >
-                          官方勘误
-                        </button>
-                      </div>
-                    )}
-                    {roleList.length > 0 && (
-                      <div className="six">
-                        {roleList.map(role => (
-                          <button
-                            key={role.id}
-                            type="button"
-                            onClick={() => { setView('roles'); openRole(role) }}
-                          >
-                            {role.review?.imageUrl ? <img src={role.review.imageUrl} alt="" /> : <span className="av-fallback">{[...role.name][0] ?? '角'}</span>}
-                            <span>{role.name}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </TabsContent>
-
-                  <TabsContent
-                    unstyled
-                    forceMount
-                    value="roles"
-                    className="dt-pane"
-                    data-pane="roles"
-                    aria-hidden={view !== 'roles'}
-                    inert={view !== 'roles'}
-                  >
-                    <div className="rgrid rls" aria-hidden={Boolean(activeRole)} inert={Boolean(activeRole)} hidden={Boolean(activeRole)}>
-                      {roleList.length === 0 ? (
-                        <p className="gd-empty">暂无已确认的角色资料</p>
-                      ) : (
-                        roleList.map(role => (
-                          <button
-                            key={role.id}
-                            ref={el => { roleCardRefs.current[role.id] = el }}
-                            type="button"
-                            onClick={() => openRole(role)}
-                          >
-                            {role.review?.imageUrl ? <img src={role.review.imageUrl} alt="" /> : null}
-                            <b>{role.name}</b>
-                            {role.review?.status !== 'confirmed' && <em>{role.sub}</em>}
-                          </button>
-                        ))
-                      )}
-                    </div>
-                    {!activeRole && introReview?.roleReadingStages && introReview.roleReadingStages.length > 0 && (
-                      <section className="v2-stage-table-wrap" data-testid="role-stage-table" aria-label="角色停读阶段表">
-                        <div className="v2-stage-head">
-                          <h3>停读阶段</h3>
-                          <button
-                            type="button"
-                            className="tx"
-                            data-testid="reanalyze-stop-points"
-                            onClick={() => { void reanalyzeStopPoints().catch(() => {}) }}
-                          >
-                            重新分析
-                          </button>
-                        </div>
-                        <table className="v2-stage-table">
-                          <thead>
-                            <tr>
-                              <th>角色</th>
-                              <th>阶段</th>
-                              <th>停在页码</th>
-                              <th>依据</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {introReview.roleReadingStages.map(plan => {
-                              if (plan.source === 'undetermined' || plan.stages.length === 0) {
-                                return (
-                                  <tr key={plan.roleId}>
-                                    <td>{plan.roleId}</td>
-                                    <td colSpan={3} className="v2-stage-undetermined">阶段未定（平板只能逐页翻开）</td>
-                                  </tr>
-                                )
-                              }
-                              return plan.stages.map((st, idx) => (
-                                <tr key={`${plan.roleId}-${st.stageIndex}`}>
-                                  <td>{idx === 0 ? plan.roleId : ''}</td>
-                                  <td>{st.label}</td>
-                                  <td>第 {st.endPage} 页</td>
-                                  <td>{st.stopEvidence ?? (plan.source === 'reviewed' ? '管理员确认' : 'AI 识别')}</td>
-                                </tr>
-                              ))
-                            })}
-                          </tbody>
-                        </table>
-                      </section>
-                    )}
-                    <div className="rdetail rl1" aria-hidden={!activeRole} inert={!activeRole} hidden={!activeRole}>
-                      <div className="rl1-art">
-                        {activeRole?.review?.imageUrl ? <img src={activeRole.review.imageUrl} alt="" /> : <span>{[...(activeRole?.name ?? '')][0] ?? ''}</span>}
-                        {activeRole && (
-                          <label className="tx v2-avatar-upload" data-testid="replace-role-avatar">
-                            换头像
-                            <input
-                              type="file"
-                              accept="image/png,image/jpeg,image/webp"
-                              style={{ display: 'none' }}
-                              onChange={e => {
-                                const file = e.target.files?.[0]
-                                if (file) {
-                                  void replaceRoleAvatar(activeRole.id, file).catch(() => {
-                                    setAvatarError('头像更换失败，请检查图片大小或格式后重试。')
-                                  })
-                                }
-                                e.target.value = ''
-                              }}
-                            />
-                          </label>
-                        )}
-                        {avatarError && (
-                          <p role="alert" data-testid="avatar-upload-error" className="v2-lib-error">
-                            {avatarError}
-                          </p>
-                        )}
-                      </div>
-                      <div>
-                        <h2>{activeRole?.name ?? ''}</h2>
-                        {activeRole && (
-                          <IntroCard
-                            key={`${selectedKey}:role:${activeRole.id}`}
-                            label="公开角色介绍"
-                            status={activeRole.review?.status}
-                            text={activeRole.review?.description ?? ''}
-                            emptyText="暂无已授权介绍"
-                            sources={activeRole.review?.sources ?? []}
-                            onPreview={previewSource}
-                            openSource={(source, trigger) => openSource('角色本', source, trigger)}
-                            onConfirm={(text, clearImage) => confirmIntro('role', activeRole.id, text, clearImage)}
-                            hasImage={Boolean(activeRole.review?.imageUrl)}
-                            testId="role"
-                          />
-                        )}
-                        {activeRole && (
-                          <RoleStopPointEditor
-                            key={`${selectedKey}:stops:${activeRole.id}`}
-                            plan={introReview?.roleReadingStages?.find(p => p.roleId === activeRole.id) ?? null}
-                            onSave={endPages => saveStopPoints(activeRole.id, endPages)}
-                          />
-                        )}
-                        <div className="sta">
-                          <span className="g" />
-                          <button ref={roleBackBtnRef} type="button" className="tx" onClick={closeRole}>全部角色</button>
-                        </div>
-                      </div>
-                    </div>
-                  </TabsContent>
-
-                  <TabsContent
-                    unstyled
-                    forceMount
-                    value="flow"
-                    className="dt-pane"
-                    data-pane="flow"
-                    aria-hidden={view !== 'flow'}
-                    inert={view !== 'flow'}
-                  >
-                    {preview?.phases.length ? (
-                      <div className="fl1">
-                        <ol className="sb">
-                          {preview.phases.map((phase, index) => (
-                            <li
-                              key={`${phase.title}-${index}`}
-                              className={index === flowIndex ? 'n' : ''}
-                              data-testid="preview-phase"
-                            >
-                              <button
-                                type="button"
-                                aria-current={index === flowIndex ? 'step' : undefined}
-                                onClick={() => setFlowIndex(index)}
-                              >
-                                <em>{cnNumber(index + 1)}</em>
-                                <span>{phase.title}</span>
-                              </button>
-                            </li>
-                          ))}
-                        </ol>
-                        <div>
-                          <h2>{currentPhase?.title ?? ''}</h2>
-                          <p>第 {flowIndex + 1} 环</p>
-                        </div>
-                      </div>
-                    ) : (
-                      <p className="gd-empty">暂无已确认的流程资料</p>
-                    )}
-                  </TabsContent>
-
-                  <TabsContent
-                    unstyled
-                    forceMount
-                    value="bgm"
-                    className="dt-pane"
-                    data-pane="bgm"
-                    data-testid="bgm-panel"
-                    aria-hidden={view !== 'bgm'}
-                    inert={view !== 'bgm'}
-                  >
-                    <BgmTracklistTab bgmSummary={preview?.bgmSummary} />
-                  </TabsContent>
-
-                  <TabsContent
-                    unstyled
-                    forceMount
-                    value="inventory"
-                    className="dt-pane"
-                    data-pane="inventory"
-                    data-testid="inventory-panel"
-                    aria-hidden={view !== 'inventory'}
-                    inert={view !== 'inventory'}
-                  >
-                    <ImportInventoryTab key={selectedKey} importInventory={preview?.importInventory} />
-                  </TabsContent>
-
-                  <div
-                    className="dt-pane"
-                    id="preview-panel-source"
-                    role="region"
-                    aria-label="原件源页"
-                    data-pane="source"
-                    aria-hidden={view !== 'source'}
-                    inert={view !== 'source'}
-                  >
-                    {drawerOpen && (view === 'source' || sourceChip) && (
-                      <SourcePages
-                        key={selectedKey}
-                        packageKey={selectedKey}
-                        pages={pages}
-                        onPreview={previewSource}
-                        viewportEl={drawerHostRef.current}
-                        closeLightboxRef={closeLightboxRef}
-                        initial={sourceChip}
-                        onReturn={closeSource}
-                      />
-                    )}
-                  </div>
-                </div>
-
-                {!coverOpen && view !== 'source' && view !== 'flow' && view !== 'bgm' && view !== 'inventory' && (
-                  <button
-                    type="button"
-                    className="cta go1"
-                    disabled={startPending}
-                    aria-busy={startPending || undefined}
-                    onClick={() => startOrContinue(selected)}
-                  >
-                    {selected.canStart ? '开局' : '继续'}
-                  </button>
-                )}
-              </Tabs>
-              {preview?.errataDocuments && preview.errataDocuments.length > 0 && (
-                <ErrataOverlay
-                  open={errataOpen}
-                  onOpenChange={setErrataOpen}
-                  documents={preview.errataDocuments}
-                  container={drawerHostRef.current}
-                />
-              )}
-            </div>
-        </div>
-        </div>
-      )}
-    </>
-  )
-}
-
-function sourcePages(review: PcLibraryIntroReview | null) {
-  if (!review) return [] as SourcePageEntry[]
-  const pages: SourcePageEntry[] = []
-  const bySource = new Map<string, SourcePageEntry>()
-  const push = (category: string, source: PcIntroSource, roleName?: string) => {
-    const key = `${category}:${source.fileId}:${source.pageNumber}`
-    let entry = bySource.get(key)
-    if (!entry) {
-      entry = { category, source }
-      bySource.set(key, entry)
-      pages.push(entry)
-    }
-    // Several public introductions can point at the same original page. Load once, retain all labels.
-    if (roleName && !entry.roleNames?.includes(roleName)) entry.roleNames = [...(entry.roleNames ?? []), roleName]
-  }
-  for (const source of review.synopsisSources) push('公开资料', source)
-  for (const role of review.roles) for (const source of role.sources) push('角色本', source, role.displayName)
-  for (const source of review.clueSources ?? []) push('线索卡', source)
-  return pages
-}
-
-function IntroCard({
-  label,
-  status,
-  text,
-  emptyText,
-  sources,
-  onPreview,
-  onConfirm,
-  testId,
-  hasImage = false,
-  openSource,
-}: {
-  label: string
-  status?: 'confirmed' | 'pending' | 'missing'
-  text: string
-  emptyText: string
-  sources: readonly PcIntroSource[]
-  onPreview: (source: PcIntroSource) => Promise<string | null>
-  onConfirm: (text: string, clearImage: boolean) => Promise<void>
-  testId: string
-  hasImage?: boolean
-  openSource: (source: PcIntroSource, trigger: HTMLButtonElement) => void
-}) {
-  const [clearImage, setClearImage] = useState(false)
-  const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [saveError, setSaveError] = useState('')
-  const [thumb, setThumb] = useState<string | null>(null)
-  const confirmed = status === 'confirmed'
-
-  useEffect(() => {
-    let live = true
-    setThumb(null)
-    if (sources[0]) {
-      void onPreview(sources[0]).then(dataUrl => { if (live && dataUrl) setThumb(dataUrl) }).catch(() => {})
-    }
-    return () => { live = false }
-  }, [sources, onPreview])
-
-  async function save() {
-    if (saving) return
-    if (!draft.trim()) {
-      setSaveError('公开内容不能为空，请填写后再保存。')
-      return
-    }
-    if (draft.length > 4000) {
-      setSaveError('公开内容不能超过 4000 字。')
-      return
-    }
-    setSaveError('')
-    setSaving(true)
-    try {
-      await onConfirm(draft, hasImage && clearImage)
-      setClearImage(false)
-      setEditing(false)
-      playUiSound('land')
-    } catch {
-      setSaveError('保存失败，请确认当前没有正在进行的任务后重试。')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  async function confirmDirect() {
-    if (saving) return
-    if (!text.trim()) {
-      setSaveError('当前暂无内容，请先点击「改写」补充后再公开。')
-      return
-    }
-    setSaveError('')
-    setSaving(true)
-    try {
-      await onConfirm(text, false)
-      playUiSound('land')
-    } catch {
-      setSaveError('公开确认失败，请稍后重试。')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  return (
-    <div data-testid={`preview-intro-${testId}`}>
-      {editing ? (
-        <textarea
-          className="syn syn-input"
-          autoFocus
-          rows={4}
-          maxLength={4000}
-          value={draft}
-          placeholder={emptyText || '输入公开简介…'}
-          aria-label={`${label}内容`}
-          data-testid={`preview-intro-text-${testId}`}
-          onChange={event => {
-            setDraft(event.target.value)
-            if (saveError) setSaveError('')
-          }}
-        />
-      ) : (
-        <p className="syn" data-testid={`preview-intro-text-${testId}`}>{text || emptyText}</p>
-      )}
-      <div className="sta">
-        <span className={confirmed && !editing ? 'ok' : ''} data-testid={`preview-intro-status-${testId}`}>
-            {editing ? '正在改写' : statusLabel(status)}
-        </span>
-        {editing || !confirmed ? (
-          <button
-            type="button"
-            className="tx on"
-            data-testid={`preview-intro-confirm-${testId}`}
-            disabled={saving}
-            onClick={() => { if (editing) void save(); else void confirmDirect() }}
-          >
-            {editing ? (saving ? '保存中…' : '保存并公开') : '确认公开'}
-          </button>
-        ) : null}
-        <button
-          type="button"
-          className="tx"
-          disabled={saving}
-          onClick={() => {
-            setSaveError('')
-            setClearImage(false)
-            if (editing) setEditing(false)
-            else { setDraft(text); setEditing(true) }
-          }}
-        >
-          {editing ? '取消改写' : '改写'}
-        </button>
-        <span className="g" />
-        {sources[0] && (
-          <button type="button" className="srcp" onClick={event => openSource(sources[0], event.currentTarget)}>
-            <span>{sources[0].fileName} 第 {sources[0].pageNumber} 页</span>
-            {thumb ? <img src={thumb} alt="" /> : null}
-          </button>
-        )}
-      </div>
-      {hasImage && (
-        <div className="sta">
-          <button
-            className={clearImage ? 'tx' : 'tx on'}
-            type="button"
-            aria-pressed={!clearImage}
-            disabled={saving}
-            onClick={() => {
-              if (!editing) {
-                setDraft(text)
-                setEditing(true)
+      page={pageSlot}
+      onBack={drawerOpen && coverOpen ? () => setCoverOpen(false) : undefined}
+    >
+      {drawerOpen && drawerView !== 'cover' && activeV3Role && activeRoleEntry && (
+        <RoleSheet
+          role={activeV3Role}
+          shown={Boolean(activeRoleEntry.review?.imageUrl)}
+          onShown={activeRoleEntry.review?.imageUrl
+            ? async on => {
+                if (!on) {
+                  await confirmIntro('role', activeRoleEntry.id, activeRoleEntry.review?.description ?? '', true)
+                }
               }
-              setClearImage(value => !value)
-            }}
-          >{clearImage ? '平板上不显示这张图' : '平板上显示这张图'}</button>
-          {clearImage && <span role="status">保存后将清除平板配图，取消改写可撤回。</span>}
-        </div>
-      )}
-      {saveError && (
-        <p role="alert" className="hint err" data-testid={`preview-intro-error-${testId}`}>
-          {saveError}
-        </p>
-      )}
-    </div>
-  )
-}
-
-type SourcePageEntry = { category: string; source: PcIntroSource; roleNames?: string[] }
-const isCatalogClue = (entry: SourcePageEntry) => entry.category === '线索卡' && entry.source.fileId.startsWith('pc-clue:')
-function sourceCaption({ category, source, roleNames }: SourcePageEntry) {
-  if (category === '线索卡' && source.fileId.startsWith('pc-clue:')) return `${category} · ${source.fileName}`
-  return [category, roleNames?.join('、'), `第 ${source.pageNumber} 页`].filter(Boolean).join(' · ')
-}
-function sourcePageKey(page: SourcePageEntry) {
-  return `${page.category}:${page.source.fileId}:${page.source.pageNumber}`
-}
-
-function SourcePages({
-  packageKey,
-  pages,
-  onPreview,
-  viewportEl,
-  closeLightboxRef,
-  initial,
-  onReturn,
-}: {
-  packageKey?: string
-  pages: SourcePageEntry[]
-  onPreview: (source: PcIntroSource) => Promise<string | null>
-  viewportEl: HTMLDivElement | null
-  initial: SourcePageEntry | null
-  onReturn: () => void
-  closeLightboxRef?: MutableRefObject<(() => void) | null>
-}) {
-  const [images, setImages] = useState<Map<string, string | null>>(() => {
-    const initialMap = new Map<string, string | null>()
-    for (const page of pages) {
-      const cached = getCachedSourceThumbnailUrl(packageKey, page.source)
-      if (cached) initialMap.set(sourcePageKey(page), cached)
-    }
-    return initialMap
-  })
-  const [selectedIndex, setSelectedIndex] = useState<number | null>(() => {
-    if (!initial) return null
-    const index = pages.findIndex(page => sourcePageKey(page) === sourcePageKey(initial))
-    return index < 0 ? null : index
-  })
-  const [back, setBack] = useState(false)
-  const loadFirst = useRef<((page: SourcePageEntry, retry: boolean) => void) | null>(null)
-  const thumbsRef = useRef(new Map<string, HTMLButtonElement>())
-  const lbCloseRef = useRef<HTMLButtonElement | null>(null)
-  const pendingThumbFocusKeyRef = useRef<string | null>(null)
-
-  const selected = selectedIndex !== null ? pages[selectedIndex] ?? null : null
-  const canFlip = selected !== null && isCatalogClue(selected) && selected.source.fileId.startsWith('pc-clue:two:')
-  const visibleSource = useMemo(() => selected && canFlip && back
-    ? { ...selected, source: { ...selected.source, pageNumber: 2 } }
-    : selected, [selected, canFlip, back])
-
-  useEffect(() => {
-    // Limit requests sent across the bridge. Don't hold the opened page hostage to a slow thumbnail.
-    let live = true
-    let active = 0
-    const seeded = new Map<string, string | null>()
-    for (const page of pages) {
-      const cached = getCachedSourceThumbnailUrl(packageKey, page.source)
-      if (cached) seeded.set(sourcePageKey(page), cached)
-    }
-    const queue = initial ? [] : pages.filter(page =>
-      !seeded.has(sourcePageKey(page)) && (!isCatalogClue(page) || typeof IntersectionObserver === 'undefined'))
-    const requested = new Set<string>(seeded.keys())
-    setImages(seeded)
-    function pump() {
-      while (live && active < 2 && queue.length) {
-        const page = queue.shift()!
-        const key = sourcePageKey(page)
-        if (requested.has(key)) continue
-        requested.add(key)
-        active++
-        void onPreview(page.source).catch(() => null).then(result => {
-          active--
-          if (!live) return
-          setImages(previous => new Map(previous).set(key, result || null))
-          pump()
-        })
-      }
-    }
-    loadFirst.current = (page, retry) => {
-      const key = sourcePageKey(page)
-      if (retry) {
-        requested.delete(key)
-        setImages(previous => {
-          const next = new Map(previous)
-          next.delete(key)
-          return next
-        })
-      }
-      if (!requested.has(key)) queue.unshift(page)
-      pump()
-    }
-    // 原件卡可能有数十张，只预取实际进视口的缩略图，仍可直接点开任意一张。
-    const visibleClues = initial || typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
-      if (!live) return
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue
-        const clue = clueThumbs.get(entry.target)
-        if (!clue) continue
-        visibleClues?.unobserve(entry.target)
-        loadFirst.current?.(clue, false)
-      }
-    })
-    const clueThumbs = new Map<Element, SourcePageEntry>()
-    if (visibleClues) for (const clue of pages.filter(isCatalogClue)) {
-      if (requested.has(sourcePageKey(clue))) continue
-      const thumb = thumbsRef.current.get(sourcePageKey(clue))
-      if (!thumb) continue
-      clueThumbs.set(thumb, clue)
-      visibleClues.observe(thumb)
-    }
-    // A strict-mode mount that immediately goes away must not send requests.
-    queueMicrotask(pump)
-    return () => { live = false; visibleClues?.disconnect(); loadFirst.current = null }
-  }, [packageKey, pages, onPreview, initial])
-
-  useEffect(() => {
-    if (visibleSource) loadFirst.current?.(visibleSource, false)
-  }, [visibleSource, pages, onPreview])
-
-  function imageFailed(page: SourcePageEntry, image: string) {
-    const key = sourcePageKey(page)
-    setImages(previous => previous.get(key) === image ? new Map(previous).set(key, null) : previous)
-  }
-
-  const close = useCallback(() => {
-    if (selectedIndex === null) return
-    if (initial) { onReturn(); playUiSound('tap'); return }
-    const cur = pages[selectedIndex]
-    if (cur) pendingThumbFocusKeyRef.current = sourcePageKey(cur)
-    setSelectedIndex(null)
-    setBack(false)
-    playUiSound('tap')
-  }, [selectedIndex, pages, initial, onReturn])
-
-  useEffect(() => {
-    if (closeLightboxRef) closeLightboxRef.current = selected ? close : null
-    return () => { if (closeLightboxRef) closeLightboxRef.current = null }
-  }, [closeLightboxRef, selected, close])
-
-  useEffect(() => {
-    if (selected) {
-      lbCloseRef.current?.focus()
-      return
-    }
-    if (pendingThumbFocusKeyRef.current) {
-      const targetKey = pendingThumbFocusKeyRef.current
-      pendingThumbFocusKeyRef.current = null
-      thumbsRef.current.get(targetKey)?.focus()
-    }
-  }, [selected])
-
-  const categories = useMemo(() => Array.from(new Set(pages.map(page => page.category))), [pages])
-  const selectedImage = visibleSource ? images.get(sourcePageKey(visibleSource)) : undefined
-
-  const lightboxNode = (
-    <Dialog open={Boolean(selected)} onOpenChange={open => { if (!open) close() }}>
-      {selected && (
-        <DialogContent
-          unstyled
-          hideOverlay
-          showCloseButton={false}
-          container={viewportEl}
-          className="lb-backdrop"
-          style={{ pointerEvents: 'auto' }}
-          aria-label={sourceCaption(selected)}
-          aria-describedby={undefined}
-          onClick={event => { if (event.target === event.currentTarget) close() }}
-        >
-          <DialogTitle className="sr-only">{sourceCaption(selected)}</DialogTitle>
-          <div className="v2-pc-stage">
-            {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- Lightbox backdrop click-to-dismiss */}
-            <div className="lb" onClick={event => { if (event.target === event.currentTarget) close() }}>
-              {visibleSource && (selectedImage ? (
-                <img key={sourcePageKey(visibleSource)} className="lb-img" src={selectedImage} alt={canFlip ? (back ? '线索原件背面' : '线索原件正面') : '原件页'} onError={() => imageFailed(visibleSource, selectedImage)} />
-              ) : selectedImage === null ? (
-                <div role="alert">
-                  无法显示这页原件。
-                  <button type="button" className="tx on" onClick={() => loadFirst.current?.(visibleSource, true)}>重试</button>
-                </div>
-              ) : (
-                <p role="status">正在加载原件…</p>
-              ))}
-              <button
-                ref={lbCloseRef}
-                type="button"
-                className="ib"
-                aria-label="关闭原件页"
-                onClick={close}
-              >
-                <V2Svg path={ICON_X} />
-              </button>
-              <div className="cap">
-                <button
-                  type="button"
-                  className="ib"
-                  aria-label="上一页"
-                  disabled={selectedIndex === null || selectedIndex <= 0}
-                  onClick={() => { setBack(false); setSelectedIndex(i => (i !== null && i > 0 ? i - 1 : i)) }}
-                >
-                  <V2Svg path={ICON_PRV} />
-                </button>
-                <span data-testid="lightbox-caption" aria-live="polite">
-                  {selectedIndex !== null ? `${sourceCaption(selected)}（${selectedIndex + 1} / ${pages.length}）` : ''}
-                </span>
-                <button
-                  type="button"
-                  className="ib"
-                  aria-label="下一页"
-                  disabled={selectedIndex === null || selectedIndex >= pages.length - 1}
-                  onClick={() => { setBack(false); setSelectedIndex(i => (i !== null && i < pages.length - 1 ? i + 1 : i)) }}
-                >
-                  <V2Svg path={ICON_NX2} />
-                </button>
-                {canFlip && (
-                  <button type="button" className="tx" onClick={() => setBack(value => !value)}>
-                    {back ? '查看正面' : '查看背面'}
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        </DialogContent>
-      )}
-    </Dialog>
-  )
-
-  if (initial) return lightboxNode
-
-  return (
-    <div className="pgs">
-      {pages.length === 0 && <p className="gd-empty">暂无可展示的已引用原件页</p>}
-      {categories.map(category => {
-        const groupPages = pages.filter(page => page.category === category)
-        return (
-          <div key={category}>
-            <h3>
-              <span>{category}</span>
-              <em>{groupPages.length} {category === '线索卡' ? '张' : '页'}</em>
-            </h3>
-            <div className="rw">
-              {groupPages.map(page => {
-                const key = sourcePageKey(page)
-                const image = images.get(key)
-                const caption = sourceCaption(page)
-                const globalIdx = pages.indexOf(page)
-                return (
-                  <button
-                    key={key}
-                    ref={el => { if (el) thumbsRef.current.set(key, el); else thumbsRef.current.delete(key) }}
-                    type="button"
-                    aria-label={caption}
-                    title={caption}
-                    onClick={() => { setBack(false); setSelectedIndex(globalIdx); playUiSound('land') }}
-                  >
-                    {image ? (
-                      <img src={image} alt="" loading="lazy" onError={() => imageFailed(page, image)} />
-                    ) : (
-                      <span className="pg-placeholder">
-                        <span>{page.roleNames && <>{page.roleNames.join('、')}<br /></>}{isCatalogClue(page) ? page.source.fileName.split(' · ', 1)[0] : `第 ${page.source.pageNumber} 页`}<br />{image === null ? '加载失败' : '加载中'}</span>
-                      </span>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        )
-      })}
-      {pages.length > 0 && !categories.includes('线索卡') && <h3>线索 <em>当前没有可查看的线索原件</em></h3>}
-      {lightboxNode}
-    </div>
-  )
-}
-
-function RoleStopPointEditor({ plan, onSave }: { plan: PcRoleStagePlan | null; onSave: (endPages: number[]) => Promise<void> }) {
-  const [draft, setDraft] = useState<string>(() => (plan?.stages ?? []).map(s => String(s.endPage)).join(', '))
-  const [saving, setSaving] = useState(false)
-  const [msg, setMsg] = useState<string | null>(null)
-
-  useEffect(() => {
-    setDraft((plan?.stages ?? []).map(s => String(s.endPage)).join(', '))
-  }, [plan])
-
-  if (!plan || plan.totalPages <= 0) return null
-
-  async function handleSave() {
-    const parsed = draft.split(/[,，\s]+/).map(s => Number(s.trim())).filter(n => Number.isInteger(n) && n >= 1)
-    if (parsed.length === 0) {
-      setMsg('请输入至少一个正整数页码')
-      return
-    }
-    setSaving(true)
-    setMsg(null)
-    try {
-      await onSave(parsed)
-      setMsg('已保存停读页码')
-    } catch {
-      setMsg('保存失败，请确认页码递增且不超过总页数')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  return (
-    <section className="v2-stage-editor" data-testid="role-stop-editor">
-      <div className="v2-stage-head">
-        <h3>停读页码（共 {plan.totalPages} 页）</h3>
-        <span className="v2-stage-source">
-          {plan.source === 'reviewed' ? '管理员确认' : plan.source === 'ai' ? 'AI 识别' : '阶段未定'}
-        </span>
-      </div>
-      <div className="v2-stage-edit-row">
-        <input
-          type="text"
-          value={draft}
-          aria-label="各阶段停读页码，用逗号分隔"
-          placeholder={`例如：7, 8, 19, ${plan.totalPages}`}
-          onChange={e => setDraft(e.target.value)}
+            : undefined}
+          onPicture={file => replaceRoleAvatar(activeRoleEntry.id, file)}
+          stops={activeRoleStops}
+          onClose={() => setRoleId(null)}
         />
-        <button type="button" className="tx" disabled={saving} onClick={() => { void handleSave() }}>
-          {saving ? '保存中' : '保存页码'}
-        </button>
-      </div>
-      {msg && <p className="v2-stage-msg" role="status">{msg}</p>}
-    </section>
+      )}
+      {drawerOpen && drawerView !== 'cover' && errataOpen && errataDocs.length > 0 && (
+        <ErrataSheet
+          docs={errataDocs}
+          jump={errataJump}
+          onClose={() => setErrataOpen(false)}
+        />
+      )}
+      {drawerOpen && drawerView === 'source' && viewer && (
+        <PageViewer
+          title={viewer.title}
+          pages={viewerPages}
+          at={viewer.at}
+          onAt={next => setViewer(prev => (prev ? { ...prev, at: next } : null))}
+          pair={viewer.pair}
+          narrow={narrow}
+          onNeed={(id, back) => handlePageNeed(id, Boolean(back))}
+          onRetry={(id, back) => handlePageRetry(id, Boolean(back))}
+          onClose={() => setViewer(null)}
+        />
+      )}
+    </Library>
   )
 }

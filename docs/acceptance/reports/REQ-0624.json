@@ -1,0 +1,18 @@
+{
+  "requirement": "REQ-0624",
+  "claims": [
+    {
+      "statement": "电脑端原件大图查看器（p14）已接入第三版 PageViewer，支持上下翻页、手册双页并排与窄屏退化单页、双面线索卡翻面（背面独立请求第 2 页缩略图，不复用正面缓存）以及取图失败后的「再取一次」重试。沙盒单测、.NET 编译、仓库门禁与 1600x860 截图已验证，待 Windows 真机对照设计稿与真图目视验收。",
+      "status": "待真机",
+      "evidence": [
+        "apps/pc-ui/src/ProductionLibraryScreen.tsx",
+        "apps/pc-ui/src/production-originals-v3.test.tsx",
+        "apps/pc-ui/src/production-library.test.tsx",
+        "docs/acceptance/evidence/REQ-0624/sandbox-verify.md"
+      ],
+      "commit": "d362aaf793505346c36f1099a9cc788c7406f17a",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

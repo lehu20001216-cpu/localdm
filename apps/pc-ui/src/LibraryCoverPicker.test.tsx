@@ -13,42 +13,55 @@ const preview = { ...blank, preview: jpeg, ticket, count: 1 }
 
 afterEach(cleanup)
 
-describe('详情页公开封面', () => {
-  it('浏览不发布，确认后选用，再次恢复默认', async () => {
+describe('详情页公开封面（p15 选封面）', () => {
+  it('浏览不发布，确认后先取新票据再选用，恢复底色调用 reset', async () => {
     const onChange = vi.fn()
+    const onBack = vi.fn()
     const cover = vi.fn(async (input: PcCoverInput): Promise<PcCoverResult> => {
       if (input.action === 'apply' && input.ticket === ticket) return { ...blank, coverUrl: jpeg }
       return input.action === 'browse' ? preview : blank
     })
-    render(<LibraryCoverPicker book={book} adapter={{ cover }} onChange={onChange} />)
-    expect(cover).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: '选用公开封面' }))
-    expect(await screen.findByRole('img', { name: '待确认封面' })).toHaveAttribute('src', jpeg)
+    render(<LibraryCoverPicker book={book} hasCover adapter={{ cover }} onChange={onChange} onBack={onBack} />)
+    expect(await screen.findByRole('option', { name: '第 1 张，一共 1 张' })).toBeVisible()
+    await waitFor(() => expect(document.querySelector(`img[src="${jpeg}"]`)).not.toBeNull())
     expect(onChange).not.toHaveBeenCalled()
-    const applyButton = screen.getByRole('button', { name: '选用' })
-    expect(applyButton).toHaveAccessibleDescription('确认有权公开，选作封面')
+
+    const applyButton = screen.getByRole('button', { name: '用这张，平板上也会显示' })
     fireEvent.click(applyButton)
     await waitFor(() => expect(onChange).toHaveBeenLastCalledWith({ ...blank, coverUrl: jpeg }))
-    fireEvent.click(screen.getByRole('button', { name: '恢复默认底色' }))
+    expect(onBack).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: '不用封面' }))
     await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(blank))
+    expect(onBack).toHaveBeenCalledTimes(2)
   })
+
   it('无已审图仍能选本机图片，取消不变，外部覆盖不可篡改', async () => {
     const onChange = vi.fn()
+    const onBack = vi.fn()
     const cover = vi.fn(async () => blank)
-    render(<LibraryCoverPicker book={book} adapter={{ cover }} onChange={onChange} />)
-    const open = screen.getByRole('button', { name: '选用公开封面' })
-    fireEvent.click(open)
-    await waitFor(() => expect(open).toBeEnabled())
-    fireEvent.click(screen.getByRole('button', { name: '选择本机海报' }))
-    await waitFor(() => expect(open).toBeEnabled())
+    const { rerender } = render(<LibraryCoverPicker book={book} adapter={{ cover }} onChange={onChange} onBack={onBack} />)
+
+    expect(await screen.findByText('包里没有能当封面的图，可以用本机的')).toBeVisible()
+    const localBtn = screen.getByRole('button', { name: '用本机图片' })
+    fireEvent.click(localBtn)
+    await waitFor(() => expect(localBtn).toBeEnabled())
     expect(onChange).not.toHaveBeenCalled()
-    expect(screen.queryByRole('img')).not.toBeInTheDocument()
-    fireEvent.click(open)
+    expect(document.querySelector('img')).toBeNull()
+
     cover.mockResolvedValueOnce({ ...blank, external: true })
-    fireEvent.click(open)
-    await screen.findByText(/外部审核结果/)
-    expect(screen.queryByRole('button', { name: '选择本机海报' })).not.toBeInTheDocument()
+    rerender(
+      <LibraryCoverPicker
+        book={{ ...book, packageVersion: '2' }}
+        adapter={{ cover }}
+        onChange={onChange}
+        onBack={onBack}
+      />,
+    )
+    expect(await screen.findByText('这台电脑另外配过封面，先用那一张')).toBeVisible()
+    expect(screen.queryByRole('button', { name: '用本机图片' })).not.toBeInTheDocument()
   })
+
   it('拒绝回传任意路径或错包的预览票据', async () => {
     let receive: (data: unknown) => void = () => {}
     let data: unknown = preview
@@ -66,35 +79,37 @@ describe('详情页公开封面', () => {
     adapter.dispose()
   })
 
-  it('选择本机海报后保留「查看包内公开页」入口与「本机图片」说明，并隐藏翻页箭头', async () => {
+  it('多张包内候选可按需加载并切换居中项，用本机图片通过 pick + apply 完成', async () => {
     const onChange = vi.fn()
+    const onBack = vi.fn()
     const localJpeg = 'data:image/jpeg;base64,TE9DQUw='
     const localTicket = 'f'.repeat(32)
+    const secondJpeg = 'data:image/jpeg;base64,U0VDT05E'
+    const secondTicket = 'b'.repeat(32)
     const cover = vi.fn(async (input: PcCoverInput): Promise<PcCoverResult> => {
       if (input.action === 'pick') return { ...blank, preview: localJpeg, ticket: localTicket, count: 0, index: 0 }
-      return { ...preview, count: 2, index: input.index }
+      if (input.action === 'apply') return { ...blank, coverUrl: input.ticket === localTicket ? localJpeg : secondJpeg }
+      return input.index === 1
+        ? { ...blank, preview: secondJpeg, ticket: secondTicket, count: 2, index: 1 }
+        : { ...preview, count: 2, index: 0 }
     })
-    render(<LibraryCoverPicker book={book} adapter={{ cover }} onChange={onChange} />)
-    fireEvent.click(screen.getByRole('button', { name: '选用公开封面' }))
-    expect(await screen.findByText('包内已审公开页 · 1 / 2')).toBeVisible()
-    expect(screen.getByRole('button', { name: '上一张' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '下一张' })).toBeInTheDocument()
+    render(<LibraryCoverPicker book={book} adapter={{ cover }} onChange={onChange} onBack={onBack} />)
 
-    fireEvent.click(screen.getByRole('button', { name: '选择本机海报' }))
-    expect(await screen.findByText('本机图片')).toBeVisible()
-    expect(screen.getByRole('img', { name: '待确认封面' })).toHaveAttribute('src', localJpeg)
-    expect(screen.getByRole('button', { name: '查看包内公开页' })).toBeVisible()
-    expect(screen.queryByRole('button', { name: '上一张' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '下一张' })).not.toBeInTheDocument()
+    const opt1 = await screen.findByRole('option', { name: '第 1 张，一共 2 张' })
+    const opt2 = await screen.findByRole('option', { name: '第 2 张，一共 2 张' })
+    expect(opt1).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(opt2)
+    expect(opt2).toHaveAttribute('aria-selected', 'true')
 
-    // 点「查看包内公开页」可切回包内公开页浏览
-    fireEvent.click(screen.getByRole('button', { name: '查看包内公开页' }))
-    expect(await screen.findByText('包内已审公开页 · 1 / 2')).toBeVisible()
-    expect(screen.getByRole('button', { name: '下一张' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: '用本机图片' }))
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ ...blank, coverUrl: localJpeg }))
+    expect(cover).toHaveBeenCalledWith({ package: book, action: 'pick', index: 0, ticket: '' })
+    expect(cover).toHaveBeenCalledWith({ package: book, action: 'apply', index: 0, ticket: localTicket })
   })
 
-  it('apply 与 reset 请求在途时不提前播报成功，完成后才更新状态', async () => {
+  it('apply 与 reset 请求在途时不提前回调成功，完成后才更新状态', async () => {
     const onChange = vi.fn()
+    const onBack = vi.fn()
     let resolveApply!: (value: PcCoverResult) => void
     let resolveReset!: (value: PcCoverResult) => void
     const cover = vi.fn((input: PcCoverInput): Promise<PcCoverResult> => {
@@ -103,54 +118,58 @@ describe('详情页公开封面', () => {
       if (input.action === 'reset') return new Promise<PcCoverResult>(r => { resolveReset = r })
       return Promise.resolve(blank)
     })
-    render(<LibraryCoverPicker book={book} adapter={{ cover }} onChange={onChange} />)
-    fireEvent.click(screen.getByRole('button', { name: '选用公开封面' }))
-    const applyBtn = await screen.findByRole('button', { name: '选用' })
+    render(<LibraryCoverPicker book={book} hasCover adapter={{ cover }} onChange={onChange} onBack={onBack} />)
+    const applyBtn = await screen.findByRole('button', { name: '用这张，平板上也会显示' })
+    await waitFor(() => expect(applyBtn).toBeEnabled())
 
     fireEvent.click(applyBtn)
-    expect(screen.getByRole('status')).toHaveTextContent('正在读取')
-    expect(screen.getByRole('status')).not.toHaveTextContent('封面已选用')
+    await waitFor(() => expect(screen.getByRole('button', { name: '正在换' })).toBeDisabled())
     expect(onChange).not.toHaveBeenCalled()
 
     resolveApply({ ...blank, coverUrl: jpeg })
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('封面已选用'))
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1))
+
+    const resetBtn = screen.getByRole('button', { name: '不用封面' })
+    fireEvent.click(resetBtn)
+    expect(resetBtn).toBeDisabled()
     expect(onChange).toHaveBeenCalledTimes(1)
 
-    fireEvent.click(screen.getByRole('button', { name: '恢复默认底色' }))
-    expect(screen.getByRole('status')).toHaveTextContent('正在读取')
-    expect(screen.getByRole('status')).not.toHaveTextContent('已恢复默认底色')
-
     resolveReset(blank)
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('已恢复默认底色'))
-    expect(onChange).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(2))
   })
 
-  it('请求失败时保留当前有效封面预览，无前置预览失败时显示重试入口', async () => {
+  it('请求失败时保留当前有效封面预览并提示错误，不触发 onChange', async () => {
     const onChange = vi.fn()
+    const onBack = vi.fn()
     let mode: 'fail-browse' | 'browse-ok' | 'fail-apply' = 'fail-browse'
     const cover = vi.fn(async (input: PcCoverInput): Promise<PcCoverResult> => {
       if (mode === 'fail-browse') throw new Error('host-rejected')
       if (input.action === 'apply' && mode === 'fail-apply') throw new Error('host-rejected')
       return preview
     })
-    render(<LibraryCoverPicker book={book} adapter={{ cover }} onChange={onChange} />)
+    const { rerender } = render(<LibraryCoverPicker book={book} adapter={{ cover }} onChange={onChange} onBack={onBack} />)
 
-    // 首次 browse 失败且无前置预览：不显示图，保留「查看包内公开页」重试按钮
-    fireEvent.click(screen.getByRole('button', { name: '选用公开封面' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('没有更改封面')
-    expect(screen.queryByRole('img', { name: '待确认封面' })).not.toBeInTheDocument()
-    const retryBtn = screen.getByRole('button', { name: '查看包内公开页' })
-    expect(retryBtn).toBeVisible()
+    // 首次 browse 失败：显示错误提示，不显示候选图，保留返回按钮
+    expect(await screen.findByRole('alert')).toHaveTextContent('封面候选读不出来')
+    expect(document.querySelector('img')).toBeNull()
+    expect(screen.getByRole('button', { name: '返回' })).toBeVisible()
 
-    // 重试 browse 成功后，apply 失败时保留当前预览图而不清空
+    // 切包重新 browse 成功后，apply 失败时保留当前预览图而不清空
     mode = 'browse-ok'
-    fireEvent.click(retryBtn)
-    expect(await screen.findByRole('img', { name: '待确认封面' })).toHaveAttribute('src', jpeg)
+    rerender(
+      <LibraryCoverPicker
+        book={{ ...book, packageVersion: '2' }}
+        adapter={{ cover }}
+        onChange={onChange}
+        onBack={onBack}
+      />,
+    )
+    await waitFor(() => expect(document.querySelector(`img[src="${jpeg}"]`)).not.toBeNull())
 
     mode = 'fail-apply'
-    fireEvent.click(screen.getByRole('button', { name: '选用' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('没有更改封面')
-    expect(screen.getByRole('img', { name: '待确认封面' })).toHaveAttribute('src', jpeg)
+    fireEvent.click(screen.getByRole('button', { name: '用这张，平板上也会显示' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('没有换上封面')
+    expect(document.querySelector(`img[src="${jpeg}"]`)).not.toBeNull()
     expect(onChange).not.toHaveBeenCalled()
   })
 })

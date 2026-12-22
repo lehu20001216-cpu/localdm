@@ -281,23 +281,20 @@ describe('PC v2 overlays & chat log polish', () => {
     fireEvent.keyDown(search, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('searchbox', { name: '找剧本' })).toBeNull())
 
-    // Open preview drawer -> flow tab -> verify native button phase rows with aria-current
+    // Open Originals -> flow tab -> verify native button phase rows with aria-pressed
     fireEvent.click(screen.getByRole('button', { name: '看原件' }))
-    const detail = await screen.findByTestId('shelf-detail')
-    fireEvent.click(within(detail).getByRole('tab', { name: '流程' }))
+    const orig = await screen.findByRole('region', { name: '迷雾山庄的原件' })
+    fireEvent.click(within(orig).getByRole('tab', { name: '流程' }))
 
-    const phaseItems = within(detail).getAllByTestId('preview-phase')
-    expect(phaseItems).toHaveLength(3)
-    const buttons = phaseItems.map(li => li.querySelector('button[type="button"]') as HTMLButtonElement | null)
-    for (const btn of buttons) {
-      expect(btn).not.toBeNull()
-    }
-    expect(buttons[0]).toHaveAttribute('aria-current', 'step')
-    expect(buttons[1]).not.toHaveAttribute('aria-current')
+    const phaseButtons = ['开场读本', '第一轮搜证', '真相揭晓'].map(
+      name => within(orig).getByRole('button', { name }),
+    )
+    expect(phaseButtons[0]).toHaveAttribute('aria-pressed', 'true')
+    expect(phaseButtons[1]).toHaveAttribute('aria-pressed', 'false')
 
-    fireEvent.click(buttons[1]!)
-    expect(buttons[0]).not.toHaveAttribute('aria-current')
-    expect(buttons[1]).toHaveAttribute('aria-current', 'step')
+    fireEvent.click(phaseButtons[1])
+    expect(phaseButtons[0]).toHaveAttribute('aria-pressed', 'false')
+    expect(phaseButtons[1]).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('Settings V2ModelPicker renders empty-search fallback and neither popup keeps global pointerdown listeners while closed', async () => {

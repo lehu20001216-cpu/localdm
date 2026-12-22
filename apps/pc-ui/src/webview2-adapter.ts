@@ -20,15 +20,15 @@ export type PcLibraryRow=Readonly<{key:PcPackageKey;title:string;playerCount:num
 export type PcInventoryEntry=Readonly<{fileName:string;relativePath:string;disposition:string;dispositionLabel:string;reason:string;duplicateSources?:readonly string[]|null;assignedRoleId?:string|null;isUnused?:boolean|null}>
 export type PcImportInventory=Readonly<{folderFileCount:number;uniqueZipMemberCount:number;entries:readonly PcInventoryEntry[]}>
 export type PcErrataDocument=Readonly<{title:string;plainText:string;relativePath:string}>
-export type PcBgmTrackDetail=Readonly<{order:number;title:string;artist:string|null;matchedAudioPath:string|null;usedInPhases:readonly string[];isUnused:boolean}>
+export type PcBgmTrackDetail=Readonly<{order:number;title:string;artist:string|null;matchedAudioPath:string|null;usedInPhases:readonly string[];isUnused:boolean;previewAudioUrl?:string|null}>
 export type PcBgmSummary=Readonly<{tracks:readonly PcBgmTrackDetail[];unmatchedTrackTitles:readonly string[];simpleVersionRawText?:string|null}>
 export type PcLibraryPreview=PcLibraryRow&Readonly<{materialCount:number;synopsis:string|null;roles:readonly {name:string;description:string|null}[];phases:readonly {title:string}[];readinessBlockers?:readonly string[]|null;importInventory?:PcImportInventory|null;errataDocuments?:readonly PcErrataDocument[]|null;bgmSummary?:PcBgmSummary|null}>
-export type PcIntroSource=Readonly<{fileId:string;fileName:string;pageNumber:number;thumbnailUrl?:string|null}>
+export type PcIntroSource=Readonly<{fileId:string;fileName:string;pageNumber:number;thumbnailUrl?:string|null;groupName?:string|null}>
 export type PcIntroStatus='confirmed'|'pending'|'missing'
 export type PcIntroRoleReview=Readonly<{roleId:string;displayName:string;description:string|null;status:PcIntroStatus;imageUrl:string|null;sources:readonly PcIntroSource[]}>
 export type PcRoleStageItem=Readonly<{stageIndex:number;label:string;startPage:number;endPage:number;stopEvidence?:string|null}>
 export type PcRoleStagePlan=Readonly<{roleId:string;totalPages:number;source:'ai'|'reviewed'|'undetermined';stages:readonly PcRoleStageItem[]}>
-export type PcLibraryIntroReview=Readonly<{key:PcPackageKey;synopsisText:string|null;synopsisStatus:PcIntroStatus;synopsisSources:readonly PcIntroSource[];clueSources?:readonly PcIntroSource[];roles:readonly PcIntroRoleReview[];roleReadingStages?:readonly PcRoleStagePlan[]|null}>
+export type PcLibraryIntroReview=Readonly<{key:PcPackageKey;synopsisText:string|null;synopsisStatus:PcIntroStatus;synopsisSources:readonly PcIntroSource[];clueSources?:readonly PcIntroSource[];handbookSources?:readonly PcIntroSource[]|null;truthSources?:readonly PcIntroSource[]|null;roleBookSources?:readonly PcIntroSource[]|null;roles:readonly PcIntroRoleReview[];roleReadingStages?:readonly PcRoleStagePlan[]|null}>
 export type PcSourceThumbnail=Readonly<{url:string}>
 export type PcConfirmIntroInput=Readonly<{package:PcPackageKey;kind:'synopsis'|'role';roleId:string;text:string;clearImage:boolean}>
 export type PcSaveStopPointsInput=Readonly<{package:PcPackageKey;roleId:string;endPages:readonly number[]}>
@@ -107,7 +107,13 @@ function isErrataDocument(o:unknown):o is PcErrataDocument{
   return own(o,['title','plainText','relativePath'])&&text(o.title)&&text(o.plainText)&&text(o.relativePath)
 }
 function isBgmTrackDetail(o:unknown):o is PcBgmTrackDetail{
-  return own(o,['order','title','artist','matchedAudioPath','usedInPhases','isUnused'])&&integer(o.order)&&text(o.title)&&nullableText(o.artist)&&nullableText(o.matchedAudioPath)&&Array.isArray(o.usedInPhases)&&o.usedInPhases.every(text)&&typeof o.isUnused==='boolean'
+  if(typeof o!=='object'||o===null||Array.isArray(o))return false
+  const r=o as Record<string,unknown>
+  const required=['order','title','artist','matchedAudioPath','usedInPhases','isUnused']
+  const optional=['previewAudioUrl']
+  if(!required.every(k=>Object.hasOwn(r,k))||!Object.keys(r).every(k=>required.includes(k)||optional.includes(k)))return false
+  if(Object.hasOwn(r,'previewAudioUrl')&&r.previewAudioUrl!==null&&(!text(r.previewAudioUrl)||!r.previewAudioUrl.startsWith('/audio/library/')))return false
+  return integer(r.order)&&text(r.title)&&nullableText(r.artist)&&nullableText(r.matchedAudioPath)&&Array.isArray(r.usedInPhases)&&r.usedInPhases.every(text)&&typeof r.isUnused==='boolean'
 }
 function isBgmSummary(o:unknown):o is PcBgmSummary{
   if(typeof o!=='object'||o===null||Array.isArray(o))return false
@@ -137,9 +143,10 @@ function isIntroSource(s:unknown):s is PcIntroSource{
   if(typeof s!=='object'||s===null||Array.isArray(s))return false
   const o=s as Record<string,unknown>
   const required=['fileId','fileName','pageNumber']
-  const optional=['thumbnailUrl']
+  const optional=['thumbnailUrl','groupName']
   if(!required.every(k=>Object.hasOwn(o,k))||!Object.keys(o).every(k=>required.includes(k)||optional.includes(k)))return false
   if(Object.hasOwn(o,'thumbnailUrl')&&!nullableText(o.thumbnailUrl))return false
+  if(Object.hasOwn(o,'groupName')&&!nullableText(o.groupName))return false
   return text(o.fileId)&&text(o.fileName)&&integer(o.pageNumber)&&o.pageNumber>=1
 }
 function isRoleStagePlan(o:unknown):o is PcRoleStagePlan{
@@ -161,9 +168,12 @@ function isIntroReview(o:unknown):o is PcLibraryIntroReview{
   if(typeof o!=='object'||o===null||Array.isArray(o))return false
   const r=o as Record<string,unknown>
   const required=['key','synopsisText','synopsisStatus','synopsisSources','roles']
-  const optional=['clueSources','roleReadingStages']
+  const optional=['clueSources','handbookSources','truthSources','roleBookSources','roleReadingStages']
   if(!required.every(k=>Object.hasOwn(r,k))||!Object.keys(r).every(k=>required.includes(k)||optional.includes(k)))return false
   if(Object.hasOwn(r,'clueSources')&&(!Array.isArray(r.clueSources)||!r.clueSources.every(isIntroSource)))return false
+  if(Object.hasOwn(r,'handbookSources')&&r.handbookSources!==null&&(!Array.isArray(r.handbookSources)||!r.handbookSources.every(isIntroSource)))return false
+  if(Object.hasOwn(r,'truthSources')&&r.truthSources!==null&&(!Array.isArray(r.truthSources)||!r.truthSources.every(isIntroSource)))return false
+  if(Object.hasOwn(r,'roleBookSources')&&r.roleBookSources!==null&&(!Array.isArray(r.roleBookSources)||!r.roleBookSources.every(isIntroSource)))return false
   if(Object.hasOwn(r,'roleReadingStages')&&r.roleReadingStages!==null&&(!Array.isArray(r.roleReadingStages)||!r.roleReadingStages.every(isRoleStagePlan)))return false
   return isKey(r.key)&&nullableText(r.synopsisText)&&isIntroStatus(r.synopsisStatus)&&
     Array.isArray(r.synopsisSources)&&r.synopsisSources.every(isIntroSource)&&
