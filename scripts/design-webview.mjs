@@ -8,7 +8,7 @@ const scenes = {
   library: '[data-testid="production-library"]',
   all: '[aria-label="全部剧本"][role="dialog"],.library-index',
   detail: '[data-testid="shelf-detail"]',
-  prep: '[data-testid="prep-panel"],.v2-prep',
+  prep: '[data-testid="v3-lobby"]',
   wizard: '[data-testid="wizard-title"],.v2-wiz',
   settings: '[data-testid^="settings-nav-"]',
   voice: '.rec .read,[data-testid="voice-recording"]',

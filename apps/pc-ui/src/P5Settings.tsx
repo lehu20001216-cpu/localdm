@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ExperiencePanel } from './ExperiencePanel'
 import { setHostBackdropStrength, useHostBackdropStrength } from './HostBackdrop'
 import { displayHostModel } from './HostModelMark'
-import { seatImages } from './SeatArc'
+import { seatImages } from './seat-images'
 import { toV2CnNum } from './components/V2Icon'
 import { NARRATION_SIZE_OPTIONS, useNarrationSize, type NarrationSizeKey } from './narration-size'
 import type { PcActionRequest, PcMineruReadinessResult, PcSettingsInput, PcShellSnapshot } from './pc-shell-contract'
@@ -18,6 +18,8 @@ const LEVELS = { default: '默认', low: '快', medium: '适中', high: '慢想'
 type Effort = keyof typeof LEVELS
 type Run = (request: PcActionRequest) => Promise<boolean>
 type P5SettingsProps = {
+  /** 打开就停在哪一页 */
+  startAt?: SettingsSection
   effort?: Effort
   onSelectEffort?: (value: Effort) => void
   top?: SettingsTop
@@ -52,12 +54,12 @@ const took = (ms?: number) => ms === undefined ? '' : ms < 1000 ? `，${ms} 毫�
 
 /** 设置页（p41 到 p49）。这里只管数据和命令，画面都在 v3/Settings。 */
 export function P5Settings({
-  top = NOWHERE, state, run, value, activeLightTheme, activeMic, micOptions, micLevel, validationMessage, saveError, generalSaved,
+  top = NOWHERE, startAt = 'host', state, run, value, activeLightTheme, activeMic, micOptions, micLevel, validationMessage, saveError, generalSaved,
   updateImmediate, updateNumber, flushNumber, soundEnabled, onToggleUiSound, checkMineruReadiness, onOpenQr, effort, onSelectEffort,
 }: P5SettingsProps) {
   const setup = state.setup
   const tablet = state.tablet
-  const [section, setSection] = useState<SettingsSection>('host')
+  const [section, setSection] = useState<SettingsSection>(startAt)
   const [consent, setConsent] = useState(false)
   const [voiceOpen, setVoiceOpen] = useState(false)
   const [modelOpen, setModelOpen] = useState(false)
@@ -438,7 +440,8 @@ export function P5Settings({
     return voice.id === 'local-captions' ? { id: voice.id, name: '不念，只出字', silent: true } : { id: voice.id, name, note }
   })
   const ready = Boolean(picked) && Boolean(value.voiceId) && value.voiceId !== 'none'
-  const status = setup.status && !['就绪', '已就绪', '已保存'].includes(setup.status) ? setup.status : ''
+  // 「发现几个候选」每次检测完都会有，不是要处理的事
+  const status = setup.status && !['就绪', '已就绪', '已保存'].includes(setup.status) && !/^发现 \d+ 个候选/.test(setup.status) ? setup.status : ''
   const note = !ready ? {
     text: `开局前要先选好${picked ? '' : '主持模型'}${!picked && !(value.voiceId && value.voiceId !== 'none') ? '和' : ''}${value.voiceId && value.voiceId !== 'none' ? '' : '声音'}。${generalSaved ? '别的设置已经存好了。' : ''}`,
     action: section === 'host' ? undefined : { label: '去选', onPress: () => setSection('host') },

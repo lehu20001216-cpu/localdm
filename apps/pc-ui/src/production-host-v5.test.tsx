@@ -452,95 +452,63 @@ describe('PC 主持台 v3 整页接线与降噪', () => {
   })
 })
 
-it('A5 已入座但没有在线管理员时禁止开局，电脑可从座位授权', async () => {
+function lobbySnapshot(seats: NonNullable<PcShellSnapshot['tablet']>['seats'], devices: NonNullable<PcShellSnapshot['tablet']>['devices'] = []) {
   const snapshot = makeV5Snapshot()
   snapshot.session.state = 'Prepared'
   snapshot.session.actions = [{ command: 'session.start', label: '开始本局', enabled: true }]
-  snapshot.tablet = {
-    ...snapshot.tablet!, joinedRoles: ['甲'],
-    seats: [{ roleId:'r1', name:'甲', joined:true, holding:false, image:null, online:true, device:'设备一', admin:false }],
-    devices: [{ id:'d1', label:'设备一', roleName:'甲', online:true, admin:false }],
-  }
-  const { sent } = renderV5(snapshot)
-  expect(screen.getByTestId('prep-start')).toBeDisabled()
-  expect(screen.getByTestId('prep-hint')).toHaveTextContent('先点一个座位，选一位管理员')
-  await act(async()=>{fireEvent.click(screen.getByRole('button',{name:/设为管理员/}))})
-  expect(sent).toContainEqual(expect.objectContaining({ command:'tablet.edit', payload:expect.objectContaining({operation:'device-admin',row:0,desired:true}) }))
+  snapshot.tablet = { ...snapshot.tablet!, seats, devices, joinedRoles: (seats ?? []).filter(s => s.joined).map(s => s.name) }
+  return snapshot
+}
+const holdFor = async (button: HTMLElement) => {
+  fireEvent.pointerDown(button, { button: 0 })
+  await act(async () => { await new Promise(done => setTimeout(done, 1000)) })
+}
+
+it('有人入座但没有在线管理员时不能开局，电脑可从座位授权', async () => {
+  const { sent } = renderV5(lobbySnapshot(
+    [{ roleId: 'r1', name: '甲', joined: true, holding: false, image: null, online: true, device: '设备一', admin: false }],
+    [{ id: 'd1', label: '设备一', roleName: '甲', online: true, admin: false }],
+  ))
+  expect(screen.getByRole('button', { name: /^按住开始/ })).toBeDisabled()
+  expect(screen.getByText('选一位管理员')).toBeTruthy()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '把甲设为管理员' })) })
+  expect(sent).toContainEqual(expect.objectContaining({ command: 'tablet.edit', payload: expect.objectContaining({ operation: 'device-admin', row: 0, desired: true }) }))
 })
 
-it('A5 纯电脑开局不需要管理员', () => {
-  const snapshot = makeV5Snapshot()
-  snapshot.session.state = 'Prepared'
-  snapshot.session.actions = [{command:'session.start', label:'开始本局', enabled:true}]
-  snapshot.tablet = {...snapshot.tablet!, joinedRoles:[], seats:[], devices:[]}
-  renderV5(snapshot)
-  expect(screen.getByTestId('prep-start')).toBeEnabled()
+it('没有平板时电脑可以直接开局', () => {
+  renderV5(lobbySnapshot([]))
+  expect(screen.getByRole('button', { name: /^按住开始/ })).toBeEnabled()
 })
 
-it.each([false,true])('入座准备保留原始座位顺序，必须人工开局（人齐 %s）', async full=>{
-  const snapshot=makeV5Snapshot()
-  snapshot.session.state='Prepared'
-  snapshot.session.actions=[{command:'session.start',label:'开始本局',enabled:true}]
-  const seats=['甲','乙','丙','丁','戊'].map((name,i)=>({
-    roleId:'r'+i,name,joined:full||i===1||i===3,holding:!full&&i===2,
-    image:null,online:i===1,device:i===1?'设备乙':null,admin:i===1,
-  }))
-  snapshot.tablet={...snapshot.tablet!,seats,joinedRoles:seats.filter(s=>s.joined).map(s=>s.name)}
-  const {sent}=renderV5(snapshot)
-  const panel=screen.getByTestId('prep-start').closest('section') as HTMLElement
-  expect(panel).not.toBeNull()
-  expect(Array.from(panel.querySelectorAll('.seat-name'),x=>x.textContent)).toEqual(['甲','乙','丙','丁','戊'])
-  expect(Array.from(panel.querySelectorAll('[data-state]'),x=>x.getAttribute('data-state'))).toEqual(
-    full?Array(5).fill('lit'):['unlit','lit','charging','lit','unlit'])
-  expect(sent.some(x=>x.command==='session.start')).toBe(false)
-  expect(screen.getByTestId('prep-start')).toBeEnabled()
-  await act(async()=>{fireEvent.click(screen.getByTestId('prep-start'))})
-  expect(sent.filter(x=>x.command==='session.start')).toHaveLength(1)
+it.each([false, true])('座位按原来的顺序排，人齐了也不会自己开局，按住才开（人齐 %s）', async full => {
+  const { sent } = renderV5(lobbySnapshot(['甲', '乙', '丙', '丁', '戊'].map((name, i) => ({
+    roleId: 'r' + i, name, joined: full || i === 1 || i === 3, holding: !full && i === 2,
+    image: null, online: full || i === 1, device: i === 1 ? '设备乙' : null, admin: i === 1,
+  }))))
+  const seats = [...screen.getByRole('list', { name: '座位' }).children].map(li => li.getAttribute('aria-label'))
+  expect(seats).toEqual(full
+    ? ['甲，已入座', '乙，已入座', '丙，已入座', '丁，已入座', '戊，已入座']
+    : ['甲，还空着', '乙，已入座', '丙，正在入座', '丁，断开了', '戊，还空着'])
+  const start = screen.getByRole('button', { name: /^按住开始/ })
+  fireEvent.click(start)
+  expect(sent.some(x => x.command === 'session.start')).toBe(false)
+  await holdFor(start)
+  expect(sent.filter(x => x.command === 'session.start')).toHaveLength(1)
 })
 
-it('PC 05：开局入座展示棋盘人物底图，宿主未提供二维码图片时按真实连接地址动态生成二维码', () => {
-  const snapshot = makeV5Snapshot()
-  snapshot.session.state = 'Prepared'
-  snapshot.session.actions = [{ command: 'session.start', label: '开始本局', enabled: true }]
-  snapshot.tablet = {
-    ...snapshot.tablet!,
-    running: true,
-    qrCodeDataUrl: null,
-    selectedAddress: 'http://192.168.1.108:5188/',
-    localUrl: 'http://127.0.0.1:5188/',
-    joinedRoles: [],
-    seats: [],
-    devices: [],
-  }
-  renderV5(snapshot)
-
-  const backdrop = screen.getByTestId('prep-backdrop')
-  expect(backdrop.style.backgroundImage).toMatch(/url\(/)
-
-  const qrButton = screen.getByTestId('prep-qr')
-  expect(qrButton.className).toContain('qr')
-  const dynamicSvg = qrButton.querySelector('[data-testid="dynamic-qr-svg"]')
-  expect(dynamicSvg).not.toBeNull()
-  expect(Number(dynamicSvg?.getAttribute('data-qr-size'))).toBeGreaterThanOrEqual(21)
-
-  fireEvent.click(qrButton)
-  const pairingDialog = screen.getByTestId('pairing-pane')
-  expect(pairingDialog.querySelector('[data-testid="dynamic-qr-svg"]')).not.toBeNull()
+it('入座页的二维码：有现成图片就用图片，没有就按真实地址生成；点它打开连接平板', () => {
+  const live = { running: true, selectedAddress: 'http://192.168.1.108:5188/', localUrl: 'http://127.0.0.1:5188/' }
+  const own = lobbySnapshot([])
+  own.tablet = { ...own.tablet!, ...live, qrCodeDataUrl: null }
+  renderV5(own)
+  const code = screen.getByRole('button', { name: '放大二维码' })
+  expect(code.querySelector('[data-testid="dynamic-qr-svg"]')).not.toBeNull()
+  fireEvent.click(code)
+  expect(screen.getByRole('dialog', { name: '连接平板' }).querySelector('[data-testid="dynamic-qr-svg"]')).not.toBeNull()
 
   cleanup()
-  const hostQrSnapshot = makeV5Snapshot()
-  hostQrSnapshot.session.state = 'Prepared'
-  hostQrSnapshot.session.actions = [{ command: 'session.start', label: '开始本局', enabled: true }]
-  hostQrSnapshot.tablet = {
-    ...hostQrSnapshot.tablet!,
-    running: true,
-    qrCodeDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
-    selectedAddress: 'http://192.168.1.108:5188/',
-    joinedRoles: [],
-    seats: [],
-    devices: [],
-  }
-  renderV5(hostQrSnapshot)
-  const img = screen.getByTestId('prep-qr').querySelector('img')
-  expect(img?.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgo=')
+  const given = lobbySnapshot([])
+  given.tablet = { ...given.tablet!, ...live, qrCodeDataUrl: 'data:image/png;base64,iVBORw0KGgo=' }
+  renderV5(given)
+  expect(screen.getByRole('button', { name: '放大二维码' }).querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgo=')
 })

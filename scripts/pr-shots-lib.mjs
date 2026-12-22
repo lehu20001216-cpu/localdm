@@ -48,7 +48,7 @@ export const PR_PAGE_FILE_RULES = Object.freeze([
   { pattern: /^apps\/pc-ui\/src\/generated\/v2-pc\.css$/, pages: ['pc/library', 'pc/detail', 'pc/host'] },
   { pattern: /^apps\/pc-ui\/src\/(ProductionLibraryScreen|LibraryCoverPicker|shelf-layout)\./, pages: ['pc/library', 'pc/detail'] },
   { pattern: /^apps\/pc-ui\/src\/ProductionWizardP2\./, pages: ['pc/wizard'] },
-  { pattern: /^apps\/pc-ui\/src\/SeatArc\./, pages: ['pc/prep'] },
+  { pattern: /^apps\/pc-ui\/src\/(seat-images|v3\/Lobby)\./, pages: ['pc/prep'] },
   { pattern: /^apps\/pc-ui\/src\/(ProductionShell|HostBackdrop|HostModelMark|AudioProgressPill|phase-groups)\./, pages: ['pc/host', 'pc/library'] },
   { pattern: /^apps\/pc-ui\/src\/P5Settings\./, pages: ['pc/settings', 'pc/voice'] },
   { pattern: /^apps\/pc-ui\/e2e\/library-bookshelf\.spec\.ts$/, pages: ['pc/library'] },

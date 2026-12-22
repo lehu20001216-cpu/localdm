@@ -58,34 +58,6 @@ function renderHost(snapshot: PcShellSnapshot) {
 }
 
 describe('生产主持台 P3', () => {
-  it('准备开局页用真实入座数绘制可操作座位', () => {
-    const snapshot = makeSnapshot()
-    snapshot.session.state = 'Prepared'
-    snapshot.session.actions = [{ command: 'session.start', label: '开始本局', enabled: true }]
-    snapshot.tablet = {
-      running: true, summary: '已加入 5 / 6', status: '', error: null, localUrl: '', joinedRoles: ['一号位', '二号位', '三号位', '四号位', '六号位'],
-      roles: ['一号位', '二号位', '三号位', '四号位', '五号位', '六号位'].map(label => ({ label, admin: false, cards: [] })),
-    }
-
-    renderHost(snapshot)
-
-    expect(screen.getByTestId('prep-state')).toBeVisible()
-    expect(screen.getByRole('button', { name: '开始本局' })).toBeVisible()
-  })
-
-  it('开局后保留首环的开局场景和已开局状态', () => {
-    const snapshot = makeSnapshot()
-    snapshot.session.label = '0:00'
-    snapshot.session.phases[0].number = 1
-    snapshot.session.phases[0].title = '阅读剧本'
-    snapshot.session.phaseTitle = '阅读剧本'
-
-    renderHost(snapshot)
-
-    expect(screen.getByTestId('prep-state')).toBeVisible()
-    expect(screen.getByTestId('topbar-timer')).toHaveTextContent('阅读剧本')
-  })
-
   it('把倒计时置于环内，并在 60 秒内切换警示状态', () => {
     const snapshot = makeSnapshot()
     snapshot.host.countdownStatus = '倒计时 00:28'
@@ -584,7 +556,7 @@ describe('生产主持台 P3', () => {
     localStorage.removeItem('localdm.pc.narrationSize')
   })
 
-  it('全站错误横幅支持手动关闭，平板扫码 seats 视图含关闭按钮且开始本局后关闭弹窗', async () => {
+  it('全站错误横幅支持手动关闭', async () => {
     const snapshot = makeSnapshot()
     snapshot.session.state = 'Prepared'
     snapshot.session.actions = [{ command: 'session.start', label: '开始本局', enabled: true }]
@@ -612,11 +584,6 @@ describe('生产主持台 P3', () => {
     expect(errBanner).toHaveTextContent('宿主响应超时')
     fireEvent.click(screen.getByRole('button', { name: '关闭错误提示' }))
     expect(screen.queryByTestId('production-error')).toBeNull()
-
-    fireEvent.click(screen.getByRole('button', { name: /平板扫码/ }))
-    expect(screen.getByRole('button', { name: '关闭平板扫码' })).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: '开始本局' }))
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '平板扫码连接' })).toBeNull())
   })
 
   it('UI-12：去掉硬编码阅读进度条、28 环写死台词、固定 2 号位发声与假空座', () => {
