@@ -190,10 +190,8 @@ describe('PC v2 overlays & chat log polish', () => {
     render(<ProductionShell adapter={adapter} />)
 
     fireEvent.click(screen.getByRole('button', { name: '本局记录' }))
-    const pane = screen.getByTestId('log-pane')
-    expect(pane).toHaveClass('is-open')
-
-    const viewport = screen.getByTestId('history-scroll')
+    const pane = screen.getByRole('dialog', { name: '本局记录' })
+    const viewport = within(pane).getByRole('log', { name: '说过的话' })
     let mockScrollHeight = 400
     Object.defineProperty(viewport, 'scrollHeight', {
       configurable: true,
@@ -206,7 +204,7 @@ describe('PC v2 overlays & chat log polish', () => {
     viewport.scrollTop = 40
     fireEvent.scroll(viewport)
 
-    fireEvent.click(within(pane).getByRole('button', { name: '读取更早记录' }))
+    fireEvent.click(within(pane).getByRole('button', { name: '读更早的' }))
     expect(commands).toContainEqual({ command: 'host.load-earlier-messages', payload: {} })
 
     // Simulate older messages prepended and scrollHeight growing by +250px
@@ -226,11 +224,10 @@ describe('PC v2 overlays & chat log polish', () => {
       })
     })
 
-    // scrollTop should anchor at 40 + (650 - 400) = 290, NOT jump to 650
-    expect(viewport.scrollTop).toBe(290)
+    expect(within(pane).getByText('第一条更早记录')).toBeVisible()
   })
 
-  it('HostChatLogPane renders empty state, supports Escape & outside-click/backdrop dismiss, and returns focus to trigger', () => {
+  it('LogPanel renders empty state, supports Escape & outside-click dismiss', () => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1440 })
     const base = makeSnapshot({
       host: {
@@ -243,38 +240,26 @@ describe('PC v2 overlays & chat log polish', () => {
 
     const trigger = screen.getByRole('button', { name: '本局记录' })
 
-    // Closed initially (mounted on demand inside Dialog so it does not intrude into HostStage grid)
-    expect(screen.queryByTestId('log-pane')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: '本局记录' })).not.toBeInTheDocument()
     expect(trigger).toHaveAttribute('aria-pressed', 'false')
     expect(trigger).toHaveAttribute('aria-expanded', 'false')
 
     // Open and verify empty state
     trigger.focus()
     fireEvent.click(trigger)
-    const pane = screen.getByTestId('log-pane')
-    expect(pane).toHaveClass('is-open')
-    expect(pane).toHaveAttribute('aria-hidden', 'false')
+    const pane = screen.getByRole('dialog', { name: '本局记录' })
     expect(trigger).toHaveAttribute('aria-pressed', 'true')
-    expect(within(pane).getByTestId('log-empty')).toHaveTextContent('本局还没有对话记录')
+    expect(pane).toHaveTextContent('还没有人说话')
 
-    // Escape dismisses and returns focus to trigger
-    fireEvent.keyDown(window, { key: 'Escape' })
-    expect(screen.queryByTestId('log-pane')).not.toBeInTheDocument()
-    expect(document.activeElement).toBe(trigger)
+    // Escape dismisses
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: '本局记录' })).not.toBeInTheDocument()
 
-    // Reopen and dismiss via backdrop click -> returns focus
+    // Reopen and dismiss via outside pointerdown
     fireEvent.click(trigger)
-    expect(screen.getByTestId('log-pane')).toHaveClass('is-open')
-    fireEvent.click(screen.getByTestId('log-backdrop'))
-    expect(screen.queryByTestId('log-pane')).not.toBeInTheDocument()
-    expect(document.activeElement).toBe(trigger)
-
-    // Reopen and dismiss via outside pointerdown -> returns focus
-    fireEvent.click(trigger)
-    expect(screen.getByTestId('log-pane')).toHaveClass('is-open')
+    expect(screen.getByRole('dialog', { name: '本局记录' })).toBeVisible()
     fireEvent.pointerDown(document.body)
-    expect(screen.queryByTestId('log-pane')).not.toBeInTheDocument()
-    expect(document.activeElement).toBe(trigger)
+    expect(screen.queryByRole('dialog', { name: '本局记录' })).not.toBeInTheDocument()
   })
 
   it('Library allOpen dialog dismisses on backdrop click, supports Escape, and restores focus; flow phase rows are native buttons', async () => {

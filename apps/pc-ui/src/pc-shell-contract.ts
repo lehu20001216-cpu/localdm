@@ -1,7 +1,7 @@
 import { readPalette, type PalettePair } from '../../../design/tokens/runtimePalette'
 import type { PcPackageKey } from './webview2-adapter'
 export const emptyCommands=[
-  'nav.library','nav.host','nav.settings','host.stop','host.ask-status','host.ask-rules','host.opening','host.toggle-bgm','host.toggle-bgm-play','host.toggle-phase-audio','host.replay-script','host.skip-script','host.resume-script','host.skip-one-script','host.pause-script','host.countdown-pause','host.countdown-resume','host.countdown-cancel','host.compact',
+  'nav.library','nav.host','nav.settings','host.stop','host.ask-status','host.ask-rules','host.opening','host.toggle-bgm','host.toggle-bgm-play','host.toggle-phase-audio','host.replay-script','host.skip-script','host.resume-script','host.skip-one-script','host.pause-script','host.countdown-pause','host.countdown-resume','host.countdown-cancel','host.export-log','host.compact',
   'host.confirm-correction','host.dismiss-correction','host.load-earlier-messages','session.start','session.advance','session.revert','session.pause-resume',
   'session.reveal','session.complete','session.restart','session.confirm-restart','session.cancel-restart','session.dispatch-private-audio','settings.refresh-models',
   'settings.cancel-enrollment','settings.refresh-enrollment','settings.delete-enrollment','settings.toggle-feedback',
@@ -26,6 +26,7 @@ export type PcActionRequest=
   |{command:'host.set-bgm-volume';payload:{volume:number}}
   |{command:'host.countdown-start';payload:{minutes:number}}
   |{command:'host.countdown-extend';payload:{minutes:number}}
+  |{command:'host.countdown-reduce';payload:{minutes?:number}}
   |{command:'host.set-speech-speed';payload:{speed:number}}
   |{command:'session.advance';payload:{overrideCheckpointGate?:boolean}}
   |{command:'session.reveal-submission';payload:{submissionId:string;allowPartial?:boolean}}
@@ -51,7 +52,7 @@ export type PcSubmissionProgress={submissionId:string;title:string;submittedCoun
 export type PcSessionState={hasSession:boolean;sessionId:string|null;revision:number;state:string;label:string;title:string;phaseTitle:string;guidance:string;status:string;statusIsSuccess:boolean;phases:PcPhase[];conditions:string[];pendingMaterials:string[];releasedMaterials:string[];revealedText:string|null;restartWarning:string|null;actions:PcAction[];privateAudio?:string;submissionProgress?:PcSubmissionProgress[];checkpointGateBlocked?:boolean;roleIds?:string[];privateClueCards?:PcPrivateClueOption[];privateClueReceipts?:PcPrivateClueReceipt[];phaseElapsedSeconds?:number;publicCoverHash?:string;paletteOverrides?:PalettePair;releasedMaterialImages?:PcReleasedMaterialImage[];seatedCount?:number;unsealedPagesCount?:number;messageCount?:number;sessionElapsedBaseSeconds?:number;sessionClockRunning?:boolean;sessionActiveSinceUtc?:string|null;phaseClockBaseElapsedSeconds?:number}
 export type PcMessageAudio={kind:'recording'|'replay';label:string;url:string;durationSeconds:number}
 export type PcDictationClip={id:string;url:string;durationSeconds:number}
-export type PcHostMessage={id:string;author:string;text:string;speechState:string;speechNote:string;canReplay:boolean;audio?:PcMessageAudio;isError?:boolean}
+export type PcHostMessage={id:string;author:string;text:string;speechState:string;speechNote:string;canReplay:boolean;audio?:PcMessageAudio;isError?:boolean;phaseTitle?:string}
 export type PcBgmTrack={id:string;title:string;phaseTitle:string}
 export type PcCheckpointItem={index:number;label:string;solved:boolean}
 export type PcHintTopicState={topicLabel:string;hintLevelGiven:number;maxHintLevel:number;isExhausted:boolean;isSolved:boolean}
@@ -160,7 +161,7 @@ const session:Validator=strictObject(sessionFields,{privateAudio:str,submissionP
 })
 const messageAudio=object({kind:x=>x==='recording'||x==='replay',label:str,url:str,durationSeconds:num})
 const messageFields={id:str,author:str,text:str,speechState:str,speechNote:str,canReplay:bool}
-const message:Validator=v=>strictObject(messageFields,{audio:nullable(messageAudio),isError:bool})(v)
+const message:Validator=v=>strictObject(messageFields,{audio:nullable(messageAudio),isError:bool,phaseTitle:str})(v)
 const hostFields={isBusy:bool,isGenerating:bool,isSpeaking:bool,canSend:bool,dictationAvailable:bool,isListening:bool,dictationHint:str,inputText:str,status:str,contextUsage:str,pendingCorrection:nullable(str),messages:array(message),actions:array(action)}
 
 const modelFields={id:str,provider:str,label:str,availability:str}

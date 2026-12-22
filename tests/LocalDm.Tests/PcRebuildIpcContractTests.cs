@@ -55,6 +55,7 @@ public sealed class PcRebuildIpcContractTests
     [InlineData("host.toggle-bgm-play", PcCommand.HostToggleBgmPlay)]
     [InlineData("host.replay-script", PcCommand.HostReplayScript)]
     [InlineData("host.skip-script", PcCommand.HostSkipScript)]
+    [InlineData("host.export-log", PcCommand.HostExportLog)]
     [InlineData("settings.check-updates", PcCommand.SettingsCheckUpdates)]
     [InlineData("settings.cancel-update-check", PcCommand.SettingsCancelUpdateCheck)]
     public void Scripted_performance_controls_use_the_empty_payload_contract(string command, PcCommand expected)
@@ -86,6 +87,35 @@ public sealed class PcRebuildIpcContractTests
 
         Assert.False(guard.TryAccept(Origin, Origin, 0,
             Request(Guid.NewGuid(), epoch, 0, "host.set-bgm-volume", """{"volume":101}"""),
+            out _, out _));
+    }
+
+    [Fact]
+    public void Countdown_reduce_command_validates_minutes_and_defaults_to_five()
+    {
+        var epoch = Guid.NewGuid();
+        var guard = new PcIpcGuard(epoch);
+
+        Assert.True(guard.TryAccept(Origin, Origin, 0,
+            Request(Guid.NewGuid(), epoch, 0, "host.countdown-reduce", "{}"),
+            out var defaultReq, out _));
+        Assert.Equal(PcCommand.HostCountdownReduce, defaultReq!.Command);
+        Assert.Equal(5, defaultReq.CountdownMinutes);
+
+        Assert.True(guard.TryAccept(Origin, Origin, 0,
+            Request(Guid.NewGuid(), epoch, 0, "host.countdown-reduce", """{"minutes":5}"""),
+            out var explicitReq, out _));
+        Assert.Equal(PcCommand.HostCountdownReduce, explicitReq!.Command);
+        Assert.Equal(5, explicitReq.CountdownMinutes);
+
+        Assert.False(guard.TryAccept(Origin, Origin, 0,
+            Request(Guid.NewGuid(), epoch, 0, "host.countdown-reduce", """{"minutes":0}"""),
+            out _, out _));
+        Assert.False(guard.TryAccept(Origin, Origin, 0,
+            Request(Guid.NewGuid(), epoch, 0, "host.countdown-reduce", """{"minutes":61}"""),
+            out _, out _));
+        Assert.False(guard.TryAccept(Origin, Origin, 0,
+            Request(Guid.NewGuid(), epoch, 0, "host.countdown-reduce", """{"minutes":5,"extra":1}"""),
             out _, out _));
     }
 

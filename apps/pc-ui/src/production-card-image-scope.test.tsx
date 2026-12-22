@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
 import { isShellSnapshot } from './pc-shell-contract'
 import type { PcSessionState, PcShellSnapshot } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
 
 afterEach(() => {
+  vi.useRealTimers()
   cleanup()
   vi.unstubAllGlobals()
 })
@@ -80,11 +81,15 @@ describe('PC 卡面授权范围', () => {
     expect(publicImage?.getAttribute('src')).toBe(`/public-card-image/${TOKEN_A}`)
     expect(document.querySelector(`img[src="/card-image/${TOKEN_B}"]`)).toBeNull()
 
-    // 私发弹层：先打开更多主持操作 -> 应急主持 -> 解锁，再打开私发线索；卡面走 /card-image/
+    // 私发弹层：先打开更多主持操作 -> 按住打开解锁主持专用区 -> 点击私发线索；卡面走 /card-image/
+    vi.useFakeTimers()
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
-    fireEvent.click(screen.getByTestId('emergency-dm-toggle'))
-    fireEvent.click(screen.getByTestId('emergency-dm-unlock'))
-    fireEvent.click(screen.getByRole('button', { name: '打开私发线索' }))
+    const hold = screen.getByRole('button', { name: '按住打开' })
+    fireEvent.pointerDown(hold, { button: 0, pointerId: 1 })
+    act(() => { vi.advanceTimersByTime(950) })
+    fireEvent.pointerUp(hold, { pointerId: 1 })
+    vi.useRealTimers()
+    fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
     const dialog = screen.getByRole('dialog', { name: '私发线索卡' })
     const privateImage = dialog.querySelector(`img[src="/card-image/${TOKEN_B}"]`)
     expect(privateImage).not.toBeNull()

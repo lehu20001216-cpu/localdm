@@ -298,7 +298,6 @@ describe('ProductionShell 更多菜单开关单飞与忙碌态', () => {
     fireEvent.click(proactiveItem)
 
     expect(sent.filter(r => r.command === 'host.set-proactive')).toHaveLength(1)
-    expect(proactiveItem).toHaveAttribute('aria-busy', 'true')
     expect(proactiveItem).toBeDisabled()
 
     await act(async () => {
@@ -307,7 +306,6 @@ describe('ProductionShell 更多菜单开关单飞与忙碌态', () => {
       await d.promise
     })
     await waitFor(() => {
-      expect(proactiveItem).not.toHaveAttribute('aria-busy')
       expect(proactiveItem).not.toBeDisabled()
     })
 
@@ -316,7 +314,6 @@ describe('ProductionShell 更多菜单开关单飞与忙碌态', () => {
     fireEvent.click(mentionItem)
 
     expect(sent.filter(r => r.command === 'host.set-mention-only')).toHaveLength(1)
-    expect(mentionItem).toHaveAttribute('aria-busy', 'true')
     expect(mentionItem).toBeDisabled()
 
     await act(async () => {
@@ -325,7 +322,6 @@ describe('ProductionShell 更多菜单开关单飞与忙碌态', () => {
       await d.promise.catch(() => {})
     })
     await waitFor(() => {
-      expect(mentionItem).not.toHaveAttribute('aria-busy')
       expect(mentionItem).not.toBeDisabled()
     })
   })

@@ -82,6 +82,55 @@ public sealed class RoundCountdownTimerTests
     }
 
     [Fact]
+    public void Reduce_works_for_running_and_paused_and_rejects_under_minimum()
+    {
+        var timer = new RoundCountdownTimer();
+        var t0 = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+
+        // Idle state rejects Reduce
+        Assert.False(timer.Reduce(5, t0));
+
+        // Running with 10 min (600s) -> after 30s (570s left), reduce 5 min -> 270s left and still Running
+        Assert.True(timer.Start(10, t0));
+        var t1 = t0.AddSeconds(30);
+        Assert.True(timer.Reduce(5, t1));
+        var running = timer.GetSnapshot(t1);
+        Assert.NotNull(running);
+        Assert.Equal(RoundCountdownStatus.Running, running!.Status);
+        Assert.Equal(270, running.RemainingSeconds);
+        Assert.Equal(t1.AddSeconds(270).UtcDateTime.ToString("O"), running.TargetUtc);
+
+        // Less than 5 min left (270s) -> Reduce(5) rejected
+        Assert.False(timer.Reduce(5, t1));
+        Assert.Equal(270, timer.GetSnapshot(t1)!.RemainingSeconds);
+
+        // Exact 5 min left (300s) -> Reduce(5) would leave 0s (< 60s), rejected
+        Assert.True(timer.Start(5, t0));
+        Assert.False(timer.Reduce(5, t0));
+        Assert.Equal(300, timer.GetSnapshot(t0)!.RemainingSeconds);
+
+        // Paused with 10 min (600s) -> Reduce(5) leaves 300s and stays Paused (never auto-resumes)
+        Assert.True(timer.Start(10, t0));
+        Assert.True(timer.Pause(t0));
+        var pausedBefore = timer.GetSnapshot(t0)!;
+        Assert.True(timer.Reduce(5, t0.AddMinutes(2)));
+        var pausedAfter = timer.GetSnapshot(t0.AddMinutes(4));
+        Assert.NotNull(pausedAfter);
+        Assert.Equal(RoundCountdownStatus.Paused, pausedAfter!.Status);
+        Assert.Equal(300, pausedAfter.RemainingSeconds);
+        Assert.Null(pausedAfter.TargetUtc);
+        Assert.True(pausedAfter.Version > pausedBefore.Version);
+
+        // Reducing paused 300s by 5 min again is rejected
+        Assert.False(timer.Reduce(5, t0.AddMinutes(4)));
+
+        // Invalid minute bounds rejected
+        Assert.False(timer.Reduce(0, t0));
+        Assert.False(timer.Reduce(-5, t0));
+        Assert.False(timer.Reduce(121, t0));
+    }
+
+    [Fact]
     public void TransitionKey_stays_stable_across_running_ticks_and_changes_on_transitions()
     {
         var timer = new RoundCountdownTimer();

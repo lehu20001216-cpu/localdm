@@ -261,7 +261,10 @@ describe('Package C2: v3 Library (p03-p06)', () => {
     await waitFor(() => expect(sent.some(m => m.command === 'library.open' && (m.payload as PcLibraryRow['key']).packageId === 'pkg-train')).toBe(true))
     fireEvent.click(screen.getByRole('option', { name: /迷雾山庄/ }))
     fireEvent.click(await screen.findByRole('button', { name: '重新开局' }))
-    await waitFor(() => expect(sent.some(m => m.command === 'session.restart')).toBe(true))
+    // 只是带到主持台的「这一局」，在那里按住才真的重开
+    const panel = await screen.findByRole('dialog', { name: '这一局' })
+    expect(within(panel).getByRole('button', { name: /按住重开/ })).toBeEnabled()
+    expect(sent.some(m => m.command === 'session.restart' || m.command === 'session.confirm-restart')).toBe(false)
   })
 
   it('REQ-0614 p04: 全部剧本支持 4 种排序、搜索与清空恢复、点选关闭不误开局', async () => {

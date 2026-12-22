@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0643",
+  "claims": [
+    {
+      "statement": "第三版全屏暂停页（PauseScreen）已接入 ProductionShell，暂停时展示当前环节、同步暂停提示、停表时间与接着玩恢复入口，沙盒无头浏览器截图与自动测试已核验，待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0643/b1-pause-screen.png",
+        "apps/pc-ui/src/ProductionShell.tsx",
+        "apps/pc-ui/src/production-host-stage-v3.test.tsx"
+      ],
+      "commit": "6a07233334b8f20aecec50d1e5630e7853c6993c",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

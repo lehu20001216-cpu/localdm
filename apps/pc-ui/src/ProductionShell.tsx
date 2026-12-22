@@ -10,10 +10,10 @@ import { hexToRgbTuple } from './coverTheme'
 import { readPalette } from '../../../design/tokens/runtimePalette'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import type { CSSProperties, KeyboardEvent, MouseEvent, MutableRefObject, PointerEvent, ReactNode, RefObject } from 'react'
+import type { CSSProperties, KeyboardEvent, MouseEvent, MutableRefObject, PointerEvent, RefObject } from 'react'
 import {
-  ArrowLeft, ArrowRight, Check, Copy, Lightbulb, ListChecks, Lock,
-  Pause, Play, RotateCcw, SkipForward, SlidersHorizontal, Unlock, Volume2, VolumeX, X
+  ArrowLeft, ArrowRight, Check, Copy,
+  Pause, Play, RotateCcw, SkipForward, SlidersHorizontal, X
 } from 'lucide-react'
 import { durationMs, ease as designEase } from './styles/designSpec.generated'
 import { Button, Choice, HoldButton, SkipLink, Status, TopNavItem, useDocumentTitle } from './components/ui'
@@ -23,23 +23,20 @@ import { Input } from './components/primitives/input'
 import { Textarea } from './components/primitives/textarea'
 import { ScrollArea } from './components/primitives/scroll-area'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from './components/primitives/dialog'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from './components/primitives/dropdown-menu'
 import { TooltipProvider } from './components/primitives/tooltip'
 import { OverlayRootProvider } from './components/primitives/overlay-root'
 import { ProductionBoot } from './ProductionBoot'
 import { P5Settings } from './P5Settings'
 import { NARRATION_SIZE_OPTIONS, useNarrationSize, type NarrationSizeKey } from './narration-size'
 import { groupPhases } from './phase-groups'
-import { displayHostModel, HostModelMark } from './HostModelMark'
-import { BackdropControl, HostBackdrop, publicHostBackdropHash, useHostBackdropStrength } from './HostBackdrop'
+import { displayHostModel } from './HostModelMark'
+import { BackdropControl, HostBackdrop, publicHostBackdropHash, setHostBackdropStrength, useHostBackdropStrength } from './HostBackdrop'
 import { HostStage, type HostGroup, type HostSeat } from './v3/HostStage'
+import { ClockStart, SmallClock, clockText, type ClockProps, type Reader, type ReadingProps } from './v3/HostClock'
+import {
+  ClueWall, GrantList, KeyList, LogPanel, ModelPanel, MorePanel, MusicPanel, PauseScreen, PhaseIndex, SessionPanel, SidePanel,
+  type IndexPhase, type LogLine, type MenuItem,
+} from './v3/HostPanels'
 import type { TrackAct } from './v3/kit'
 import { ProductionWizardP2 } from './ProductionWizardP2'
 import { ProductionLibrary } from './ProductionLibraryScreen'
@@ -269,11 +266,11 @@ function modelMenuHint(label: string, provider: string) {
 }
 
 const effortLabels: Record<'default' | 'low' | 'medium' | 'high' | 'xhigh', string> = {
-  default: 'Default',
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
-  xhigh: 'Extra High'
+  default: '默认',
+  low: '快',
+  medium: '适中',
+  high: '慢想',
+  xhigh: '最慢'
 }
 
 function isEventAuthor(author: string) {
@@ -558,68 +555,6 @@ function financialSeatNumber(name: string) {
 
 function hasExclusiveCardsToGrant(tablet: PcShellSnapshot['tablet']): boolean {
   return (tablet?.roles ?? []).some(role => (role.cards?.length ?? 0) > 0)
-}
-
-function TabletGrants({ state, run, compact = false }: { state: PcShellSnapshot; run: Run; compact?: boolean }) {
-  const t = state.tablet
-  const devices = t?.devices ?? []
-  const roles = t?.roles ?? []
-  const adminCount = t?.adminCount ?? 0
-  if (!t?.running || devices.length === 0 || !hasExclusiveCardsToGrant(t)) return null
-  const edit = (operation: 'grant' | 'clear-admins', row: number, column = 0, desired = true) =>
-    run({ command: 'tablet.edit', payload: { operation, row, column, desired } })
-  return (
-    <div className="auth-list" role="group" aria-label="专属卡授权">
-      {devices.map((device, index) => {
-        const roleIndex = roles.findIndex(role => role.label === device.roleName)
-        const card = roleIndex >= 0 ? roles[roleIndex]?.cards?.[0] : undefined
-        const granted = !!card?.granted
-        return (
-          <div key={device.id} className={'auth-row' + (granted ? ' on' : '')}>
-            <span className="auth-nm">
-              {compact ? (
-                <>
-                  <span className="auth-device">{device.label}</span>
-                  {device.admin && <span className="adm"><i aria-hidden="true" />管理员</span>}
-                </>
-              ) : (
-                <>
-                  <b data-testid={`auth-row-${index + 1}`}>{device.label}</b>
-                  <small>
-                    <span className="auth-role">{device.roleName || '还没选角色'}</span>
-                    {device.admin && <span className="adm"><i aria-hidden="true" />管理员</span>}
-                  </small>
-                </>
-              )}
-            </span>
-            <button
-              type="button"
-              className={'sw' + (granted ? ' on' : '')}
-              role="switch"
-              aria-checked={granted}
-              aria-label={`${device.label} 专属卡授权`}
-              disabled={!card || !device.online}
-              onClick={() => { if (roleIndex >= 0) void edit('grant', roleIndex, 0, !granted) }}
-            />
-          </div>
-        )
-      })}
-      {t.grantStatus && <p role="status" className="muted">{t.grantStatus}</p>}
-      {adminCount > 1 && (
-        <HoldButton
-          variant="ghost"
-          size="sm"
-          tone="warning"
-          durationMs={REVERT_HOLD_MS}
-          className="fy-text-link"
-          data-testid="ctrl-clear-admins"
-          onHoldComplete={() => edit('clear-admins', 0, 0, false)}
-        >
-          撤销全部管理员（{adminCount}）
-        </HoldButton>
-      )}
-    </div>
-  )
 }
 
 function ActionButton({ action, run, variant = 'outline', size = 'default', className, testId }: {
@@ -2036,366 +1971,6 @@ function PrivateAudioSection({
   )
 }
 
-function BgmChannelStrip({
-  stage = false,
-  host,
-  run,
-}: {
-  stage?: boolean
-  host: PcShellSnapshot['host']
-  run: Run
-}) {
-  const tracks = host.bgmTracks ?? []
-  const bgmMuted = Boolean(host.bgmMuted)
-  const bgmPaused = Boolean(host.bgmPaused)
-  const serverVolume = typeof host.bgmVolume === 'number' ? host.bgmVolume : 100
-  const [volumeDraft, setVolumeDraft] = useState(serverVolume)
-  const [popOpen, setPopOpen] = useState(false)
-  const { isPending, fireLocked } = usePendingActions()
-  const rootRef = useRef<HTMLDivElement>(null)
-  const listBtnRef = useRef<HTMLButtonElement>(null)
-  const runRef = useRef(run)
-  runRef.current = run
-  const serverVolumeRef = useRef(serverVolume)
-  serverVolumeRef.current = serverVolume
-  const mountedRef = useRef(true)
-  const draggingRef = useRef(false)
-  const volumeInFlightRef = useRef(false)
-  const pendingVolumeRef = useRef<number | null>(null)
-  const lastSentVolumeRef = useRef<number | null>(serverVolume)
-  const volumeThrottleTimerRef = useRef<number | null>(null)
-
-  const clearVolumeThrottle = useCallback(() => {
-    if (volumeThrottleTimerRef.current !== null) {
-      window.clearTimeout(volumeThrottleTimerRef.current)
-      volumeThrottleTimerRef.current = null
-    }
-  }, [])
-
-  const dispatchVolume = useCallback((volume: number) => {
-    volumeInFlightRef.current = true
-    lastSentVolumeRef.current = volume
-    clearVolumeThrottle()
-    volumeThrottleTimerRef.current = window.setTimeout(() => {
-      volumeThrottleTimerRef.current = null
-      if (!volumeInFlightRef.current && pendingVolumeRef.current !== null) {
-        const next = pendingVolumeRef.current
-        pendingVolumeRef.current = null
-        if (next !== lastSentVolumeRef.current) {
-          dispatchVolume(next)
-        }
-      }
-    }, 80)
-    void runRef.current({ command: 'host.set-bgm-volume', payload: { volume } }).then(ok => {
-      volumeInFlightRef.current = false
-      if (!ok) {
-        lastSentVolumeRef.current = null
-        if (mountedRef.current && !draggingRef.current && pendingVolumeRef.current === null) {
-          setVolumeDraft(serverVolumeRef.current)
-        }
-      }
-      if (pendingVolumeRef.current !== null && volumeThrottleTimerRef.current === null) {
-        const next = pendingVolumeRef.current
-        pendingVolumeRef.current = null
-        if (next !== lastSentVolumeRef.current) {
-          dispatchVolume(next)
-        }
-      }
-    }).catch(() => {
-      volumeInFlightRef.current = false
-      lastSentVolumeRef.current = null
-      if (mountedRef.current && !draggingRef.current && pendingVolumeRef.current === null) {
-        setVolumeDraft(serverVolumeRef.current)
-      }
-    })
-  }, [clearVolumeThrottle])
-
-  const flushPendingVolume = useCallback(() => {
-    draggingRef.current = false
-    clearVolumeThrottle()
-    if (!volumeInFlightRef.current && pendingVolumeRef.current !== null) {
-      const next = pendingVolumeRef.current
-      pendingVolumeRef.current = null
-      if (next !== lastSentVolumeRef.current) {
-        dispatchVolume(next)
-      }
-    }
-  }, [clearVolumeThrottle, dispatchVolume])
-
-  const handleVolumeChange = useCallback((next: number) => {
-    setVolumeDraft(next)
-    if (!volumeInFlightRef.current && volumeThrottleTimerRef.current === null) {
-      pendingVolumeRef.current = null
-      dispatchVolume(next)
-    } else {
-      pendingVolumeRef.current = next
-    }
-  }, [dispatchVolume])
-
-  useEffect(() => {
-    if (draggingRef.current || volumeInFlightRef.current || pendingVolumeRef.current !== null || volumeThrottleTimerRef.current !== null) {
-      return
-    }
-    setVolumeDraft(serverVolume)
-    lastSentVolumeRef.current = serverVolume
-  }, [serverVolume])
-
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-      draggingRef.current = false
-      clearVolumeThrottle()
-      if (pendingVolumeRef.current !== null && pendingVolumeRef.current !== lastSentVolumeRef.current) {
-        const finalVolume = pendingVolumeRef.current
-        pendingVolumeRef.current = null
-        lastSentVolumeRef.current = finalVolume
-        void runRef.current({ command: 'host.set-bgm-volume', payload: { volume: finalVolume } })
-      }
-    }
-  }, [clearVolumeThrottle])
-  const activeTrack = (host.currentBgmId ? tracks.find(track => track.id === host.currentBgmId) : undefined)
-    ?? tracks.find(track => track.title === host.currentBgmName)
-  const activeTrackId = activeTrack?.id ?? host.currentBgmId ?? ''
-  const currentIndex = tracks.findIndex(track => track.id === activeTrackId)
-  const nextTrack = tracks.length > 1 ? tracks[(currentIndex + 1) % tracks.length] : undefined
-  function selectTrack(trackId: string) {
-    setPopOpen(false)
-    void run({ command: 'host.select-bgm', payload: { trackId } })
-  }
-  const hasAnyTrack = tracks.length > 0 || Boolean(host.currentBgmName)
-  const effectiveVol = bgmMuted ? 0 : volumeDraft
-
-  const renderBgmDropdown = (trigger: ReactNode) => (
-    <DropdownMenu
-      open={popOpen && tracks.length > 0}
-      onOpenChange={open => { if (tracks.length > 0 || !open) setPopOpen(open) }}
-      modal={false}
-    >
-      <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
-      {tracks.length > 0 && (
-        <DropdownMenuContent
-          unstyled
-          side="left"
-          align="start"
-          sideOffset={14}
-          collisionPadding={12}
-          className="bgm-popover glass"
-          aria-label="本剧曲库"
-          data-testid="bgm-popover"
-        >
-          <DropdownMenuLabel unstyled className="pop-hd">
-            <span>本剧曲库</span>
-            <span>{tracks.length} 首</span>
-          </DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            className="pop-list"
-            value={activeTrackId}
-            onValueChange={selectTrack}
-          >
-            {tracks.map(track => {
-              const selected = track.id === activeTrackId
-              return (
-                <DropdownMenuRadioItem
-                  key={track.id}
-                  unstyled
-                  value={track.id}
-                  className={'pop-item press' + (selected ? ' on' : '')}
-                >
-                  <span>{track.title}</span>
-                  <span className="pop-tag">{track.phaseTitle}</span>
-                </DropdownMenuRadioItem>
-              )
-            })}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuContent>
-      )}
-    </DropdownMenu>
-  )
-
-  if (stage) return (
-    <div className="mus" data-testid="bgm-channel-strip" ref={rootRef}>
-        <button
-          type="button"
-          className="ib"
-          data-testid="bgm-play-toggle"
-          aria-label={bgmPaused ? '播放背景音乐' : '暂停背景音乐'}
-          title={bgmPaused ? '播放' : '暂停'}
-          disabled={!hasAnyTrack || isPending('host.toggle-bgm-play')}
-          aria-busy={isPending('host.toggle-bgm-play') || undefined}
-          onClick={() => {
-            fireLocked('host.toggle-bgm-play', () =>
-              run({ command: 'host.toggle-bgm-play', payload: {} }).then(accepted => {
-                if (accepted) playUiSound('tap')
-              }))
-          }}
-        >
-          <V2Icon name={bgmPaused || !hasAnyTrack ? 'play' : 'pause'} />
-        </button>
-          {tracks.length > 0 && (
-            <button type="button" className="ib" aria-label="下一首"
-              title={nextTrack ? `下一首：${nextTrack.title}` : '曲库只有一首'}
-              disabled={!nextTrack}
-              onClick={() => { if (nextTrack) selectTrack(nextTrack.id) }}>
-              <V2Icon name="nxt" />
-            </button>
-          )}
-        {renderBgmDropdown(
-          <button
-            type="button"
-            className="g" ref={listBtnRef} data-testid="bgm-list-toggle"
-            disabled={tracks.length === 0}
-            title={tracks.length > 0 ? '点击切换曲目' : undefined}
-          >
-            {activeTrack?.title || host.currentBgmName || '暂无可用配乐'}
-            <span className="sr-only">，切换背景音乐曲目</span>
-          </button>
-        )}
-          <button
-            type="button"
-            className={'ib' + (bgmMuted ? ' on' : '')}
-            data-testid="bgm-mute-toggle"
-            aria-label={bgmMuted ? '取消静音背景音乐' : '静音背景音乐'}
-            aria-pressed={bgmMuted}
-            title={bgmMuted ? '取消静音' : '静音'}
-            disabled={host.canToggleBgmMute === false || !hasAnyTrack}
-            onClick={() => {
-              void run({ command: 'host.toggle-bgm', payload: {} }).then(accepted => {
-                if (accepted) playUiSound('done')
-              })
-            }}
-          >
-            <V2Icon name={bgmMuted ? 'mute' : 'vol'} />
-          </button>
-        <span className="rg">
-          <span className="rul" style={{'--p': effectiveVol + '%'} as CSSProperties}>
-          <input
-            type="range"
-
-            min={0}
-            max={100}
-            step={1}
-            aria-label="背景音乐音量"
-            data-testid="bgm-volume-slider"
-            value={effectiveVol}
-            disabled={!hasAnyTrack}
-            onPointerDown={() => { draggingRef.current = true }}
-            onPointerUp={flushPendingVolume}
-            onPointerCancel={flushPendingVolume}
-            onKeyUp={flushPendingVolume}
-            onBlur={flushPendingVolume}
-            onChange={e => handleVolumeChange(Number(e.currentTarget.value))}
-          />
-          </span>
-          <span className="val" data-testid="bgm-volume-value">{effectiveVol}%</span>
-        </span>
-    </div>
-  )
-  return (
-    <div ref={rootRef} className="fy-bgm-strip fy-bgm-v5" data-testid="bgm-channel-strip">
-      <div className={'bgm-vc' + (bgmPaused || !hasAnyTrack ? ' paused' : '')}>
-        <button
-          type="button"
-          className="bgm-vc-btn press"
-          data-testid="bgm-play-toggle"
-          aria-label={bgmPaused ? '播放背景音乐' : '暂停背景音乐'}
-          title={bgmPaused ? '播放' : '暂停'}
-          disabled={!hasAnyTrack}
-          onClick={() => {
-            void run({ command: 'host.toggle-bgm-play', payload: {} }).then(accepted => {
-              if (accepted) playUiSound('tap')
-            })
-          }}
-        >
-          {bgmPaused ? <Play size={10} fill="currentColor" aria-hidden="true" /> : <Pause size={10} fill="currentColor" aria-hidden="true" />}
-        </button>
-        <button
-          type="button"
-          className="bgm-vc-info"
-          aria-expanded={tracks.length > 0 ? popOpen : undefined}
-          aria-haspopup={tracks.length > 0 ? 'menu' : undefined}
-          disabled={tracks.length === 0}
-          title={tracks.length > 0 ? '点击切换曲目' : undefined}
-          onPointerDown={e => { if (tracks.length > 0) e.stopPropagation() }}
-          onClick={() => { if (tracks.length > 0) setPopOpen(v => !v) }}
-        >
-          <div className="bgm-vc-name">{activeTrack?.title || host.currentBgmName || '暂无可用配乐'}</div>
-          <div className="bgm-vc-sub">{activeTrack?.phaseTitle || (bgmMuted ? '已静音' : bgmPaused ? '已暂停' : '本幕配乐')}</div>
-          <span className="sr-only">，切换背景音乐曲目</span>
-        </button>
-        <div className="bgm-ic-grp">
-          {tracks.length > 0 && (
-            <button type="button" className="bgm-sm-ic press" aria-label="下一首"
-              title={nextTrack ? `下一首：${nextTrack.title}` : '曲库只有一首'}
-              disabled={!nextTrack}
-              onClick={() => { if (nextTrack) selectTrack(nextTrack.id) }}>
-              <SkipForward size={14} aria-hidden="true" />
-            </button>
-          )}
-          {tracks.length > 0 && renderBgmDropdown(
-            <button
-              ref={listBtnRef}
-              type="button"
-              className={'bgm-sm-ic press' + (popOpen ? ' on' : '')}
-              data-testid="bgm-list-toggle"
-              aria-label="曲目列表"
-              title="曲目列表"
-            >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-                <line x1="4" y1="7" x2="20" y2="7" />
-                <line x1="4" y1="12" x2="16" y2="12" />
-                <line x1="4" y1="17" x2="12" y2="17" />
-              </svg>
-            </button>
-          )}
-          <button
-            type="button"
-            className={'bgm-sm-ic press' + (bgmMuted ? ' on' : '')}
-            data-testid="bgm-mute-toggle"
-            aria-label={bgmMuted ? '取消静音背景音乐' : '静音背景音乐'}
-            aria-pressed={bgmMuted}
-            title={bgmMuted ? '取消静音' : '静音'}
-            disabled={host.canToggleBgmMute === false || !hasAnyTrack}
-            onClick={() => {
-              void run({ command: 'host.toggle-bgm', payload: {} }).then(accepted => {
-                if (accepted) playUiSound('done')
-              })
-            }}
-          >
-            {bgmMuted ? <VolumeX size={12} aria-hidden="true" /> : <Volume2 size={12} aria-hidden="true" />}
-          </button>
-        </div>
-      </div>
-
-      <div className="bgm-vol">
-        <div className="bgm-vol-ln">
-          <i style={{ width: `${effectiveVol}%` }} aria-hidden="true" />
-          <span className="bgm-vol-knob" style={{ left: `${effectiveVol}%` }} aria-hidden="true" />
-          <input
-            type="range"
-            className="bgm-vol-range"
-            min={0}
-            max={100}
-            step={1}
-            aria-label="背景音乐音量"
-            data-testid="bgm-volume-slider"
-            value={effectiveVol}
-            disabled={!hasAnyTrack}
-            onPointerDown={() => { draggingRef.current = true }}
-            onPointerUp={flushPendingVolume}
-            onPointerCancel={flushPendingVolume}
-            onKeyUp={flushPendingVolume}
-            onBlur={flushPendingVolume}
-            onChange={e => handleVolumeChange(Number(e.currentTarget.value))}
-          />
-        </div>
-        <span className="bgm-vol-num" data-testid="bgm-volume-value">{effectiveVol}%</span>
-      </div>
-    </div>
-  )
-}
-
-const COUNTDOWN_PRESET_MINUTES = [5, 10, 15] as const
 const HOST_SPEECH_SPEEDS = [0.8, 1, 1.25, 1.5] as const
 
 function formatSpeechSpeed(speed: number | undefined): string {
@@ -2410,124 +1985,6 @@ function nextSpeechSpeed(speed: number | undefined): number {
   }
   return HOST_SPEECH_SPEEDS[0]
 }
-
-const RoundCountdownPresetBar = memo(function RoundCountdownPresetBar({
-  disabled,
-  activeCountdown = false,
-  countdownEnded = false,
-  run,
-}: {
-  disabled: boolean
-  activeCountdown?: boolean
-  countdownEnded?: boolean
-  run: Run
-}) {
-  const { isPending, fireLocked } = usePendingActions()
-  return (
-    <div
-      className={'cdn-presets' + (activeCountdown ? ' is-active' : '')}
-      data-testid="countdown-presets"
-      data-active={activeCountdown ? 'true' : undefined}
-      role="group"
-      aria-label="快速设定倒计时"
-    >
-      {activeCountdown ? (
-        <span className="cdn-presets-status" data-testid="countdown-presets-active" role="status">
-          {countdownEnded ? '倒计时已到期' : '倒计时进行中'}
-        </span>
-      ) : (
-        <span className="cdn-presets-label">快速设定</span>
-      )}
-      {COUNTDOWN_PRESET_MINUTES.map(minutes => (
-        <button
-          key={minutes}
-          type="button"
-          className="cdn-preset-btn press"
-          data-testid={`countdown-preset-${minutes}`}
-          disabled={disabled || activeCountdown || isPending(`host.countdown-start:${minutes}`)}
-          aria-busy={isPending(`host.countdown-start:${minutes}`) || undefined}
-          title={activeCountdown ? (countdownEnded ? '当前倒计时已到期，请先结束或延长当前计时再重新设定' : '已有倒计时正在进行，请先取消当前计时再重新设定') : `设定 ${minutes} 分钟倒计时`}
-          onClick={() => fireLocked(`host.countdown-start:${minutes}`, () => run({ command: 'host.countdown-start', payload: { minutes } }))}
-        >
-          {minutes}分钟
-        </button>
-      ))}
-    </div>
-  )
-})
-
-const RoundCountdownControls = memo(function RoundCountdownControls({
-  countdownPaused,
-  countdownEnded,
-  sessionPaused,
-  onlineTablets,
-  run,
-  compact = false,
-}: {
-  countdownPaused: boolean
-  countdownEnded: boolean
-  sessionPaused: boolean
-  onlineTablets: number
-  run: Run
-  compact?: boolean
-}) {
-  const { isPending, fireLocked } = usePendingActions()
-  const pauseCmd = countdownPaused ? 'host.countdown-resume' : 'host.countdown-pause'
-  return (
-    <div className={'cdn-ctrl-wrap' + (compact ? ' is-compact' : '')} data-testid="countdown-controls">
-      <div className="cdn-ctrl-bar" role="group" aria-label="倒计时控制">
-        {!countdownEnded && (
-          <button
-            type="button"
-            className="cdn-ctrl-btn primary press"
-            data-testid="countdown-toggle-pause"
-            disabled={(countdownPaused && sessionPaused) || isPending(pauseCmd)}
-            aria-busy={isPending(pauseCmd) || undefined}
-            onClick={() => fireLocked(pauseCmd, () => run({ command: pauseCmd, payload: {} }))}
-          >
-            {countdownPaused ? <Play size={12} aria-hidden="true" /> : <Pause size={12} aria-hidden="true" />}
-            <span>{countdownPaused ? '继续计时' : '暂停计时'}</span>
-          </button>
-        )}
-        <button
-          type="button"
-          className="cdn-ctrl-btn press"
-          data-testid="countdown-extend-1"
-          disabled={isPending('host.countdown-extend:1')}
-          aria-busy={isPending('host.countdown-extend:1') || undefined}
-          onClick={() => fireLocked('host.countdown-extend:1', () => run({ command: 'host.countdown-extend', payload: { minutes: 1 } }))}
-        >
-          +1分钟
-        </button>
-        <button
-          type="button"
-          className="cdn-ctrl-btn press"
-          data-testid="countdown-extend-5"
-          disabled={isPending('host.countdown-extend:5')}
-          aria-busy={isPending('host.countdown-extend:5') || undefined}
-          onClick={() => fireLocked('host.countdown-extend:5', () => run({ command: 'host.countdown-extend', payload: { minutes: 5 } }))}
-        >
-          +5分钟
-        </button>
-        <button
-          type="button"
-          className="cdn-ctrl-btn cancel press"
-          data-testid="countdown-cancel"
-          disabled={isPending('host.countdown-cancel')}
-          aria-busy={isPending('host.countdown-cancel') || undefined}
-          onClick={() => fireLocked('host.countdown-cancel', () => run({ command: 'host.countdown-cancel', payload: {} }))}
-        >
-          取消计时
-        </button>
-      </div>
-      {!compact && (
-        <p className="cdn-sync-note" data-testid="countdown-sync-note">
-          {onlineTablets > 0 ? `已同步至 ${onlineTablets} 台玩家平板 · 暂停本局时自动冻结` : '暂停本局时自动冻结'}
-        </p>
-      )}
-    </div>
-  )
-})
 
 const CueControlBar = memo(function CueControlBar({
   host,
@@ -2991,167 +2448,12 @@ const HostChatLogPane = memo(function HostChatLogPane({
   )
 })
 
-const HostCountdownDock = memo(function HostCountdownDock({
-  countdownSnapshot,
-  countdownStatusText,
-  phaseTitle,
-  countdownSubdued,
-  sessionPaused,
-  onlineTablets,
-  run,
-}: {
-  countdownSnapshot: PcCountdownState | null
-  countdownStatusText: string
-  phaseTitle: string
-  countdownSubdued: boolean
-  sessionPaused: boolean
-  onlineTablets: number
-  run: (action: PcActionRequest) => Promise<boolean>
-}) {
-  const transitionKey = countdownSnapshot
-    ? countdownSnapshot.status === 'Running'
-      ? `${countdownSnapshot.version}:${countdownSnapshot.status}:${countdownSnapshot.totalSeconds}:${countdownSnapshot.targetUtc ?? ''}`
-      : `${countdownSnapshot.version}:${countdownSnapshot.status}:${countdownSnapshot.totalSeconds}:${countdownSnapshot.remainingSeconds}`
-    : null
-  const isRunningWithTarget = Boolean(
-    countdownSnapshot && countdownSnapshot.status === 'Running' && countdownSnapshot.targetUtc,
-  )
-  const [nowMs, setNowMs] = useState(() => Date.now())
-  useEffect(() => {
-    if (!isRunningWithTarget || !transitionKey) return
-    setNowMs(Date.now())
-    const id = window.setInterval(() => setNowMs(Date.now()), 500)
-    return () => window.clearInterval(id)
-  }, [transitionKey, isRunningWithTarget])
-
-  const structuredRemaining = useMemo(() => {
-    if (!countdownSnapshot) return null
-    if (countdownSnapshot.status === 'Expired') return 0
-    if (countdownSnapshot.status === 'Paused') return Math.max(0, countdownSnapshot.remainingSeconds)
-    if (countdownSnapshot.status === 'Running' && countdownSnapshot.targetUtc) {
-      const targetMs = Date.parse(countdownSnapshot.targetUtc)
-      if (Number.isFinite(targetMs)) {
-        return Math.max(0, Math.ceil((targetMs - nowMs) / 1000))
-      }
-    }
-    return Math.max(0, countdownSnapshot.remainingSeconds)
-  }, [countdownSnapshot, nowMs])
-
-  const legacyRemaining = parseCountdownSeconds(countdownStatusText)
-  const remaining = countdownSnapshot ? structuredRemaining : legacyRemaining
-  const paused = countdownSnapshot?.status === 'Paused'
-  const ended = countdownSnapshot
-    ? (countdownSnapshot.status === 'Expired' || structuredRemaining === 0)
-    : ((legacyRemaining === null && /倒计时结束/.test(countdownStatusText)) || legacyRemaining === 0)
-  const active = countdownSnapshot !== null || legacyRemaining !== null || ended
-  const warn = ended || (remaining !== null && remaining <= 300)
-
-  const [announcement, setAnnouncement] = useState('')
-  const announceRef = useRef<{
-    active: boolean
-    paused: boolean
-    ended: boolean
-    remaining: number | null
-    announced5m: boolean
-    announced1m: boolean
-  }>({
-    active,
-    paused,
-    ended,
-    remaining,
-    announced5m: remaining !== null && remaining <= 300,
-    announced1m: remaining !== null && remaining <= 60,
-  })
-  useEffect(() => {
-    const prev = announceRef.current
-    let nextMessage: string | null = null
-    let announced5m = prev.announced5m
-    let announced1m = prev.announced1m
-
-    if (!active) {
-      if (prev.active) nextMessage = '倒计时已取消'
-      announced5m = false
-      announced1m = false
-    } else {
-      if (remaining !== null && remaining > 300) announced5m = false
-      if (remaining !== null && remaining > 60) announced1m = false
-
-      if (ended && !prev.ended) {
-        nextMessage = '阅读时间到'
-        announced5m = true
-        announced1m = true
-      } else if ((!prev.active || prev.ended) && !ended) {
-        if (paused) {
-          nextMessage = '倒计时已暂停'
-        } else if (remaining !== null && remaining > 0) {
-          const mins = Math.floor(remaining / 60)
-          const secs = remaining % 60
-          const durationText = secs === 0 && mins > 0 ? `${mins} 分钟` : formatPhaseClock(remaining)
-          nextMessage = `倒计时已开始，剩余 ${durationText}`
-        } else {
-          nextMessage = '倒计时已开始'
-        }
-        announced5m = remaining !== null && remaining <= 300
-        announced1m = remaining !== null && remaining <= 60
-      } else if (paused && !prev.paused && !ended) {
-        nextMessage = '倒计时已暂停'
-      } else if (!paused && prev.paused && !ended) {
-        nextMessage = '倒计时已继续'
-      } else if (!paused && !ended && remaining !== null) {
-        if (remaining <= 60 && remaining > 0 && !announced1m && (prev.remaining === null || prev.remaining > 60)) {
-          nextMessage = '倒计时剩余 1 分钟'
-          announced1m = true
-        } else if (remaining <= 300 && remaining > 60 && !announced5m && (prev.remaining === null || prev.remaining > 300)) {
-          nextMessage = '倒计时剩余 5 分钟'
-          announced5m = true
-        }
-      }
-    }
-
-    announceRef.current = { active, paused, ended, remaining, announced5m, announced1m }
-    if (nextMessage !== null) setAnnouncement(nextMessage)
-  }, [active, paused, ended, remaining])
-
-  return (
-    <>
-      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="countdown-announcer">
-        {announcement}
-      </span>
-      {active && (
-        <div
-          className={'cdn cdn-docked' + (countdownSubdued ? ' is-subdued' : '') + (warn ? ' is-warn' : '') + (ended ? ' is-ended' : '') + (paused ? ' is-paused' : '')}
-          data-testid="countdown-ring"
-          data-subdued={countdownSubdued ? 'true' : undefined}
-        >
-          <div className="cdn-docked-meta">
-            <span className="cdn-docked-dot" aria-hidden="true" />
-            <p data-testid="countdown-title">{phaseTitle}</p>
-            {paused && !ended && <span className="cdn-docked-tag" data-testid="countdown-paused-badge">已暂停</span>}
-            {!paused && !ended && warn && <span className="cdn-docked-tag is-warn">不足五分钟</span>}
-          </div>
-          <b className={ended ? 'num up' : 'num'} data-testid={ended ? 'countdown-timeup' : 'countdown-timer'}>
-            {ended ? '阅读时间到' : formatPhaseClock(remaining ?? 0)}
-          </b>
-          <RoundCountdownControls
-            countdownPaused={paused}
-            countdownEnded={ended}
-            sessionPaused={sessionPaused}
-            onlineTablets={onlineTablets}
-            run={run}
-            compact
-          />
-        </div>
-      )}
-    </>
-  )
-})
-
 function ProductionHost({
   state, run, logOpen, onCloseLog, onToggleLog, logTriggerRef, narrowDrawer, stageControlOpen, setStageControlOpen,
   model, effort, modelPicker, spaceHeldRef, pendingStopRef, onOpenQr, onToggleTablets, tabletDialogAvailable,
   onNavigate, onToggleTheme, effectiveLight, pauseResumeAction, shellPaused, isShellPending, fireShellLocked,
   reducedMotion, enteredFromEmpty = false, qrOpen,
-  narrationSize, onNarrationSizeChange, truthConsole, setTruthConsole,
+  narrationSize, onNarrationSizeChange, truthConsole, setTruthConsole, sessionMenuOpen, setSessionMenuOpen,
 }: {
   state: PcShellSnapshot
   run: Run
@@ -3185,10 +2487,12 @@ function ProductionHost({
   onNarrationSizeChange: (next: NarrationSizeKey) => void
   truthConsole: boolean
   setTruthConsole: (next: boolean) => void
+  sessionMenuOpen: boolean
+  setSessionMenuOpen: (next: boolean) => void
 }) {
   const [phaseCatalogOpen, setPhaseCatalogOpen] = useState(false)
+  const hostPhaseGroups = useMemo(() => buildHostPhaseGroups(state.session.phases), [state.session.phases])
   const hostActs = useMemo(() => buildHostTrackActs(state.session.phases), [state.session.phases])
-  const [sessionMenuOpen, setSessionMenuOpen] = useState(false)
   const [musicPopoverOpen, setMusicPopoverOpen] = useState(false)
   const [hostMenuOpen, setHostMenuOpen] = useState(false)
   const [advancePending, setAdvancePending] = useState(false)
@@ -3218,6 +2522,12 @@ function ProductionHost({
   const hostModelRef = useRef(model)
   hostModelRef.current = model
   const backdropStrength = useHostBackdropStrength()
+  const [isV3Narrow, setIsV3Narrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < 1180)
+  useEffect(() => {
+    const update = () => setIsV3Narrow(window.innerWidth < 1180)
+    window.addEventListener('resize', update)
+    return () => window.removeEventListener('resize', update)
+  }, [])
 
   const [sentEcho, setSentEcho] = useState<{ text: string; voiceDisplay: boolean } | null>(null)
   const [correctionMerging, setCorrectionMerging] = useState(false)
@@ -3241,11 +2551,73 @@ function ProductionHost({
     ? (countdownSnapshot.status === 'Expired' || countdownSnapshot.remainingSeconds <= 0)
     : ((legacyCountdownRemaining === null && /倒计时结束/.test(countdownStatusText)) || legacyCountdownRemaining === 0)
   const hasCountdown = countdownSnapshot !== null || legacyCountdownRemaining !== null || countdownEnded
-  const onlineTabletCount = useMemo(
-    () => (tablet?.devices ?? []).filter(d => d.online).length || (tablet?.seats ?? []).filter(s => s.online).length,
-    [tablet?.devices, tablet?.seats],
+  const countdownTransitionKey = countdownSnapshot
+    ? countdownSnapshot.status === 'Running'
+      ? `${countdownSnapshot.version}:${countdownSnapshot.status}:${countdownSnapshot.totalSeconds}:${countdownSnapshot.targetUtc ?? ''}`
+      : `${countdownSnapshot.version}:${countdownSnapshot.status}:${countdownSnapshot.totalSeconds}:${countdownSnapshot.remainingSeconds}`
+    : null
+  const countdownRunningWithTarget = Boolean(
+    countdownSnapshot && countdownSnapshot.status === 'Running' && countdownSnapshot.targetUtc,
   )
-  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [countdownNowMs, setCountdownNowMs] = useState(() => Date.now())
+  useEffect(() => {
+    if (!countdownRunningWithTarget || !countdownTransitionKey) return
+    setCountdownNowMs(Date.now())
+    const id = window.setInterval(() => setCountdownNowMs(Date.now()), 500)
+    return () => window.clearInterval(id)
+  }, [countdownTransitionKey, countdownRunningWithTarget])
+  const countdownRemainingSeconds = useMemo(() => {
+    if (countdownSnapshot) {
+      if (countdownSnapshot.status === 'Expired') return 0
+      if (countdownSnapshot.status === 'Paused') return Math.max(0, countdownSnapshot.remainingSeconds)
+      if (countdownSnapshot.status === 'Running' && countdownSnapshot.targetUtc) {
+        const targetMs = Date.parse(countdownSnapshot.targetUtc)
+        if (Number.isFinite(targetMs)) {
+          return Math.max(0, Math.ceil((targetMs - countdownNowMs) / 1000))
+        }
+      }
+      return Math.max(0, countdownSnapshot.remainingSeconds)
+    }
+    return legacyCountdownRemaining ?? 0
+  }, [countdownSnapshot, countdownNowMs, legacyCountdownRemaining])
+  const serverBgmVolume = typeof host.bgmVolume === 'number' ? host.bgmVolume : 100
+  const [bgmVolumeDraft, setBgmVolumeDraft] = useState(serverBgmVolume)
+  const bgmVolumeDirtyRef = useRef(false)
+  const bgmVolumeTimerRef = useRef<number | null>(null)
+  const bgmVolumeLastSentRef = useRef<number>(serverBgmVolume)
+  useEffect(() => {
+    if (!bgmVolumeDirtyRef.current) {
+      setBgmVolumeDraft(serverBgmVolume)
+      bgmVolumeLastSentRef.current = serverBgmVolume
+    }
+  }, [serverBgmVolume])
+  useEffect(() => () => {
+    if (bgmVolumeTimerRef.current !== null) window.clearTimeout(bgmVolumeTimerRef.current)
+  }, [])
+  const handleBgmVolumeChange = useCallback((next: number) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(next)))
+    setBgmVolumeDraft(clamped)
+    bgmVolumeDirtyRef.current = true
+    if (bgmVolumeTimerRef.current !== null) window.clearTimeout(bgmVolumeTimerRef.current)
+    bgmVolumeTimerRef.current = window.setTimeout(() => {
+      bgmVolumeTimerRef.current = null
+      if (bgmVolumeLastSentRef.current !== clamped) {
+        bgmVolumeLastSentRef.current = clamped
+        void hostRunRef.current({ command: 'host.set-bgm-volume', payload: { volume: clamped } })
+      }
+    }, 80)
+  }, [])
+  const handleBgmVolumeCommit = useCallback(() => {
+    bgmVolumeDirtyRef.current = false
+    if (bgmVolumeTimerRef.current !== null) {
+      window.clearTimeout(bgmVolumeTimerRef.current)
+      bgmVolumeTimerRef.current = null
+    }
+    if (bgmVolumeLastSentRef.current !== bgmVolumeDraft) {
+      bgmVolumeLastSentRef.current = bgmVolumeDraft
+      void hostRunRef.current({ command: 'host.set-bgm-volume', payload: { volume: bgmVolumeDraft } })
+    }
+  }, [bgmVolumeDraft])
   const [dismissedPrivateAudioKey, setDismissedPrivateAudioKey] = useState<string | null>(null)
   const privateAudioProposalKey = session.privateAudio ? `${session.sessionId ?? ''}:${session.phaseTitle}:${session.privateAudio}` : null
   useEffect(() => {
@@ -3524,6 +2896,19 @@ function ProductionHost({
     }
   }, [prepared, showLaunch, handleVoiceToggle, spaceHeldRef, pendingStopRef])
 
+  const [emergencyDmUnlocked, setEmergencyDmUnlocked] = useState(false)
+  const [side, setSide] = useState<'指引'|'私发线索'|'推理进度'|'已公开的线索'|'私密音频'|'私密提交'|'专属卡授权'|'倒计时'|'快捷键'|null>(null)
+  const lockEmergencyDm = useCallback(() => {
+    setEmergencyDmUnlocked(false)
+    setSide(current => (current === '私发线索' || current === '推理进度' || current === '指引' ? null : current))
+  }, [])
+  useEffect(() => {
+    lockEmergencyDm()
+  }, [session.sessionId, lockEmergencyDm])
+  useEffect(() => {
+    if (session.state === 'Prepared') lockEmergencyDm()
+  }, [session.state, lockEmergencyDm])
+
   useEffect(() => {
     if (showLaunch) return
     const isEditable = (target: EventTarget | null): boolean => {
@@ -3537,9 +2922,9 @@ function ProductionHost({
       if (isEditable(event.target) || isEditable(document.activeElement)) return
       const hasOpenDialog = Boolean(document.querySelector('[role="dialog"]'))
       if (event.key === '?' || (event.key === '/' && event.shiftKey)) {
-        if (hasOpenDialog && !shortcutsOpen) return
+        if (hasOpenDialog && side !== '快捷键') return
         event.preventDefault()
-        setShortcutsOpen(prev => !prev)
+        setSide(prev => (prev === '快捷键' ? null : '快捷键'))
         return
       }
       if (hasOpenDialog) return
@@ -3564,7 +2949,7 @@ function ProductionHost({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [showLaunch, shortcutsOpen, run, logOpen, onCloseLog, onToggleLog, host.isSpeaking, host.speechPaused, hasCountdown])
+  }, [showLaunch, side, run, logOpen, onCloseLog, onToggleLog, host.isSpeaking, host.speechPaused, hasCountdown])
 
   const [adminSeatKey, setAdminSeatKey] = useState<string | null>(null)
   const [adminAnchorRect, setAdminAnchorRect] = useState<DOMRect | null>(null)
@@ -3827,28 +3212,13 @@ function ProductionHost({
     setStageControlOpen(false)
   }, [setStageControlOpen])
 
-  const [emergencyDmUnlocked, setEmergencyDmUnlocked] = useState(false)
-  const [side, setSide] = useState<'指引'|'私发线索'|'推理进度'|'已公开的线索'|'私密音频'|'私密提交'|'专属卡授权'|'应急主持'|null>(null)
-  const lockEmergencyDm = useCallback(() => {
-    setEmergencyDmUnlocked(false)
-    setSide(current => (current === '私发线索' || current === '推理进度' || current === '应急主持' ? null : current))
-  }, [])
-  useEffect(() => {
-    lockEmergencyDm()
-  }, [session.sessionId, lockEmergencyDm])
-  useEffect(() => {
-    if (session.state === 'Prepared') lockEmergencyDm()
-  }, [session.state, lockEmergencyDm])
-
   useEffect(() => {
     if (side && side !== '私发线索') setAdminSeatKey(null)
   }, [side])
-  const [material, setMaterial] = useState<string | null>(null)
   const [unavailable, setUnavailable] = useState<Set<string>>(new Set())
   const failed = (url:string) => setUnavailable(prior => new Set([...prior, url]))
   useEffect(() => {
     setSide(null)
-    setMaterial(null)
     if (narrowDrawer) setStageControlOpen(false)
   }, [session.sessionId, currentPhase?.number, narrowDrawer, setStageControlOpen])
   const edgeRef = useRef<HTMLButtonElement>(null)
@@ -3868,7 +3238,7 @@ function ProductionHost({
   }, [stageControlOpen, narrowDrawer])
   useEffect(() => {
     const drawer = narrowDrawer && stageControlOpen && !logOpen
-    if ((!side && !drawer) || material) return
+    if (!side && !drawer) return
     function escape(event: globalThis.KeyboardEvent) {
       if (event.key !== 'Escape' || event.defaultPrevented) return
       if (!drawer) { setSide(null); return }
@@ -3880,7 +3250,7 @@ function ProductionHost({
     }
     window.addEventListener('keydown',escape)
     return () => window.removeEventListener('keydown',escape)
-  }, [side, material, narrowDrawer, stageControlOpen, logOpen, closeDrawer])
+  }, [side, narrowDrawer, stageControlOpen, logOpen, closeDrawer])
   const handleConfirmCorrection = useCallback(() => {
     setLeavingCorrection(host.pendingCorrection)
     setCorrectionMerging(true)
@@ -4091,14 +3461,12 @@ function ProductionHost({
     const approved = new Map((session.releasedMaterialImages ?? [])
       .filter(row => row.imageUrl && !unavailable.has(row.imageUrl) && /^\/public-card-image\/[a-f0-9]{64}$/.test(row.imageUrl))
       .map(row => [row.materialId, row.imageUrl]))
-    const zoom = material && released.includes(material) && approved.get(material)
     const open = (target: typeof side) => {
       setSide(target)
       setHostMenuOpen(false)
       if (narrowDrawer) setStageControlOpen(false)
     }
     const canGrant = tablet?.running && hasExclusiveCardsToGrant(tablet) && ((tablet.devices?.length ?? 0)>0 || (tablet.adminCount ?? 0)>0)
-    const countdownSubdued = host.isSpeaking || host.isGenerating
     const speechButtons = (
     <div className="cap">
       <span className={host.isSpeaking && !host.speechPaused ? 'bars run' : 'bars'} role="status" aria-label={host.isSpeaking ? '正在朗读' : '未在朗读'}>
@@ -4425,21 +3793,420 @@ function ProductionHost({
     const claudeGptCandidates = modelPicker.candidates.filter(isClaudeOrGptModel)
     const contextPercent = host.contextUsage.match(/(\d{1,3})\s*%/)?.[1]
     const contextPercentValue = contextPercent === undefined ? null : Math.min(100, Number(contextPercent))
-    const contextAlertLevel = (contextPercentValue ?? 0) >= 90 ? 'critical' : (contextPercentValue ?? 0) >= 80 ? 'warning' : 'normal'
     const dictationTag = host.dictationProcessing ? '整理中' : host.isListening ? '正在听写' : polished ? '已整理' : (host.dictationHint || '')
+
+    const clockState: ClockProps['state'] = countdownSnapshot
+      ? (countdownSnapshot.status === 'Expired' || countdownRemainingSeconds === 0
+        ? 'ended'
+        : countdownSnapshot.status === 'Paused'
+          ? 'paused'
+          : 'running')
+      : countdownEnded
+        ? 'ended'
+        : legacyCountdownRemaining !== null
+          ? (isPaused ? 'paused' : 'running')
+          : 'idle'
+    const canReduceCountdown = (clockState === 'running' || clockState === 'paused') && countdownRemainingSeconds >= 360
+    const clockBusy = isPending('host.countdown-start')
+      || isPending('host.countdown-extend')
+      || isPending('host.countdown-reduce')
+      || isPending('host.countdown-pause')
+      || isPending('host.countdown-resume')
+      || isPending('host.countdown-cancel')
+    const clockProps: ClockProps = {
+      state: clockState,
+      seconds: countdownRemainingSeconds,
+      presets: [5, 10, 15, 20],
+      busy: clockBusy,
+      onStart: minutes => {
+        fireLocked('host.countdown-start', () => run({ command: 'host.countdown-start', payload: { minutes } }))
+      },
+      onAdd: minutes => {
+        fireLocked('host.countdown-extend', () => run({ command: 'host.countdown-extend', payload: { minutes } }))
+      },
+      onLess: canReduceCountdown
+        ? minutes => {
+          fireLocked('host.countdown-reduce', () => run({ command: 'host.countdown-reduce', payload: { minutes } }))
+        }
+        : undefined,
+      onPauseToggle: clockState === 'running'
+        ? () => { fireLocked('host.countdown-pause', () => run({ command: 'host.countdown-pause', payload: {} })) }
+        : clockState === 'paused' && !isPaused
+          ? () => { fireLocked('host.countdown-resume', () => run({ command: 'host.countdown-resume', payload: {} })) }
+          : undefined,
+      onCancel: () => {
+        fireLocked('host.countdown-cancel', () => run({ command: 'host.countdown-cancel', payload: {} }))
+      },
+    }
+
+    const hasReadingProgress = seats.some(seat => seat.joined && ('totalPages' in seat ? (seat.totalPages ?? 0) : 0) > 0)
+    const hostReading: ReadingProps | undefined = hasReadingProgress ? {
+      title: phaseDisplayTitle(session.phaseTitle || currentPhase?.title || '阅读剧本'),
+      clock: clockProps,
+      readers: liveSeatEntries.map<Reader>(entry => {
+        const seat = entry.seat
+        const page = seat && 'readPage' in seat ? (seat.readPage ?? null) : null
+        const total = seat && 'totalPages' in seat ? (seat.totalPages ?? null) : null
+        const done = Boolean((seat && 'stopPointReady' in seat && seat.stopPointReady) || (page !== null && total !== null && total > 0 && page >= total))
+        return {
+          id: entry.key,
+          name: entry.name,
+          face: entry.portrait ?? null,
+          page,
+          total,
+          done,
+          offline: Boolean(seat && (!seat.joined || !seat.online)),
+        }
+      }),
+    } : undefined
+
+    if (shellPaused) {
+      const pausedPhaseLabel = phaseDisplayTitle(session.phaseTitle || currentPhase?.title || '本环')
+      const pausedClockText = clockState === 'running' || clockState === 'paused'
+        ? clockText(countdownRemainingSeconds)
+        : undefined
+      return (
+        <PauseScreen
+          art={hostArt?.src ?? null}
+          where={`停在「${pausedPhaseLabel}」，平板也已同步暂停`}
+          clock={pausedClockText}
+          error={stageErrors.length > 0 ? stageErrors.join('；') : undefined}
+          onResume={() => {
+            if (pauseResumeAction?.enabled && !isShellPending('session.pause-resume')) {
+              fireShellLocked('session.pause-resume', () => run({ command: 'session.pause-resume', payload: {} }))
+            }
+          }}
+          busy={isShellPending('session.pause-resume')}
+          onWindow={command => { void run({ command, payload: {} }) }}
+        />
+      )
+    }
+
+    const closeOtherPanels = (keep?: 'phases' | 'log' | 'music' | 'model' | 'more' | 'session' | 'side') => {
+      if (keep !== 'phases') setPhaseCatalogOpen(false)
+      if (keep !== 'log' && logOpen) onCloseLog()
+      if (keep !== 'music') setMusicPopoverOpen(false)
+      if (keep !== 'model') modelPicker.setMenuOpen(false)
+      if (keep !== 'more') setHostMenuOpen(false)
+      if (keep !== 'session') setSessionMenuOpen(false)
+      if (keep !== 'side') setSide(null)
+    }
+
+    const indexActs: readonly { name: string; phases: readonly IndexPhase[] }[] = (() => {
+      const grouped = hostPhaseGroups
+      const unActed = grouped.length === 1 && grouped[0].label === '流程'
+      return grouped.map(group => ({
+        name: unActed ? '' : group.label,
+        phases: session.phases.slice(group.start, group.end).map<IndexPhase>((phase, offset) => {
+          const idx = group.start + offset
+          const stateKind: IndexPhase['state'] = phase.isCurrent ? 'now' : phase.isPast ? 'past' : 'next'
+          const isPrev = currentPhaseIdx >= 0 && idx === currentPhaseIdx - 1
+          const isNext = currentPhaseIdx >= 0 && idx === currentPhaseIdx + 1
+          let note = '隔着几环不能直接跳，会漏发材料，也收不回已经给人看过的卡。'
+          let go: IndexPhase['go']
+          if (phase.isCurrent) {
+            note = session.guidance || '当前正在这一环。'
+          } else if (isPrev) {
+            note = '退回上一环后，可重新整理这一环的节奏。'
+            if (revertAction) {
+              go = {
+                hint: '按住退回',
+                disabled: !revertAction.enabled || isPending('session.revert'),
+                onDone: () => {
+                  setPhaseCatalogOpen(false)
+                  fireLocked('session.revert', () => run({ command: 'session.revert', payload: {} }))
+                },
+              }
+            }
+          } else if (isNext) {
+            note = isCheckpointGateBlocked
+              ? checkpointBlockedReason
+              : '进入下一环并下发这一环的材料。'
+            if (advanceAction) {
+              go = {
+                hint: isCheckpointGateBlocked ? '还没到时候，按住硬进' : '按住进入',
+                disabled: advancePending || (!isCheckpointGateBlocked && !advanceAction.enabled),
+                onDone: () => {
+                  setPhaseCatalogOpen(false)
+                  setAdvancePending(true)
+                  void run({
+                    command: 'session.advance',
+                    payload: isCheckpointGateBlocked ? { overrideCheckpointGate: true } : {},
+                  }).finally(() => setAdvancePending(false))
+                },
+              }
+            }
+          }
+          return {
+            id: String(phase.number),
+            name: phaseDisplayTitle(phase.title),
+            state: stateKind,
+            note,
+            go,
+          }
+        }),
+      }))
+    })()
+
+    const bgmTracks = host.bgmTracks ?? []
+    const handleNextBgmTrack = bgmTracks.length > 1 ? () => {
+      const idx = bgmTracks.findIndex(t => t.id === host.currentBgmId)
+      const next = bgmTracks[(idx + 1) % bgmTracks.length]
+      if (next) fireLocked('host.select-bgm', () => run({ command: 'host.select-bgm', payload: { trackId: next.id } }))
+    } : undefined
+
+    const logFaces = Object.fromEntries(liveSeatEntries.map(entry => [entry.name, entry.portrait ?? null]))
+    const logLines: LogLine[] = host.messages.map(msg => {
+      const player = isPlayerAuthor(msg.author)
+      const replayHandler = msg.canReplay && !host.isBusy && !isPending('host.replay')
+        ? () => handleReplayMessage(msg.id)
+        : undefined
+      return {
+        id: msg.id,
+        who: msg.author,
+        kind: msg.isError ? 'error' : isHostAuthor(msg.author) ? 'host' : player ? 'player' : 'event',
+        text: msg.text,
+        section: msg.phaseTitle || undefined,
+        extra: msg.audio ? (
+          <AudioProgressPill
+            testId={`log-audio-${msg.id}`}
+            ariaLabel={player ? '玩家原声' : '主持语音'}
+            title={msg.audio.label || (player ? '玩家原声' : '主持语音')}
+            url={msg.audio.kind === 'recording' ? msg.audio.url : undefined}
+            durationSeconds={msg.audio.durationSeconds}
+            presentation="capsule"
+            speaking={!player && host.isSpeaking && msg.speechState === 'Speaking'}
+            onReplay={replayHandler}
+          />
+        ) : undefined,
+        onReplay: replayHandler,
+      }
+    })
+
+    const moreItems: MenuItem[] = []
+    if (isV3Narrow) {
+      moreItems.push({
+        id: 'log',
+        icon: 'log',
+        label: '本局记录',
+        onPress: () => {
+          closeOtherPanels('log')
+          onToggleLog()
+        },
+      })
+      if (state.tablet) {
+        moreItems.push({
+          id: 'tablets',
+          icon: 'tablet',
+          label: tabletDialogAvailable ? '连接平板' : '开启平板服务',
+          onPress: () => {
+            setHostMenuOpen(false)
+            onToggleTablets()
+          },
+        })
+      }
+    }
+    if (hintAction) {
+      moreItems.push({
+        id: 'hint',
+        icon: 'hint',
+        label: hintAction.label || '要一条提示',
+        disabled: !hintAction.enabled || isPending('host.request-hint'),
+        onPress: triggerHint,
+      })
+    }
+    if (session.hasSession && (session.state === 'Playing' || session.state === 'Paused')) {
+      moreItems.push({
+        id: 'countdown',
+        icon: 'clock',
+        label: '倒计时',
+        note: clockState !== 'idle' ? (clockState === 'ended' ? '时间到' : clockText(countdownRemainingSeconds)) : undefined,
+        onPress: () => open('倒计时'),
+      })
+    }
+    if (released.length > 0) {
+      moreItems.push({
+        id: 'clues',
+        icon: 'cards',
+        label: '已公开的线索',
+        note: String(released.length),
+        onPress: () => open('已公开的线索'),
+      })
+    }
+    if (canGrant) {
+      moreItems.push({
+        id: 'grant',
+        icon: 'grant',
+        label: '专属卡授权',
+        onPress: () => open('专属卡授权'),
+      })
+    }
+    if (session.submissionProgress?.length) {
+      moreItems.push({
+        id: 'submissions',
+        icon: 'send',
+        label: '私密提交',
+        onPress: () => open('私密提交'),
+      })
+    }
+    if (session.privateAudio) {
+      moreItems.push({
+        id: 'private-audio',
+        icon: 'sound',
+        label: '私密音频',
+        onPress: () => open('私密音频'),
+      })
+    }
+    if (host.canReplayScript) {
+      moreItems.push({
+        id: 'replay-script',
+        icon: 'replay',
+        label: '重播本幕台词',
+        disabled: isPending('host.replay-script'),
+        onPress: () => {
+          setHostMenuOpen(false)
+          fireLocked('host.replay-script', () => run({ command: 'host.replay-script', payload: {} }))
+        },
+      })
+    }
+    if (host.scriptedPerformanceActive) {
+      moreItems.push({
+        id: 'skip-script',
+        icon: 'skip',
+        label: '跳过直读',
+        disabled: isPending('host.skip-script'),
+        onPress: () => {
+          setHostMenuOpen(false)
+          fireLocked('host.skip-script', () => run({ command: 'host.skip-script', payload: {} }))
+        },
+      })
+    }
+    for (const action of quickHostActions) {
+      if (!isEmptyCommand(action.command)) continue
+      const cmd = action.command
+      moreItems.push({
+        id: cmd,
+        icon: 'guide',
+        label: action.label,
+        disabled: !action.enabled || isPending(cmd),
+        onPress: () => {
+          setHostMenuOpen(false)
+          fireLocked(cmd, () => run({ command: cmd, payload: {} }))
+        },
+      })
+    }
+    moreItems.push({
+      id: 'keys',
+      icon: 'keys',
+      label: '快捷键速查',
+      onPress: () => open('快捷键'),
+    })
+
+    const secretItems: MenuItem[] = [
+      {
+        id: 'guide',
+        icon: 'guide',
+        label: '主持指引',
+        onPress: () => open('指引'),
+      },
+    ]
+    if (host.checkpointItems?.length) {
+      secretItems.push({
+        id: 'checkpoints',
+        icon: 'route',
+        label: '推理进度',
+        onPress: () => {
+          setHostMenuOpen(false)
+          setCheckpointsOpen(true)
+        },
+      })
+    }
+    if (session.privateClueCards?.length || receipts.length) {
+      secretItems.push({
+        id: 'private-clue',
+        icon: 'send',
+        label: '私发线索',
+        onPress: () => open('私发线索'),
+      })
+    }
+
+    const sessionRows: { id: string; title: string; note: string; hold: string; onDone: () => void; disabled?: boolean }[] = []
+    if (restartAction) {
+      sessionRows.push({
+        id: 'restart-keep-seats',
+        title: '保留座位重开',
+        note: '清空本局进度与记录，保留平板已入座角色',
+        hold: '按住重开',
+        disabled: !restartAction.enabled || isShellPending('session.confirm-restart'),
+        onDone: () => {
+          setSessionMenuOpen(false)
+          fireShellLocked('session.confirm-restart', () => run({ command: 'session.confirm-restart', payload: { keepSeats: true } }))
+        },
+      })
+      sessionRows.push({
+        id: 'restart-clear-seats',
+        title: '清空座位再来',
+        note: '清空本局进度、记录与全部座位',
+        hold: '按住清空',
+        disabled: !restartAction.enabled || isShellPending('session.confirm-restart'),
+        onDone: () => {
+          setSessionMenuOpen(false)
+          fireShellLocked('session.confirm-restart', () => run({ command: 'session.confirm-restart', payload: { keepSeats: false } }))
+        },
+      })
+    }
+    if (revealAction && isEmptyCommand(revealAction.command)) {
+      const revealCmd = revealAction.command
+      sessionRows.push({
+        id: 'reveal-truth',
+        title: revealAction.label || '公开真相',
+        note: '在大屏与平板上公开本局真相，公开后不能撤销',
+        hold: '按住公开真相',
+        disabled: !revealAction.enabled || isPending(revealCmd),
+        onDone: () => {
+          setSessionMenuOpen(false)
+          fireLocked(revealCmd, () => run({ command: revealCmd, payload: {} }))
+        },
+      })
+    }
+    sessionRows.push({
+      id: 'switch-book',
+      title: '换本',
+      note: '退出当前主持台回到剧本库（本局进度自动存档）',
+      hold: '按住换本',
+      onDone: () => {
+        setSessionMenuOpen(false)
+        onNavigate('library')
+      },
+    })
+    if (!revealActive && completeAction && isEmptyCommand(completeAction.command)) {
+      const completeCmd = completeAction.command
+      sessionRows.push({
+        id: 'complete-session',
+        title: completeAction.label || '结束这一局',
+        note: '标记本局结束并生成复盘',
+        hold: '按住结束',
+        disabled: !completeAction.enabled || isPending(completeCmd),
+        onDone: () => {
+          setSessionMenuOpen(false)
+          fireLocked(completeCmd, () => run({ command: completeCmd, payload: {} }))
+        },
+      })
+    }
+
+    const hostShortcutKeys = [
+      { key: '?', does: '打开或收起快捷键速查' },
+      { key: 'M', does: '背景音乐静音或取消静音' },
+      { key: 'P', does: '背景音乐播放或暂停' },
+      { key: 'S', does: '停止当前主持人朗读' },
+      { key: 'T', does: '空闲时快速开启 5 分钟倒计时' },
+      { key: 'L', does: '打开或收起本局记录' },
+    ] as const
 
     const hostNotice = (
       <>
         {renderCorrectionBanner(true)}
-        <HostCountdownDock
-          countdownSnapshot={countdownSnapshot}
-          countdownStatusText={countdownStatusText}
-          phaseTitle={session.phaseTitle || currentPhase?.title || '阅读剧本'}
-          countdownSubdued={countdownSubdued}
-          sessionPaused={isPaused}
-          onlineTablets={onlineTabletCount}
-          run={run}
-        />
+        {!hostReading && <SmallClock clock={clockProps} />}
         {privateAudioAction?.enabled && privateAudioProposalKey && dismissedPrivateAudioKey !== privateAudioProposalKey && (
           <div className="fy-correction-banner" role="region" aria-label="专属音频分发确认" data-testid="private-audio-proposal-banner">
             <span>主持提议：本幕有专属音频待分发至各玩家平板私聊（{session.privateAudio || privateAudioAction.label}）</span>
@@ -4520,9 +4287,19 @@ function ProductionHost({
       <HostStage
         art={hostArt}
         acts={hostActs}
-        onTrack={() => setPhaseCatalogOpen(v => !v)}
+        onTrack={() => {
+          const nextOpen = !phaseCatalogOpen
+          if (nextOpen) closeOtherPanels('phases')
+          setPhaseCatalogOpen(nextOpen)
+        }}
         tools={{
-          log: { on: logOpen, onPress: onToggleLog },
+          log: {
+            on: logOpen,
+            onPress: () => {
+              if (!logOpen) closeOtherPanels('log')
+              onToggleLog()
+            },
+          },
           tablets: { on: Boolean(qrOpen), onPress: onToggleTablets },
           pause: {
             on: shellPaused,
@@ -4532,10 +4309,18 @@ function ProductionHost({
               }
             },
           },
-          more: { on: sessionMenuOpen, onPress: () => setSessionMenuOpen(v => !v) },
+          more: {
+            on: sessionMenuOpen,
+            onPress: () => {
+              const nextOpen = !sessionMenuOpen
+              if (nextOpen) closeOtherPanels('session')
+              setSessionMenuOpen(nextOpen)
+            },
+          },
         }}
         onWindow={command => { void run({ command, payload: {} }) }}
         speech={hostSpeech}
+        reading={hostReading}
         groups={hostGroups}
         seats={hostSeats}
         onSeat={handleSeatPress}
@@ -4556,7 +4341,11 @@ function ProductionHost({
         }}
         music={{
           on: musicPopoverOpen,
-          onPress: () => setMusicPopoverOpen(v => !v),
+          onPress: () => {
+            const nextOpen = !musicPopoverOpen
+            if (nextOpen) closeOtherPanels('music')
+            setMusicPopoverOpen(nextOpen)
+          },
         }}
         composer={{
           value: draft,
@@ -4588,7 +4377,11 @@ function ProductionHost({
         model={{
           name: displayHostModel(modelPicker.modelLabel),
           open: modelPicker.menuOpen,
-          onPress: () => modelPicker.setMenuOpen(v => !v),
+          onPress: () => {
+            const nextOpen = !modelPicker.menuOpen
+            if (nextOpen) closeOtherPanels('model')
+            modelPicker.setMenuOpen(nextOpen)
+          },
         }}
         mic={{
           on: host.isListening,
@@ -4597,280 +4390,179 @@ function ProductionHost({
         }}
         menu={{
           open: hostMenuOpen,
-          onPress: () => setHostMenuOpen(v => !v),
+          onPress: () => {
+            const nextOpen = !hostMenuOpen
+            if (nextOpen) closeOtherPanels('more')
+            setHostMenuOpen(nextOpen)
+          },
         }}
         next={hostNext}
         notice={hostNotice}
       >
-        <PhaseTimeline
-          stage
-          v3CatalogOnly
-          catalogOpen={phaseCatalogOpen}
-          onCatalogOpenChange={setPhaseCatalogOpen}
-          stageGuidance={session.guidance}
-          phases={session.phases}
-          advanceAction={advanceAction}
-          revertAction={revertAction}
-          checkpointGateBlocked={Boolean(session.checkpointGateBlocked)}
-          run={run}
-        />
+        {phaseCatalogOpen && (
+          <PhaseIndex acts={indexActs} onClose={() => setPhaseCatalogOpen(false)} />
+        )}
         {seatAdminPopover}
         {!prepared && logOpen && (
-          <Dialog open onOpenChange={openState => { if (!openState) onCloseLog() }}>
-            <DialogContent aria-describedby={undefined} className="max-w-2xl h-[80vh] flex flex-col overflow-hidden" data-testid="log-dialog">
-              <DialogTitle className="sr-only">本局记录</DialogTitle>
-              <HostChatLogPane
-                open
-                inDialog
-                messages={host.messages}
-                sessionLabel={session.label}
-                sessionClock={session}
-                hasEarlierMessages={!!host.hasEarlierMessages}
-                isLoadingEarlierMessages={!!host.isLoadingEarlierMessages}
-                isHostSpeaking={host.isSpeaking}
-                logLineIndex={logLineIndex}
-                onLoadEarlier={handleLoadEarlierMessages}
-                onReplay={handleReplayMessage}
-                onCloseLog={onCloseLog}
-                triggerRef={logTriggerRef}
-              />
-            </DialogContent>
-          </Dialog>
+          <LogPanel
+            lines={logLines}
+            faces={logFaces}
+            earlier={host.hasEarlierMessages ? { loading: Boolean(host.isLoadingEarlierMessages), onLoad: handleLoadEarlierMessages } : undefined}
+            onExport={() => { fireLocked('host.export-log', () => run({ command: 'host.export-log', payload: {} })) }}
+            onClose={onCloseLog}
+          />
         )}
         {musicPopoverOpen && (
-          <Dialog open onOpenChange={setMusicPopoverOpen}>
-            <DialogContent aria-describedby={undefined} data-testid="host-music-dialog">
-              <DialogTitle>曲目与背景音乐</DialogTitle>
-              <BgmChannelStrip stage host={host} run={run} />
-            </DialogContent>
-          </Dialog>
+          <MusicPanel
+            tracks={bgmTracks.map(track => ({ id: track.id, name: track.title }))}
+            current={host.currentBgmId ?? null}
+            paused={Boolean(host.bgmPaused)}
+            muted={Boolean(host.bgmMuted)}
+            volume={bgmVolumeDraft}
+            duck
+            onPick={trackId => { fireLocked('host.select-bgm', () => run({ command: 'host.select-bgm', payload: { trackId } })) }}
+            onPauseToggle={bgmTracks.length > 0 ? () => { fireLocked('host.toggle-bgm-play', () => run({ command: 'host.toggle-bgm-play', payload: {} })) } : undefined}
+            onNext={handleNextBgmTrack}
+            onMute={host.canToggleBgmMute !== false ? () => { fireLocked('host.toggle-bgm', () => run({ command: 'host.toggle-bgm', payload: {} })) } : undefined}
+            onVolume={handleBgmVolumeChange}
+            onVolumeCommit={handleBgmVolumeCommit}
+            onClose={() => setMusicPopoverOpen(false)}
+          />
         )}
         {modelPicker.menuOpen && (
-          <Dialog open onOpenChange={modelPicker.setMenuOpen}>
-            <DialogContent aria-describedby={undefined} data-testid="composer-model-menu">
-              <DialogTitle>主持模型与思考档位</DialogTitle>
-              <div className="mdl-list" role="listbox" aria-label="主持模型">
-                {claudeGptCandidates.length > 0 ? claudeGptCandidates.map(candidate => (
-                  <button
-                    key={candidate.id}
-                    type="button"
-                    role="option"
-                    aria-selected={model === candidate.id}
-                    className={'mdl-opt press' + (model === candidate.id ? ' on' : '')}
-                    data-selected={model === candidate.id}
-                    onClick={() => {
-                      modelPicker.onSelectModel(candidate.id)
-                      playUiSound('done')
-                    }}
-                  >
-                    <HostModelMark label={candidate.label || candidate.id} decorative />
-                    <small>{modelMenuHint(candidate.label, candidate.provider)}</small>
-                  </button>
-                )) : <p>暂无可用的 Claude 或 GPT 模型</p>}
-              </div>
-              <div className="think-wrap">
-                <div className="mdl-sec">
-                  <span>思考档位</span>
-                  <b className="p3-effort-value">{modelPicker.effortLabel}</b>
-                </div>
-                <div className="think-labs flex flex-wrap gap-1.5">
-                  {(['default', 'low', 'medium', 'high', 'xhigh'] as const).map(value => (
-                    <button
-                      key={value}
-                      type="button"
-                      disabled={value !== 'default' && !modelPicker.supported.includes(value)}
-                      className={'press whitespace-nowrap h-8 px-2.5 rounded-md text-xs' + (modelPicker.selectedEffort === value ? ' on' : '')}
-                      onClick={() => modelPicker.onSelectEffort(value)}
-                    >
-                      {effortLabels[value]}
-                    </button>
-                  ))}
-                </div>
-                {modelPicker.effortStatus && <small className="p3-effort-status" role="status">{modelPicker.effortStatus}</small>}
-              </div>
-            </DialogContent>
-          </Dialog>
+          <ModelPanel
+            models={claudeGptCandidates.map(candidate => ({
+              id: candidate.id,
+              name: displayHostModel(candidate.label || candidate.id),
+              hint: modelMenuHint(candidate.label, candidate.provider),
+            }))}
+            current={model}
+            loading={state.setup.discovering}
+            onPick={id => {
+              modelPicker.onSelectModel(id)
+              playUiSound('done')
+            }}
+            effort={{
+              options: (['default', 'low', 'medium', 'high', 'xhigh'] as const).map(value => ({
+                id: value,
+                label: effortLabels[value],
+                disabled: value !== 'default' && !modelPicker.supported.includes(value),
+              })),
+              value: modelPicker.selectedEffort,
+              note: modelPicker.effortStatus || undefined,
+              onPick: id => modelPicker.onSelectEffort(id as typeof modelPicker.selectedEffort),
+            }}
+            context={host.contextUsage ? {
+              percent: contextPercentValue,
+              text: host.contextUsage,
+              warn: contextPercentValue !== null && contextPercentValue >= 80
+                ? (contextPercentValue >= 90 ? '上下文即将用尽' : '接近上下文上限')
+                : undefined,
+              onCompact: compactAction && isEmptyCommand(compactAction.command) && compactAction.enabled
+                ? () => {
+                  const cmd = compactAction.command
+                  if (isEmptyCommand(cmd)) fireLocked(cmd, () => run({ command: cmd, payload: {} }))
+                }
+                : undefined,
+              busy: compactAction ? isPending(compactAction.command) : false,
+            } : undefined}
+            onClose={() => modelPicker.setMenuOpen(false)}
+          />
         )}
         {sessionMenuOpen && (
-          <Dialog open onOpenChange={setSessionMenuOpen}>
-            <DialogContent
-              aria-describedby={undefined}
-              data-testid="host-session-menu"
-              onEscapeKeyDown={event => {
-                if (event.target instanceof Element && event.target.getAttribute('data-armed') === 'true') {
-                  event.preventDefault()
-                }
-              }}
-            >
-              <DialogTitle>这一局</DialogTitle>
-              <div className="m-grp">
-                <p><PhaseClockText session={session} compact /> · {session.title}{session.phaseTitle ? ` · ${phaseDisplayTitle(session.phaseTitle)}` : ''}</p>
-                <button type="button" className="it2" onClick={() => { setSessionMenuOpen(false); onToggleLog() }}>本局记录</button>
-                {state.tablet && (
-                  <button type="button" className="it2" onClick={() => { setSessionMenuOpen(false); onToggleTablets() }}>
-                    {tabletDialogAvailable ? '连接平板' : '开启平板服务'}
-                  </button>
-                )}
-                {backdropHash && (
-                  <div role="group" aria-label="背景画面">
-                    <BackdropControl inline />
-                  </div>
-                )}
-                <button type="button" className="it2" onClick={() => { onToggleTheme() }}>
-                  {effectiveLight ? '切换暗色' : '切换日夜'}
-                </button>
-                {restartAction && isEmptyCommand(restartAction.command) && (
-                  <button type="button" className="it2" data-testid="topbar-restart-pill"
-                    disabled={!restartAction.enabled || isShellPending('session.restart')}
-                    aria-busy={isShellPending('session.restart') || undefined}
-                    onClick={() => { setSessionMenuOpen(false); fireShellLocked('session.restart', () => run({ command: 'session.restart', payload: {} })) }}>
-                    {restartAction.label || '重启本局'}
-                  </button>
-                )}
-                {revealActive && (
-                  <button type="button" className="it2" onClick={() => { setSessionMenuOpen(false); setTruthConsole(false) }}>
-                    回到揭晓
-                  </button>
-                )}
-                {!revealActive && completeAction && (
-                  <HoldActionButton action={completeAction} run={run} variant="default" testId="end-cta" />
-                )}
-                <button type="button" className="it2" onClick={() => { setSessionMenuOpen(false); onNavigate('library') }}>剧本库</button>
-                <button type="button" className="it2" onClick={() => { setSessionMenuOpen(false); onNavigate('settings') }}>设置</button>
-              </div>
-            </DialogContent>
-          </Dialog>
+          <SessionPanel
+            rows={sessionRows}
+            error={stageErrors.length > 0 ? stageErrors.join('；') : undefined}
+            art={backdropHash ? { value: backdropStrength, onChange: setHostBackdropStrength } : undefined}
+            onSettings={() => {
+              setSessionMenuOpen(false)
+              onNavigate('settings')
+            }}
+            light={{ on: Boolean(effectiveLight), onToggle: onToggleTheme }}
+            onClose={() => setSessionMenuOpen(false)}
+          />
         )}
         {hostMenuOpen && (
-          <Dialog open onOpenChange={setHostMenuOpen}>
-            <DialogContent
-              aria-describedby={undefined}
-              data-testid="more-menu"
-              onEscapeKeyDown={event => {
-                if (event.target instanceof Element && event.target.getAttribute('data-armed') === 'true') {
-                  event.preventDefault()
-                }
-              }}
-            >
-              <DialogTitle>更多主持操作</DialogTitle>
-              <div className="m-grp">
-                {hintAction && (
-                  <button type="button" className="it2" disabled={!hintAction.enabled || isPending('host.request-hint')} onClick={triggerHint}>
-                    <Lightbulb size={15} aria-hidden="true" />
-                    <span data-testid="more-menu-item-1">{hintAction.label || '要一条提示'}</span>
-                  </button>
-                )}
-                {session.hasSession && (session.state === 'Playing' || session.state === 'Paused') && (
-                  <RoundCountdownPresetBar disabled={false} activeCountdown={hasCountdown} countdownEnded={countdownEnded} run={run} />
-                )}
-                <button type="button" className="it2" data-testid="emergency-dm-toggle" onClick={() => open('应急主持')}>
-                  {emergencyDmUnlocked ? <Unlock size={15} aria-hidden="true" /> : <Lock size={15} aria-hidden="true" />}
-                  <span>{emergencyDmUnlocked ? '应急主持（已解锁）' : '应急主持（已锁定）'}</span>
-                </button>
-                {emergencyDmUnlocked && (!!session.privateClueCards?.length || !!receipts.length) && (
-                  <button type="button" className="it2" onClick={() => open('私发线索')}>私发线索</button>
-                )}
-                <button type="button" className="it2" onClick={() => open('指引')}>主持指引</button>
-                {emergencyDmUnlocked && !!host.checkpointItems?.length && (
-                  <button type="button" className="it2" onClick={() => { setHostMenuOpen(false); setCheckpointsOpen(true) }}>
-                    <ListChecks size={15} aria-hidden="true" />
-                    <span>推理进度</span>
-                  </button>
-                )}
-                {!!released.length && (
-                  <button type="button" className="it2" onClick={() => open('已公开的线索')}>
-                    已公开线索（{released.length}）
-                  </button>
-                )}
-                {!!session.submissionProgress?.length && (
-                  <button type="button" className="it2" onClick={() => open('私密提交')}>私密提交</button>
-                )}
-                {!!session.privateAudio && (
-                  <button type="button" className="it2" onClick={() => open('私密音频')}>私密音频</button>
-                )}
-                {canGrant && (
-                  <button type="button" className="it2" onClick={() => open('专属卡授权')}>专属卡授权</button>
-                )}
-                <button type="button" className="it2" role="switch" aria-checked={Boolean(host.proactiveSpeechEnabled)}
-                  disabled={isPending('host.set-proactive')}
-                  aria-busy={isPending('host.set-proactive') || undefined}
-                  onClick={() => fireLocked('host.set-proactive', () => run({ command: 'host.set-proactive', payload: { enabled: !host.proactiveSpeechEnabled } }))}>
-                  <span>AI 主动说话：{host.proactiveSpeechEnabled ? '开' : '关'}</span>
-                </button>
-                <button type="button" className="it2" role="switch" aria-checked={host.tabletMentionOnly ?? true}
-                  disabled={isPending('host.set-mention-only')}
-                  aria-busy={isPending('host.set-mention-only') || undefined}
-                  onClick={() => fireLocked('host.set-mention-only', () => run({ command: 'host.set-mention-only', payload: { enabled: !(host.tabletMentionOnly ?? true) } }))}>
-                  <span>只在被 @ 时回应：{(host.tabletMentionOnly ?? true) ? '开' : '关'}</span>
-                </button>
-                <div role="group" aria-label="聊天字号">
-                  <span>聊天字号</span>
-                  {NARRATION_SIZE_OPTIONS.map(opt => (
-                    <button key={opt.value} type="button" data-testid={`narration-size-${opt.value}`}
-                      className={`gz gz-${opt.px}` + (narrationSize === opt.value ? ' on' : '')}
-                      aria-pressed={narrationSize === opt.value}
-                      onClick={() => onNarrationSizeChange(opt.value)}>
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-                {host.canReplayScript && (
-                  <button type="button" className="it2" disabled={isPending('host.replay-script')}
-                    onClick={() => { setHostMenuOpen(false); fireLocked('host.replay-script', () => run({ command: 'host.replay-script', payload: {} })) }}>
-                    重播本幕台词
-                  </button>
-                )}
-                {host.scriptedPerformanceActive && (
-                  <button type="button" className="it2" disabled={isPending('host.skip-script')}
-                    onClick={() => { setHostMenuOpen(false); fireLocked('host.skip-script', () => run({ command: 'host.skip-script', payload: {} })) }}>
-                    跳过直读
-                  </button>
-                )}
-                {quickHostActions.map(action => (
-                  <button key={action.command} type="button" className="it2"
-                    disabled={!action.enabled || isPending(action.command)}
-                    onClick={() => {
-                      if (isEmptyCommand(action.command)) {
-                        const cmd = action.command
-                        setHostMenuOpen(false)
-                        fireLocked(cmd, () => run({ command: cmd, payload: {} }))
-                      }
-                    }}>
-                    {action.label}
-                  </button>
-                ))}
-                {host.contextUsage && (
-                  <div className={`ctx-row is-${contextAlertLevel}`}>
-                    <span>上下文用量：{contextPercentValue !== null ? `${contextPercentValue}%` : host.contextUsage}</span>
-                    {contextPercentValue !== null && (
-                      <div role="progressbar" aria-label="上下文用量" aria-valuemin={0} aria-valuemax={100} aria-valuenow={contextPercentValue} />
-                    )}
-                    {contextPercentValue !== null && contextPercentValue >= 80 && (
-                      <span role="status">{contextPercentValue >= 90 ? '上下文即将用尽' : '接近上下文上限'}</span>
-                    )}
-                    {compactAction && (
-                      <button type="button" className="it2" disabled={!compactAction.enabled || isPending(compactAction.command)}
-                        onClick={() => {
-                          if (isEmptyCommand(compactAction.command)) {
-                            const cmd = compactAction.command
-                            setHostMenuOpen(false)
-                            fireLocked(cmd, () => run({ command: cmd, payload: {} }))
-                          }
-                        }}>
-                        {compactAction.label || '整理上下文'}
-                      </button>
-                    )}
-                  </div>
-                )}
-                {revealAction && <HoldActionButton action={revealAction} run={run} variant="outline" testId="ctrl-reveal" />}
-                <button type="button" className="it2" onClick={() => { setHostMenuOpen(false); setShortcutsOpen(true) }}>
-                  快捷键速查
-                </button>
-              </div>
-            </DialogContent>
-          </Dialog>
+          <MorePanel
+            items={moreItems}
+            secret={{
+              open: emergencyDmUnlocked,
+              onOpen: () => setEmergencyDmUnlocked(true),
+              onLock: lockEmergencyDm,
+              items: secretItems,
+            }}
+            toggles={[
+              {
+                id: 'proactive',
+                label: 'AI 主动说话',
+                on: Boolean(host.proactiveSpeechEnabled),
+                disabled: isPending('host.set-proactive'),
+                onToggle: enabled => {
+                  fireLocked('host.set-proactive', () => run({ command: 'host.set-proactive', payload: { enabled } }))
+                },
+              },
+              {
+                id: 'mention-only',
+                label: '只在被 @ 时回应',
+                on: host.tabletMentionOnly ?? true,
+                disabled: isPending('host.set-mention-only'),
+                onToggle: enabled => {
+                  fireLocked('host.set-mention-only', () => run({ command: 'host.set-mention-only', payload: { enabled } }))
+                },
+              },
+            ]}
+            size={{
+              options: NARRATION_SIZE_OPTIONS.map(opt => ({ id: opt.value, label: opt.label })),
+              value: narrationSize,
+              onPick: id => onNarrationSizeChange(id as NarrationSizeKey),
+            }}
+            onClose={() => setHostMenuOpen(false)}
+          />
         )}
-        {side && side !== '私发线索' && (
+        {side === '倒计时' && (
+          <SidePanel title="倒计时" onClose={() => setSide(null)}>
+            {clockState === 'idle'
+              ? <ClockStart clock={clockProps} onStarted={() => setSide(null)} />
+              : <SmallClock clock={clockProps} />}
+          </SidePanel>
+        )}
+        {side === '已公开的线索' && (
+          <SidePanel title="已公开的线索" onClose={() => setSide(null)}>
+            <ClueWall clues={released.map((name, idx) => ({ id: `${name}-${idx}`, name, image: approved.get(name) ?? null }))} />
+          </SidePanel>
+        )}
+        {side === '专属卡授权' && canGrant && (
+          <SidePanel title="专属卡授权" onClose={() => setSide(null)}>
+            <GrantList
+              rows={(tablet?.devices ?? []).map(device => {
+                const roleIndex = (tablet?.roles ?? []).findIndex(role => role.label === device.roleName)
+                const card = roleIndex >= 0 ? tablet?.roles?.[roleIndex]?.cards?.[0] : undefined
+                const granted = Boolean(card?.granted)
+                return {
+                  id: device.id,
+                  device: device.label,
+                  role: device.roleName || null,
+                  admin: device.admin,
+                  on: granted,
+                  onToggle: card && device.online && roleIndex >= 0
+                    ? desired => { void run({ command: 'tablet.edit', payload: { operation: 'grant', row: roleIndex, column: 0, desired } }) }
+                    : undefined,
+                }
+              })}
+              note={tablet?.grantStatus || undefined}
+              revoke={(tablet?.adminCount ?? 0) > 1 ? {
+                label: `撤销全部管理员（${tablet?.adminCount}）`,
+                onDone: () => { fireLocked('tablet.clear-admins', () => run({ command: 'tablet.edit', payload: { operation: 'clear-admins', row: 0, column: 0, desired: false } })) },
+              } : undefined}
+            />
+          </SidePanel>
+        )}
+        {side === '快捷键' && (
+          <SidePanel title="快捷键" onClose={() => setSide(null)}>
+            <KeyList keys={hostShortcutKeys} />
+          </SidePanel>
+        )}
+        {side && (side === '指引' || side === '私密提交' || side === '私密音频' || side === '推理进度') && (
           <Dialog open onOpenChange={openState => { if (!openState) setSide(null) }}>
             <DialogContent
               aria-describedby={undefined}
@@ -4887,14 +4579,6 @@ function ProductionHost({
                 {session.conditions.map((condition, k) => <p key={k} className="gd2">{condition}</p>)}
                 {phaseAudioAction && <ActionButton action={phaseAudioAction} run={run} variant="outline" testId="ctrl-phase-audio" />}
               </>}
-              {side === '已公开的线索' && <div className="mats">
-                {released.map((label, k) => {
-                  const url = approved.get(label)
-                  return url ? <button type="button" key={k} aria-label={'放大：' + label} onClick={() => setMaterial(label)}>
-                    <img src={url} alt={label} onError={() => failed(url)} /></button> : <p key={k}>{label}</p>
-                })}
-              </div>}
-              {side === '专属卡授权' && canGrant && <TabletGrants state={state} run={run} />}
               {side === '私密提交' && <SubmissionProgressSection submissionProgress={session.submissionProgress ?? []} state={state} reducedMotion={reducedMotion} run={run} />}
               {side === '私密音频' && session.privateAudio && <PrivateAudioSection
                 privateAudio={session.privateAudio} privateAudioAction={privateAudioAction} run={run}
@@ -4907,38 +4591,6 @@ function ProductionHost({
                   <span />{item.label}
                 </button>
               ))}
-              {side === '应急主持' && (
-                emergencyDmUnlocked ? (
-                  <div className="emergency-dm-panel" data-testid="emergency-dm-unlocked">
-                    <p className="emergency-dm-note" role="status">
-                      应急主持已解锁，当前屏幕可访问主持人私密控制。使用完毕后请及时重新锁定。
-                    </p>
-                    <div className="emergency-dm-actions">
-                      {(!!session.privateClueCards?.length || !!receipts.length) && (
-                        <button type="button" className="emergency-dm-btn" onClick={() => setSide('私发线索')}>打开私发线索</button>
-                      )}
-                      {!!host.checkpointItems?.length && (
-                        <button type="button" className="emergency-dm-btn" onClick={() => setSide('推理进度')}>查看推理进度</button>
-                      )}
-                      <button type="button" className="emergency-dm-lock-btn" data-testid="emergency-dm-lock" onClick={lockEmergencyDm}>
-                        <Lock size={13} aria-hidden="true" />
-                        <span>重新锁定</span>
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="emergency-dm-panel" data-testid="emergency-dm-locked">
-                    <p className="emergency-dm-title"><Lock size={14} aria-hidden="true" /><span>应急主持抽屉已锁定</span></p>
-                    <p className="emergency-dm-note" role="note">
-                      解锁后将在当前大屏显示私发线索、推理进度与提示议题等主持人私密信息，请确认玩家未注视屏幕。
-                    </p>
-                    <button type="button" className="emergency-dm-unlock-btn" data-testid="emergency-dm-unlock" onClick={() => setEmergencyDmUnlocked(true)}>
-                      <Unlock size={13} aria-hidden="true" />
-                      <span>解锁应急主持</span>
-                    </button>
-                  </div>
-                )
-              )}
             </DialogContent>
           </Dialog>
         )}
@@ -5000,27 +4652,6 @@ function ProductionHost({
             <PrivateClueCards key={session.sessionId} session={session} seats={seats} compact={narrowDrawer} run={run} onClose={() => setSide(null)} />
           </DialogContent>
         </Dialog>}
-        {zoom && <Dialog open onOpenChange={value => { if (!value) setMaterial(null) }}>
-          <DialogContent aria-describedby={undefined}>
-            <DialogTitle>{material}</DialogTitle>
-            <img src={zoom} alt="" className="public-material-view" />
-          </DialogContent>
-        </Dialog>}
-        {shortcutsOpen && (
-          <Dialog open onOpenChange={setShortcutsOpen}>
-            <DialogContent aria-describedby={undefined} data-testid="shortcuts-cheatsheet-dialog">
-              <DialogTitle>主持台快捷键速查</DialogTitle>
-              <dl>
-                <dt><kbd>?</kbd></dt><dd>打开 / 关闭此快捷键速查表</dd>
-                <dt><kbd>M</kbd></dt><dd>背景音乐静音 / 取消静音</dd>
-                <dt><kbd>P</kbd></dt><dd>背景音乐播放 / 暂停</dd>
-                <dt><kbd>S</kbd></dt><dd>停止当前主持人朗读</dd>
-                <dt><kbd>T</kbd></dt><dd>空闲时快速开启 5 分钟倒计时</dd>
-                <dt><kbd>L</kbd></dt><dd>打开 / 关闭本局记录抽屉</dd>
-              </dl>
-            </DialogContent>
-          </Dialog>
-        )}
       </HostStage>
     )
 }
@@ -5789,11 +5420,17 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     paletteKey ? JSON.parse(paletteKey) : undefined), [experience, effectiveLight, paletteKey])
   const isP2Wizard = effectivePage === 'wizard' && !!state?.wizard && ['Folder','Groups','Extracting','Extract','Flow','Done'].includes(state.wizard.step)
   const [truthConsole, setTruthConsole] = useState(false)
+  const [sessionMenuOpen, setSessionMenuOpen] = useState(false)
+  // 重开要在「这一局」里按住确认，别处的入口都带到那里
+  const askRestart = () => {
+    setSessionMenuOpen(true)
+    if (effectivePage !== 'host') navigate('host')
+  }
   const inActiveHost = !!state && effectivePage === 'host' && state.session.hasSession && state.session.state !== 'Prepared'
   const launchScreen = !!state && state.session.hasSession && state.session.state !== 'Prepared'
     && state.session.phases.find(phase => phase.isCurrent)?.number === 1 && !state.session.sessionClockRunning && state.session.label === '0:00' && !state.host.countdownStatus
   const showBackdropControl = !!(state && inActiveHost && !launchScreen && publicHostBackdropHash(state))
-  const showTruthTopbarReturn = !!(state && inActiveHost && !launchScreen && state.session.revealedText?.trim() && !truthConsole)
+  const showTruthTopbarReturn = !!(state && inActiveHost && !launchScreen && state.session.revealedText?.trim() && !truthConsole && !sessionMenuOpen)
   const isV3HostStage = Boolean(state && inActiveHost && !launchScreen && !showTruthTopbarReturn)
   const isV3Library = Boolean(state && effectivePage === 'library')
   const isV3FullPage = isV3HostStage || isV3Library
@@ -5910,18 +5547,6 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
           : '主持'
   useDocumentTitle(documentTitle)
 
-  const restartRoster = state?.tablet?.seats ?? []
-  const restartSeatedCount = state?.session.seatedCount
-    ?? (restartRoster.length ? restartRoster.filter(s => s.joined).length : state?.tablet?.joinedRoles.length ?? 0)
-  const [keepSeatsOnRestart, setKeepSeatsOnRestart] = useState(false)
-  const prevRestartWarningRef = useRef(false)
-  const hasRestartWarning = Boolean(state?.session.restartWarning)
-  useEffect(() => {
-    if (hasRestartWarning && !prevRestartWarningRef.current) {
-      setKeepSeatsOnRestart(restartSeatedCount > 0)
-    }
-    prevRestartWarningRef.current = hasRestartWarning
-  }, [hasRestartWarning, restartSeatedCount])
   const palettePair = readPack(experience)?.themes ?? readPalette(state?.session.paletteOverrides)
   const palette = palettePair?.[effectiveLight ? 'light' : 'dark']
   const stageTone = isV2PilotPage && effectivePage === 'host' && state?.session.hasSession && palette ? {
@@ -6094,8 +5719,6 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const effortIndex = ['default', 'low', 'medium', 'high', 'xhigh'].indexOf(selectedEffort)
   const pauseResumeAction = state.session.actions.find(a => a.command === 'session.pause-resume')
   const restartAction = state.session.actions.find(a => a.command === 'session.restart')
-  const confirmRestart = state.session.actions.find(a => a.command === 'session.confirm-restart')
-  const cancelRestart = state.session.actions.find(a => a.command === 'session.cancel-restart')
   const startAction = state.session.actions.find(a => a.command === 'session.start')
   const roster = state.tablet?.seats ?? []
   const pairKey = JSON.stringify(roster.map(s => [s.roleId,s.image]))
@@ -6124,7 +5747,6 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     ? `${cnCount(seatCount)}位到齐，空着的座位可以开局后再加入`
     : '同一个 Wi-Fi，平板扫左边的码加入'
 
-  const showPauseWorld = effectivePage === 'host' && (shellPaused || pauseRevealing)
   const navPage: string = effectivePage
 
   const motionAttr = (state.setup.motion === false || appReducedMotion) ? 'off' : 'on'
@@ -6201,9 +5823,8 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                   )}
                   {restartAction && isEmptyCommand(restartAction.command) && (
                     <button type="button" className="ib" title="重启本局" aria-label="重启本局" data-testid="topbar-restart-pill"
-                      disabled={!restartAction.enabled || isShellPending('session.restart')}
-                      aria-busy={isShellPending('session.restart') || undefined}
-                      onClick={() => fireShellLocked('session.restart', () => run({ command: 'session.restart', payload: {} }))}>
+                      disabled={!restartAction.enabled}
+                      onClick={askRestart}>
                       <V2Icon name="re" />
                     </button>
                   )}
@@ -6311,7 +5932,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                     aria-label="重启本局"
                     title="重启本局"
                     disabled={!restartAction.enabled}
-                    onClick={() => void run({ command: 'session.restart', payload: {} })}
+                    onClick={askRestart}
                   >
                     <RotateCcw size={13} aria-hidden="true" />
                     {!compactTopbar && <span>重启本局</span>}
@@ -6382,77 +6003,8 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
           </div>
         )}
 
-        <div className={isV2PilotPage ? 'v2-pc-stage' + (showPauseWorld ? ' is-paused' : '') + (showPauseWorld && pauseRevealing ? ' resumed' : '') : 'dg dg-local dg-pause-shell' + (showPauseWorld ? ' is-paused' : '') + (showPauseWorld && pauseRevealing ? ' resumed' : '')}>
-        {showPauseWorld && (
-          <section className="pause-ui" data-testid="pause-overlay" aria-label="本局已暂停">
-            <div className="pause-mark" aria-hidden="true">
-              <svg width="34" height="34" viewBox="0 0 36 36" fill="none" stroke="var(--brass)" strokeWidth="2" strokeLinecap="round"><line x1="13" y1="9" x2="13" y2="27" /><line x1="23" y1="9" x2="23" y2="27" /></svg>
-            </div>
-            <div className="pause-label serif">已暂停</div>
-            <button
-              type="button"
-              className="cta press pause-resume"
-              aria-label="恢复本局"
-              disabled={!pauseResumeAction?.enabled || isShellPending('session.pause-resume')}
-              aria-busy={isShellPending('session.pause-resume') || undefined}
-              onClick={() => fireShellLocked('session.pause-resume', () => run({ command: 'session.pause-resume', payload: {} }))}
-            >
-              恢复
-            </button>
-          </section>
-        )}
-        {showPauseWorld && pauseRevealing && <div className="restore-ring" aria-hidden="true" />}
-        {/* 暂停时 live stage 会被裁切并禁用指针，确认条须与它同级。 */}
-        {effectivePage === 'host' && state.session.restartWarning && (() => {
-          const unsealedPagesCount = state.session.unsealedPagesCount ?? 0
-          const messageCount = state.session.messageCount ?? state.host.messages.length
-          return (
-            <div className="fy-restart-bar fy-glass" role="alert" data-testid="restart-confirm-bar">
-              <div className="fy-restart-summary">
-                <p>{state.session.restartWarning}</p>
-                <p className="fy-restart-counts" data-testid="restart-live-counts">
-                  当前桌况：已入座 {restartSeatedCount} 位 · 已解封 {unsealedPagesCount} 页 · 对话 {messageCount} 条（重开前将先归档本局记录）
-                </p>
-                <div className="fy-restart-modes" role="group" aria-label="重开方式">
-                  <button
-                    type="button"
-                    className={'fy-restart-mode' + (keepSeatsOnRestart ? ' on' : '')}
-                    aria-pressed={keepSeatsOnRestart}
-                    data-testid="restart-mode-keep-seats"
-                    onClick={() => setKeepSeatsOnRestart(true)}
-                  >
-                    保留座位重玩
-                  </button>
-                  <button
-                    type="button"
-                    className={'fy-restart-mode' + (!keepSeatsOnRestart ? ' on' : '')}
-                    aria-pressed={!keepSeatsOnRestart}
-                    data-testid="restart-mode-full-reset"
-                    onClick={() => setKeepSeatsOnRestart(false)}
-                  >
-                    完全重置清空座位
-                  </button>
-                </div>
-              </div>
-              <div className="fy-restart-acts">
-                {cancelRestart && <ActionButton action={cancelRestart} run={run} variant="outline" size="sm" />}
-                {confirmRestart && (
-                  <HoldButton
-                    tone="warning"
-                    size="sm"
-                    durationMs={REVERT_HOLD_MS}
-                    data-testid="restart-confirm-hold"
-                    disabled={!confirmRestart.enabled}
-                    onHoldComplete={() => run({ command: 'session.confirm-restart', payload: { keepSeats: keepSeatsOnRestart } })}
-                  >
-                    {keepSeatsOnRestart ? '按住保留座位重开' : '按住完全重置'}
-                  </HoldButton>
-                )}
-              </div>
-            </div>
-          )
-        })()}
-        <div className={isV2PilotPage ? 'v2-pc-stage v2-live-stage' + (showPauseWorld ? ' is-dimmed' : '') : 'world-live'} inert={showPauseWorld && !isV3HostStage} aria-hidden={(showPauseWorld && !isV3HostStage) || undefined}>
+        <div className={isV2PilotPage ? 'v2-pc-stage' : 'dg dg-local dg-pause-shell'}>
+        <div className={isV2PilotPage ? 'v2-pc-stage v2-live-stage' : 'world-live'}>
         <main
           id="main-content"
           tabIndex={-1}
@@ -6509,8 +6061,10 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               fireShellLocked={fireShellLocked}
               narrationSize={narrationSize}
               onNarrationSizeChange={setNarrationSize}
-              truthConsole={truthConsole}
+              truthConsole={truthConsole || sessionMenuOpen}
               setTruthConsole={setTruthConsole}
+              sessionMenuOpen={sessionMenuOpen}
+              setSessionMenuOpen={setSessionMenuOpen}
             />
           ) : effectivePage === 'settings' ? (
             <ProductionSettings
@@ -6542,12 +6096,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                       phaseTitle: state.session.phaseTitle.trim(),
                       onContinue: () => navigate('host'),
                       onRestart: restartAction?.enabled
-                        // 确认窗在主持台上；先切页会让命令过期，所以收下后再切
-                        ? () => fireShellLocked('session.restart', async () => {
-                            const accepted = await run({ command: 'session.restart', payload: {} })
-                            if (accepted) navigate('host')
-                            return accepted
-                          })
+                        ? askRestart
                         : undefined,
                     }
                   : null

@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0638",
+  "claims": [
+    {
+      "statement": "第三版配乐面板（MusicPanel）已接入 ProductionShell，支持音量滑块、静音、暂停继续、下一首与曲目切换，无配乐时展示空态文案，沙盒无头浏览器截图与自动测试已核验，待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0638/b1-music-panel.png",
+        "apps/pc-ui/src/ProductionShell.tsx",
+        "apps/pc-ui/src/production-host-stage-v3.test.tsx"
+      ],
+      "commit": "6a07233334b8f20aecec50d1e5630e7853c6993c",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

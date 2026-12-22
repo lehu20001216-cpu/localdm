@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0639",
+  "claims": [
+    {
+      "statement": "第三版本局记录抽屉（LogPanel）已接入 ProductionShell，支持发言检索、按角色筛选、重播主持语音、读更早的与导出记录，沙盒无头浏览器截图与自动测试已核验，待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0639/b1-log-panel.png",
+        "apps/pc-ui/src/ProductionShell.tsx",
+        "apps/pc-ui/src/production-narrow-drawer.test.tsx"
+      ],
+      "commit": "6a07233334b8f20aecec50d1e5630e7853c6993c",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

@@ -54,8 +54,8 @@ describe('退回上一环按住确认', () => {
 
     render(<ProductionShell adapter={adapter} />)
     fireEvent.click(screen.getByRole('button', { name: '全部环节目录' }))
-    fireEvent.click(screen.getByTestId('flow-revert-btn'))
-    const hold = screen.getByRole('button', { name: '按住退回' })
+    fireEvent.click(screen.getByRole('button', { name: /阅读剧本/ }))
+    const hold = screen.getByRole('button', { name: /按住退回/ })
 
     fireEvent.pointerDown(hold, { button: 0, pointerId: 1 })
     act(() => vi.advanceTimersByTime(899))
@@ -72,7 +72,7 @@ describe('退回上一环按住确认', () => {
     expect(sent.some(request => request.command === 'session.revert')).toBe(true)
   })
 
-  it('全部环节目录提供肉眼可见的「退回上一环」按钮，点击即可打开防误触确认弹窗', () => {
+  it('全部环节目录选中上一环时提供肉眼可见的「按住退回」防误触按钮', () => {
     const snapshot: PcShellSnapshot = {
       page: 'host',
       session: {
@@ -110,11 +110,8 @@ describe('退回上一环按住确认', () => {
 
     render(<ProductionShell adapter={adapter} />)
     fireEvent.click(screen.getByRole('button', { name: '全部环节目录' }))
-    const revertBtn = screen.getByTestId('flow-revert-btn')
-    expect(revertBtn).toBeEnabled()
-    expect(revertBtn).toHaveAccessibleName(/退回上一环/)
-    fireEvent.click(revertBtn)
-    expect(screen.getByTestId('revert-title')).toHaveTextContent('退回上一环')
-    expect(screen.getByRole('button', { name: '按住退回' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /阅读剧本/ }))
+    const hold = screen.getByRole('button', { name: /按住退回/ })
+    expect(hold).toBeEnabled()
   })
 })

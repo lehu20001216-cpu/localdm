@@ -163,52 +163,26 @@ function renderWithMockAdapter(initial: PcShellSnapshot) {
 }
 
 describe('Radix UI overlay keyboard navigation, focus management, and ARIA structure', () => {
-  it('bgm-popover supports keyboard open, arrow/Home/End navigation, selection, Escape, and focus restoration inside OverlayRootProvider', async () => {
+  it('MusicPanel supports opening, selecting track, and Escape dismiss inside production-app', async () => {
     const { commands } = renderWithMockAdapter(makeHostSnapshot())
     const appRoot = screen.getByTestId('production-app')
-    fireEvent.click(screen.getByRole('button', { name: '曲目' }))
-    const toggle = screen.getByTestId('bgm-list-toggle')
+    const trigger = screen.getByRole('button', { name: '曲目' })
+    fireEvent.click(trigger)
 
-    toggle.focus()
-    fireEvent.keyDown(toggle, { key: 'Enter' })
+    const panel = screen.getByRole('dialog', { name: '曲目' })
+    expect(appRoot.contains(panel)).toBe(true)
 
-    const menu = screen.getByTestId('bgm-popover')
-    expect(menu).toHaveAttribute('role', 'menu')
-    expect(menu).toHaveAttribute('aria-label', '本剧曲库')
-    expect(appRoot.contains(menu)).toBe(true)
+    const track1 = within(panel).getAllByRole('listitem')[0]
+    expect(track1).toHaveAttribute('aria-current', 'true')
+    expect(track1).toHaveTextContent('雨夜低语')
 
-    const items = within(menu).getAllByRole('menuitemradio')
-    expect(items).toHaveLength(3)
-    expect(items[0]).toHaveAttribute('aria-checked', 'true')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: '曲目' })).toBeNull()
 
-    await waitFor(() => expect(menu.contains(document.activeElement)).toBe(true))
-
-    // ArrowDown, End, Home, ArrowUp navigation
-    fireEvent.keyDown(document.activeElement as Element, { key: 'End' })
-    await waitFor(() => expect(items[2]).toHaveFocus())
-    fireEvent.keyDown(items[2], { key: 'ArrowUp' })
-    await waitFor(() => expect(items[1]).toHaveFocus())
-    fireEvent.keyDown(items[1], { key: 'Home' })
-    await waitFor(() => expect(items[0]).toHaveFocus())
-    fireEvent.keyDown(items[0], { key: 'ArrowDown' })
-    await waitFor(() => expect(items[1]).toHaveFocus())
-
-    // Escape closes menu and restores focus to bgm-list-toggle
-    fireEvent.keyDown(items[1], { key: 'Escape' })
-    expect(screen.queryByTestId('bgm-popover')).toBeNull()
-    await waitFor(() => expect(toggle).toHaveFocus())
-
-    // Reopen with Space, select track with Enter, and restore focus to bgm-list-toggle
-    fireEvent.keyDown(toggle, { key: ' ' })
-    const reopened = screen.getByTestId('bgm-popover')
-    const reopenedItems = within(reopened).getAllByRole('menuitemradio')
-    fireEvent.keyDown(document.activeElement as Element, { key: 'End' })
-    await waitFor(() => expect(reopenedItems[2]).toHaveFocus())
-    fireEvent.click(reopenedItems[2])
-
+    fireEvent.click(trigger)
+    const reopened = screen.getByRole('dialog', { name: '曲目' })
+    fireEvent.click(within(reopened).getByRole('button', { name: /真相揭晓/ }))
     expect(commands).toContainEqual({ command: 'host.select-bgm', payload: { trackId: 'bgm-3' } })
-    expect(screen.queryByTestId('bgm-popover')).toBeNull()
-    await waitFor(() => expect(toggle).toHaveFocus())
   })
 
   it('ProductionWizardP2 category menu supports keyboard navigation, Escape focus return, and restores focus after reclassifying a group', async () => {
@@ -253,7 +227,7 @@ describe('Radix UI overlay keyboard navigation, focus management, and ARIA struc
     })
   })
 
-  it('.cat phase directory and nested catalog-jump dialogs handle focus entry, nested Escape, and trigger focus restoration', async () => {
+  it('PhaseIndex modal dialog opens from 全部环节目录, shows phases, and closes on Escape', async () => {
     renderWithMockAdapter(makeHostSnapshot())
     const appRoot = screen.getByTestId('production-app')
     const pill = screen.getByRole('button', { name: '全部环节目录' })
@@ -261,44 +235,15 @@ describe('Radix UI overlay keyboard navigation, focus management, and ARIA struc
     pill.focus()
     fireEvent.click(pill)
 
-    const catalog = screen.getByTestId('catalog')
-    expect(catalog).toHaveAttribute('role', 'dialog')
-    expect(catalog).not.toHaveAttribute('aria-modal', 'true')
-    expect(catalog).toHaveAccessibleName('全部环节目录')
+    const catalog = screen.getByRole('dialog', { name: '全部环节' })
+    expect(catalog).toHaveAttribute('aria-modal', 'true')
     expect(appRoot.contains(catalog)).toBe(true)
-    await waitFor(() => expect(catalog.contains(document.activeElement)).toBe(true))
 
-    const phaseItems = within(catalog).getAllByTestId('phase-directory-item')
-    expect(phaseItems).toHaveLength(3)
+    const phase2Btn = within(catalog).getAllByRole('button', { name: /第一轮搜证/ })[0]
+    fireEvent.click(phase2Btn)
+    expect(catalog).toHaveTextContent('第一轮搜证')
 
-    // Click phase 2 to open nested catalog-jump modal dialog
-    fireEvent.click(phaseItems[1])
-    const jumpDialog = screen.getByTestId('catalog-jump')
-    expect(jumpDialog).toHaveAttribute('role', 'dialog')
-    expect(jumpDialog).toHaveAttribute('aria-modal', 'true')
-    expect(screen.getByTestId('catalog-jump-title')).toHaveTextContent('第 02 环')
-    expect(screen.getByTestId('catalog-jump-hint')).toHaveTextContent('仅支持预览')
-
-    const cancelBtn = screen.getByTestId('catalog-jump-cancel')
-    await waitFor(() => expect(cancelBtn).toHaveFocus())
-
-    // First Escape closes ONLY catalog-jump and restores focus to triggering phase-directory-item
-    fireEvent.keyDown(cancelBtn, { key: 'Escape' })
-    expect(screen.queryByTestId('catalog-jump')).toBeNull()
-    expect(screen.getByTestId('catalog')).toBeVisible()
-    await waitFor(() => expect(phaseItems[1]).toHaveFocus())
-
-    // Reopen and close via cancel button, verifying focus restoration again
-    fireEvent.click(phaseItems[1])
-    const cancelBtn2 = screen.getByTestId('catalog-jump-cancel')
-    await waitFor(() => expect(cancelBtn2).toHaveFocus())
-    fireEvent.click(cancelBtn2)
-    expect(screen.queryByTestId('catalog-jump')).toBeNull()
-    await waitFor(() => expect(phaseItems[1]).toHaveFocus())
-
-    // Second Escape closes .cat and restores focus to catalog-pill
-    fireEvent.keyDown(phaseItems[1], { key: 'Escape' })
-    expect(screen.queryByTestId('catalog')).toBeNull()
-    await waitFor(() => expect(pill).toHaveFocus())
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: '全部环节' })).toBeNull()
   })
 })

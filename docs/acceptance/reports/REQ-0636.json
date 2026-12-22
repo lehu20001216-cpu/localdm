@@ -1,0 +1,20 @@
+{
+  "requirement": "REQ-0636",
+  "claims": [
+    {
+      "statement": "第三版主持倒计时（SmallClock / Reading / ClockStart）与减 5 分钟命令已接入 ProductionShell 与 C# RoundCountdownState / HostViewModel / PcShellCommandRouter，沙盒无头浏览器截图与自动测试已核验，待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0636/b1-clock-reading.png",
+        "apps/pc-ui/src/ProductionShell.tsx",
+        "apps/pc-ui/src/pc-shell-contract.ts",
+        "src/LocalDm.Core/Domain/RoundCountdownState.cs",
+        "src/LocalDm.App/ViewModels/HostViewModel.cs",
+        "src/LocalDm.App/PcUi/PcShellCommandRouter.cs"
+      ],
+      "commit": "6a07233334b8f20aecec50d1e5630e7853c6993c",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "requirement": "REQ-0644",
+  "claims": [
+    {
+      "statement": "第三版这一局菜单（SessionPanel）已接入 ProductionShell，保留座位重开、清空座位重开、公开真相、换本与结束本局均采用按住确认，并集成背景画面浓淡调节与设置/主题入口，沙盒无头浏览器截图与自动测试已核验，待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0644/b1-session-panel.png",
+        "apps/pc-ui/src/ProductionShell.tsx",
+        "apps/pc-ui/src/HostBackdrop.tsx",
+        "apps/pc-ui/src/production-topbar-restart.test.tsx"
+      ],
+      "commit": "6a07233334b8f20aecec50d1e5630e7853c6993c",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

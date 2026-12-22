@@ -150,14 +150,14 @@ afterEach(() => {
 })
 
 describe('窄窗适配（<1180px）对齐 v3 HostStage', () => {
-  it('1040px 与 1100px 切入窄窗（.nar）并将本局记录/连接平板收进「这一局」菜单，1280px 保持宽窗顶栏按钮', async () => {
+  it('1040px 与 1100px 切入窄窗（.nar）并将本局记录/连接平板收进「更多主持操作」面板，1280px 保持宽窗顶栏按钮', async () => {
     setViewportWidth(1040)
     const first = mountHost(createHostSnapshot())
     const stage1040 = await screen.findByTestId('v3-host')
     expect(stage1040.classList.contains('nar')).toBe(true)
     expect(screen.queryByRole('button', { name: '本局记录' })).toBeNull()
     expect(screen.queryByRole('button', { name: '连接平板' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     expect(screen.getByRole('button', { name: '本局记录' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '连接平板' })).toBeTruthy()
     first.adapter.dispose()
@@ -183,7 +183,13 @@ describe('窄窗适配（<1180px）对齐 v3 HostStage', () => {
     const { adapter, publish } = mountHost(createHostSnapshot(1))
 
     await screen.findByTestId('v3-host')
+    vi.useFakeTimers()
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+    const hold = screen.getByRole('button', { name: '按住打开' })
+    fireEvent.pointerDown(hold, { button: 0, pointerId: 1 })
+    act(() => { vi.advanceTimersByTime(950) })
+    fireEvent.pointerUp(hold, { pointerId: 1 })
+    vi.useRealTimers()
     fireEvent.click(screen.getByRole('button', { name: '主持指引' }))
 
     const dialog = screen.getByRole('dialog', { name: '指引' })

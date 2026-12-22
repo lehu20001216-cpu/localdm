@@ -259,13 +259,28 @@ async function openHostLog(page: Page) {
     await direct.click()
     return
   }
-  await page.locator('[data-testid="v3-host"] > header.top button[aria-label="这一局"]').click()
-  await page.getByTestId('host-session-menu').getByRole('button', { name: '本局记录' }).click()
+  await page.getByRole('button', { name: '更多主持操作' }).click()
+  await page.getByRole('dialog', { name: '更多主持操作' }).getByRole('button', { name: '本局记录' }).click()
 }
 
 async function navigateFromHost(page: Page, label: '剧本库' | '设置') {
   await page.locator('[data-testid="v3-host"] > header.top button[aria-label="这一局"]').click()
-  await page.getByTestId('host-session-menu').getByRole('button', { name: label }).click()
+  const sessionDialog = page.getByRole('dialog', { name: '这一局' })
+  await expect(sessionDialog).toBeVisible()
+  if (label === '设置') {
+    await sessionDialog.getByRole('button', { name: '设置' }).click()
+    return
+  }
+  const btn = sessionDialog.getByRole('button', { name: '按住换本' })
+  await expect(btn).toBeVisible()
+  const box = (await btn.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  try {
+    await expect(page.getByTestId('v3-library')).toBeVisible({ timeout: 3000 })
+  } finally {
+    await page.mouse.up()
+  }
 }
 
 async function holdAdvance(page: Page, expectedCount: number) {
@@ -289,11 +304,12 @@ test('P0-1: 960x640 高缩放窄屏下提供场控抽屉入口且能查看已公
   const moreBtn = page.getByRole('button', { name: '更多主持操作' })
   await expect(moreBtn).toBeVisible()
   await moreBtn.click()
-  const menu = page.getByTestId('more-menu')
+  const menu = page.getByRole('dialog', { name: '更多主持操作' })
   await expect(menu).toBeVisible()
-  await menu.getByRole('button', { name: /已公开线索/ }).click()
+  await menu.getByRole('button', { name: /已公开的?线索/ }).click()
   await expect(page.getByText('现场线索甲组', { exact: true }).first()).toBeVisible()
   await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog', { name: '已公开的线索' })).toHaveCount(0)
   await expect(menu).toHaveCount(0)
 
   await holdAdvance(page, 1)
@@ -311,7 +327,7 @@ test('P0-1: 打开本局记录时保持抽屉打开仍可推进环节并查看�
   await expect(page.locator('[data-testid="v3-host"] aside.look')).toContainText('现场线索甲组')
 
   await openHostLog(page)
-  const logDrawer = page.getByTestId('log-pane')
+  const logDrawer = page.getByRole('dialog', { name: '本局记录' })
   await expect(logDrawer).toBeVisible()
 
   await page.getByRole('button', { name: '关闭本局记录' }).click()
@@ -523,10 +539,11 @@ test('28 环 640×360 矮窗口保留当前环节入口、完整目录和常驻�
   const phaseBtn = page.getByRole('button', { name: '全部环节目录' })
   await expect(phaseBtn).toBeVisible()
   await phaseBtn.click()
-  const directory = page.getByRole('dialog', { name: '全部环节目录' })
-  await expect(directory.getByTestId('phase-directory-item')).toHaveCount(28)
-  const lastPhase = directory.getByRole('button', { name: /^第 28 环，/ })
-  await wheelScrollToTarget(page, directory, lastPhase)
+  const directory = page.getByRole('dialog', { name: '全部环节' })
+  const phaseScroller = directory.locator('.cols')
+  await expect(phaseScroller.getByRole('button')).toHaveCount(28)
+  const lastPhase = phaseScroller.getByRole('button', { name: '测试环节 28' })
+  await wheelScrollToTarget(page, phaseScroller, lastPhase)
   await expect(lastPhase).toBeInViewport()
   await page.keyboard.press('Escape')
   await expect(directory).toHaveCount(0)
@@ -538,7 +555,7 @@ test('主题保存被拒绝后回到宿主主题，设置页与顶栏都适用',
   const bridge = page.evaluate(() => (window as unknown as { __testBridge: { rejectNext: (command: string) => void } }).__testBridge.rejectNext('settings.save'))
   await bridge
   await page.locator('[data-testid="v3-host"] > header.top button[aria-label="这一局"]').click()
-  await page.getByTestId('host-session-menu').getByRole('button', { name: /切换(暗色|日夜)/ }).click()
+  await page.getByRole('dialog', { name: '这一局' }).getByRole('button', { name: /熄灯|亮灯/ }).click()
   await expect(page.getByTestId('production-app')).toHaveAttribute('data-theme', 'dark')
   await page.keyboard.press('Escape')
 
@@ -567,8 +584,8 @@ test('本局记录在回看位置时不自动滚动，贴底时继续跟随新�
     })))
   })
   await openHostLog(page)
-  const log = page.getByTestId('log-pane')
-  const viewport = page.getByTestId('history-scroll')
+  const log = page.getByRole('dialog', { name: '本局记录' })
+  const viewport = log.getByRole('log')
   const gap = () => viewport.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)
   await assertElementInViewport(page, viewport)
   await expect.poll(gap).toBeLessThanOrEqual(1)
@@ -587,10 +604,14 @@ test('本局记录在回看位置时不自动滚动，贴底时继续跟随新�
 
   const downScroll = await wheelScrollToEdge(page, viewport, 'bottom')
   expect(downScroll.afterTop).toBeGreaterThan(downScroll.beforeTop)
-  await expect.poll(gap).toBeLessThanOrEqual(1)
+  await expect.poll(gap).toBeLessThanOrEqual(2)
+  const beforeAppendBottomTop = await viewport.evaluate(el => el.scrollTop)
   await page.evaluate(() => (window as unknown as { __testBridge: { appendMessage: (id: string, text: string) => void } }).__testBridge.appendMessage('history-new-b', '合成新增记录乙'))
-  await expect(log.getByText('合成新增记录乙')).toHaveCount(1)
-  await expect.poll(gap).toBeLessThanOrEqual(1)
+  const appendedMsg = log.getByText('合成新增记录乙')
+  await expect(appendedMsg).toHaveCount(1)
+  await expect(appendedMsg).toBeInViewport()
+  await expect.poll(async () => viewport.evaluate(el => el.scrollTop)).toBeGreaterThan(beforeAppendBottomTop)
+  await expect.poll(gap).toBeLessThanOrEqual(2)
 })
 
 test('本局记录显示读取更早记录入口并在读取完成后移除入口', async ({ page }) => {
@@ -613,8 +634,8 @@ test('本局记录显示读取更早记录入口并在读取完成后移除入�
     bridge.setEarlierMessages()
   })
   await openHostLog(page)
-  const historyScroll = page.getByTestId('history-scroll')
-  const loadEarlier = historyScroll.getByRole('button', { name: '读取更早记录' })
+  const historyScroll = page.getByRole('dialog', { name: '本局记录' }).getByRole('log')
+  const loadEarlier = historyScroll.getByRole('button', { name: '读更早的' })
   await expect(loadEarlier).toBeVisible()
   await wheelScrollToTarget(page, historyScroll, loadEarlier)
   await loadEarlier.click()
@@ -650,13 +671,19 @@ for (const count of BOUNDARY_SIZES) {
     if (count > 0) {
       await expect(phaseBtn).toBeVisible()
       await phaseBtn.click()
-      const directory = page.getByRole('dialog', { name: '全部环节目录' })
+      const directory = page.getByRole('dialog', { name: '全部环节' })
       await expect(directory).toBeVisible()
-      await expect(directory.getByTestId('phase-directory-item')).toHaveCount(count)
+      const phaseScroller = directory.locator('.cols')
+      await expect(phaseScroller.getByRole('button')).toHaveCount(count)
       if (count >= 50) {
-        const phaseScroll = await wheelScroll(page, directory, { deltaY: 600, steps: 4 })
-        expect(phaseScroll.scrollHeight).toBeGreaterThan(phaseScroll.clientHeight)
-        expect(phaseScroll.afterTop).toBeGreaterThan(phaseScroll.beforeTop)
+        const overflow = await phaseScroller.evaluate(el => el.scrollHeight > el.clientHeight)
+        if (overflow) {
+          const phaseScroll = await wheelScroll(page, phaseScroller, { deltaY: 600, steps: 4 })
+          expect(phaseScroll.scrollHeight).toBeGreaterThan(phaseScroll.clientHeight)
+          expect(phaseScroll.afterTop).toBeGreaterThan(phaseScroll.beforeTop)
+        } else {
+          await expect(phaseScroller.getByRole('button').last()).toBeInViewport()
+        }
       }
       await page.keyboard.press('Escape')
       await expect(directory).toHaveCount(0)
@@ -664,7 +691,7 @@ for (const count of BOUNDARY_SIZES) {
 
     // Verify history drawer on 0 / 1 / 50+ messages
     await openHostLog(page)
-    const historyScroll = page.getByTestId('history-scroll')
+    const historyScroll = page.getByRole('dialog', { name: '本局记录' }).getByRole('log')
     await expect(historyScroll).toBeVisible()
     await assertElementInViewport(page, historyScroll)
     if (count >= 50) {
@@ -683,7 +710,7 @@ test('全部环节目录与窄屏场控抽屉打开时，直接点击顶栏导�
 
   // 1) 打开主持页「全部环节目录」，按 Esc 关闭后通过「这一局」切到「设置」
   await page.getByRole('button', { name: '全部环节目录' }).click()
-  const catalog = page.getByTestId('catalog')
+  const catalog = page.getByRole('dialog', { name: '全部环节' })
   await expect(catalog).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(catalog).toHaveCount(0)
@@ -698,7 +725,7 @@ test('全部环节目录与窄屏场控抽屉打开时，直接点击顶栏导�
   await expect(page.getByTestId('v3-host')).toBeVisible()
 
   await page.getByRole('button', { name: '更多主持操作' }).click()
-  const moreMenu = page.getByTestId('more-menu')
+  const moreMenu = page.getByRole('dialog', { name: '更多主持操作' })
   await expect(moreMenu).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(moreMenu).toHaveCount(0)

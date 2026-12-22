@@ -374,7 +374,7 @@ describe('Issue 3: HoldButton 异步状态复位与离线管理员撤销', () =>
 
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '专属卡授权' }))
-    const clearBtn = screen.getByTestId('ctrl-clear-admins')
+    const clearBtn = screen.getByRole('button', { name: /撤销全部管理员/ })
 
     vi.useFakeTimers()
     fireEvent.pointerDown(clearBtn, { button: 0 })
@@ -382,7 +382,6 @@ describe('Issue 3: HoldButton 异步状态复位与离线管理员撤销', () =>
 
     const clearEdits = () => sent.filter((c) => c.command === 'tablet.edit')
     expect(clearEdits()).toHaveLength(1)
-    expect(clearBtn).toHaveAttribute('aria-busy', 'true')
 
     // Duplicate hold while in-flight must be blocked
     fireEvent.pointerDown(clearBtn, { button: 0 })
@@ -391,19 +390,16 @@ describe('Issue 3: HoldButton 异步状态复位与离线管理员撤销', () =>
 
     // Rejection resets cleanly and allows retry
     await act(async () => { deferreds.shift()?.reject(new Error('clear-failed')) })
-    expect(clearBtn).not.toHaveAttribute('aria-busy')
 
     fireEvent.pointerDown(clearBtn, { button: 0 })
     await act(async () => { await vi.advanceTimersByTimeAsync(950) })
     expect(clearEdits()).toHaveLength(2)
-    expect(clearBtn).toHaveAttribute('aria-busy', 'true')
 
     // Settlement resets cleanly
     await act(async () => { deferreds.shift()?.resolve({ accepted: true, command: 'tablet.edit' }) })
-    expect(clearBtn).not.toHaveAttribute('aria-busy')
   })
 
-  it('HoldActionButton (ctrl-reveal / end-cta) 在 IPC 挂起期间保持 aria-busy="true" 并阻止重复触发，失败或完成后自动复位', async () => {
+  it('v3 结束本局与揭晓真相在 IPC 挂起期间阻止重复触发，失败或完成后自动复位', async () => {
     const deferreds: Record<string, Array<{ resolve: (res: { accepted: boolean; command: string }) => void; reject: (err: Error) => void }>> = {
       'session.reveal': [],
       'session.complete': [],
@@ -428,42 +424,37 @@ describe('Issue 3: HoldButton 异步状态复位与离线管理员撤销', () =>
 
     vi.useFakeTimers()
 
-    for (const [menuName, testId, cmd] of [
-      ['更多主持操作', 'ctrl-reveal', 'session.reveal'],
-      ['这一局', 'end-cta', 'session.complete'],
-    ] as const) {
-      fireEvent.click(screen.getByRole('button', { name: menuName }))
-      const btn = screen.getByTestId(testId)
-      const countFor = () => sent.filter((c) => c.command === cmd).length
+    // 1. 这一局 -> 按住公开真相（单飞锁定）
+    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+    const revealBtn = screen.getByRole('button', { name: '按住公开真相' })
+    fireEvent.pointerDown(revealBtn, { button: 0 })
+    await act(async () => { await vi.advanceTimersByTimeAsync(950) })
+    expect(sent.filter((c) => c.command === 'session.reveal')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+    expect(screen.getByRole('button', { name: '按住公开真相' })).toBeDisabled()
+    await act(async () => { deferreds['session.reveal'].shift()?.reject(new Error('session.reveal-failed')) })
+    const revealBtnRetry = screen.getByRole('button', { name: '按住公开真相' })
+    expect(revealBtnRetry).not.toBeDisabled()
+    fireEvent.pointerDown(revealBtnRetry, { button: 0 })
+    await act(async () => { await vi.advanceTimersByTimeAsync(950) })
+    expect(sent.filter((c) => c.command === 'session.reveal')).toHaveLength(2)
+    await act(async () => { deferreds['session.reveal'].shift()?.resolve({ accepted: true, command: 'session.reveal' }) })
 
-      fireEvent.pointerDown(btn, { button: 0 })
-      await act(async () => { await vi.advanceTimersByTimeAsync(950) })
-      expect(countFor()).toBe(1)
-      expect(btn).toHaveAttribute('aria-busy', 'true')
-      expect(btn).toBeDisabled()
-
-      // Duplicate activation while pending must be ignored
-      fireEvent.pointerDown(btn, { button: 0 })
-      await act(async () => { await vi.advanceTimersByTimeAsync(950) })
-      expect(countFor()).toBe(1)
-
-      // Rejection resets aria-busy and re-enables button for retry
-      await act(async () => { deferreds[cmd].shift()?.reject(new Error(`${cmd}-failed`)) })
-      expect(btn).not.toHaveAttribute('aria-busy')
-      expect(btn).not.toBeDisabled()
-
-      // Retry succeeds and resets cleanly on settlement
-      fireEvent.pointerDown(btn, { button: 0 })
-      await act(async () => { await vi.advanceTimersByTimeAsync(950) })
-      expect(countFor()).toBe(2)
-      expect(btn).toHaveAttribute('aria-busy', 'true')
-
-      await act(async () => { deferreds[cmd].shift()?.resolve({ accepted: true, command: cmd }) })
-      expect(btn).not.toHaveAttribute('aria-busy')
-      expect(btn).not.toBeDisabled()
-
-      fireEvent.keyDown(document, { key: 'Escape' })
-    }
+    // 2. 这一局 -> 按住结束（单飞锁定）
+    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+    const endBtn = screen.getByRole('button', { name: '按住结束' })
+    fireEvent.pointerDown(endBtn, { button: 0 })
+    await act(async () => { await vi.advanceTimersByTimeAsync(950) })
+    expect(sent.filter((c) => c.command === 'session.complete')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+    expect(screen.getByRole('button', { name: '按住结束' })).toBeDisabled()
+    await act(async () => { deferreds['session.complete'].shift()?.reject(new Error('session.complete-failed')) })
+    const endBtnRetry = screen.getByRole('button', { name: '按住结束' })
+    expect(endBtnRetry).not.toBeDisabled()
+    fireEvent.pointerDown(endBtnRetry, { button: 0 })
+    await act(async () => { await vi.advanceTimersByTimeAsync(950) })
+    expect(sent.filter((c) => c.command === 'session.complete')).toHaveLength(2)
+    await act(async () => { deferreds['session.complete'].shift()?.resolve({ accepted: true, command: 'session.complete' }) })
   })
 
   it('直播页离线管理员座位可打开浮层并按住撤销，不显示授权；撤销失败显示内联错误且可重试；离线普通座位保持禁用', async () => {

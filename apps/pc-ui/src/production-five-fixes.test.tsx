@@ -1,11 +1,25 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
 import type { PcAction, PcActionRequest, PcShellSnapshot, PcSubmissionProgress } from './pc-shell-contract'
 import type { WebView2Adapter } from './webview2-adapter'
 
-afterEach(cleanup)
+afterEach(() => {
+  vi.useRealTimers()
+  cleanup()
+})
+
+function openSecretAction(label: string) {
+  vi.useFakeTimers()
+  fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
+  const hold = screen.getByRole('button', { name: '按住打开' })
+  fireEvent.pointerDown(hold, { button: 0, pointerId: 1 })
+  act(() => { vi.advanceTimersByTime(950) })
+  fireEvent.pointerUp(hold, { pointerId: 1 })
+  vi.useRealTimers()
+  fireEvent.click(screen.getByRole('button', { name: label }))
+}
 
 function createSnapshot(options: {
   state?: string
@@ -81,8 +95,7 @@ describe('本幕音频按钮与文字作答揭晓', () => {
       actions: [{ command: 'host.toggle-phase-audio', label: '播放本幕音频', enabled: true }],
     }))
 
-    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
-    fireEvent.click(screen.getByRole('button', { name: '主持指引' }))
+    openSecretAction('主持指引')
     const playBtn = screen.getByTestId('ctrl-phase-audio')
     expect(playBtn).toHaveTextContent('播放本幕音频')
     expect(playBtn).toBeEnabled()
@@ -94,15 +107,13 @@ describe('本幕音频按钮与文字作答揭晓', () => {
       state: 'Completed',
       actions: [{ command: 'host.toggle-phase-audio', label: '停止本幕音频', enabled: true }],
     }))
-    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
-    fireEvent.click(screen.getByRole('button', { name: '主持指引' }))
+    openSecretAction('主持指引')
     expect(screen.getByTestId('ctrl-phase-audio')).toHaveTextContent('停止本幕音频')
   })
 
   it('没有本幕音频时不显示播放本幕音频按钮', () => {
     renderHost(createSnapshot({ state: 'Completed', actions: [] }))
-    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
-    fireEvent.click(screen.getByRole('button', { name: '主持指引' }))
+    openSecretAction('主持指引')
     expect(screen.queryByTestId('ctrl-phase-audio')).toBeNull()
   })
 

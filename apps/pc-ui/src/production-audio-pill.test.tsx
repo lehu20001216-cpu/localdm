@@ -127,15 +127,15 @@ describe('生产主持台单行语音胶囊', () => {
       },
     ]
     const { sent } = renderHost(createHostSnapshot(messages))
-    fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+    fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '本局记录' }))
 
-    const pill = screen.getByTestId('log-audio-m2')
-    expect(pill.textContent).toContain('甲 的原声')
-    expect(pill.textContent).toContain('0:13')
-    expect(pill.querySelectorAll('.vc-row i').length).toBeGreaterThan(0)
+    const dialog = screen.getByRole('dialog', { name: '本局记录' })
+    expect(dialog.textContent).toContain('甲 的原声')
+    expect(dialog.textContent).toContain('0:13')
+    expect(dialog.querySelectorAll('.vc-row i').length).toBeGreaterThan(0)
 
-    fireEvent.click(within(pill).getByRole('button', { name: '播放这段语音' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '播放这段语音' }))
     expect(play).toHaveBeenCalled()
     expect(sent).toEqual([])
     play.mockRestore()
@@ -148,11 +148,11 @@ describe('生产主持台单行语音胶囊', () => {
         id: 'expired', author: '玩家', text: '公屏发言', speechState: 'Idle', speechNote: '', canReplay: false,
         audio: { kind: 'recording', label: '玩家原声', url: '/audio/recording/expired', durationSeconds: 3 },
       }]))
-      fireEvent.click(screen.getByRole('button', { name: '这一局' }))
+      fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
       fireEvent.click(screen.getByRole('button', { name: '本局记录' }))
-      const pill = within(screen.getByTestId('log-audio-expired'))
-      fireEvent.click(pill.getByRole('button', { name: '播放这段语音' }))
-      expect(await pill.findByText('语音已过期')).toBeVisible()
+      const dialog = within(screen.getByRole('dialog', { name: '本局记录' }))
+      fireEvent.click(dialog.getByRole('button', { name: '播放这段语音' }))
+      expect(await dialog.findByText('语音已过期')).toBeVisible()
     } finally {
       play.mockRestore()
     }

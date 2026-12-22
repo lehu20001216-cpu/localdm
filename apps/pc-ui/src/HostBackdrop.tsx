@@ -105,6 +105,11 @@ export function publicHostBackdropHash({ page, session }: BackdropState): string
     ? hash : undefined
 }
 
+export function setHostBackdropStrength(next: number): void {
+  const clamped = Number.isFinite(next) ? Math.max(0, Math.min(100, Math.round(next))) : defaultStrength
+  setStrength(clamped)
+}
+
 export function useHostBackdropStrength(): number {
   return useSyncExternalStore(subscribe, readStrength)
 }

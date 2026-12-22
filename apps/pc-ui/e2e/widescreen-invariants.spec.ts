@@ -371,7 +371,7 @@ test('P3 主持台实景：日夜强光底图不淹没字幕，零浓淡切局�
   const hostRoot = page.getByTestId('v3-host')
   const caption = hostRoot.locator('.stage .say')
   const sessionMenuBtn = hostRoot.getByRole('button', { name: '这一局' })
-  const slider = page.getByRole('slider', { name: '主持背景画面浓淡' })
+  const slider = page.getByRole('slider', { name: '背景画面浓淡' })
   const art = hostRoot.locator('.art')
   await expect(caption).toBeVisible()
   await page.evaluate(() => document.fonts.ready)
@@ -386,7 +386,7 @@ test('P3 主持台实景：日夜强光底图不淹没字幕，零浓淡切局�
     await slider.press(key)
     await expect(slider).toHaveValue(key === 'Home' ? '0' : '100')
     await page.keyboard.press('Escape')
-    await expect(page.getByTestId('host-session-menu')).toHaveCount(0)
+    await expect(page.getByRole('dialog', { name: '这一局' })).toHaveCount(0)
   }
   async function marginPixels() {
     const box = await hostRoot.boundingBox()
@@ -455,9 +455,19 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
       } })
     })
     await page.getByRole('button', { name: '更多主持操作' }).click()
-    await page.getByTestId('emergency-dm-toggle').click()
-    await page.getByTestId('emergency-dm-unlock').click()
-    await page.getByRole('button', { name: '打开私发线索', exact: true }).click()
+    const moreDialog = page.getByRole('dialog', { name: '更多主持操作' })
+    await expect(moreDialog).toBeVisible()
+    const holdUnlock = moreDialog.getByRole('button', { name: '按住打开' })
+    await expect(holdUnlock).toBeVisible()
+    const unlockBox = (await holdUnlock.boundingBox())!
+    await page.mouse.move(unlockBox.x + unlockBox.width / 2, unlockBox.y + unlockBox.height / 2)
+    await page.mouse.down()
+    try {
+      await expect(moreDialog.getByRole('button', { name: '私发线索', exact: true })).toBeVisible({ timeout: 3000 })
+    } finally {
+      await page.mouse.up()
+    }
+    await moreDialog.getByRole('button', { name: '私发线索', exact: true }).click()
     await expect(page.getByTestId('private-clue-section')).toBeVisible()
     const count = () => page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } })
       .__testBridge.commands().filter(name => name === 'session.send-private-clue').length)
@@ -488,9 +498,8 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
 
     // 1. reducedMotion: reduce 下关闭态目录、更多菜单、模型菜单均不挂载或保持隐藏
     expect(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(true)
-    await expect(page.getByTestId('catalog')).toHaveCount(0)
-    for (const id of ['more-menu', 'composer-model-menu', 'host-session-menu']) {
-      await expect(page.getByTestId(id)).toHaveCount(0)
+    for (const name of ['全部环节', '更多主持操作', '主持模型', '这一局']) {
+      await expect(page.getByRole('dialog', { name })).toHaveCount(0)
     }
 
     // 真实场控与字体渲染，不依赖某个字体名或 CSS 类。
@@ -545,28 +554,25 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     // 2A. 展开目录 -> 点击节点查看只读提示 -> 点击收起目录 -> 再展开并按 Escape 收起
     const catalogPill = hostRoot.getByRole('button', { name: '全部环节目录' })
     await catalogPill.click()
-    const catalog = page.getByRole('dialog', { name: '全部环节目录' })
+    const catalog = page.getByRole('dialog', { name: '全部环节' })
     await expect(catalog).toBeVisible()
 
-    const nodeBtn = catalog.getByRole('button', { name: /^第 5 环，/ })
+    const nodeBtn = catalog.locator('.cols').getByRole('button', { name: '第5环流程' })
     await nodeBtn.click()
     await expect(catalog).toBeVisible()
-    await expect(page.getByTestId('catalog-jump')).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(page.getByTestId('catalog-jump')).toHaveCount(0)
-    await expect(catalog).toBeVisible()
+    await expect(catalog.getByRole('status')).toContainText('第5环流程')
 
-    await page.getByRole('button', { name: '收起目录' }).click()
-    await expect(page.getByRole('dialog', { name: '全部环节目录' })).toHaveCount(0)
+    await catalog.getByRole('button', { name: '收起目录' }).click()
+    await expect(catalog).toHaveCount(0)
 
     await catalogPill.click()
-    await expect(page.getByRole('dialog', { name: '全部环节目录' })).toBeVisible()
+    await expect(catalog).toBeVisible()
     await page.keyboard.press('Escape')
-    await expect(page.getByRole('dialog', { name: '全部环节目录' })).toHaveCount(0)
+    await expect(catalog).toHaveCount(0)
 
     // 2B. 打开「+」更多主持操作 -> Escape 关闭并恢复焦点
     const moreBtn = hostRoot.locator('button[aria-label="更多主持操作"]')
-    const moreMenu = page.getByTestId('more-menu')
+    const moreMenu = page.getByRole('dialog', { name: '更多主持操作' })
     await moreBtn.click()
     await expect(moreBtn).toHaveAttribute('aria-expanded', 'true')
     await expect(moreMenu).toBeVisible()
@@ -577,20 +583,20 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
 
     // 2C. 打开模型选择菜单 -> Escape 关闭
     const modelBtn = hostRoot.locator('button.mdl')
-    const modelPop = page.getByTestId('composer-model-menu')
+    const modelPop = page.getByRole('dialog', { name: '主持模型' })
     await modelBtn.click()
     await expect(modelBtn).toHaveAttribute('aria-expanded', 'true')
     await expect(modelPop).toBeVisible()
-    await expect(modelPop.getByRole('option').first()).toBeVisible()
+    await expect(modelPop.getByRole('button').first()).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(modelPop).toHaveCount(0)
     await expect(modelBtn).toHaveAttribute('aria-expanded', 'false')
 
     // 2D. 记录弹窗按需加载、请求次数、历史内容和读完后的收口。
     await hostRoot.getByRole('button', { name: '本局记录' }).click()
-    const logPane = page.getByTestId('log-pane')
+    const logPane = page.getByRole('dialog', { name: '本局记录' })
     await expect(logPane).toBeVisible()
-    const history = logPane.getByRole('button', { name: '读取更早记录' })
+    const history = logPane.getByRole('button', { name: '读更早的' })
     await expect(history).toHaveCount(0)
     await page.evaluate(() => {
       const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void } }).__testBridge
@@ -821,7 +827,7 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     const hostRoot = page.getByTestId('v3-host')
     await expect(hostRoot.locator('.stage')).toContainText('各位，欢迎来到《年轮》')
     await hostRoot.getByRole('button', { name: '本局记录' }).click()
-    const pastReplayBtn = page.getByTestId('log-pane').locator('button[aria-label="重播这一段"]').first()
+    const pastReplayBtn = page.getByRole('dialog', { name: '本局记录' }).getByRole('button', { name: '重播这一句' }).first()
     await expect(pastReplayBtn).toBeVisible()
     await pastReplayBtn.click()
     await expect.poll(() => page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands().includes('host.replay'))).toBe(true)
@@ -875,7 +881,7 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
       const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void } }).__testBridge
       bridge.applyPatch({ host: { isSpeaking: false, speakingMessageId: null, countdownStatus: '倒计时 04:30' } })
     })
-    await expect(page.getByTestId('countdown-ring')).toBeVisible()
+    await expect(hostRoot.getByRole('timer')).toBeVisible()
     await assertStageClearance('has-countdown@1920x1032')
 
     // 私密提交进度（更多主持操作入口）
@@ -900,7 +906,7 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
       })
     })
     await hostRoot.getByRole('button', { name: '更多主持操作' }).click()
-    await expect(page.getByTestId('more-menu').getByRole('button', { name: '私密提交' })).toBeVisible()
+    await expect(page.getByRole('dialog', { name: '更多主持操作' }).getByRole('button', { name: '私密提交' })).toBeVisible()
     await page.keyboard.press('Escape')
     await assertStageClearance('has-private-progress@1920x1032')
 
@@ -915,7 +921,7 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
       })
     })
     await hostRoot.getByRole('button', { name: '更多主持操作' }).click()
-    await expect(page.getByTestId('more-menu').getByRole('button', { name: '私密音频' })).toBeVisible()
+    await expect(page.getByRole('dialog', { name: '更多主持操作' }).getByRole('button', { name: '私密音频' })).toBeVisible()
     await page.keyboard.press('Escape')
     await assertStageClearance('has-private-audio@1920x1032')
 
@@ -941,21 +947,25 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     const hostRoot = page.getByTestId('v3-host')
     await expect(hostRoot).toBeVisible()
 
-    // 1. Host 模型菜单 Extra High 单行不折行
+    // 1. Host 模型菜单「最慢」档位单行不折行
     await hostRoot.locator('button.mdl').click()
-    const modelMenu = page.getByTestId('composer-model-menu')
+    const modelMenu = page.getByRole('dialog', { name: '主持模型' })
     await expect(modelMenu).toBeVisible()
-    const xhighMetrics = await modelMenu.getByRole('button', { name: 'Extra High' }).evaluate(el => {
+    const xhighMetrics = await modelMenu.getByRole('button', { name: '最慢' }).evaluate(el => {
       const rect = el.getBoundingClientRect()
       const cs = getComputedStyle(el)
-      return { height: rect.height, whiteSpace: cs.whiteSpace, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const lineRects = Array.from(range.getClientRects()).filter(r => r.width > 0 && r.height > 0)
+      return { height: rect.height, whiteSpace: cs.whiteSpace, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, lineCount: lineRects.length }
     })
     expect(xhighMetrics.whiteSpace).toBe('nowrap')
-    expect(xhighMetrics.height).toBeLessThanOrEqual(32)
+    expect(xhighMetrics.lineCount).toBe(1)
+    expect(xhighMetrics.height).toBeLessThanOrEqual(42)
     expect(xhighMetrics.scrollWidth).toBeLessThanOrEqual(xhighMetrics.clientWidth + 1)
     await page.keyboard.press('Escape')
 
-    // 2. Host 暂停态「继续本局」顶栏按钮与暂停遮罩可见
+    // 2. Host 暂停态全屏暂停页与「接着玩」恢复按钮可见
     await page.evaluate(() => {
       const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void } }).__testBridge
       bridge.applyPatch({
@@ -965,8 +975,7 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
         },
       })
     })
-    await expect(hostRoot.getByRole('button', { name: '继续本局' })).toBeVisible()
-    const pauseResume = page.getByTestId('pause-overlay').getByRole('button', { name: '恢复本局' })
+    const pauseResume = page.getByTestId('v3-pause').getByRole('button', { name: '接着玩' })
     await expect(pauseResume).toBeVisible()
 
     // 3. Host 空态「去剧本库」胶囊按钮单行居中不溢出

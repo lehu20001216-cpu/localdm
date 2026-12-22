@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { AudioProgressPill } from './AudioProgressPill'
 import { ProductionShell } from './ProductionShell'
 import {
@@ -170,7 +170,8 @@ describe('主持台倒计时手动控制、部分揭晓、演出播控条与实�
     render(<ProductionShell adapter={adapter} />)
 
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
-    fireEvent.click(screen.getByTestId('countdown-preset-10'))
+    fireEvent.click(screen.getByRole('button', { name: '倒计时' }))
+    fireEvent.click(screen.getByRole('button', { name: '计时 10 分钟' }))
     await waitFor(() => {
       expect(commands).toContainEqual({ command: 'host.countdown-start', payload: { minutes: 10 } })
     })
@@ -180,27 +181,23 @@ describe('主持台倒计时手动控制、部分揭晓、演出播控条与实�
         countdown: {
           status: 'Running',
           totalSeconds: 600,
-          remainingSeconds: 300,
-          targetUtc: new Date(Date.now() + 240_000).toISOString(),
+          remainingSeconds: 360,
+          targetUtc: new Date(Date.now() + 360_000).toISOString(),
           version: 1,
         },
       },
     })
-    listeners.forEach(listener => listener())
-    await waitFor(() => expect(screen.getByTestId('countdown-toggle-pause')).toBeVisible())
+    act(() => { listeners.forEach(listener => listener()) })
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '停一下' })[0]).toBeVisible())
 
-    expect((screen.getByTestId('countdown-preset-10') as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.click(screen.getByTestId('countdown-toggle-pause'))
-    fireEvent.click(screen.getByTestId('countdown-extend-1'))
-    fireEvent.click(screen.getByTestId('countdown-extend-5'))
-    fireEvent.click(screen.getByTestId('countdown-cancel'))
-
-    await waitFor(() => {
-      expect(commands).toContainEqual({ command: 'host.countdown-pause', payload: {} })
-      expect(commands).toContainEqual({ command: 'host.countdown-extend', payload: { minutes: 1 } })
-      expect(commands).toContainEqual({ command: 'host.countdown-extend', payload: { minutes: 5 } })
-      expect(commands).toContainEqual({ command: 'host.countdown-cancel', payload: {} })
-    })
+    fireEvent.click(screen.getAllByRole('button', { name: '停一下' })[0])
+    await waitFor(() => expect(commands).toContainEqual({ command: 'host.countdown-pause', payload: {} }))
+    fireEvent.click(screen.getAllByRole('button', { name: '加 5 分钟' })[0])
+    await waitFor(() => expect(commands).toContainEqual({ command: 'host.countdown-extend', payload: { minutes: 5 } }))
+    fireEvent.click(screen.getAllByRole('button', { name: '减 5 分钟' })[0])
+    await waitFor(() => expect(commands).toContainEqual({ command: 'host.countdown-reduce', payload: { minutes: 5 } }))
+    fireEvent.click(screen.getAllByRole('button', { name: '不计时了' })[0])
+    await waitFor(() => expect(commands).toContainEqual({ command: 'host.countdown-cancel', payload: {} }))
   })
 
   it('私密提交逐席展示已交/待交状态，未收齐时需二次确认才发送 allowPartial: true', async () => {
@@ -306,7 +303,7 @@ describe('主持台倒计时手动控制、部分揭晓、演出播控条与实�
     const moreBtn = screen.queryByRole('button', { name: '更多主持操作' })
     if (moreBtn) {
       fireEvent.click(moreBtn)
-      const menu = screen.getByTestId('more-menu')
+      const menu = screen.getByRole('dialog', { name: '更多主持操作' })
       expect(menu).not.toHaveTextContent('继续演出')
       expect(menu).not.toHaveTextContent('跳过当前步')
       expect(menu).not.toHaveTextContent('暂停演出')

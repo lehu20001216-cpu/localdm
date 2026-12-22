@@ -84,13 +84,17 @@ function renderHost(snapshot: PcShellSnapshot, accepted = true) {
 
 function openComposerMenu() {
   fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
-  return within(screen.getByTestId('more-menu'))
+  return within(screen.getByRole('dialog', { name: '更多主持操作' }))
 }
 
 function unlockEmergencyDm() {
+  vi.useFakeTimers()
   fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
-  fireEvent.click(screen.getByTestId('emergency-dm-toggle'))
-  fireEvent.click(screen.getByTestId('emergency-dm-unlock'))
+  const hold = screen.getByRole('button', { name: '按住打开' })
+  fireEvent.pointerDown(hold, { button: 0, pointerId: 1 })
+  act(() => { vi.advanceTimersByTime(950) })
+  fireEvent.pointerUp(hold, { pointerId: 1 })
+  vi.useRealTimers()
   fireEvent.keyDown(document, { key: 'Escape' })
 }
 
@@ -231,7 +235,7 @@ describe('生产主持台常驻输入框', () => {
     expect(sent[2]).toEqual({ command: 'voice.stop-reading', payload: {} })
   })
 
-  it('待机只保留输入、模型、麦克风和发送，打开更多才看见上下文', () => {
+  it('待机只保留输入、模型、麦克风和发送，打开模型面板才看见上下文', () => {
     const snapshot = createHostSnapshot([])
     snapshot.host.contextUsage = '上下文 41%'
     snapshot.host.dictationAvailable = true
@@ -240,10 +244,10 @@ describe('生产主持台常驻输入框', () => {
     expect(screen.queryByRole('button', { name: '停止朗读' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '语音输入' })).toBeVisible()
     expect(screen.getByRole('button', { name: '发送' })).toBeVisible()
-    expect(screen.queryByText(/上下文用量/)).not.toBeInTheDocument()
-    const menu = openComposerMenu()
-    expect(menu.getByText(/上下文用量：41%/)).toBeVisible()
-    expect(menu.getByRole('progressbar', { name: '上下文用量' })).toHaveAttribute('aria-valuenow', '41')
+    expect(screen.queryByRole('progressbar', { name: '记了多少话' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /主持模型/ }))
+    const modelDialog = within(screen.getByRole('dialog', { name: '主持模型' }))
+    expect(modelDialog.getByRole('progressbar', { name: '记了多少话' })).toHaveAttribute('aria-valuenow', '41')
   })
 
   it('28 环常态可展开完整目录且沿用按住推进命令', async () => {
@@ -255,16 +259,17 @@ describe('生产主持台常驻输入框', () => {
     snapshot.session.actions = [{ command: 'session.advance', label: '进入测试环节 15', enabled: true }]
     const { sent } = renderHost(snapshot)
     const toggle = screen.getByRole('button', { name: '全部环节目录' })
-    expect(screen.queryByRole('dialog', { name: '全部环节目录' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: '全部环节' })).toBeNull()
 
     fireEvent.click(toggle)
-    const directory = screen.getByRole('dialog', { name: '全部环节目录' })
-    const items = within(directory).getAllByTestId('phase-directory-item')
+    const directory = screen.getByRole('dialog', { name: '全部环节' })
+    const items = within(directory).getAllByRole('button', { name: /测试环节 \d+/ })
+      .filter((el) => !el.getAttribute('aria-label')?.startsWith('按住'))
     expect(items).toHaveLength(28)
     expect(items[13]).toHaveAttribute('aria-current', 'step')
     expect(items[27]).toHaveTextContent('测试环节 28')
-    fireEvent.keyDown(directory, { key: 'Escape' })
-    expect(screen.queryByRole('dialog', { name: '全部环节目录' })).toBeNull()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: '全部环节' })).toBeNull()
     expect(sent).toEqual([])
 
     const holdBtn = screen.getByRole('button', { name: /按住进入测试环节 15/ })
@@ -274,7 +279,7 @@ describe('生产主持台常驻输入框', () => {
     expect(sent).toContainEqual({ command: 'session.advance', payload: {} })
   })
 
-  it('存在 session.revert 时在目录中点退回上一环先弹确认窗，按住确认后再发回退指令', async () => {
+  it('存在 session.revert 时在目录中选中上一环按住退回后发回退指令', async () => {
     vi.useFakeTimers()
     const snapshot = createHostSnapshot([])
     snapshot.session.phases = Array.from({ length: 4 }, (_, index) => ({
@@ -286,17 +291,14 @@ describe('生产主持台常驻输入框', () => {
     ]
     const { sent } = renderHost(snapshot)
     fireEvent.click(screen.getByRole('button', { name: '全部环节目录' }))
-    fireEvent.click(screen.getByRole('button', { name: /^退回上一环/ }))
-    const revertDialog = screen.getByRole('dialog', { name: '退回上一环' })
-    expect(revertDialog).toHaveTextContent('测试环节 2')
-    expect(revertDialog).toHaveTextContent('测试环节 1')
-    expect(revertDialog).toHaveTextContent('所有平板一起切回')
+    const catalog = screen.getByRole('dialog', { name: '全部环节' })
+    fireEvent.click(within(catalog).getByRole('button', { name: '测试环节 1' }))
     expect(sent).toEqual([])
 
-    const hold = within(revertDialog).getByRole('button', { name: '按住退回' })
+    const hold = within(catalog).getByRole('button', { name: /按住退回/ })
     fireEvent.pointerDown(hold, { button: 0, pointerId: 1 })
     await act(async () => {
-      vi.advanceTimersByTime(900)
+      vi.advanceTimersByTime(950)
       await Promise.resolve()
     })
     expect(sent).toContainEqual({ command: 'session.revert', payload: {} })
@@ -376,7 +378,7 @@ describe('生产主持台常驻输入框', () => {
 
     fireEvent.click(sw)
     expect(sent).toContainEqual({ command: 'host.set-proactive', payload: { enabled: true } })
-    expect(screen.getByTestId('more-menu')).toBeVisible()
+    expect(screen.getByRole('dialog', { name: '更多主持操作' })).toBeVisible()
   })
 
   it('只在被 @ 时回应开关默认开，点击发 host.set-mention-only', () => {
@@ -388,7 +390,7 @@ describe('生产主持台常驻输入框', () => {
 
     fireEvent.click(sw)
     expect(sent).toContainEqual({ command: 'host.set-mention-only', payload: { enabled: false } })
-    expect(screen.getByTestId('more-menu')).toBeVisible()
+    expect(screen.getByRole('dialog', { name: '更多主持操作' })).toBeVisible()
   })
 
   it('底部输入栏保留模型图标与规整名，更多菜单提供要一条提示入口并触发 host.request-hint', () => {

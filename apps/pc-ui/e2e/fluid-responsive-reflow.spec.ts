@@ -506,9 +506,14 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
     expect(hostReplayBox!.width).toBeGreaterThanOrEqual(24)
     expect(hostReplayBox!.height).toBeGreaterThanOrEqual(24)
 
-    await page.getByRole('button', { name: '这一局' }).click()
-    await page.getByTestId('host-session-menu').getByRole('button', { name: '本局记录' }).click()
-    const logReplayBtns = page.locator('[data-testid="log-pane"] button[aria-label="重播这一段"]')
+    const directLogBtn = page.locator('[data-testid="v3-host"] > header.top button[aria-label="本局记录"]')
+    if (await directLogBtn.isVisible().catch(() => false)) {
+      await directLogBtn.click()
+    } else {
+      await page.getByRole('button', { name: '更多主持操作' }).click()
+      await page.getByRole('dialog', { name: '更多主持操作' }).getByRole('button', { name: '本局记录' }).click()
+    }
+    const logReplayBtns = page.getByRole('dialog', { name: '本局记录' }).getByRole('button', { name: '重播这一句' })
     await expect(logReplayBtns.first()).toBeVisible()
     for (let i = 0; i < await logReplayBtns.count(); i++) {
       const box = await logReplayBtns.nth(i).boundingBox()
@@ -754,14 +759,14 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
       await assertElementInViewport(page, page.locator('#dm-v2 .top, [data-testid="v3-host"] .top').first())
 
       if (count >= 50) {
-        const directLogBtn = page.locator('[data-testid="v3-host"] button[aria-label="本局记录"]')
+        const directLogBtn = page.locator('[data-testid="v3-host"] > header.top button[aria-label="本局记录"]')
         if (await directLogBtn.isVisible().catch(() => false)) {
           await directLogBtn.click()
         } else {
-          await page.getByRole('button', { name: '这一局' }).click()
-          await page.getByTestId('host-session-menu').getByRole('button', { name: '本局记录' }).click()
+          await page.getByRole('button', { name: '更多主持操作' }).click()
+          await page.getByRole('dialog', { name: '更多主持操作' }).getByRole('button', { name: '本局记录' }).click()
         }
-        const hist = page.locator('[data-testid="history-scroll"]').first()
+        const hist = page.getByRole('dialog', { name: '本局记录' }).getByRole('log')
         await expect(hist).toBeVisible()
         const initialTop = await hist.evaluate(el => el.scrollTop)
         const res = await wheelScroll(page, hist, { deltaY: initialTop > 16 ? -480 : 480, steps: 5 })
