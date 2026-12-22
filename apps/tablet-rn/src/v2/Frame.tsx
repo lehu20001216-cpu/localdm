@@ -2,6 +2,7 @@ import type { ImageSource } from 'expo-image';
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { IconButton } from '../v3/kit';
+import type { MicHandlers } from '../v3/mic';
 import { Shell, type V3Tab } from '../v3/Shell';
 import { RAIL, RAIL_TALL, useV3 } from '../v3/theme';
 
@@ -38,6 +39,8 @@ export interface FrameProps {
   onReconnect: () => void;
   onChangePc?: () => void;
   onSettings: () => void;
+  /** 按住说，不传就没有话筒 */
+  mic?: MicHandlers | null;
 }
 
 export function Frame({ tools, hideNav = false, hideChrome = false, fit = false, overlay, children, ...p }: FrameProps & {
@@ -77,10 +80,12 @@ export function Frame({ tools, hideNav = false, hideChrome = false, fit = false,
       fresh={TABS.filter(t => GROUPS[t].some(x => (p.fresh as readonly string[]).includes(x.key)))}
       seat={{ name: p.seat.name, face: p.seat.avatar }}
       onSeat={p.onSeat}
+      mic={p.mic}
       now={{ text: p.phase?.name ?? '等待开局', time: p.time, onPress: p.onPhase }}
       offline={p.network === 'offline' ? { text: '和电脑断开了', onReconnect: p.onReconnect, onChangePc: p.onChangePc }
         : p.network === 'reconnecting' ? { text: '正在重连' } : p.network === 'back' ? { text: '重新连上了' } : null}
-      subs={subsOf(tab).map(x => ({ ...x, fresh: (p.fresh as readonly string[]).includes(x.key) }))}
+      // 说只有一页，说给谁在输入条左边换
+      subs={tab === 'say' ? undefined : subsOf(tab).map(x => ({ ...x, fresh: (p.fresh as readonly string[]).includes(x.key) }))}
       sub={sub}
       onSub={go}
       tools={<>

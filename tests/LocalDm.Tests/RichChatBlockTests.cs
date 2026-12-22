@@ -307,18 +307,15 @@ public sealed class RichChatBlockTests : IDisposable
             };
             Assert.Equal(HttpStatusCode.OK, (await clientA.PostAsync("/tablet/claim?roleId=role-a", null, ct)).StatusCode);
 
-            // 非法附卡：幻觉卡 -> 400；未发放卡 -> 403；专属卡 -> 403；混选未发放卡(Fail-Closed) -> 403；超过 3 张卡 -> 400
+            // 非法附卡：幻觉卡 -> 400；专属卡 -> 403；混选专属卡(Fail-Closed) -> 403；超过 3 张卡 -> 400
             var badHallucinated = await clientA.PostAsJsonAsync("/tablet/say", new { text = "看这张", attachedCardId = "nope" }, ct);
             Assert.Equal(HttpStatusCode.BadRequest, badHallucinated.StatusCode);
-
-            var badUnreleased = await clientA.PostAsJsonAsync("/tablet/say", new { text = "看这张", attachedCardId = "pub-m2-unreleased" }, ct);
-            Assert.Equal(HttpStatusCode.Forbidden, badUnreleased.StatusCode);
 
             var badExclusive = await clientA.PostAsJsonAsync("/tablet/say", new { text = "看这张", attachedCardId = "priv-role-a-m1" }, ct);
             Assert.Equal(HttpStatusCode.Forbidden, badExclusive.StatusCode);
 
-            var badMixedUnreleased = await clientA.PostAsJsonAsync("/tablet/say", new { text = "看两张", attachedCardIds = new[] { "pub-m1", "pub-m2-unreleased" } }, ct);
-            Assert.Equal(HttpStatusCode.Forbidden, badMixedUnreleased.StatusCode);
+            var badMixed = await clientA.PostAsJsonAsync("/tablet/say", new { text = "看两张", attachedCardIds = new[] { "pub-m1", "priv-role-a-m1" } }, ct);
+            Assert.Equal(HttpStatusCode.Forbidden, badMixed.StatusCode);
 
             var badTooMany = await clientA.PostAsJsonAsync("/tablet/say", new { text = "看四张", attachedCardIds = new[] { "pub-m1", "pub-m2-unreleased", "priv-role-a-m1", "priv-role-b-m1" } }, ct);
             Assert.Equal(HttpStatusCode.BadRequest, badTooMany.StatusCode);
@@ -390,9 +387,8 @@ public sealed class RichChatBlockTests : IDisposable
             await using var eventStream = await eventsResponse.Content.ReadAsStreamAsync(ct);
             using var reader = new StreamReader(eventStream);
 
-            // 非法附卡：role-a 附带 role-b 专属卡 -> 403；附带未发放卡 -> 403；附带不存在卡 -> 400
+            // 非法附卡：role-a 附带 role-b 专属卡 -> 403；附带不存在卡 -> 400
             Assert.Equal(HttpStatusCode.Forbidden, (await clientA.PostAsJsonAsync("/tablet/whisper", new { text = "看B卡", attachedCardId = "priv-role-b-m1" }, ct)).StatusCode);
-            Assert.Equal(HttpStatusCode.Forbidden, (await clientA.PostAsJsonAsync("/tablet/whisper", new { text = "看未发卡", attachedCardId = "pub-m2-unreleased" }, ct)).StatusCode);
             Assert.Equal(HttpStatusCode.BadRequest, (await clientA.PostAsJsonAsync("/tablet/whisper", new { text = "看假卡", attachedCardId = "fake" }, ct)).StatusCode);
             Assert.Empty(fixture.Gateway.Requests);
 
@@ -445,10 +441,10 @@ public sealed class RichChatBlockTests : IDisposable
     public void Multi_card_sanitizer_supports_up_to_three_cards_deduplicates_and_fails_closed()
     {
         var package = CreateRichPackage();
-        var session = StartedSession(package, releasedMaterials: ["M1", "M2"]);
+        var session = StartedSession(package, releasedMaterials: ["M1"]);
         var content = new RichTestTabletContent(package);
 
-        // 1. 去重去空白：重复传入等价于 2 张卡，合法放行
+        // 1. 去重去空白：重复传入等价于 2 张卡；没发放的公开卡玩家也能引用
         var dedupResult = ChatBlockSanitizer.ValidatePlayerAttachments(
             ["pub-m1", " ", " pub-m1 ", "pub-m2-unreleased"],
             new ChatBlockSanitizationContext

@@ -499,11 +499,11 @@ test('T2 公聊已有朗读控件时不再重复展示顶栏停止；其他页�
   expect(container.textContent).toContain('25%');
   Object.assign(app, { hostBusy: true, hostSpeaking: false, hostPaused: true });
   await render();
-  expect(container.querySelector('[aria-label="继续播报"]')).not.toBeNull();
-  expect(container.querySelector('[aria-label="正在回应"]')).toBeNull();
+  expect(container.querySelector('[aria-label="接着念"]')).not.toBeNull();
+  expect(container.querySelector('[aria-label="主持人在想"]')).toBeNull();
   app.hostPaused = false;
   await render();
-  expect(container.querySelector('[aria-label="正在回应"]')).not.toBeNull();
+  expect(container.querySelector('[aria-label="主持人在想"]')).not.toBeNull();
   Object.assign(app, { hostBusy: false, hostSpeaking: true, section: 'whisper' });
   await render();
   expect(chatStop()).not.toBeNull();

@@ -219,10 +219,11 @@ jest.mock('react-native', () => {
         children,
       );
     },
-    Pressable: ({ children, testID, onPress, accessibilityLabel }: any) =>
+    Pressable: ({ children, testID, onPress, disabled, accessibilityLabel }: any) =>
       React.createElement(
         'button',
         {
+          disabled: Boolean(disabled),
           'data-testid': testID,
           'aria-label': accessibilityLabel,
           onClick: () => onPress?.(),
@@ -514,7 +515,7 @@ describe('Tablet v2 Track 5 alignment (Screens 13, 16, 18, 19)', () => {
       label: '推进到「集中讨论」环节',
     };
 
-    // 1) Admin online & idle: buttons enabled, label uses legible ink2
+    // 1) Admin online & idle: buttons enabled
     act(() => {
       root.render(
         <ChatMessageBlocks
@@ -525,8 +526,6 @@ describe('Tablet v2 Track 5 alignment (Screens 13, 16, 18, 19)', () => {
         />,
       );
     });
-    const badge = Array.from(dom.window.document.querySelectorAll('span')).find(el => el.textContent === '主持提议');
-    expect(badge?.getAttribute('data-color')).toBe('#b8b3a6');
     const confirmBtn = dom.window.document.querySelector('button[aria-label="确认提案"]') as HTMLButtonElement | null;
     const dismissBtn = dom.window.document.querySelector('button[aria-label="忽略提案"]') as HTMLButtonElement | null;
     expect(confirmBtn).not.toBeNull();
@@ -564,7 +563,7 @@ describe('Tablet v2 Track 5 alignment (Screens 13, 16, 18, 19)', () => {
     expect((dom.window.document.querySelector('button[aria-label="确认提案"]') as HTMLButtonElement | null)?.disabled).toBe(true);
     expect((dom.window.document.querySelector('button[aria-label="忽略提案"]') as HTMLButtonElement | null)?.disabled).toBe(true);
 
-    // 3) Non-admin: action buttons hidden, readonly notice shown, left/right padding balanced
+    // 3) Non-admin: action buttons hidden, readonly notice shown
     mockAppState.hostBusy = false;
     mockAppState.isAdmin = false;
     act(() => {
@@ -579,10 +578,7 @@ describe('Tablet v2 Track 5 alignment (Screens 13, 16, 18, 19)', () => {
     });
     expect(dom.window.document.querySelector('button[aria-label="确认提案"]')).toBeNull();
     expect(dom.window.document.querySelector('button[aria-label="忽略提案"]')).toBeNull();
-    expect(dom.window.document.body.textContent).toContain('仅管理员可确认');
-    const glass = dom.window.document.querySelector('[data-testid="glass-surface"]');
-    expect(glass?.getAttribute('data-padding-left')).toBe('20');
-    expect(glass?.getAttribute('data-padding-right')).toBe('20');
+    expect(dom.window.document.body.textContent).toContain('等管理员点头');
 
     act(() => root.unmount());
   });

@@ -32,8 +32,7 @@
 | `apps/tablet-rn/src/components/GlassModal.tsx` (70, 144, 202) | 弹窗遮罩、减弱透明度与键盘避让 | iOS `KeyboardAvoidingView` 用 `padding`，遮罩用系统/BlurView 模糊 | 安卓监听 `reduceTransparencyChanged` 切实色；启用 `AndroidLiquidGlass` 模糊底纱；`KeyboardAvoidingView` 交由 `adjustResize` | 用已有退路 | Android SDK 58 无原生 `BlurTargetView` 实时背景模糊，用 Skia 液态玻璃兜底；输入法用 `resize` 模式 |
 | `apps/tablet-rn/src/components/GlassSurface.tsx` (76, 112, 115, 209, 246) | 液态玻璃面板 | iOS 优先 `expo-glass-effect` 原生玻璃，其次 `BlurView` | 安卓走 `AndroidLiquidGlass`（Skia 渐变折射 + 边缘高光），`solid` 模式降为实色 | 用已有退路 | 避免不同安卓 GPU 模糊失效和滚动掉帧；真实帧率需真机复核 |
 | `apps/tablet-rn/src/components/NativePencilCanvas.tsx:28` | 阅读器手写画布 | iOS 有 `LocalDmPencilKit` 时挂原生画布 | 安卓不调用 `requireNativeViewManager`，渲染图片/纸纹 + 按 `contentFit` 对齐的 SVG 笔迹叠加层 | 用已有退路 | 一期约定使用 Skia/SVG 路径，已跳过 NaN 无效点 |
-| `apps/tablet-rn/src/components/PersonalBoardCanvas.tsx:73` | 个人白板画布 | iOS 有 `LocalDmBoardCanvas` 时挂原生白板 | 安卓走 `SkiaBoardCanvas` | 用已有退路 | 符合一期决策，不做原生白板模块 |
-| `apps/tablet-rn/src/components/SharedBoardCanvas.tsx:114` | 共享白板画布 | iOS 有 `LocalDmBoardCanvas` 时挂原生白板 | 安卓走 `SkiaBoardCanvas` | 用已有退路 | 符合一期决策，不做原生白板模块 |
+| `apps/tablet-rn/src/components/SharedBoardCanvas.tsx` | 两块黑板的画布 | iOS 有 `LocalDmBoardCanvas` 时挂原生白板 | 安卓走 `SkiaBoardCanvas`，外包 `StylusInkOverlay`：笔随时能写，手指只挪画面 | 用已有退路 | 符合一期决策，不做原生白板模块 |
 | `apps/tablet-rn/src/components/useKeyboardInset.ts:14` | 贴底键盘高度共享值 | iOS 监听 `keyboardWillChangeFrame` 计算停靠键盘高度 | 安卓直接返回 0，由各页面监听 `keyboardDidShow` / `keyboardDidHide` 配合 `adjustResize` | 用已有退路 | 安卓无 `keyboardWillChangeFrame` 事件，配合 `softwareKeyboardLayoutMode: "resize"` 已足够 |
 | `apps/tablet-rn/src/data/appleSpeechStrategy.ts:184` | 端侧语音识别策略 | iOS 且 `LocalDmAppleSpeech` 可用时启用 | 安卓固定返回 `false`，直接走服务端转写 | 用已有退路 | Apple Speech 为 iOS 独有 API |
 | `apps/tablet-rn/src/data/appState.ts:1578` | 断连提示文案 | 提示开启 iPad「本地网络」权限 | 提示同一 Wi-Fi 或电脑热点，不提 iPad 专属设置路径 | 同等实现 | 平台文案正确 |
@@ -50,7 +49,7 @@
 | `apps/tablet-rn/src/v2/ClueZoom.tsx:69` | 线索放大镜遮罩 | iOS 用 `AnimatedBlur` 渐变模糊 | 安卓用 `AndroidLiquidGlass` `role="veil"` | 用已有退路 | 避免安卓无 `BlurTargetView` 模糊失效 |
 | `apps/tablet-rn/src/v2/kit.tsx` (367, 374) | V2 `Capsule` 胶囊玻璃容器 | iOS 优先 `expo-glass-effect` `GlassView` | 安卓渲染 `AndroidLiquidGlass` `role="capsule"` | 用已有退路 | 统一日夜透明度与边缘高光 |
 | `apps/tablet-rn/src/v2/primitives.tsx:106` | V2 基础图标 | iOS 可选 SF Symbol `SymbolView` | 安卓直接返回统一 SVG 图标 | 用已有退路 | 跨平台一致 |
-| `apps/tablet-rn/src/v2-pages/ChatCore.tsx:266` | V2 聊天输入栏键盘避让 | 用 `keyboardInset` | 安卓监听 `keyboardDidShow`/`Hide` 配合 `v2ChatInputBottom` / `v2ChatListBottom` | 同等实现 | 适配 `adjustResize` |
+| `apps/tablet-rn/src/v3/Talk.tsx` | 「说」的输入条键盘避让 | 用 `keyboardInset` | 安卓监听 `keyboardDidShow`/`Hide`，窗口自己变矮，输入条贴底、底部导航收起 | 同等实现 | 适配 `adjustResize` |
 | `apps/tablet-rn/src/v2-pages/icons.tsx:191` | V2 扩展图标 | iOS 可选 SF Symbol `SymbolView` | 安卓直接返回统一 SVG 图标 | 用已有退路 | 跨平台一致 |
 | `apps/tablet-rn/src/v2-pages/kitExtra.tsx` (678, 778) | V2 浮条底色与全屏遮罩 | iOS/Web 使用半透明底色与 `BlurView` | 安卓使用 `AndroidLiquidGlass` 兜底 | 用已有退路 | 统一视觉层级 |
 | `apps/tablet-rn/src/v2-pages/PenToolbar.tsx` (96, 155, 158) | V2 笔工具浮条材质 | 非安卓半透明背景 | 安卓使用 `AndroidLiquidGlass` `role="toolbar"` 与 `overflow: 'hidden'` | 用已有退路 | 避免圆角外溢与背景透字 |

@@ -1,4 +1,3 @@
-import type { ImageSource } from 'expo-image';
 import * as Haptics from 'expo-haptics';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image, Platform } from 'react-native';
@@ -6,17 +5,17 @@ import { useAppState } from '../data/AppStateContext';
 import { useClueBookmarks } from '../data/clueBookmarks';
 import { resolveImageSource } from '../data/fakeAssets';
 import { cardFaceAspectRatio } from '../data/models';
-import { cardImageSource, cardThumbImageSource, isCardFaceVisible, seatImageSource } from '../data/pageImages';
+import { cardImageSource, cardThumbImageSource, isCardFaceVisible } from '../data/pageImages';
 import { getPref, setPref } from '../data/storage';
 import { useAppReducedMotion } from '../theme/motion';
 import { matchesClue, resolveClueGroupLabel } from '../utils/clueIndex';
 import { playSfx } from '../utils/sfx';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
-import type { Clue, ClueImage, Owner } from '../v3/clueLayout';
+import type { Clue, ClueImage } from '../v3/clueLayout';
 import { Clues, type CluesProps } from '../v3/Clues';
 import { useSessionFrame } from './ReaderPort';
-import { clueBookmarkScope, comparisonScope, orderCards } from './utils/clueBindings';
+import { clueBookmarkScope, comparisonScope, orderCards, useRoleFaces } from './utils/clueBindings';
 import { useV3ClueActions } from './utils/useClueZoomCardActions';
 import { V2Screen } from './V2Screen';
 
@@ -120,18 +119,7 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
     return () => clearTimeout(reveal);
   }, [empty, dealt, reduced]);
 
-  const myRoleId = app.catalog.mine || app.myRoleId || null;
-  const { roleById, people } = useMemo(() => {
-    const roles = app.catalog.roles ?? [];
-    const map = new Map<string, Owner>();
-    const list: { name: string; face: ImageSource | null }[] = [];
-    for (const r of roles) {
-      const face: ImageSource | null = r.seatImage ? seatImageSource(app.api, r.seatImage) ?? null : null;
-      map.set(r.roleId, { id: r.roleId, name: r.displayName, face, mine: r.roleId === myRoleId });
-      list.push({ name: r.displayName, face });
-    }
-    return { roleById: map, people: list };
-  }, [app.api, app.catalog.roles, myRoleId]);
+  const { roleById, people } = useRoleFaces(app);
 
   const bookmarkScope = clueBookmarkScope(app);
   const { bookmarkedIds, toggleBookmark } = useClueBookmarks(bookmarkScope);

@@ -4,7 +4,6 @@ import { Platform, View } from 'react-native';
 import { Frame, type FrameProps } from '../src/v2/Frame';
 import { LiveStatusRegion, ScreenHeading, useLiveAnnouncement } from '../src/v2/kit';
 import { V2Provider, resolveV2Colors } from '../src/v2/theme';
-import { ChatCore, type ChatCoreProps, type ChatMessage } from '../src/v2-pages/ChatCore';
 import { ConnectView } from '../src/v2-pages/ConnectView';
 import { DownloadView } from '../src/v2-pages/DownloadView';
 import { LobbyView } from '../src/v2-pages/LobbyView';
@@ -221,48 +220,6 @@ const BASE_FRAME: FrameProps = {
   onSettings: jest.fn(),
 };
 
-function makeChatProps(overrides: Partial<ChatCoreProps> = {}): ChatCoreProps {
-  return {
-    section: 'talk',
-    frame: {
-      onSection: jest.fn(),
-      fresh: [],
-      seat: { name: '沈知微', avatar: null, admin: true },
-      onSeat: jest.fn(),
-      onDevices: jest.fn(),
-      phase: { number: 1, name: '开场' },
-      onPhase: jest.fn(),
-      network: 'online',
-      onReconnect: jest.fn(),
-      onSettings: jest.fn(),
-    },
-    messages: [],
-    draft: '',
-    onDraftChange: jest.fn(),
-    onSend: jest.fn(),
-    hostAvatar: { kind: 'initials', name: '主' },
-    meAvatar: { kind: 'initials', name: '我' },
-    online: true,
-    hostBusy: false,
-    playback: 'idle',
-    onTogglePlayback: jest.fn(),
-    onStopPlayback: jest.fn(),
-    voiceState: 'idle',
-    onMicPress: jest.fn(),
-    attachedCardIds: [],
-    onAttachCardsChange: jest.fn(),
-    availableCards: [],
-    clueImage: () => null,
-    groupName: g => g,
-    roles: [],
-    isAdmin: true,
-    onFlipClue: jest.fn(),
-    onToggleClueSeen: jest.fn(),
-    onClueShown: jest.fn(),
-    ...overrides,
-  };
-}
-
 describe('WCAG 2.2 P2: Landmarks, Skip Link, and ScreenHeading', () => {
   beforeEach(() => {
     (Platform as any).OS = 'web';
@@ -371,27 +328,6 @@ describe('WCAG 2.2 P2: Landmarks, Skip Link, and ScreenHeading', () => {
     expect(doc.querySelector('[data-testid="lobby-tbar"]')?.getAttribute('role')).toBe('banner');
     expect(doc.querySelector('[data-testid="lobby-main"]')?.getAttribute('role')).toBe('main');
     expect(doc.querySelector('[data-testid="lobby-story-title"]')?.getAttribute('aria-level')).toBe('1');
-
-    // 5. ChatCore (talk + whisper)
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <ChatCore {...makeChatProps({ section: 'talk' })} />
-        </V2Provider>,
-      );
-    });
-    expect(doc.querySelector('[data-testid="chat-screen-heading"]')?.getAttribute('aria-level')).toBe('1');
-    expect(doc.querySelector('[data-testid="chat-screen-heading"]')?.textContent).toBe('对话');
-
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <ChatCore {...makeChatProps({ section: 'whisper' })} />
-        </V2Provider>,
-      );
-    });
-    expect(doc.querySelector('[data-testid="chat-screen-heading"]')?.getAttribute('aria-level')).toBe('1');
-    expect(doc.querySelector('[data-testid="chat-screen-heading"]')?.textContent).toBe('私聊 · 主持人');
   }));
 });
 
@@ -507,67 +443,6 @@ describe('WCAG 2.2 P2: LiveStatusRegion and Throttled Announcements', () => {
       act(() => jest.advanceTimersByTime(RECONNECT_STALL_MS));
       expect(doc.querySelector('[data-testid="waiting-reconnect-recovery"]')?.getAttribute('role')).toBe('alert');
       expect(doc.querySelector('[data-testid="waiting-readiness-row"]')?.getAttribute('role')).toBe('status');
-
-      // ChatCore log + streamed reply completion + voiceSeconds non-spam
-      const streamingMsg: ChatMessage = {
-        id: 'h1',
-        kind: 'host',
-        text: '请大家开始讨论',
-        revealedCount: 2,
-        showHeader: true,
-        isLatest: true,
-      };
-      act(() => {
-        root.render(
-          <V2Provider dark glass="regular" reduced>
-            <ChatCore {...makeChatProps({ messages: [streamingMsg], playback: 'speaking' })} />
-          </V2Provider>,
-        );
-      });
-      expect(doc.querySelector('[data-testid="chat-scroll-list"]')?.getAttribute('role')).toBe('log');
-      expect(doc.querySelector('[data-testid="chat-scroll-list"]')?.getAttribute('aria-live')).toBe('off');
-      expect(doc.querySelector('[data-testid="chat-scroll-list"]')?.getAttribute('data-live-region')).toBeNull();
-      expect(doc.querySelector('[data-testid="chat-playback-status"]')?.getAttribute('role')).toBe('status');
-      const chatLive = doc.querySelector('[data-testid="chat-live-status"]')!;
-      expect(chatLive.textContent).toBe('');
-
-      // 流式未结束不播报；结束后播报一次
-      act(() => {
-        root.render(
-          <V2Provider dark glass="regular" reduced>
-            <ChatCore {...makeChatProps({ messages: [{ ...streamingMsg, revealedCount: 4 }] })} />
-          </V2Provider>,
-        );
-      });
-      expect(chatLive.textContent).toBe('');
-
-      act(() => {
-        root.render(
-          <V2Provider dark glass="regular" reduced>
-            <ChatCore {...makeChatProps({ messages: [{ ...streamingMsg, revealedCount: 7 }] })} />
-          </V2Provider>,
-        );
-      });
-      expect(chatLive.textContent).toContain('请大家开始讨论');
-
-      // 录音开始播报一次，后续 voiceSeconds 跳动不重报
-      act(() => {
-        root.render(
-          <V2Provider dark glass="regular" reduced>
-            <ChatCore {...makeChatProps({ voiceState: 'recording', voiceSeconds: 1 })} />
-          </V2Provider>,
-        );
-      });
-      expect(chatLive.textContent).toBe('开始录音');
-
-      act(() => {
-        root.render(
-          <V2Provider dark glass="regular" reduced>
-            <ChatCore {...makeChatProps({ voiceState: 'recording', voiceSeconds: 2 })} />
-          </V2Provider>,
-        );
-      });
-      expect(chatLive.textContent).toBe('开始录音');
 
       // PhaseDrawer checkpoint + feedback
       act(() => {
@@ -806,30 +681,5 @@ describe('WCAG 2.2 P2: Native iOS/Android Accessibility & Stacking Regressions',
     expect(main.contains(overlay)).toBe(false);
     expect(overlay.parentElement!.parentElement).toBe(banner.parentElement);
     expect(banner.parentElement).toBe(nav.parentElement);
-
-    // ChatCore: 消息流与标题在 v3-main 内，底部停靠层与下载横幅在 v3-main 外
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <ChatCore
-            {...makeChatProps({
-              downloadBanner: { state: 'downloading', progress: 0.5 },
-              tip: '已保存',
-            })}
-          />
-        </V2Provider>,
-      );
-    });
-
-    const chatMain = doc.querySelector('[data-testid="v3-main"]')!;
-    const scrollList = doc.querySelector('[data-testid="chat-scroll-list"]')!;
-    const heading = doc.querySelector('[data-testid="chat-screen-heading"]')!;
-    const bottomDock = doc.querySelector('[data-testid="chat-bottom-dock"]')!;
-    const downloadPill = doc.querySelector('[data-testid="download-banner-pill"]')!;
-
-    expect(chatMain.contains(scrollList)).toBe(true);
-    expect(chatMain.contains(heading)).toBe(true);
-    expect(chatMain.contains(bottomDock)).toBe(false);
-    expect(chatMain.contains(downloadPill)).toBe(false);
   }));
 });

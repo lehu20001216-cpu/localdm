@@ -71,7 +71,8 @@ test('主导航只有三项，旧七页和真相都点得到', async () => {
   await click('sub-board'); expect(now.section).toBe('board');
   await click('sub-timeline'); expect(now.section).toBe('timeline');
   await click('nav-say'); expect(now.section).toBe('talk');
-  await click('sub-whisper'); expect(now.section).toBe('whisper');
+  // 大家还是只给主持人，在输入条上换
+  expect(at('sub-whisper')).toBeNull();
   // 换页会重新挂载外框，仍要回到上次看的那一页
   await click('nav-read'); expect(now).toEqual({ section: 'manual', truth: true });
   await click('nav-look'); expect(now.section).toBe('timeline');

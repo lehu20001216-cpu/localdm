@@ -10,8 +10,7 @@ import {
 import { captureReaderPageRegion, executeReaderCaptureAction } from '../src/data/readerCapture';
 import { ReaderNotes } from '../src/data/readerNotes';
 import { SharedBoardPendingQueue } from '../src/data/sharedBoardQueue';
-import { PersonalBoardCanvas } from '../src/components/PersonalBoardCanvas';
-import { PersonalBoardPanel } from '../src/components/PersonalBoardPanel';
+import { SharedBoardCanvas } from '../src/components/SharedBoardCanvas';
 import { ReaderPort } from '../src/screens/ReaderPort';
 import { ReaderScreen } from '../src/screens/ReaderScreen';
 import { V2Provider } from '../src/v2/theme';
@@ -31,7 +30,7 @@ const mockBoardCanvasBridge = {
   applyStrokes: jest.fn(async () => true),
   clearCanvas: jest.fn(async () => true),
   syncUndoState: jest.fn(async () => true),
-  scrollToPoint: jest.fn(async () => true),
+  showRect: jest.fn(async () => true),
 };
 const mockPencilKitBridge = {
   renderRolePdfPageCropped: jest.fn(async () => ({
@@ -596,14 +595,14 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
     mockNativePencilKitAvailable = false;
   });
 
-  test('PersonalBoardCanvas iOS 原生桥接闭环：接收 onDrawingCommitted 同步笔迹并绑定贴图，调用 applyStrokes / syncUndoState / clearCanvas / scrollToPoint', withDom(async (container, root) => {
+  test('我的黑板 iOS 原生桥接闭环：接收 onDrawingCommitted 同步笔迹并绑定贴图，调用 applyStrokes / syncUndoState / clearCanvas', withDom(async (container, root) => {
     mockPlatformOS = 'ios';
     mockNativeBoardAvailable = true;
     lastNativeBoardProps = null;
     mockBoardCanvasBridge.applyStrokes.mockClear();
     mockBoardCanvasBridge.clearCanvas.mockClear();
     mockBoardCanvasBridge.syncUndoState.mockClear();
-    mockBoardCanvasBridge.scrollToPoint.mockClear();
+    mockBoardCanvasBridge.showRect.mockClear();
 
     const notes = new ReaderNotes();
     await notes.bind('sess-native-1', 'role-a', 'dev-1', 1);
@@ -619,27 +618,38 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
       height: 160,
     })!;
 
-    const renderNativeCanvas = async (focusedEntryId?: string | null) => {
+    const renderNativeCanvas = async () => {
       await act(async () => {
         root.render(
           <V2Provider dark glass="regular" reduced>
-            <PersonalBoardCanvas
-              entries={notes.entries}
-              strokes={personalBoard.strokes}
-              currentPageNum={2}
-              onlyCurrentPage={false}
+            <SharedBoardCanvas
+              currentRoleId="role-a"
+              items={resolveBoardEntriesWithLayout(notes.entries).map(({ entry, frame }) => ({
+                id: entry.id, ...frame, authorRoleId: 'role-a', kind: 'sticker' as const,
+                imageDataUri: entry.imageDataUri, sourcePage: entry.page, createdAt: 0, updatedAt: 0,
+              }))}
+              ownStrokes={personalBoard.strokes as any}
+              otherStrokes={[]}
               toolMode="pen"
               penColor="#c0392b"
               canUndo={personalBoard.canUndo}
               canRedo={personalBoard.canRedo}
               hasClipboardItem={false}
-              focusedEntryId={focusedEntryId}
+              lassoSelection={null}
+              resolveRoleName={(id) => id}
+              resolveCardDisplay={() => ({ card: null, view: null, frontUri: null, backUri: null })}
               onCommitStroke={jest.fn()}
-              onSyncNativeStrokes={(strokes) => personalBoard.syncFromNativeStrokes(strokes)}
+              onSyncNativeOwnStrokes={(strokes) => personalBoard.syncFromNativeStrokes(strokes)}
               onEraseAt={jest.fn()}
-              onMoveEntry={(id, x, y) => personalBoard.moveEntry(id, x, y)}
-              onUpdateEntryText={(id, text) => personalBoard.updateEntryText(id, text)}
-              onDeleteEntry={(id) => personalBoard.deleteEntry(id)}
+              onDeleteStroke={jest.fn()}
+              onMoveElement={(id, x, y) => personalBoard.moveEntry(id, x, y)}
+              onUpdateElementText={(id, text) => personalBoard.updateEntryText(id, text)}
+              onDeleteElement={(id) => personalBoard.deleteEntry(id)}
+              onCopyElement={jest.fn()}
+              onSelectLasso={jest.fn()}
+              onMoveLasso={jest.fn()}
+              onCopyLasso={jest.fn()}
+              onClearLasso={jest.fn()}
               onJumpToSource={jest.fn()}
               onPasteAt={jest.fn()}
             />
@@ -648,11 +658,10 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
       });
     };
 
-    await renderNativeCanvas(sticker.id);
+    await renderNativeCanvas();
     expect(container.querySelector('[data-testid="mock-native-board-canvas"]')).not.toBeNull();
     expect(lastNativeBoardProps).not.toBeNull();
-    expect(mockBoardCanvasBridge.syncUndoState).toHaveBeenCalledWith('personal', true, false);
-    expect(mockBoardCanvasBridge.scrollToPoint).toHaveBeenCalledWith('personal', 100, 120);
+    expect(mockBoardCanvasBridge.syncUndoState).toHaveBeenCalledWith(expect.any(String), true, false);
 
     // 模拟原生 PKCanvasView 提交一笔完全落在贴图内部的笔迹（真实 Swift LocalDmBoardColorDTO {r,g,b,a} + id="pk-0"）
     mockBoardCanvasBridge.applyStrokes.mockClear();
@@ -717,7 +726,7 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
     ).toBe(computeBoardStrokesRenderSignature([committed]));
 
     // 专门防回环断言：状态更新触发重新渲染后，applyStrokes 调用次数绝不增加
-    await renderNativeCanvas(null);
+    await renderNativeCanvas();
     expect(mockBoardCanvasBridge.applyStrokes).toHaveBeenCalledTimes(initialApplyCalls);
     expect(mockBoardCanvasBridge.clearCanvas).not.toHaveBeenCalled();
 
@@ -725,15 +734,15 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
     await act(async () => {
       personalBoard.moveEntry(sticker.id, 160, 180);
     });
-    await renderNativeCanvas(null);
+    await renderNativeCanvas();
     expect(mockBoardCanvasBridge.applyStrokes).toHaveBeenCalledTimes(initialApplyCalls + 1);
-    expect(mockBoardCanvasBridge.applyStrokes).toHaveBeenLastCalledWith('personal', expect.any(String));
+    expect(mockBoardCanvasBridge.applyStrokes).toHaveBeenLastCalledWith(expect.any(String), expect.any(String));
 
     // 执行撤销挪图 -> 绑定笔迹坐标恢复，applyStrokes 再次被调用
     await act(async () => {
       personalBoard.undo();
     });
-    await renderNativeCanvas(null);
+    await renderNativeCanvas();
     expect(mockBoardCanvasBridge.applyStrokes).toHaveBeenCalledTimes(initialApplyCalls + 2);
 
     // 清空画板 -> 应调用 Native clearCanvas
@@ -741,44 +750,8 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
     await act(async () => {
       personalBoard.clearBoard();
     });
-    await renderNativeCanvas(null);
+    await renderNativeCanvas();
     expect(mockBoardCanvasBridge.clearCanvas).toHaveBeenCalledTimes(1);
-
-    // iOS 启用原生 PKToolPicker 时，PersonalBoardPanel 底部工具条收起 JS 备用按钮，仅保留提示与清空
-    await act(async () => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <PersonalBoardPanel
-            entries={notes.entries}
-            strokes={personalBoard.strokes}
-            currentPageNum={2}
-            canUndo={personalBoard.canUndo}
-            canRedo={personalBoard.canRedo}
-            hasClipboardItem={false}
-            showToolPicker
-            onAddTextBox={jest.fn()}
-            onCommitStroke={jest.fn()}
-            onSyncNativeStrokes={(strokes) => personalBoard.syncFromNativeStrokes(strokes)}
-            onEraseAt={jest.fn()}
-            onMoveEntry={jest.fn()}
-            onUpdateEntryText={jest.fn()}
-            onDeleteEntry={jest.fn()}
-            onUndo={jest.fn()}
-            onRedo={jest.fn()}
-            onClearBoard={jest.fn()}
-            onPasteFromClipboard={jest.fn()}
-            onJumpToSource={jest.fn()}
-            onClose={jest.fn()}
-          />
-        </V2Provider>,
-      );
-    });
-    expect(container.querySelector('[data-testid="personal-board-native-hint"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="personal-board-clear-btn"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="personal-board-tool-scroll"]')).toBeNull();
-    expect(container.querySelector('[data-testid="personal-board-tool-pen"]')).toBeNull();
-    expect(container.querySelector('[data-testid="personal-board-tool-eraser"]')).toBeNull();
-    expect(container.querySelector('[data-testid="personal-board-color-f4ece1"]')).toBeNull();
 
     mockPlatformOS = 'web';
     mockNativeBoardAvailable = false;

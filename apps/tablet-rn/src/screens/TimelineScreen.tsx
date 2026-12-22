@@ -6,7 +6,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { Image, Platform } from 'react-native';
+import { AccessibilityInfo, Image, Platform, Text } from 'react-native';
 import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import { cardFaceAspectRatio } from '../data/models';
@@ -21,6 +21,7 @@ import type { TimelineEvent, TimelineRangeExport } from '../data/personalTimelin
 import { resolveClueGroupLabel } from '../utils/clueIndex';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
+import { LiveStatusRegion } from '../v2/liveRegion';
 import { PersonNotes } from '../v3/ClueViewer';
 import type { Clue, ClueImage } from '../v3/clueLayout';
 import { Timeline, type TimelinePerson, type TimelineProps } from '../v3/Timeline';
@@ -94,6 +95,7 @@ function TimelineScreenContent({
   const tipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showTip = useCallback((message: string, ms = 2400) => {
     setTip(message);
+    if (Platform.OS !== 'web') AccessibilityInfo?.announceForAccessibility?.(message);
     if (tipTimerRef.current) clearTimeout(tipTimerRef.current);
     tipTimerRef.current = setTimeout(() => setTip(null), ms);
   }, []);
@@ -329,7 +331,10 @@ function TimelineScreenContent({
       onSource={handleSource}
       onPerson={handlePerson}
       tip={tip}
-      overlay={overlay}
+      overlay={<>
+        <LiveStatusRegion visuallyHidden disableNativeLiveRegion><Text>{tip}</Text></LiveStatusRegion>
+        {overlay}
+      </>}
     />
   );
 }

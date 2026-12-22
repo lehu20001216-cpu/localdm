@@ -591,16 +591,16 @@ function CellCard({ spot, name, face, left, laneId, store, row, colW, color, onC
           })}
         </Pop>
       )}
-      <CluePanel visible={picking} clues={clues} image={image} groupName={groupName} onClose={() => setPicking(false)}
+      <CluePanel visible={picking} title="挂一张线索" prefix="line-clue" clues={clues} image={image} groupName={groupName} onClose={() => setPicking(false)}
         onPick={clue => { store.addEvent({ kind: 'card', cardId: clue.id, laneIds: [laneId], startTickId: tickAt(at), sourceLabel: groupName(clue.group) }); setPicking(false); }} />
     </>
   );
 }
 
-function CluePanel({ visible, clues, image, groupName, onClose, onPick }: { visible: boolean; clues: readonly Clue[]; image: ClueImage; groupName: (key: string) => string; onClose: () => void; onPick: (clue: Clue) => void }) {
+export function CluePanel({ visible, title, prefix, clues, image, groupName, onClose, onPick }: { visible: boolean; title: string; /** testID 的开头 */ prefix: string; clues: readonly Clue[]; image: ClueImage; groupName: (key: string) => string; onClose: () => void; onPick: (clue: Clue) => void }) {
   const groups = [...new Set(clues.map(x => x.group))];
   return (
-    <Panel visible={visible} title="挂一张线索" testID="line-clues" onClose={onClose}>
+    <Panel visible={visible} title={title} testID={`${prefix}s`} onClose={onClose}>
       {groups.map(group => (
         <View key={group} style={{ marginBottom: 26 }}>
           <T song bold size={19} style={{ marginBottom: 12 }}>{groupName(group)}</T>
@@ -608,7 +608,7 @@ function CluePanel({ visible, clues, image, groupName, onClose, onPick }: { visi
             {clues.filter(x => x.group === group).map(clue => {
               const width = Math.min(200, 130 * ratioOf(clue));
               return (
-                <Tap key={clue.id} testID={`line-clue-${clue.id}`} accessibilityLabel={`${groupName(group)}，第 ${clue.order} 张`} onPress={() => onPick(clue)} style={{ width, height: 130 }}>
+                <Tap key={clue.id} testID={`${prefix}-${clue.id}`} accessibilityLabel={`${groupName(group)}，第 ${clue.order} 张`} onPress={() => onPick(clue)} style={{ width, height: 130 }}>
                   <ClueFace clue={clue} side={sideOf(clue, clue.showBack)} size="thumb" width={width} image={image} label={groupName(group)} radius={8} />
                 </Tap>
               );

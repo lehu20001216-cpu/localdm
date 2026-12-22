@@ -39,20 +39,21 @@ export function ClueFace({ clue, side, size, width, image, label, radius = 9, at
 }
 
 /** 列表里的一张卡。点它从原地放大。 */
-export const ClueThumb = React.memo(function ClueThumb({ clue, height, image, groupName, label, plain, faded, ring, onOpen }: {
+export const ClueThumb = React.memo(function ClueThumb({ clue, height, image, groupName, label, plain, faded, ring, onOpen, onPeek }: {
   clue: Clue; height: number; image: ClueImage; groupName: string; label?: string;
   /** 标题已经写了是谁的，卡上不再写 */ plain?: boolean; faded?: boolean; ring?: boolean;
   onOpen: (clue: Clue, from: Box | null) => void;
+  /** 点一下另有用处时，长按看大图 */ onPeek?: (clue: Clue, from: Box | null) => void;
 }) {
   const { c } = useV3();
   const node = useRef<React.ComponentRef<typeof View>>(null);
   const side = sideOf(clue, clue.showBack), width = height * ratioOf(clue), covered = side === 'cover';
-  const press = () => {
-    if (!node.current) return onOpen(clue, null);
-    node.current.measureInWindow((x, y, w, h) => onOpen(clue, w > 0 ? { x, y, w, h } : null));
+  const at = (act: typeof onOpen) => () => {
+    if (!node.current) return act(clue, null);
+    node.current.measureInWindow((x, y, w, h) => act(clue, w > 0 ? { x, y, w, h } : null));
   };
   return (
-    <Tap testID={`clue-${clue.id}`} onPress={press} style={{ width, height, borderRadius: 9 }}
+    <Tap testID={`clue-${clue.id}`} onPress={at(onOpen)} onLongPress={onPeek && at(onPeek)} style={{ width, height, borderRadius: 9 }}
       accessibilityLabel={[`${groupName}，第 ${clue.order} 张`, clue.owner && ownerText(clue.owner), covered && '没翻过', clue.fresh && '新来的', clue.seen && '看过', clue.bookmarked && '收藏了', clue.hasBack && clue.showBack && '背面'].filter(Boolean).join('，')}>
       <View ref={node} collapsable={false} style={[{ width, height, borderRadius: 9, opacity: faded ? 0.6 : 1 }, styles.shadow, ring && { boxShadow: `0 0 0 3px ${c.bg}, 0 0 0 6px ${MARK}` }]}>
         <ClueFace clue={clue} side={side} size="thumb" width={width} image={image} label={label ?? groupName} />

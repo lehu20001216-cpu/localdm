@@ -1,3 +1,4 @@
+import { BOARD_HOME } from '../components/boardConstants';
 import { getAllPrefKeys, getPref, removePref, setPref } from './storage';
 import { HOST_MENTION } from './mentions';
 import { COLORS, alpha as designAlpha } from '../theme/design';
@@ -170,11 +171,11 @@ export function defaultBoardFrameForEntry(
   const x =
     typeof entry.boardX === 'number' && Number.isFinite(entry.boardX)
       ? entry.boardX
-      : 42 + (orderIndex % 2) * 28;
+      : BOARD_HOME.x + Math.floor(orderIndex / 4) * 328;
   const y =
     typeof entry.boardY === 'number' && Number.isFinite(entry.boardY)
       ? entry.boardY
-      : 96 + orderIndex * 144;
+      : BOARD_HOME.y + (orderIndex % 4) * 160;
   return { x, y, width, height };
 }
 

@@ -1,5 +1,5 @@
 import { ActionPressable } from './ActionPressable';
-import { hitArea, targetFor } from '../theme/touch';
+import { targetFor } from '../theme/touch';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Platform,
@@ -11,9 +11,10 @@ import {
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
+import { Button, T, Tap, TextTap } from '../v3/kit';
+import { MARK } from '../v3/theme';
 import { AudioProgressPill } from './AudioProgressPill';
 import { withAlpha } from './chatPalette';
-import { GlassSurface } from './GlassSurface';
 import { NightFilterImage } from './NightFilterImage';
 import { renderMarkdownBold } from './markdownText';
 import { captureTaskIdentity, isTaskIdentityCurrent } from '../data/taskIdentity';
@@ -279,7 +280,6 @@ function AudioClipCard(props: ClipProps) {
 function WebPrivateClip(props: ClipProps) {
   const { block, deliveryId } = props;
   const app = useAppStateRef();
-  const palette = useTheme();
   const identity = useAppSelector(
     s => s.readerAuthorizationPending ? null : captureTaskIdentity(s),
     (a, b) => a === b || (!!a && !!b && a.api === b.api && a.sessionId === b.sessionId &&
@@ -312,14 +312,11 @@ function WebPrivateClip(props: ClipProps) {
     };
   }, [app, authorized, identity, scope]);
   if (!authorized) return null;
-  if (scope.expired) return <Text style={{ color: palette.ink }}>语音已过期</Text>;
-  if (result?.scope !== scope) return <Text style={{ color: palette.ink }}>正在加载音频…</Text>;
+  if (scope.expired) return <T dim={2}>语音已过期</T>;
+  if (result?.scope !== scope) return <T dim={2}>正在拿音频</T>;
   if (result.media) return <PlayableClip {...props} privateMedia={result.media} />;
   return (
-    <ActionPressable accessibilityRole="button" accessibilityLabel="重新加载私密音频"
-      style={styles.audioRetryHit} onPress={() => retry(n => n + 1)}>
-      <Text style={{ color: palette.warn }}>私密音频未载入，点此重试</Text>
-    </ActionPressable>
+    <TextTap accessibilityLabel="重新加载私密音频" label="这段没拿到，再试一次" onPress={() => retry(n => n + 1)} />
   );
 }
 
@@ -327,7 +324,6 @@ function PlayableClip({
   block, deliveryId, barSeedIndex = 0, demoOverride, privateMedia,
 }: ClipProps & { privateMedia?: PrivateMedia }) {
   const api = useAppSelector((app) => app.api);
-  const palette = useTheme();
   const isPrivate = Boolean(block.isPrivate ?? block.targetRoleId);
   const deliveryParameter = Boolean(block.targetRoleId) && deliveryId !== undefined
     ? `deliveryId=${encodeURIComponent(String(deliveryId))}`
@@ -398,22 +394,9 @@ function PlayableClip({
         onPlaybackFinished={reportsPlayed ? onPlaybackFinished : undefined}
       />
       {reportFailed && reportsPlayed ? (
-        <View style={styles.audioReceiptError}>
-          <Text accessibilityRole="status" style={[styles.audioHint, { color: palette.warn }]}>
-            收听完成，但回执未发送。
-          </Text>
-          <ActionPressable
-            accessibilityRole="button"
-            accessibilityLabel="重新发送收听回执"
-            disabled={reportingView || !api}
-            accessibilityState={{ disabled: reportingView || !api, busy: reportingView }}
-            style={styles.audioRetryHit}
-            onPress={() => void reportPlayed()}
-          >
-            <Text style={[styles.audioRetry, { color: palette.brass }]}>
-              {reportingView ? '正在补报…' : '重试'}
-            </Text>
-          </ActionPressable>
+        <View accessibilityRole="alert" style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <T dim={2}>听完了，电脑那边还不知道</T>
+          <TextTap accessibilityLabel="重新发送收听回执" label={reportingView ? '正在告诉它' : '再说一声'} bold size={16} disabled={reportingView || !api} accessibilityState={{ disabled: reportingView || !api, busy: reportingView }} onPress={() => void reportPlayed()} />
         </View>
       ) : null}
     </View>
@@ -829,7 +812,6 @@ const ClueCardGalleryBlock = React.memo(function ClueCardGalleryBlock({
 const EntityLinkChip = React.memo(function EntityLinkChip({ block }: { block: EntityLinkChatBlock }) {
   const app = useAppStateRef();
   const myRoleId = useAppSelector((s) => s.myRoleId);
-  const palette = useTheme();
 
   const isForeignRolePage =
     block.targetType === 'role_page' && Boolean(myRoleId) && block.targetId !== myRoleId;
@@ -853,26 +835,9 @@ const EntityLinkChip = React.memo(function EntityLinkChip({ block }: { block: En
   };
 
   return (
-    <ActionPressable
-      hitSlop={hitArea(28)}
-      accessibilityRole="button"
-      accessibilityLabel={`跳转引用 ${displayLabel}`}
-      disabled={isForeignRolePage}
-      onPress={handlePress}
-      style={({ pressed }) => [
-        styles.linkChip,
-        {
-          borderRadius: 999,
-          borderColor: palette.isDark ? designAlpha(COLORS.night.ink, 0.16) : designAlpha(COLORS.night.text, 0.16),
-          backgroundColor: palette.isDark ? designAlpha(COLORS.night.ink, 0.05) : designAlpha(COLORS.night.text, 0.04),
-          opacity: isForeignRolePage ? 0.45 : pressed ? 0.72 : 1,
-        },
-      ]}
-    >
-      <Text style={[styles.linkChipText, { color: isForeignRolePage ? palette.ink3 : palette.ink2, fontFamily: FONT.serif }]} numberOfLines={1}>
-        {displayLabel}
-      </Text>
-    </ActionPressable>
+    <Tap accessibilityLabel={`跳转引用 ${displayLabel}`} disabled={isForeignRolePage} onPress={handlePress} hitSlop={6} style={styles.link}>
+      <T song bold size={18} lines={1}>{displayLabel}</T>
+    </Tap>
   );
 });
 
@@ -895,7 +860,6 @@ function ActionProposalCard({ block }: { block: ActionCardChatBlock }) {
       a.confirmCorrection === b.confirmCorrection &&
       a.dismissCorrection === b.dismissCorrection,
   );
-  const palette = useTheme();
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [demoHandled, setDemoHandled] = useState<'confirmed' | 'dismissed' | null>(null);
@@ -928,76 +892,21 @@ function ActionProposalCard({ block }: { block: ActionCardChatBlock }) {
   };
 
   return (
-    <View style={styles.actionWrap}>
-      <GlassSurface
-        borderRadius={26}
-        style={[
-          styles.actionCard,
-          !actionState.isAdmin && styles.actionCardReadonly,
-          {
-            borderColor: palette.isDark ? designAlpha(COLORS.night.ink, 0.14) : designAlpha(COLORS.night.text, 0.12),
-            backgroundColor: palette.isDark ? designAlpha(COLORS.night.panel, 0.56) : designAlpha(APP_COLORS.dayPanel, 0.84),
-          },
-        ]}
-      >
-        <View style={styles.actionRow}>
-          <Text style={[styles.actionBadgeText, { color: palette.ink2, fontFamily: FONT.serif }]}>主持提议</Text>
-          <Text style={[styles.actionLabel, { color: palette.ink, fontFamily: FONT.serif }]}>{block.label}</Text>
-          {!actionState.isAdmin ? (
-            <Text style={[styles.actionReadonly, { color: palette.ink3, fontFamily: FONT.serif }]}>仅管理员可确认</Text>
-          ) : (
-            <View style={styles.actionButtons}>
-              <ActionPressable
-                hitSlop={hitArea(36)}
-                accessibilityRole="button"
-                accessibilityLabel="忽略提案"
-                accessibilityState={{ disabled: busy || !canDismiss, busy }}
-                disabled={busy || !canDismiss}
-                onPress={() => void runAction('dismiss-correction')}
-                style={[
-                  styles.actionSecondaryBtn,
-                  {
-                    borderColor: palette.controlBorder,
-                    opacity: busy || !canDismiss ? 0.45 : 1,
-                  },
-                ]}
-              >
-                <Text style={[styles.actionSecondaryText, { color: palette.ink2, fontFamily: FONT.serif }]}>
-                  {demoHandled === 'dismissed' ? '已忽略' : '忽略'}
-                </Text>
-              </ActionPressable>
-
-              <ActionPressable
-                hitSlop={hitArea(36)}
-                accessibilityRole="button"
-                accessibilityLabel="确认提案"
-                accessibilityState={{ disabled: busy || !canConfirm, busy }}
-                disabled={busy || !canConfirm}
-                onPress={() => void runAction('confirm-correction')}
-                style={[
-                  styles.actionPrimaryBtn,
-                  {
-                    backgroundColor: palette.brass,
-                    opacity: busy || !canConfirm ? 0.45 : 1,
-                  },
-                ]}
-              >
-                <Text style={[styles.actionPrimaryText, { color: palette.on, fontFamily: FONT.serif }]}>
-                  {demoHandled === 'confirmed' ? '已确认' : '确认执行'}
-                </Text>
-              </ActionPressable>
-            </View>
-          )}
+    <View style={{ gap: 10, maxWidth: 760 }}>
+      <T song bold size={24} style={{ lineHeight: 36 }}>{block.label}</T>
+      {!actionState.isAdmin ? <T dim={2}>等管理员点头</T> : (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <Button accessibilityLabel="确认提案" label={demoHandled === 'confirmed' ? '已经照办' : '就这么办'} disabled={busy || !canConfirm} accessibilityState={{ disabled: busy || !canConfirm, busy }} onPress={() => void runAction('confirm-correction')} />
+          <TextTap accessibilityLabel="忽略提案" label={demoHandled === 'dismissed' ? '没采用' : '不用'} disabled={busy || !canDismiss} accessibilityState={{ disabled: busy || !canDismiss, busy }} onPress={() => void runAction('dismiss-correction')} />
         </View>
-      </GlassSurface>
-      {feedback ? (
-        <Text style={[styles.actionFeedback, { color: palette.ink2, fontFamily: FONT.serif }]}>{feedback}</Text>
-      ) : null}
+      )}
+      {!!feedback && <T dim={2}>{feedback}</T>}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  link: { minHeight: 40, justifyContent: 'center', borderBottomWidth: 3, borderBottomColor: MARK, alignSelf: 'flex-start' },
   audioClip: {
     gap: 3,
     maxWidth: '100%',

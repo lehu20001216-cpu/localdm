@@ -24,6 +24,7 @@ jest.mock('@shopify/react-native-skia', () => ({
   Skia: { PictureRecorder: jest.fn(), Paint: jest.fn(), Path: { Make: jest.fn() } },
 }));
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
+jest.mock('../src/screens/HoldToTalk', () => ({ HoldToTalkProvider: ({ children }: any) => children }));
 jest.mock('../src/theme/ThemeContext', () => ({ useTheme: () => mockTheme }));
 jest.mock('../src/screens/CardTitle', () => require('../src/screens/CardTitle.web'));
 jest.mock('../src/components/useKeyboardInset', () => ({ useKeyboardInset: () => ({ value: 0 }) }));
@@ -1097,7 +1098,7 @@ describe('Wave 2：Waiting / Lobby / Download / ReaderPort / ChatPort 容器接�
     expect(container.textContent).toContain('上一句私聊');
     expect(container.textContent).toContain('正在逐字回复');
     const input = container.querySelector<HTMLInputElement>('input');
-    expect(input?.placeholder).toContain('正在等待私聊回复，可先起草');
+    expect(input?.placeholder).toContain('可以先写下一句');
     const sendBtn = container.querySelector<HTMLButtonElement>('button[aria-label="发送"]');
     expect(sendBtn).not.toBeNull();
     await act(async () => sendBtn!.click());

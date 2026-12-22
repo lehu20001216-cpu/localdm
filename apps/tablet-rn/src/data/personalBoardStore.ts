@@ -1,3 +1,4 @@
+import { nextBoardSpot } from '../components/boardConstants';
 import { getPref, removePref, setPref } from './storage';
 import {
   buildIsolationScopeKey,
@@ -74,6 +75,7 @@ export type PersonalBoardCommand =
       entries: NotebookEntry[];
       strokes: BoardStroke[];
     }
+  | { kind: 'move-selection'; entries: Array<{ id: string; x: number; y: number }>; strokeIds: string[]; dx: number; dy: number }
   | { kind: 'update-entry-text'; entryId: string; fromText: string; toText: string }
   | {
       kind: 'delete-entry';
@@ -642,12 +644,12 @@ export class PersonalBoardStore {
   }): NotebookEntry | null {
     const trimmed = options.text.trim();
     if (!options.allowEmpty && !trimmed) return null;
-    const count = this.readerNotes.entries.length;
+    const spot = nextBoardSpot(resolveBoardEntriesWithLayout(this.readerNotes.entries).map((x) => x.frame), options.width ?? 300);
     const entry = this.readerNotes.addText(trimmed, options.page, options.phaseTitle ?? null, {
       sourceRoleId: options.sourceRoleId ?? this.scope.roleId,
       sourceLabel: options.sourceLabel ?? (options.page > 0 ? formatRolePageSourceLabel(options.page) : null),
-      boardX: options.x ?? 40 + (count % 2) * 24,
-      boardY: options.y ?? 48 + (count % 6) * 220,
+      boardX: options.x ?? spot.x,
+      boardY: options.y ?? spot.y,
       boardW: options.width ?? (options.autoWidth ? 180 : 272),
       boardH: options.height ?? (options.autoWidth ? 60 : 108),
       boardAutoWidth: options.autoWidth ?? false,
@@ -669,15 +671,15 @@ export class PersonalBoardStore {
     width?: number;
     height?: number;
   }): NotebookEntry | null {
-    const count = this.readerNotes.entries.length;
+    const spot = nextBoardSpot(resolveBoardEntriesWithLayout(this.readerNotes.entries).map((x) => x.frame), options.width ?? 300);
     const entry = this.readerNotes.addBoardCardEntry({
       cardId: options.cardId,
       sourceLabel: options.sourceLabel ?? options.cardId,
       sourcePage: options.sourcePage ?? 0,
       sourceRoleId: options.sourceRoleId ?? this.scope.roleId,
       phaseTitle: options.phaseTitle ?? null,
-      boardX: options.x ?? 40 + (count % 2) * 24,
-      boardY: options.y ?? 48 + (count % 6) * 220,
+      boardX: options.x ?? spot.x,
+      boardY: options.y ?? spot.y,
       boardW: options.width ?? 186,
       boardH: options.height ?? 240,
     });
@@ -929,7 +931,7 @@ export class PersonalBoardStore {
     width?: number;
     height?: number;
   }): NotebookEntry | null {
-    const count = this.readerNotes.entries.length;
+    const spot = nextBoardSpot(resolveBoardEntriesWithLayout(this.readerNotes.entries).map((x) => x.frame), options.width ?? 300);
     const entry = this.readerNotes.addCaptureNote({
       page: options.page,
       imageDataUri: options.imageDataUri,
@@ -937,8 +939,8 @@ export class PersonalBoardStore {
       sourceRoleId: options.sourceRoleId ?? this.scope.roleId,
       sourceLabel: options.sourceLabel ?? (options.page > 0 ? formatRolePageSourceLabel(options.page) : '截取片段'),
       phaseTitle: options.phaseTitle ?? null,
-      boardX: options.x ?? 40 + (count % 2) * 24,
-      boardY: options.y ?? 48 + (count % 6) * 220,
+      boardX: options.x ?? spot.x,
+      boardY: options.y ?? spot.y,
       boardW: options.width ?? 300,
       boardH: options.height ?? 148,
     });
@@ -985,6 +987,35 @@ export class PersonalBoardStore {
       boundStrokeIds,
     });
     return true;
+  }
+
+  /** 框起来的一起挪，算一步。贴图上绑着的字也跟着走。 */
+  moveSelection(selection: { entryIds: readonly string[]; strokeIds: readonly string[] }, dx: number, dy: number): boolean {
+    const rdx = Math.round(dx);
+    const rdy = Math.round(dy);
+    const ids = new Set(selection.entryIds);
+    const entries = resolveBoardEntriesWithLayout(this.readerNotes.entries)
+      .filter((item) => ids.has(item.entry.id))
+      .map(({ entry, frame }) => ({ id: entry.id, x: frame.x, y: frame.y }));
+    const picked = new Set(selection.strokeIds);
+    const strokeIds = this._strokes
+      .filter((s) => picked.has(s.id) || (s.boundEntryId && ids.has(s.boundEntryId)))
+      .map((s) => s.id);
+    if ((rdx === 0 && rdy === 0) || (entries.length === 0 && strokeIds.length === 0)) return false;
+    const cmd = { kind: 'move-selection' as const, entries, strokeIds, dx: rdx, dy: rdy };
+    this.applyMoveSelection(cmd, true);
+    this.pushCommand(cmd);
+    return true;
+  }
+
+  private applyMoveSelection(cmd: Extract<PersonalBoardCommand, { kind: 'move-selection' }>, forward: boolean): void {
+    for (const e of cmd.entries) {
+      this.readerNotes.updateEntry(e.id, { boardX: forward ? e.x + cmd.dx : e.x, boardY: forward ? e.y + cmd.dy : e.y });
+    }
+    const ids = new Set(cmd.strokeIds);
+    const sign = forward ? 1 : -1;
+    this._strokes = this._strokes.map((s) => (ids.has(s.id) ? translateBoardStroke(s, cmd.dx * sign, cmd.dy * sign) : s));
+    this.persistStrokes();
   }
 
   updateEntryText(entryId: string, nextText: string): boolean {
@@ -1096,6 +1127,10 @@ export class PersonalBoardStore {
         }
         break;
       }
+      case 'move-selection': {
+        this.applyMoveSelection(cmd, false);
+        break;
+      }
       case 'resize-entry': {
         this.readerNotes.updateEntry(cmd.entryId, {
           boardX: cmd.from.x,
@@ -1183,6 +1218,10 @@ export class PersonalBoardStore {
           this._strokes = this._strokes.map((s) => (idSet.has(s.id) ? translateBoardStroke(s, dx, dy) : s));
           this.persistStrokes();
         }
+        break;
+      }
+      case 'move-selection': {
+        this.applyMoveSelection(cmd, true);
         break;
       }
       case 'resize-entry': {

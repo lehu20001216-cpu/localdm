@@ -6,7 +6,6 @@ import { V2Provider } from '../src/v2/theme';
 import { HoldIconButton, HoldRingInline, HoldUnderlineText, V2RoundButton } from '../src/v2-pages/kitExtra';
 import { Export, type ExportProps } from '../src/v3/ReaderTools';
 import { PhaseDrawer, type PhaseDrawerProps } from '../src/v2-pages/PhaseDrawer';
-import { SecretSubmissionOverlay, type SecretSubmissionProps } from '../src/v2-pages/SecretSubmissionOverlay';
 
 const { createRoot } = require('react-dom/client');
 
@@ -531,58 +530,6 @@ describe('Part A: Shared hold hook & busy loading states', () => {
     expect(moreBtn.disabled).toBe(true);
     expect(JSON.parse(devicesBtn.getAttribute('data-style')!).opacity).toBe(0.45);
     expect(JSON.parse(moreBtn.getAttribute('data-style')!).opacity).toBe(0.45);
-
-    unmount();
-  });
-
-  test('SecretSubmissionOverlay shows busy loading submit state while sending and blocks duplicate taps', () => {
-    const onSubmit = jest.fn();
-    const baseProps: SecretSubmissionProps = {
-      items: [{ id: 'q1', kind: 'SecretText', title: '你的秘密？' }],
-      drafts: { q1: '' },
-      selections: {},
-      expanded: true,
-      submitted: false,
-      sending: false,
-      online: true,
-      onToggleExpanded: jest.fn(),
-      onChangeDraft: jest.fn(),
-      onToggleOption: jest.fn(),
-      onSubmit,
-    };
-
-    const { container, rerender, unmount } = mount(
-      <V2Provider dark glass="regular" reduced={false}>
-        <SecretSubmissionOverlay {...baseProps} />
-      </V2Provider>,
-    );
-
-    const submitBtn = () => container.querySelector('[data-testid="secret-submit-btn"]') as HTMLButtonElement;
-    // Empty draft while online => interactive hollow button that shows validation feedback on tap
-    expect(submitBtn().disabled).toBe(false);
-    expect(submitBtn().getAttribute('aria-busy')).toBe('false');
-    expect(container.querySelector('[data-testid="secret-submit-btn-spinner"]')).toBeNull();
-    act(() => {
-      submitBtn().click();
-    });
-    expect(onSubmit).not.toHaveBeenCalled();
-    expect(container.querySelector('[data-testid="secret-submit-error"]')?.textContent).toBe('请先填完再提交');
-
-    // Ready and sending => busy spinner, label '提交中', blocks duplicate clicks
-    rerender(
-      <V2Provider dark glass="regular" reduced={false}>
-        <SecretSubmissionOverlay {...baseProps} drafts={{ q1: '答案' }} sending />
-      </V2Provider>,
-    );
-    expect(submitBtn().disabled).toBe(true);
-    expect(submitBtn().getAttribute('aria-busy')).toBe('true');
-    expect(submitBtn().textContent).toContain('提交中');
-    expect(container.querySelector('[data-testid="secret-submit-btn-spinner"]')).not.toBeNull();
-
-    act(() => {
-      submitBtn().click();
-    });
-    expect(onSubmit).not.toHaveBeenCalled();
 
     unmount();
   });

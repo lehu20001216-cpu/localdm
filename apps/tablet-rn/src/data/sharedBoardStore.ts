@@ -1,3 +1,4 @@
+import { nextBoardSpot } from '../components/boardConstants';
 import { getPref, setPref } from './storage';
 import {
   buildIsolationScopeKey,
@@ -942,12 +943,13 @@ export class SharedBoardStore {
     const roleId = this.currentRoleId;
     if (!roleId) return null;
     const now = Date.now();
+    const spot = nextBoardSpot(this.elementsList, params.width ?? 240);
     const element: SharedBoardElement = {
       id: makeObjectId('sb-text'),
       kind: 'text',
       authorRoleId: roleId,
-      x: params.x ?? 220 + (this.elementsList.length % 4) * 44,
-      y: params.y ?? 220 + (this.elementsList.length % 5) * 36,
+      x: params.x ?? spot.x,
+      y: params.y ?? spot.y,
       width: params.width ?? (params.autoWidth ? 160 : 240),
       height: params.height ?? (params.autoWidth ? 56 : 110),
       autoWidth: params.autoWidth ?? false,
@@ -976,12 +978,13 @@ export class SharedBoardStore {
     const roleId = this.currentRoleId;
     if (!roleId) return null;
     const now = Date.now();
+    const spot = nextBoardSpot(this.elementsList, params.width ?? 240);
     const element: SharedBoardElement = {
       id: makeObjectId('sb-sticker'),
       kind: 'sticker',
       authorRoleId: roleId,
-      x: params.x ?? 260 + (this.elementsList.length % 4) * 38,
-      y: params.y ?? 180 + (this.elementsList.length % 4) * 34,
+      x: params.x ?? spot.x,
+      y: params.y ?? spot.y,
       width: Math.min(340, Math.max(160, params.width ?? 240)),
       height: Math.min(260, Math.max(100, params.height ?? 160)),
       imageDataUri: params.imageDataUri,
@@ -1007,12 +1010,13 @@ export class SharedBoardStore {
     const roleId = this.currentRoleId;
     if (!roleId || !params.cardId.trim()) return null;
     const now = Date.now();
+    const spot = nextBoardSpot(this.elementsList, params.width ?? 186);
     const element: SharedBoardElement = {
       id: makeObjectId('sb-card'),
       kind: 'card',
       authorRoleId: roleId,
-      x: params.x ?? 180 + (this.elementsList.length % 4) * 46,
-      y: params.y ?? 190 + (this.elementsList.length % 4) * 32,
+      x: params.x ?? spot.x,
+      y: params.y ?? spot.y,
       width: params.width ?? 186,
       height: params.height ?? 254,
       cardId: params.cardId.trim(),
