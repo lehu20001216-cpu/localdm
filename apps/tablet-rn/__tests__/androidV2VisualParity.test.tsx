@@ -185,8 +185,6 @@ import { V2Provider, useV2 } from '../src/v2/theme';
 import { Dialog, Icon } from '../src/v2/kit';
 import { Frame } from '../src/v2/Frame';
 import { ClueZoom } from '../src/v2/ClueZoom';
-import { PenToolbar } from '../src/v2-pages/PenToolbar';
-import { ReaderView } from '../src/v2-pages/ReaderView';
 import { ChatCore } from '../src/v2-pages/ChatCore';
 import { ExtraIcon } from '../src/v2-pages/icons';
 
@@ -243,27 +241,14 @@ describe('Android v2 Visual & System Parity', () => {
     expect(navPlugin[1]).toMatchObject({ hidden: true, style: 'auto', enforceContrast: false });
   }));
 
-  test('hardware back closes Dialog, PenToolbar, ClueZoom, and ChatCore mention/plus overlays by priority', withDom(async (container, root) => {
+  test('hardware back closes Dialog and ClueZoom overlays by priority', withDom(async (container, root) => {
     const closeDialog = jest.fn();
-    const closePen = jest.fn();
     const closeZoom = jest.fn();
 
     await act(async () => {
       root.render(
         <V2Provider dark glass="regular" reduced>
           <AndroidSystemUi />
-          <PenToolbar
-            visible
-            tool="pen"
-            color="#121715"
-            canUndo={false}
-            canRedo={false}
-            onChangeTool={jest.fn()}
-            onChangeColor={jest.fn()}
-            onUndo={jest.fn()}
-            onRedo={jest.fn()}
-            onClose={closePen}
-          />
           <Dialog title="确认" body="正文" onClose={closeDialog}>
             <span>ok</span>
           </Dialog>
@@ -292,23 +277,11 @@ describe('Android v2 Visual & System Parity', () => {
     expect(closeZoom).toHaveBeenCalledTimes(1);
     expect(closeDialog).not.toHaveBeenCalled();
 
-    // Unmount ClueZoom -> Dialog (priority 60) intercepts before PenToolbar (priority 50)
+    // Unmount ClueZoom -> Dialog (priority 60) intercepts
     await act(async () => {
       root.render(
         <V2Provider dark glass="regular" reduced>
           <AndroidSystemUi />
-          <PenToolbar
-            visible
-            tool="pen"
-            color="#121715"
-            canUndo={false}
-            canRedo={false}
-            onChangeTool={jest.fn()}
-            onChangeColor={jest.fn()}
-            onUndo={jest.fn()}
-            onRedo={jest.fn()}
-            onClose={closePen}
-          />
           <Dialog title="确认" body="正文" onClose={closeDialog}>
             <span>ok</span>
           </Dialog>
@@ -319,31 +292,6 @@ describe('Android v2 Visual & System Parity', () => {
       expect(triggerAndroidBack()).toBe(true);
     });
     expect(closeDialog).toHaveBeenCalledTimes(1);
-
-    // Unmount Dialog -> PenToolbar (priority 50) intercepts
-    await act(async () => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <AndroidSystemUi />
-          <PenToolbar
-            visible
-            tool="pen"
-            color="#121715"
-            canUndo={false}
-            canRedo={false}
-            onChangeTool={jest.fn()}
-            onChangeColor={jest.fn()}
-            onUndo={jest.fn()}
-            onRedo={jest.fn()}
-            onClose={closePen}
-          />
-        </V2Provider>,
-      );
-    });
-    await act(async () => {
-      expect(triggerAndroidBack()).toBe(true);
-    });
-    expect(closePen).toHaveBeenCalledTimes(1);
   }));
 
   test('ChatCore drops bottom-nav gap and hides bottom nav on Android adjustResize IME, and dismisses mention bar on back', withDom(async (container, root) => {
@@ -422,72 +370,6 @@ describe('Android v2 Visual & System Parity', () => {
     const dockClosed = JSON.parse(container.querySelector('[data-testid="chat-bottom-dock"]')!.getAttribute('data-style')!);
     expect(dockClosed.bottom).toBe(80);
     expect(container.querySelector('[data-testid="nav-say"]')).not.toBeNull();
-  }));
-
-  test('ReaderView wires PenToolbar onClose so Android hardware back closes the open pen toolbar', withDom(async (container, root) => {
-    const onTogglePenBar = jest.fn();
-    const renderReader = (penBarOpen: boolean) => (
-      <V2Provider dark glass="regular" reduced>
-        <AndroidSystemUi />
-        <ReaderView
-          section="book"
-          frame={{
-            onSection: jest.fn(),
-            fresh: [],
-            seat: { name: '林晚', avatar: null, admin: false },
-            onSeat: jest.fn(),
-            onDevices: jest.fn(),
-            phase: { number: 1, name: '开场' },
-            onPhase: jest.fn(),
-            network: 'online',
-            onReconnect: jest.fn(),
-            onSettings: jest.fn(),
-          }}
-          pages={[{ index: 0, pageNum: 1, source: null }]}
-          currentIndex={0}
-          onChangeIndex={jest.fn()}
-          openedPages={1}
-          layout="orig"
-          onChangeLayout={jest.fn()}
-          paperTone="orig"
-          flipMode="swipe"
-          strokesByKey={{}}
-          penTool="pen"
-          penColor="#121715"
-          penBarOpen={penBarOpen}
-          fingerWriting={false}
-          canUndo={false}
-          canRedo={false}
-          onTogglePenBar={onTogglePenBar}
-          onChangePenTool={jest.fn()}
-          onChangePenColor={jest.fn()}
-          onCommitStroke={jest.fn()}
-          onEraseAt={jest.fn()}
-          onUndo={jest.fn()}
-          onRedo={jest.fn()}
-          onClearPage={jest.fn()}
-        />
-      </V2Provider>
-    );
-
-    await act(async () => {
-      root.render(renderReader(true));
-    });
-    expect(container.querySelector('[data-testid="pen-toolbar"]')).not.toBeNull();
-
-    await act(async () => {
-      expect(triggerAndroidBack()).toBe(true);
-    });
-    expect(onTogglePenBar).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      root.render(renderReader(false));
-    });
-    expect(container.querySelector('[data-testid="pen-toolbar"]')).toBeNull();
-    await act(async () => {
-      expect(triggerAndroidBack()).toBe(false);
-    });
-    expect(onTogglePenBar).toHaveBeenCalledTimes(1);
   }));
 
   test('ChatCore closes attachment sheet (priority 60) before @ mention bar (priority 55) on Android hardware back', withDom(async (container, root) => {

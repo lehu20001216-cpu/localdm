@@ -72,6 +72,8 @@ export interface NativePencilCanvasProps {
   dismissEnabled?: boolean;
   showToolPicker?: boolean;
   interactive?: boolean;
+  /** 仅渲染透明笔迹层，不画底图也不显示缺图占位（供 v3 ReaderPage 的 ink.still / ink.canvas 使用） */
+  inkOnly?: boolean;
   contentFit?: 'cover' | 'contain';
   aspectRatio?: number;
   containerWidth?: number;
@@ -118,6 +120,7 @@ export function NativePencilCanvas({
   dismissEnabled = false,
   showToolPicker = false,
   interactive = true,
+  inkOnly = false,
   contentFit = 'cover',
   aspectRatio,
   containerWidth = 0,
@@ -234,8 +237,8 @@ export function NativePencilCanvas({
   if (NativePencilView) {
     const NativeComp = NativePencilView;
     return (
-      <View style={styles.fill} pointerEvents={interactive ? 'auto' : 'none'}>
-        {!backgroundStyle && hasVisibleNativePlaceholder ? (
+      <View style={[styles.fill, inkOnly ? { backgroundColor: 'transparent' } : null]} pointerEvents={interactive ? 'auto' : 'none'}>
+        {!inkOnly && !backgroundStyle && hasVisibleNativePlaceholder ? (
           <NightFilterImage
             source={placeholderSource ?? null}
             nightMode={nightMode}
@@ -245,16 +248,16 @@ export function NativePencilCanvas({
             onImageSize={onImageSize}
             style={StyleSheet.absoluteFill}
           />
-        ) : !backgroundStyle && !imageUrl ? (
+        ) : !inkOnly && !backgroundStyle && !imageUrl ? (
           renderMissingPageFallback(isNativeSourceFailed)
         ) : null}
         <NativeComp
-          style={StyleSheet.absoluteFill}
+          style={[StyleSheet.absoluteFill, inkOnly ? { backgroundColor: 'transparent' } : null]}
           sessionKey={sessionKey}
           roleId={roleId}
           pageKey={pageKey}
-          imageUrl={imageUrl ?? ''}
-          placeholderUrl={placeholderUrl ?? ''}
+          imageUrl={inkOnly ? '' : (imageUrl ?? '')}
+          placeholderUrl={inkOnly ? '' : (placeholderUrl ?? '')}
           deviceHeader={deviceHeader ?? ''}
           secretHeader={secretHeader ?? ''}
           backgroundStyle={backgroundStyle ?? ''}
@@ -338,7 +341,7 @@ export function NativePencilCanvas({
       pointerEvents={interactive ? 'auto' : 'none'}
       onLayout={!backgroundStyle ? handleLayout : undefined}
     >
-      {backgroundStyle ? (
+      {inkOnly ? null : backgroundStyle ? (
         <DraftPaperPattern styleType={backgroundStyle} isDark={palette.isDark} />
       ) : hasVisibleFallbackPlaceholder ? (
         <NightFilterImage

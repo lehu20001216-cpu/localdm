@@ -9,7 +9,6 @@ import { ConnectView } from '../src/v2-pages/ConnectView';
 import { DownloadView } from '../src/v2-pages/DownloadView';
 import { LobbyView } from '../src/v2-pages/LobbyView';
 import { PhaseDrawer } from '../src/v2-pages/PhaseDrawer';
-import { ReaderView } from '../src/v2-pages/ReaderView';
 import { WaitingView, RECONNECT_STALL_MS } from '../src/v2-pages/WaitingView';
 import { DownloadBannerPill, PageDots } from '../src/v2-pages/kitExtra';
 
@@ -393,50 +392,6 @@ describe('WCAG 2.2 P2: Landmarks, Skip Link, and ScreenHeading', () => {
     });
     expect(doc.querySelector('[data-testid="chat-screen-heading"]')?.getAttribute('aria-level')).toBe('1');
     expect(doc.querySelector('[data-testid="chat-screen-heading"]')?.textContent).toBe('私聊 · 主持人');
-
-    // 6. ReaderView (main stage h1 + zoom h2 + jump h2)
-    const pages = [
-      { index: 0, pageNum: 0, isCover: true, source: null },
-      { index: 1, pageNum: 1, source: null },
-    ];
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <ReaderView
-            section="book"
-            frame={BASE_FRAME}
-            pages={pages}
-            currentIndex={1}
-            onChangeIndex={jest.fn()}
-            openedPages={1}
-            layout="orig"
-            onChangeLayout={jest.fn()}
-            paperTone="orig"
-            flipMode="swipe"
-            strokesByKey={{}}
-            penTool="pen"
-            penColor="#121715"
-            penBarOpen={false}
-            fingerWriting={false}
-            canUndo={false}
-            canRedo={false}
-            onTogglePenBar={jest.fn()}
-            onChangePenTool={jest.fn()}
-            onChangePenColor={jest.fn()}
-            onCommitStroke={jest.fn()}
-            onEraseAt={jest.fn()}
-            onUndo={jest.fn()}
-            onRedo={jest.fn()}
-            onClearPage={jest.fn()}
-            zoomIndex={1}
-            jumpOpen
-          />
-        </V2Provider>,
-      );
-    });
-    expect(doc.querySelector('[data-testid="reader-screen-heading"]')?.getAttribute('aria-level')).toBe('1');
-    expect(doc.querySelector('[data-testid="reader-zoom-heading"]')?.getAttribute('aria-level')).toBe('2');
-    expect(doc.querySelector('[data-testid="reader-jump-heading"]')?.getAttribute('aria-level')).toBe('2');
   }));
 });
 

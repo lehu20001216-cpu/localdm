@@ -9,6 +9,15 @@ let mockApp: Record<string, any>;
 let mockTheme: Record<string, any>;
 let mockWindow = { width: 820, height: 1180 };
 
+jest.mock('expo-audio', () => ({
+  createAudioPlayer: jest.fn(() => ({ play: jest.fn(), pause: jest.fn(), seekTo: jest.fn(), remove: jest.fn() })),
+  setAudioModeAsync: jest.fn(async () => {}),
+}));
+jest.mock('@shopify/react-native-skia', () => ({
+  Canvas: () => null,
+  Picture: () => null,
+  Skia: { PictureRecorder: jest.fn(), Paint: jest.fn(), Path: { Make: jest.fn() } },
+}));
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
 jest.mock('../src/theme/ThemeContext', () => ({ useTheme: () => mockTheme }));
 jest.mock('../src/screens/CardTitle', () => require('../src/screens/CardTitle.web'));
@@ -106,7 +115,7 @@ jest.mock('react-native-gesture-handler', () => {
     const obj: Record<string, unknown> = {};
     for (const k of [
       'enabled', 'minDistance', 'activeOffsetX', 'activeOffsetY', 'failOffsetX', 'failOffsetY',
-      'maxPointers', 'onTouchesDown', 'maxDuration', 'onBegin', 'onStart', 'onUpdate', 'onEnd', 'onFinalize',
+      'maxPointers', 'onTouchesDown', 'maxDuration', 'maxDistance', 'numberOfTaps', 'onBegin', 'onStart', 'onUpdate', 'onEnd', 'onFinalize',
     ]) {
       obj[k] = () => obj;
     }
@@ -114,7 +123,7 @@ jest.mock('react-native-gesture-handler', () => {
   };
   return {
     GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
-    Gesture: { Pan: chain, Pinch: chain, Tap: chain, LongPress: chain, Simultaneous: () => ({}), Exclusive: () => ({}) },
+    Gesture: { Pan: chain, Pinch: chain, Tap: chain, LongPress: chain, Simultaneous: () => ({}), Exclusive: () => ({}), Race: () => ({}) },
   };
 });
 jest.mock('react-native-reanimated', () => {
@@ -124,10 +133,11 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, Text: AnimatedView, createAnimatedComponent: (c: unknown) => c },
-    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}), ease: () => ({}) },
+    Easing: { bezier: () => ({}), inOut: () => ({}), out: () => ({}), in: () => ({}), cubic: () => 0, quad: () => 0, linear: () => ({}), ease: () => ({}) },
     ReduceMotion: { Never: 'never', System: 'system', Always: 'always' },
     Extrapolation: { CLAMP: 'clamp' },
     useSharedValue: (v: number) => React.useRef({ value: v }).current,
+    useDerivedValue: (fn: () => unknown) => ({ value: typeof fn === 'function' ? fn() : 0 }),
     useAnimatedStyle: () => ({}),
     useAnimatedProps: () => ({}),
     useAnimatedReaction: () => {},
@@ -366,19 +376,25 @@ function makeApp(overrides: Record<string, unknown> = {}) {
 
 const dummyReaderBinding: ReaderBinding = {
   pageKind: 'role',
-  stage: null,
+  scopeKey: 'test:role',
   displayPage: 1,
   pageCount: 2,
+  openedPages: 2,
   cover: null,
   hasCover: false,
+  pageAspectRatio: 1 / 1.414,
   onNavigate: () => {},
-  onUnseal: () => {},
+  onOpen: () => {},
+  stop: null,
+  opening: false,
+  meteorPage: null,
+  flash: null,
   jumpOpen: false,
   onJump: () => {},
   penOpen: false,
   onPen: () => {},
-  onSpread: () => {},
   tip: null,
+  showTip: () => {},
   dismiss: () => {},
 };
 

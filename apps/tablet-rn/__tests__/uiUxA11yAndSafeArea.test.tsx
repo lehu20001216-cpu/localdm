@@ -79,7 +79,7 @@ jest.mock('react-native-svg', () => {
 jest.mock('react-native-gesture-handler', () => {
   const chain = (): Record<string, unknown> => {
     const obj: Record<string, unknown> = {};
-    for (const k of ['enabled', 'minDistance', 'activeOffsetX', 'failOffsetY', 'maxPointers', 'onTouchesDown', 'maxDuration', 'onBegin', 'onStart', 'onUpdate', 'onEnd', 'onFinalize']) {
+    for (const k of ['enabled', 'minDistance', 'activeOffsetX', 'failOffsetY', 'maxPointers', 'numberOfTaps', 'onTouchesDown', 'maxDuration', 'onBegin', 'onStart', 'onUpdate', 'onEnd', 'onFinalize']) {
       obj[k] = () => obj;
     }
     return obj;
@@ -90,7 +90,7 @@ jest.mock('react-native-gesture-handler', () => {
       Pan: chain,
       Pinch: chain,
       Tap: chain,
-      Simultaneous: () => ({}),
+      Race: (...args: unknown[]) => args, Exclusive: (...args: unknown[]) => args, Simultaneous: () => ({}),
     },
   };
 });
@@ -110,10 +110,11 @@ jest.mock('react-native-reanimated', () => {
       Text: AnimatedText,
       createAnimatedComponent: (comp: unknown) => comp,
     },
-    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
+    Easing: { out: () => () => 0, cubic: () => 0, bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
     ReduceMotion: { Never: 'never', Always: 'always', System: 'system' },
     Extrapolation: { CLAMP: 'clamp' },
     useSharedValue: (v: number) => React.useRef({ value: v }).current,
+    useDerivedValue: (f: () => unknown) => ({ value: f() }),
     useAnimatedStyle: (fn: () => Record<string, unknown>) => {
       try {
         return fn();
@@ -659,7 +660,7 @@ for (const n of [3,5,12]) {
     await act(async()=>button('rolepick-change-pc-btn').click());
     expect(disconnect).toHaveBeenCalledTimes(1);
     await act(async()=>button('tool-settings-btn').click());
-    expect(container.textContent).toContain('阅读设置');
+    expect(container.textContent).toContain('看着舒服点');
   }));
 }
 
@@ -750,7 +751,7 @@ test('入座按住提前松手不认领，按满只提交一次，确认前不�
     expect(container.textContent).toContain('已入座，等其他人');
     expect(button('seat-skip')).toBeTruthy();
     await act(async()=>button('tool-settings-btn').click());
-    expect(container.textContent).toContain('阅读设置');
+    expect(container.textContent).toContain('看着舒服点');
   } finally {jest.useRealTimers();}
 }));
 

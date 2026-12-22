@@ -3,10 +3,19 @@ import { JSDOM } from 'jsdom';
 import { AppState } from '../src/data/appState';
 import { parseRoleReadingStagePlan } from '../src/data/models';
 import { V2Provider } from '../src/v2/theme';
-import { ReaderView, type ReaderPageItem, type ReaderViewProps } from '../src/v2-pages/ReaderView';
+import { ReaderPage, type ReaderPageProps } from '../src/v3/ReaderPage';
 
 const { createRoot } = require('react-dom/client');
 
+jest.mock('expo-audio', () => ({
+  createAudioPlayer: jest.fn(() => ({ play: jest.fn(), pause: jest.fn(), seekTo: jest.fn(), remove: jest.fn() })),
+  setAudioModeAsync: jest.fn(async () => {}),
+}));
+jest.mock('@shopify/react-native-skia', () => ({
+  Canvas: () => null,
+  Picture: () => null,
+  Skia: { PictureRecorder: jest.fn(), Paint: jest.fn(), Path: { Make: jest.fn() } },
+}));
 jest.mock('@react-native-masked-view/masked-view', () => {
   const React = require('react');
   return {
@@ -65,25 +74,13 @@ jest.mock('react-native-svg', () => {
     Polyline: shape,
     Rect: shape,
     Defs: box,
+    LinearGradient: box,
     RadialGradient: box,
     Stop: shape,
   };
 });
 jest.mock('react-native-gesture-handler', () => {
-  const chain = (): any => ({
-    enabled: () => chain(),
-    activeOffsetX: () => chain(),
-    failOffsetY: () => chain(),
-    maxPointers: () => chain(),
-    minDistance: () => chain(),
-    maxDuration: () => chain(),
-    maxDistance: () => chain(),
-    onTouchesDown: () => chain(),
-    onStart: () => chain(),
-    onUpdate: () => chain(),
-    onEnd: () => chain(),
-    onFinalize: () => chain(),
-  });
+  const chain = (): any => new Proxy({}, { get: () => () => chain() });
   return {
     PointerType: { TOUCH: 0, STYLUS: 1, MOUSE: 2 },
     GestureHandlerRootView: ({ children }: { children?: React.ReactNode }) => children ?? null,
@@ -93,8 +90,9 @@ jest.mock('react-native-gesture-handler', () => {
       Pinch: () => chain(),
       Tap: () => chain(),
       LongPress: () => chain(),
-      Simultaneous: () => ({}),
-      Race: () => ({}),
+      Simultaneous: () => chain(),
+      Exclusive: () => chain(),
+      Race: () => chain(),
     },
   };
 });
@@ -106,14 +104,16 @@ jest.mock('react-native-reanimated', () => {
     __esModule: true,
     default: { View: ViewComp, createAnimatedComponent: (C: any) => C },
     useSharedValue: (v: any) => ({ value: v }),
+    useDerivedValue: (fn: any) => ({ value: typeof fn === 'function' ? fn() : 0 }),
     useAnimatedStyle: (fn: any) => (typeof fn === 'function' ? fn() : {}),
     withTiming: (v: any) => v,
     withSpring: (v: any) => v,
     withRepeat: (v: any) => v,
     withDelay: (_d: any, v: any) => v,
     withSequence: (...args: any[]) => args[args.length - 1],
+    cancelAnimation: () => {},
     runOnJS: (fn: any) => fn,
-    Easing: { bezier: () => (t: number) => t, linear: (t: number) => t, out: (f: any) => f, inOut: (f: any) => f },
+    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, out: () => () => 0, in: () => () => 0, cubic: () => 0, quad: () => 0, ease: () => 0 },
     Extrapolation: { CLAMP: 'clamp' },
     interpolate: (v: number) => v,
   };
@@ -162,17 +162,18 @@ jest.mock('react-native', () => {
   };
 });
 
-function createPages(count: number): ReaderPageItem[] {
+function createLeaves(count: number): ReaderPageProps['leaves'] {
   return Array.from({ length: count }, (_, idx) => ({
-    index: idx,
-    pageNum: idx + 1,
+    key: `p${idx + 1}`,
+    num: idx + 1,
     source: null,
+    aspect: 1 / 1.414,
   }));
 }
 
-function baseReaderProps(overrides: Partial<ReaderViewProps> = {}): ReaderViewProps {
+function baseReaderProps(overrides: Partial<ReaderPageProps> = {}): ReaderPageProps {
   return {
-    section: 'book',
+    kind: 'role',
     frame: {
       fresh: [],
       availableSections: ['book', 'cards', 'talk', 'whisper'],
@@ -186,35 +187,49 @@ function baseReaderProps(overrides: Partial<ReaderViewProps> = {}): ReaderViewPr
       onReconnect: () => {},
       onSettings: () => {},
     },
-    pages: createPages(8),
-    displayTotalPages: 8,
-    currentIndex: 0,
-    onChangeIndex: () => {},
-    openedPages: 1,
-    layout: 'orig',
-    onChangeLayout: () => {},
-    paperTone: 'orig',
-    flipMode: 'swipe',
-    strokesByKey: {},
-    penTool: 'pen',
-    penColor: '#111111',
-    penBarOpen: false,
-    fingerWriting: false,
-    canUndo: false,
-    canRedo: false,
-    onTogglePenBar: () => {},
-    onChangePenTool: () => {},
-    onChangePenColor: () => {},
-    onCommitStroke: () => {},
-    onEraseAt: () => {},
-    onUndo: () => {},
-    onRedo: () => {},
-    onClearPage: () => {},
+    leaves: createLeaves(8),
+    ratio: 1 / 1.414,
+    index: 0,
+    onIndex: () => {},
+    opened: 1,
+    onOpen: () => {},
+    two: false,
+    tone: 'orig',
+    swap: false,
+    tapToFlip: false,
+    trim: false,
+    ink: { still: () => null },
+    pen: {
+      on: false,
+      onToggle: () => {},
+      system: false,
+      kind: 'pen',
+      onKind: () => {},
+      color: 'ink',
+      onColor: () => {},
+      width: 0.4,
+      onWidth: () => {},
+      finger: false,
+      onFinger: () => {},
+    },
+    jump: {
+      open: false,
+      onOpen: () => {},
+    },
+    chapters: [],
+    notes: {
+      notes: [],
+      num: 1,
+      draft: '',
+      onDraft: () => {},
+      onAdd: () => {},
+      onRemove: () => {},
+    },
     ...overrides,
   };
 }
 
-describe('AI 停读点与一键批量拆封（AppState + ReaderView）', () => {
+describe('AI 停读点与一键批量拆封（AppState + v3 ReaderPage）', () => {
   test('AppState 一键拆封本阶段并严守停读点反越界红线（含单页拆封）', async () => {
     const app = new AppState();
     app.rolePageCount = 8;
@@ -266,122 +281,47 @@ describe('AI 停读点与一键批量拆封（AppState + ReaderView）', () => {
     expect(app.openedPages).toBe(5);
   });
 
-  test.skip('ReaderView 阅读页与跳页总览展示一键拆封按钮，本阶段拆完后隐藏按钮并显示已拆封提示', () => {
+  test('v3 ReaderPage 停读点展示停读提示与一键拆封入口，stop 为 null 时恢复常规环节名', () => {
     const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
     (globalThis as any).window = dom.window;
     (globalThis as any).document = dom.window.document;
     const container = dom.window.document.getElementById('root')!;
     const root = createRoot(container);
 
-    const onUnsealStage = jest.fn();
+    const onOpenAll = jest.fn();
 
-    // 1. 未拆完本阶段：显示「一键拆封本阶段（至第 4 页）」按钮并可点击
+    // 1. 未拆完本阶段：顶栏展示停读提示「读到第 4 页停下」，翻到未拆页时透出批量拆封入口
     act(() => {
       root.render(
         <V2Provider dark={false} glass="solid" reduced>
-          <ReaderView
+          <ReaderPage
             {...baseReaderProps({
-              openedPages: 1,
-              stageUnseal: {
-                stageLabel: '第一幕',
-                displayEndPage: 4,
-                completed: false,
-                hasNextStage: true,
-                onUnsealStage,
-              },
+              index: 1,
+              opened: 1,
+              stop: { num: 4, onOpenAll },
             })}
           />
         </V2Provider>,
       );
     });
+    expect(container.textContent).toContain('读到第 4 页停下');
 
-    const btn = container.querySelector('[data-testid="reader-stage-unseal-btn"]') as HTMLButtonElement | null;
-    expect(btn).not.toBeNull();
-    expect(btn?.textContent).toContain('一键拆封本阶段（至第 4 页）');
-    expect(container.querySelector('[data-testid="reader-stage-completed-badge"]')).toBeNull();
-
-    act(() => {
-      btn!.click();
-    });
-    expect(onUnsealStage).toHaveBeenCalledTimes(1);
-
-    // 2. 跳页总览同样提供一键拆封本阶段入口
+    // 2. 本阶段已拆完（stop 为 null）：恢复原环节名，不再显示停读提示
     act(() => {
       root.render(
         <V2Provider dark={false} glass="solid" reduced>
-          <ReaderView
+          <ReaderPage
             {...baseReaderProps({
-              openedPages: 1,
-              jumpOpen: true,
-              stageUnseal: {
-                stageLabel: '第一幕',
-                displayEndPage: 4,
-                completed: false,
-                hasNextStage: true,
-                onUnsealStage,
-              },
+              index: 3,
+              opened: 4,
+              stop: null,
             })}
           />
         </V2Provider>,
       );
     });
-
-    const jumpBtn = container.querySelector('[data-testid="jump-stage-unseal-btn"]') as HTMLButtonElement | null;
-    expect(jumpBtn).not.toBeNull();
-    expect(jumpBtn?.textContent).toContain('一键拆封本阶段（至第 4 页）');
-
-    // 3. 本阶段已全部拆封：隐藏批量拆封按钮，改为简短「本阶段已拆完」提示，并在 2 秒后淡出隐藏
-    jest.useFakeTimers();
-    try {
-      act(() => {
-        root.render(
-          <V2Provider dark={false} glass="solid" reduced>
-            <ReaderView
-              {...baseReaderProps({
-                openedPages: 4,
-                jumpOpen: false,
-                stageUnseal: {
-                  stageLabel: '第一幕',
-                  displayEndPage: 4,
-                  completed: true,
-                  hasNextStage: true,
-                  onUnsealStage,
-                },
-              })}
-            />
-          </V2Provider>,
-        );
-      });
-
-      expect(container.querySelector('[data-testid="reader-stage-unseal-btn"]')).toBeNull();
-      const badge = container.querySelector('[data-testid="reader-stage-completed-badge"]');
-      expect(badge).not.toBeNull();
-      expect(badge?.textContent).toBe('本阶段已拆完');
-
-      act(() => {
-        jest.advanceTimersByTime(2050);
-      });
-      expect(container.querySelector('[data-testid="reader-stage-completed-badge"]')).toBeNull();
-      expect(container.querySelector('[data-testid="reader-stage-unseal-row"]')).toBeNull();
-    } finally {
-      jest.useRealTimers();
-    }
-
-    // 4. stageUnseal 为 null 时不渲染提示条
-    act(() => {
-      root.render(
-        <V2Provider dark={false} glass="solid" reduced>
-          <ReaderView
-            {...baseReaderProps({
-              openedPages: 4,
-              jumpOpen: false,
-              stageUnseal: null,
-            })}
-          />
-        </V2Provider>,
-      );
-    });
-    expect(container.querySelector('[data-testid="reader-stage-unseal-row"]')).toBeNull();
+    expect(container.textContent).not.toContain('读到第 4 页停下');
+    expect(container.textContent).toContain('第一幕阅读');
 
     act(() => {
       root.unmount();
