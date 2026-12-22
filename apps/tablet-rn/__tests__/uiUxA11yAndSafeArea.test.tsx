@@ -194,6 +194,23 @@ jest.mock('react-native', () => {
         'data-content-style': JSON.stringify(flatten(contentContainerStyle)),
       }, children);
     }),
+    FlatList: ({ data = [], renderItem, keyExtractor, ListEmptyComponent, testID }: {
+      data?: any[];
+      renderItem?: (info: { item: any; index: number }) => React.ReactNode;
+      keyExtractor?: (item: any, index: number) => string;
+      ListEmptyComponent?: React.ReactNode;
+      testID?: string;
+    }) => React.createElement(
+      'div',
+      { 'data-testid': testID },
+      data.length > 0
+        ? data.map((item, index) => React.createElement(
+            React.Fragment,
+            { key: keyExtractor ? keyExtractor(item, index) : String(index) },
+            renderItem ? renderItem({ item, index }) : null,
+          ))
+        : (ListEmptyComponent ?? null),
+    ),
     Pressable: ({ children, style, onFocus, onHoverIn, onHoverOut, onPress, onPressIn, onPressOut, onBlur, disabled, accessibilityRole, accessibilityLabel, accessibilityState, hitSlop, testID }: {
       children?: React.ReactNode;
       onPress?: () => void;
@@ -584,15 +601,25 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
       root.render(<CardsScreen />);
     });
 
-    for (const id of ['cards-layout-btn', 'grid-card-c1', 'cards-toc-书房']) {
+    for (const id of ['clues-find', 'clues-layout', 'clue-c1']) {
       const btn = container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
       expect(btn).not.toBeNull();
       expect(btn!.getAttribute('role')).toBe('button');
       expect(btn!.getAttribute('aria-label')).toBeTruthy();
     }
-    const searchInput = container.querySelector<HTMLInputElement>('[data-testid="cards-search-input"]');
+    const pileTab = container.querySelector<HTMLButtonElement>('[data-testid="pile-书房"]');
+    expect(pileTab).not.toBeNull();
+    expect(pileTab!.getAttribute('role')).toBe('tab');
+    expect(pileTab!.getAttribute('aria-label')).toBeTruthy();
+
+    // 打开找线索后搜索框具备无障碍标签
+    const findBtn = container.querySelector<HTMLButtonElement>('[data-testid="clues-find"]')!;
+    await act(async () => {
+      findBtn.click();
+    });
+    const searchInput = container.querySelector<HTMLInputElement>('[data-testid="find-input"]');
     expect(searchInput).not.toBeNull();
-    expect(searchInput!.getAttribute('aria-label')).toBe('搜索线索');
+    expect(searchInput!.getAttribute('aria-label')).toBe('搜卡上的字');
   }));
 
   test('OverlaySecretPanel 补齐无障碍语义', withDom(async (container, root) => {

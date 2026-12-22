@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0716",
+  "claims": [
+    {
+      "statement": "已通过 CardsScreen.tsx 切换第三版 src/v3/Clues 并放回 tabletAntiOverlap.test.tsx 竖屏与横屏多视口防重叠测试，接通专属卡 owner（recipientRoleId 映射角色与本人标识）且对他人专属卡零门槛可翻看，保留网格与扇形切换及已看过同步。沙盒已完成 tsc、eslint 与全量 Android Jest 回归，待真机竖屏加载真实剧本核对 t20v 截图。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0685/sandbox-verify.md"
+      ],
+      "commit": "42046a8a0162145efc019d94732975c13a5854b9",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

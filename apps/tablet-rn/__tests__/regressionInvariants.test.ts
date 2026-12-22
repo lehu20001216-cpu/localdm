@@ -279,7 +279,6 @@ describe('平板端防退化机械守卫', () => {
   it('守卫 1：线索卡缩略条与选卡列表禁止使用虚拟化卸载组件，且全量预下载授权完整', () => {
     const targets = [
       'screens/CardsScreen.tsx',
-      'screens/CardStage.tsx',
       'screens/CardScene.tsx',
       'components/ClueAttachmentControl.tsx',
       'screens/LobbyScreen.tsx',
@@ -391,15 +390,12 @@ describe('平板端防退化机械守卫', () => {
   });
 
   it('守卫 5：线索网格必须使用缩略图分级入口且图片组件统一开启 memory-disk、transition={0} 与 recyclingKey', () => {
-    const cardsScreen = readRel('screens/CardStage.tsx');
+    const cardsScreen = readRel('screens/CardsScreen.tsx');
     expect(cardsScreen).toContain('cardThumbImageSource');
-    const gridCellStart = cardsScreen.indexOf('const GridCardCell');
-    expect(gridCellStart).toBeGreaterThan(-1);
-    const gridCellEnd = cardsScreen.indexOf('const FlipFace', gridCellStart);
-    const gridCellBlock = cardsScreen.slice(gridCellStart, gridCellEnd);
-    expect(gridCellBlock).toContain('cachePolicy="memory-disk"');
-    expect(gridCellBlock).toContain('transition={0}');
-    expect(gridCellBlock).toContain('recyclingKey=');
+    const clueFace = readRel('v3/ClueFace.tsx');
+    expect(clueFace).toContain('cachePolicy="memory-disk"');
+    expect(clueFace).toContain('transition={0}');
+    expect(clueFace).toContain('recyclingKey=');
 
     const nightFilter = readRel('components/NightFilterImage.tsx');
     expect(nightFilter).toContain('cachePolicy="memory-disk"');

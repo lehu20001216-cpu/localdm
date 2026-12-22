@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0725",
+  "claims": [
+    {
+      "statement": "已通过 CardsScreen.tsx 向第三版 src/v3/Clues 传入正反面真实宽高比（cardFaceAspectRatio）及专属归属 owner，全组均有归属人时按人分段且自己的排在最前，横向宽卡按真实比例渲染不压扁裁切。沙盒已完成 tsc、eslint 与全量 Android Jest 回归，待真机换用横向宽卡真实剧本核对 t55 截图。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0685/sandbox-verify.md"
+      ],
+      "commit": "42046a8a0162145efc019d94732975c13a5854b9",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

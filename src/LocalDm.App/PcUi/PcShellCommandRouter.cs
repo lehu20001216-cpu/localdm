@@ -678,6 +678,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.SettingsExportLogs => ExportLogs(),
             PcCommand.SettingsCheckDiagnostics => CheckDiagnostics(),
             PcCommand.SettingsOpenDictationFolder => OpenDictationFolder(),
+            PcCommand.SettingsOpenLogsFolder => OpenLogsFolder(),
             PcCommand.SettingsPreviewSelectedVoice => PreviewVoice(request.Text),
             PcCommand.TabletEdit => EditTablet(request.TabletEdit),
             PcCommand.WizardOpen => OpenWizard(host, wizard),
@@ -1489,6 +1490,44 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             StateChanged?.Invoke("Diagnostics");
         }
     }
+
+    internal Action<string>? OpenLogsFolderLauncherForTest { get; set; }
+
+    internal static string ResolveLogsFolder(string? fallbackDataRoot = null)
+    {
+        if (!string.IsNullOrWhiteSpace(LocalDm.Core.Diagnostics.RunLog.Folder))
+            return LocalDm.Core.Diagnostics.RunLog.Folder;
+        var root = !string.IsNullOrWhiteSpace(fallbackDataRoot)
+            ? fallbackDataRoot
+            : LocalDm.Infrastructure.Storage.SessionContext.ResolveDataRoot();
+        return Path.Combine(root, "logs");
+    }
+
+    internal static bool TryOpenLogsFolder(string? fallbackDataRoot = null, Action<string>? launcher = null)
+    {
+        try
+        {
+            var folder = ResolveLogsFolder(fallbackDataRoot);
+            if (string.IsNullOrWhiteSpace(folder)) return false;
+            Directory.CreateDirectory(folder);
+            if (launcher is not null)
+            {
+                launcher(folder);
+                return true;
+            }
+            var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+            psi.ArgumentList.Add(folder);
+            Process.Start(psi);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private bool OpenLogsFolder() =>
+        TryOpenLogsFolder(shell.Setup.DataRootPath, OpenLogsFolderLauncherForTest);
 
     private bool OpenDictationFolder()
     {

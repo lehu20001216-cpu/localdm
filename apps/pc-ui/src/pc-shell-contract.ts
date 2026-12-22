@@ -5,7 +5,7 @@ export const emptyCommands=[
   'host.confirm-correction','host.dismiss-correction','host.load-earlier-messages','session.start','session.advance','session.revert','session.pause-resume',
   'session.reveal','session.complete','session.restart','session.confirm-restart','session.cancel-restart','session.dispatch-private-audio','settings.refresh-models',
   'settings.cancel-enrollment','settings.refresh-enrollment','settings.delete-enrollment','settings.toggle-feedback',
-  'settings.check-voices','settings.check-updates','settings.cancel-update-check','settings.preview-voice','settings.refresh-microphones','settings.pick-mineru','settings.pick-ocr','settings.clear-mineru','settings.clear-ocr','settings.export-logs','settings.check-diagnostics','settings.check-mineru','settings.open-dictation-folder','wizard.open','wizard.choose-folder','wizard.next','wizard.back','wizard.cancel',
+  'settings.check-voices','settings.check-updates','settings.cancel-update-check','settings.preview-voice','settings.refresh-microphones','settings.pick-mineru','settings.pick-ocr','settings.clear-mineru','settings.clear-ocr','settings.export-logs','settings.check-diagnostics','settings.check-mineru','settings.open-dictation-folder','settings.open-logs-folder','wizard.open','wizard.choose-folder','wizard.next','wizard.back','wizard.cancel',
   'wizard.build','wizard.finish','wizard.confirm-public','wizard.save-cards','wizard.add-step','wizard.redraft','tablet.toggle','tablet.copy','tablet.open',
   'voice.toggle','voice.cancel','voice.stop-reading','voice.pause-reading','voice.discard-clip','window.minimize','window.maximize','window.close','window.drag'
 ] as const

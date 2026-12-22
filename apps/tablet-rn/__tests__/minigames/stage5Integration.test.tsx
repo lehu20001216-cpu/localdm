@@ -3,9 +3,11 @@ import { JSDOM } from 'jsdom';
 import { MiniGameProvider, useMiniGames } from '../../src/features/minigames/host/MiniGameContext';
 import { MiniGameHost } from '../../src/features/minigames/host/MiniGameHost';
 import { minigameStorage } from '../../src/features/minigames/host/storage';
-import { COMING_SOON_GAMES, getRegisteredGames } from '../../src/features/minigames/registry';
+import { getRegisteredGames } from '../../src/features/minigames/registry';
 import type { GameId } from '../../src/features/minigames/types';
 import { V2Provider } from '../../src/v2/theme';
+
+jest.mock('../../src/v3/kit', () => require('../helpers/v3KitMock'));
 
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
@@ -178,10 +180,9 @@ describe('Stage 5 full integration & stability acceptance', () => {
     const prodIds = getRegisteredGames(false).map((g) => g.meta.id);
     const devIds = getRegisteredGames(true).map((g) => g.meta.id);
 
-    expect(prodIds).toEqual(['minesweeper', 'sudoku', 'match3', 'spider']);
+    expect(prodIds).toEqual(['sudoku', 'minesweeper', 'match3', 'spider']);
     expect(prodIds).not.toContain('devDummy');
     expect(devIds).toContain('devDummy');
-    expect(COMING_SOON_GAMES).toEqual([]);
   });
 
   it('saves and restores across all 4 games and clears saves when switching rooms', async () => {
@@ -222,7 +223,7 @@ describe('Stage 5 full integration & stability acceptance', () => {
     await flushPromises();
     expect(container.querySelector('[data-testid="sudoku-game"]')).not.toBeNull();
     click(container.querySelector('[data-testid="sudoku-tool-hint"]'));
-    expect(container.querySelector('[data-testid="sudoku-hint-count"]')?.textContent).toContain('1');
+    expect(container.querySelector('[data-testid="sudoku-tool-hint"]')?.getAttribute('aria-label')).toContain('1');
     act(() => {
       controller.backToLobby();
     });
@@ -233,7 +234,7 @@ describe('Stage 5 full integration & stability acceptance', () => {
       controller.selectGame('sudoku');
     });
     await flushPromises();
-    expect(container.querySelector('[data-testid="sudoku-hint-count"]')?.textContent).toContain('1');
+    expect(container.querySelector('[data-testid="sudoku-tool-hint"]')?.getAttribute('aria-label')).toContain('1');
     act(() => {
       controller.backToLobby();
     });
@@ -280,7 +281,7 @@ describe('Stage 5 full integration & stability acceptance', () => {
     });
     await flushPromises();
     // Fresh game in room-beta has hintsUsed === 0
-    expect(container.querySelector('[data-testid="sudoku-hint-count"]')?.textContent).toContain('0');
+    expect(container.querySelector('[data-testid="sudoku-tool-hint"]')?.getAttribute('aria-label')).toContain('0');
 
     act(() => {
       controller.closeMinigames();

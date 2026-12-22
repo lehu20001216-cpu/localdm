@@ -1,0 +1,18 @@
+{
+  "requirement": "REQ-0611",
+  "claims": [
+    {
+      "statement": "已将 ProductionBoot 切换为直接渲染 src/v3/Library.tsx 导出的 Boot 组件，移除 v2-boot.css 引用，固定浅色 tone='lit'，不传 progress 让细线自然来回流动且不编造百分比，有宿主桥接时透传顶栏最小化/最大化/关闭指令。沙盒已完成 typecheck、lint、vitest 单测、生产构建与 1600x860 无头渲染检查；真实 Windows 桌面启动瞬间及与后/p01.webp 并排视觉复核待真机确认。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0611/sandbox-verify.md"
+      ],
+      "commit": "b7213e527863e005d120eaa60e8ae2ac23434099",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ],
+  "open_risks": [
+    "Linux 沙盒无真实 Windows 桌面与 WebView2 环境，无法进行真机启动瞬间实拍及与 .local/design/第三版/后/p01.webp 并排验收，需在真实 Windows 机器上复核。"
+  ]
+}
