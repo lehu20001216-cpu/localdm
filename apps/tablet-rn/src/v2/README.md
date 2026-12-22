@@ -11,7 +11,7 @@
 5. 颜色和动效时长只在 `theme.tsx`。目前只有 `__tests__/v2GridAndPalette.test.ts` 查 `APP_COLORS` / `COLORS` 引用，颜色字面量和时长没有自动检查。
 6. 整个应用外面包一层 `V2Provider`：`dark` 取 `app.night`，`glass` 取设置里的玻璃档位，系统开了「降低透明度」传 `solid`，`reduced` 取 `useAppReducedMotion()`。
 
-## 选角：`PickView`
+## 选角：`PickView`（已搬到 `src/v3/Pick.tsx`）
 
 | props | 接哪里 |
 |---|---|

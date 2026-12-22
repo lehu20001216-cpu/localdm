@@ -8,7 +8,7 @@ import { adminCaption, seatTakeoverToken } from '../data/models';
 import * as images from '../data/pageImages';
 import { dur } from '../theme/design';
 import { playSfx } from '../utils/sfx';
-import { PickView, type PickRole, type PickViewProps } from '../v2/PickView';
+import { PickView, type PickRole, type PickViewProps } from '../v3/Pick';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
 import { useTabletControls } from './useTabletControls';

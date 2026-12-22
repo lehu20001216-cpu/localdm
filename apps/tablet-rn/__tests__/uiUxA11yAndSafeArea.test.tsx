@@ -765,7 +765,7 @@ test('入座按住提前松手不认领，按满只提交一次，确认前不�
     await act(async()=>jest.advanceTimersByTime(920));
     expect(claim).toHaveBeenCalledTimes(1);
     expect(button('role-hold-claim').getAttribute('aria-busy')).toBe('true');
-    expect(container.textContent).not.toContain('已入座');
+    expect(container.textContent).not.toContain('你是甲');
     expect(notificationAsync).not.toHaveBeenCalled();
     await act(async()=>resolve('刚被别人选走了，换一个吧'));
     expect(container.textContent).toContain('刚被别人选走了');
@@ -776,7 +776,7 @@ test('入座按住提前松手不认领，按满只提交一次，确认前不�
     expect(claim).toHaveBeenLastCalledWith('乙');
     await act(async()=>{mockApp.myRoleId='乙'; mockApp.stage='pickRole'; mockApp.waitingForSeats=true; resolve(null);});
     expect(notificationAsync).toHaveBeenCalledTimes(1);
-    expect(container.textContent).toContain('已入座，等其他人');
+    expect(container.textContent).toContain('你是乙');
     expect(button('seat-skip')).toBeTruthy();
     await act(async()=>button('tool-settings-btn').click());
     expect(container.textContent).toContain('看着舒服点');

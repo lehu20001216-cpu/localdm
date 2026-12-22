@@ -414,7 +414,7 @@ describe('V2 容器接线与不变量验证', () => {
     expect(mockApp.roleSheetOpen).toBe(false);
   }));
 
-  test('RolePickScreen 在 pickRole 阶段选中含 publicImageUrl 但缺失 seatArtImageKey 的角色时绝不回退角色页', withDom(async (container, root) => {
+  test('RolePickScreen 在 pickRole 阶段选中含 publicImageUrl 但缺失 seatArtImageKey 的角色时摆公开介绍页，绝不拿角色本顶替', withDom(async (container, root) => {
     const baseCatalog = makeApp().catalog as Record<string, any>;
     mockApp = makeApp({
       stage: 'pickRole',
@@ -434,7 +434,8 @@ describe('V2 容器接线与不变量验证', () => {
 
     const imgs = Array.from(container.querySelectorAll('img')).map(el => el.getAttribute('src') ?? '');
     expect(imgs.some(src => src.includes('/art/'))).toBe(false);
-    expect(imgs.some(src => src.includes('/intro/'))).toBe(false);
+    expect(imgs.some(src => src.includes('/intro/'))).toBe(true);
+    expect(imgs.every(src => !/pages|script|role_/.test(src))).toBe(true);
   }));
 
   test('CardsScreen 打开 V2 设置或座位弹窗时隐藏 activityStrip，不覆盖或拦截弹窗', withDom(async (container, root) => {

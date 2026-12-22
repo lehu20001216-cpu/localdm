@@ -8,7 +8,7 @@ import { useAppReducedMotion } from '../../theme/motion';
 import { CluesView } from '../CluesView';
 import type { ClueImage, V2Clue } from '../ClueCard';
 import type { FrameProps, V2Section } from '../Frame';
-import { PickView, type PickRole, type PickViewProps } from '../PickView';
+import { PickView, type PickRole, type PickViewProps } from '../../v3/Pick';
 import { V2Provider } from '../theme';
 
 /** 样例数据由本机设计目录提供，运行时才去取，仓库里不放剧本内容。 */
