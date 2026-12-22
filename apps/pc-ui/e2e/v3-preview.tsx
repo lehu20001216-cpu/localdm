@@ -7,6 +7,7 @@ import '../src/styles/design.generated.css'
 import '../src/styles/global-widescreen.css'
 import { HostStage, type HostStageProps } from '../src/v3/HostStage'
 import { Boot, Library, type Book } from '../src/v3/Library'
+import { AnswersScene, GuidePanel, ProgressPanel, Proposal, SendCluePanel, TruthScene, WhisperScene, type Answers, type Goal, type Person, type Whisper } from '../src/v3/HostScenes'
 import { ClockStart, SmallClock, type ClockProps, type Reader } from '../src/v3/HostClock'
 import {
   ClueWall, GrantList, KeyList, LogPanel, ModelPanel, MorePanel, MusicPanel, PauseScreen, PhaseIndex, SessionPanel, SidePanel, type IndexPhase, type LogLine,
@@ -119,6 +120,30 @@ Object.assign(SCENES, {
   s2: { children: <SidePanel title="倒计时" onClose={noop}><ClockStart clock={clock({ state: 'idle' })} /></SidePanel> },
   s3: { children: <SidePanel title="专属卡授权" note="开了以后，这个人就能在平板上看自己的专属卡。" onClose={noop}><GrantList rows={NAMES.map((role, k) => ({ id: role, device: `平板 ${k + 1}`, role: k === 5 ? null : role, admin: k < 2, on: k < 3, onToggle: k === 5 ? undefined : noop }))} revoke={{ label: '按住撤掉两位管理员', onDone: noop }} /></SidePanel> },
   s4: { children: <SidePanel title="快捷键" onClose={noop}><KeyList keys={[{ key: '空格', does: '按住说话' }, { key: 'M', does: '静音或取消静音' }, { key: 'P', does: '音乐播放或停下' }, { key: 'S', does: '停止朗读' }, { key: 'T', does: '马上计时五分钟' }, { key: 'L', does: '打开或收起本局记录' }]} /></SidePanel> },
+} satisfies typeof SCENES)
+const PEOPLE: Person[] = NAMES.map((name, k) => ({ id: name, name, face: art(`脸-${k}.webp`) }))
+const BARE: Person[] = '吴秉国 李千月 琼花 璃烟 耿先生 莲芬 名字特别特别长的客人 双眼一闭六亲不认'.split(' ').map(name => ({ id: name, name, face: null }))
+const answers = (over: Partial<Answers> = {}, who = PEOPLE, wait = [3, 5]): Answers => ({ id: 'a', title: '你认为谁在说谎', people: who.map((p, k) => ({ ...p, done: !wait.includes(k) })), got: who.length - wait.length, need: who.length, revealed: false, onReveal: noop, onRevealSome: noop, ...over })
+const whispers = (state: Whisper['state'][], who = PEOPLE): Whisper[] => who.map((p, k) => ({ ...p, seconds: [72, 58, 90, 65, 81, 49][k] ?? null, state: state[k % state.length], onTry: noop, trying: k === 1, onSend: noop }))
+const goals = (over: (k: number) => Partial<Goal> = () => ({})): Goal[] => ['密码从哪来', '第一个梦境代表什么', '那晚听到过哪些声音', '谁最后离开', '地图上少了哪一间'].map((name, k) => ({ id: name, name, solved: k < 2, hint: { given: k === 2 ? 1 : 0, max: 3, onAsk: noop }, onSolved: noop, ...over(k) }))
+const TRUTH = ['现在请所有人放下手里的卡。', '你们第一次在走廊里醒来，看见的不是同一扇门。', '那天晚上值班的人一共有三个，记录本上却只签了两个名字，少掉的那一个，就坐在你们中间，从头到尾没有提过这件事。', '这里是样张文字，用来看长短，不是剧本里的原话。']
+const truth = (over: Partial<Parameters<typeof TruthScene>[0]> = {}) => <TruthScene lead="现在，请安静听完这一段。" lines={[...TRUTH, ...TRUTH, ...TRUTH, ...TRUTH.slice(0, 2)]} shown={3} voice={base('', noop).voice} picture={art('本0-2.webp')} onNext={noop} onBack={noop} next={{ hint: '按住进入', label: '故事复盘', onDone: noop }} {...over} />
+const guide = '先发人物线索、校园走访、案发现场与地图，再讲规矩。 每人三次行动点，不能查自己那张人物卡，抽到的必须公开。 有人搜到地图，地图也给这个人。'.split(' ').map(text => ({ text }))
+const secrets = CLUES.map((clue, k) => ({ ...clue, group: k < 4 ? '案发现场' : '第二幕', owner: k === 2 ? NAMES[1] : null }))
+Object.assign(SCENES, {
+  p32: { art: { src: art('画-4.webp'), strength: 1 }, proposal: <Proposal text="有两位还没读完，先「退回下篇阅本」，再给五分钟？" yes={{ label: '好，退回去', onDone: noop }} no={{ label: '不用，继续搜证', onPress: noop }} /> },
+  p32gate: { proposal: <Proposal text="推进到下一环节？" note="这一环还有必过的没推出来，同意就直接跳过。" yes={{ label: '跳过去', onDone: noop, hold: true }} no={{ label: '不用', onPress: noop }} /> },
+  p36: { children: <GuidePanel lines={guide} audio={{ label: '播放这一环的声音', onPress: noop }} onClose={noop} /> }, p36none: { children: <GuidePanel lines={[]} onClose={noop} /> },
+  p37: { children: <ProgressPanel goals={goals()} onClose={noop} /> }, p37end: { children: <ProgressPanel goals={goals(k => ({ solved: k !== 4, hint: { given: 3, max: 3, onAsk: noop } }))} onClose={noop} /> },
+  p38: { art: { src: art('画-5.webp'), strength: 1 }, scene: <AnswersScene sheets={[answers()]} onClose={noop} /> },
+  p38all: { scene: <AnswersScene sheets={[answers({}, BARE, []), answers({ id: 'b', title: '写下你的密码' })]} onClose={noop} /> },
+  p38vote: { scene: <AnswersScene sheets={[answers({ revealed: true, got: 6, results: { choices: NAMES.map((label, k) => ({ label, count: [3, 0, 2, 0, 1, 0][k] })) } })]} onClose={noop} /> },
+  p38text: { scene: <AnswersScene sheets={[answers({ revealed: true, results: { texts: NAMES.map((who, k) => ({ who, text: '我觉得值班表是后来补的。'.repeat(k % 3 + 1) })) } })]} onClose={noop} /> },
+  p39: { art: { src: art('画-2.webp'), strength: 1 }, scene: <WhisperScene rows={whispers(['wait']).map(row => ({ ...row, trying: false }))} onSendAll={noop} onClose={noop} /> },
+  p39go: { scene: <WhisperScene rows={whispers(['sent', 'sending', 'heard', 'wait'], BARE)} busy error="有一台平板没连上，连上会自动补发" onSendAll={noop} onClose={noop} /> },
+  p39done: { scene: <WhisperScene rows={whispers(['sent', 'heard'])} onClose={noop} /> },
+  p40: { art: null, scene: truth() }, p40end: { art: null, scene: truth({ shown: 14, onNext: undefined, picture: null, next: { hint: '按住结束', label: '这一局', onDone: noop } }) }, p40many: { art: null, scene: truth({ lines: Array.from({ length: 40 }, (_, k) => TRUTH[k % 4].repeat(k % 3 + 1)), shown: 7, next: null }) },
+  give: { children: <SendCluePanel cards={secrets} people={PEOPLE} sent={[{ card: '5', to: NAMES[0] }]} onSend={noop} onClose={noop} /> },
 } satisfies typeof SCENES)
 const BOOKS: Book[] = [
   { id: '1', title: '请将我深埋', players: 6, cover: art('剧-深埋.webp'), about: '深夜零点半，六位失忆者在一片白雾笼罩的教学楼走廊中醒来。', stopped: '第一轮搜证' },

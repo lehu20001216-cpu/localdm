@@ -106,7 +106,13 @@ function Rack({ books, picked, people, onPick, onOpen, narrow }: Pick<LibraryPro
       latest.current(delta > 0 ? 1 : -1)
     }
     node.addEventListener('wheel', wheel, { passive: false })
-    return () => node.removeEventListener('wheel', wheel)
+    // 刚进来还没点过任何东西，左右键也能换书
+    const arrow = (event: globalThis.KeyboardEvent) => {
+      if (document.activeElement !== document.body || (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft')) return
+      latest.current(event.key === 'ArrowRight' ? 1 : -1)
+    }
+    window.addEventListener('keydown', arrow)
+    return () => { node.removeEventListener('wheel', wheel); window.removeEventListener('keydown', arrow) }
   }, [])
   const key = (event: KeyboardEvent) => {
     const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key]

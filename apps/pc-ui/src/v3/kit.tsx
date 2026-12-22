@@ -207,7 +207,9 @@ const DESIGN = { wide: [1600, 860], narrow: [1000, 820] } as const
 export function fitScreen(width: number, height: number) {
   const narrow = width < 1180
   const [w, h] = DESIGN[narrow ? 'narrow' : 'wide']
-  return { narrow, zoom: Math.min(1.6, Math.max(0.72, Math.min(width / w, height / h))) }
+  const zoom = Math.min(1.6, Math.max(0.72, Math.min(width / w, height / h)))
+  // 缩到底仍不够高：放大到 200% 或把窗口压扁时，主持页改用矮排法
+  return { narrow, zoom, low: height / zoom < 640 }
 }
 
 export function Screen({ tone, className, children, ...rest }: {
@@ -220,10 +222,10 @@ export function Screen({ tone, className, children, ...rest }: {
   useEffect(() => {
     const update = () => setFit(old => {
       const next = fitScreen(window.innerWidth, window.innerHeight)
-      return next.zoom === old.zoom && next.narrow === old.narrow ? old : next
+      return next.zoom === old.zoom && next.narrow === old.narrow && next.low === old.low ? old : next
     })
     window.addEventListener('resize', update)
     return () => window.removeEventListener('resize', update)
   }, [])
-  return <div className={cx('v3', tone, fit.narrow && 'nar', className)} style={{ zoom: fit.zoom }} {...rest}>{children(fit.narrow)}</div>
+  return <div className={cx('v3', tone, fit.narrow && 'nar', fit.low && 'low', className)} style={{ zoom: fit.zoom }} {...rest}>{children(fit.narrow)}</div>
 }

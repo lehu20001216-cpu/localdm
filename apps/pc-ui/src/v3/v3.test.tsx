@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { fitScreen, Hold, Pop } from './kit'
 import { ClockStart, clockText, Reading, type ClockProps } from './HostClock'
 import { arrange, Boot, Library, type Book, type LibraryProps } from './Library'
+import { AnswersScene, GuidePanel, ProgressPanel, Proposal, SendCluePanel, TruthScene, WhisperScene, type Answers, type Whisper } from './HostScenes'
 import { LogPanel, MorePanel, PhaseIndex, type LogLine } from './HostPanels'
 import { clauses, HostStage, speechLayout, type HostStageProps } from './HostStage'
 
@@ -37,10 +38,12 @@ test('样式和设计稿是同一份', () => {
 })
 
 test('窗口多大都按稿子的比例放，窄窗换排法', () => {
-  expect(fitScreen(1600, 860)).toEqual({ narrow: false, zoom: 1 })
+  expect(fitScreen(1600, 860)).toEqual({ narrow: false, zoom: 1, low: false })
   expect(fitScreen(1920, 1032).zoom).toBeCloseTo(1.2)
-  expect(fitScreen(1000, 820)).toEqual({ narrow: true, zoom: 1 })
+  expect(fitScreen(1000, 820)).toEqual({ narrow: true, zoom: 1, low: false })
   expect(fitScreen(500, 400).zoom).toBe(0.72)
+  // 1280×720 放大到 200%
+  expect(fitScreen(640, 360)).toEqual({ narrow: true, zoom: 0.72, low: true })
 })
 
 test('话按逗号断行、不丢字，太长就换成长话排法', () => {
@@ -184,6 +187,10 @@ test('选中的书排第一，人数对的在前；向右一直按能翻到每�
   expect(arrange(SHELF, 'd', 6)).toMatchObject({ order: [{ id: 'd' }, { id: 'a' }, { id: 'c' }, { id: 'b' }], fits: 2 })
   const open = vi.fn()
   render(<Shelf onOpen={open} />)
+  // 还没点过任何东西，左右键也管用
+  fireEvent.keyDown(document.body, { key: 'ArrowRight' })
+  expect(chosen()?.[0]).toBe('丙')
+  fireEvent.keyDown(screen.getByRole('listbox'), { key: 'ArrowLeft' })
   const seen = Array.from({ length: 4 }, () => { fireEvent.keyDown(screen.getByRole('listbox'), { key: 'ArrowRight' }); return chosen()?.[0] })
   expect(seen).toEqual(['丙', '乙', '丁', '甲'])
   fireEvent.keyDown(screen.getByRole('listbox'), { key: 'ArrowLeft' })
@@ -222,4 +229,96 @@ test('打不开：复制成功才改字', async () => {
   expect(screen.queryByText('复制好了')).toBeNull()
   await act(async () => { fireEvent.click(screen.getByText('复制错误信息')) })
   expect(screen.getByText('复制好了')).toBeTruthy()
+})
+
+const holdOn = (button: HTMLElement) => { fireEvent.pointerDown(button, { button: 0 }); act(() => { vi.advanceTimersByTime(3000) }); fireEvent.pointerUp(button) }
+
+test('改流程提议换掉正在说的话，输入条还在；跳过必过的要按住', () => {
+  const yes = vi.fn()
+  render(<HostStage {...props({ proposal: <Proposal text="先「退回阅本」？" yes={{ label: '跳过去', onDone: yes, hold: true }} no={{ label: '不用', onPress: noop }} /> })} />)
+  expect(screen.queryByText('开始。')).toBeNull()
+  expect(screen.getByRole('textbox')).toBeTruthy()
+  const button = screen.getByRole('button', { name: /跳过去/ })
+  fireEvent.click(button)
+  expect(yes).not.toHaveBeenCalled()
+  holdOn(button)
+  expect(yes).toHaveBeenCalledTimes(1)
+})
+
+test('指引只在按住时才在页面上，松手和切走都收起', () => {
+  render(<GuidePanel lines={[{ text: '先发人物线索' }]} onClose={noop} />)
+  const button = screen.getByRole('button', { name: /按住才显示/ })
+  for (const leave of [fireEvent.pointerUp, fireEvent.pointerCancel, fireEvent.blur]) {
+    expect(screen.queryByText('先发人物线索')).toBeNull()
+    fireEvent.pointerDown(button, { button: 0 })
+    expect(screen.getByText('先发人物线索')).toBeTruthy()
+    leave(button)
+  }
+  expect(screen.queryByText('先发人物线索')).toBeNull()
+})
+
+test('还没推到的不写名字，点了才看；提示给完就没有按钮', () => {
+  const ask = vi.fn()
+  const goal = (id: string, solved: boolean, given: number) => ({ id, name: id, solved, hint: { given, max: 3, onAsk: ask } })
+  render(<ProgressPanel goals={[goal('甲', true, 0), goal('乙', false, 3), goal('丙', false, 0)]} onClose={noop} />)
+  expect(screen.getByText('提示给完了')).toBeTruthy()
+  expect(screen.queryByText('丙')).toBeNull()
+  fireEvent.click(screen.getByText('还没推到'))
+  expect(screen.getByText('丙')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '给点提示' }))
+  expect(ask).toHaveBeenCalledTimes(1)
+})
+
+test('答案没交齐只能先揭交了的；揭晓前页面上没有结果', () => {
+  const all = vi.fn(), some = vi.fn()
+  const sheet: Answers = { id: 'a', title: '谁在说谎', people: [{ id: 'x', name: '甲', face: null, done: true }, { id: 'y', name: '乙', face: null, done: false }], got: 1, need: 2, revealed: false, results: { texts: [{ who: '甲', text: '是乙' }] }, onReveal: all, onRevealSome: some }
+  const { rerender } = render(<AnswersScene sheets={[sheet]} onClose={noop} />)
+  expect(screen.queryByText('是乙')).toBeNull()
+  holdOn(screen.getByRole('button', { name: /两个人的答案/ }))
+  expect(all).not.toHaveBeenCalled()
+  holdOn(screen.getByRole('button', { name: /先揭一位的/ }))
+  expect(some).toHaveBeenCalledTimes(1)
+  rerender(<AnswersScene sheets={[{ ...sheet, got: 2 }]} onClose={noop} />)
+  expect(screen.queryByRole('button', { name: /先揭/ })).toBeNull()
+  holdOn(screen.getByRole('button', { name: /两个人的答案/ }))
+  expect(all).toHaveBeenCalledTimes(1)
+  rerender(<AnswersScene sheets={[{ ...sheet, revealed: true }]} onClose={noop} />)
+  expect(screen.getByText('是乙')).toBeTruthy()
+})
+
+test('专属音频：发过的不再算进去，都到了就没有发送', () => {
+  const row = (id: string, state: Whisper['state']): Whisper => ({ id, name: id, face: null, seconds: 119.7, state })
+  const { rerender } = render(<WhisperScene rows={[row('甲', 'sent'), row('乙', 'wait')]} onSendAll={noop} onClose={noop} />)
+  expect(screen.getByRole('button', { name: '按住发给一个人' })).toBeTruthy()
+  expect(screen.getAllByText('2:00')).toHaveLength(2)
+  rerender(<WhisperScene rows={[row('甲', 'sent'), row('乙', 'heard')]} onSendAll={noop} onClose={noop} />)
+  expect(screen.queryByRole('button', { name: /按住发给/ })).toBeNull()
+  expect(screen.getByText('1 / 2 听过了')).toBeTruthy()
+})
+
+test('真相只写已经亮出来的；右键下一段，在输入框里按不算', () => {
+  const next = vi.fn()
+  render(<><input aria-label="别处" /><TruthScene lines={['一', '二', '三']} shown={2} voice={props().voice} onNext={next} /></>)
+  expect(screen.getByText('二')).toBeTruthy()
+  expect(screen.queryByText('三')).toBeNull()
+  fireEvent.keyDown(screen.getByLabelText('别处'), { key: 'ArrowRight' })
+  expect(next).not.toHaveBeenCalled()
+  fireEvent.keyDown(document.body, { key: 'ArrowRight' })
+  expect(next).toHaveBeenCalledTimes(1)
+})
+
+test('私发线索：专属卡只给主人，别的卡先点人', () => {
+  const send = vi.fn()
+  const people = ['甲', '乙'].map(name => ({ id: name, name, face: null }))
+  render(<SendCluePanel people={people} sent={[]} onSend={send} onClose={noop} cards={[{ id: '1', group: '', name: '信', image: null, owner: '乙' }, { id: '2', group: '', name: '钥匙', image: null }]} />)
+  fireEvent.click(screen.getByRole('button', { name: /信/ }))
+  expect((screen.getByRole('button', { name: '甲' }) as HTMLButtonElement).disabled).toBe(true)
+  holdOn(screen.getByRole('button', { name: '这张只能给乙' }))
+  expect(send).toHaveBeenLastCalledWith('1', '乙')
+  fireEvent.click(screen.getByRole('button', { name: /钥匙/ }))
+  expect((screen.getByRole('button', { name: /先点一个人/ }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: '甲' }))
+  holdOn(screen.getByRole('button', { name: '按住给甲' }))
+  expect(send).toHaveBeenLastCalledWith('2', '甲')
+  expect(send).toHaveBeenCalledTimes(2)
 })
