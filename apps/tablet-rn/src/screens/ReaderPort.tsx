@@ -22,6 +22,7 @@ import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { firstPageOf, spreadOf, type ContentBox } from '../v3/pageFlip';
 import { ReaderPage, type ReaderLeaf } from '../v3/ReaderPage';
 import type { Chapter, Note } from '../v3/ReaderTools';
+import { useHoldMic } from '../v3/mic';
 import { useTabletControls } from './useTabletControls';
 
 export type ReaderBinding = {
@@ -260,6 +261,7 @@ const InkCanvasLayer = React.memo(function InkCanvasLayer({
 export function useSessionFrame(justReconnected: boolean, onDevices: () => void) {
   const app = useAppState();
   const controls = useTabletControls();
+  const mic = useHoldMic();
   const [seatOpen, showSeat] = useState(false);
   const role = app.myRole;
   const fresh: V2Section[] = [];
@@ -308,6 +310,7 @@ export function useSessionFrame(justReconnected: boolean, onDevices: () => void)
     onReconnect: () => { playSfx('tap'); void app.refreshNow(); },
     onChangePc: controls.changePc,
     onSettings: controls.openSettings,
+    mic,
   };
   const seatNumber = Math.max(1, app.catalog.roles.findIndex(r => r.roleId === app.myRoleId) + 1);
   const seatModal = {

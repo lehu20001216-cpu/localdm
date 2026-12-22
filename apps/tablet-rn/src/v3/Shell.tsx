@@ -2,6 +2,7 @@ import type { ImageSource } from 'expo-image';
 import React, { useRef } from 'react';
 import { Platform, StyleSheet, View, type ViewStyle } from 'react-native';
 import { Face, Icon, Mark, T, Tap } from './kit';
+import { micProps, type MicHandlers } from './mic';
 import { INK, MARK, NOW, RAIL, RAIL_TALL, useV3 } from './theme';
 
 export type V3Tab = 'read' | 'look' | 'say';
@@ -14,9 +15,8 @@ export interface ShellProps<Sub extends string = string> {
   fresh?: readonly V3Tab[];
   seat: { name: string; face: ImageSource | null };
   onSeat: () => void;
-  /** 按住说，松手即 onMicEnd。不传 onMic 就不画话筒 */
-  onMic?: () => void;
-  onMicEnd?: () => void;
+  /** 按住说。不传就不画话筒 */
+  mic?: MicHandlers | null;
   /** 顶栏左边那一句：现在该干什么，点开看全部环节 */
   now: { text: string; time?: React.ReactNode; onPress: () => void };
   /** 断线时左边那句换成重连提示，换页和工具照常。正在重连时不传 onReconnect */
@@ -66,11 +66,10 @@ export function Shell<Sub extends string>({ bare, noRail, box, overlay, children
             );
           })}</View>
           {!tall && <View style={{ flex: 1 }} />}
-          {p.onMic && (
-            <Tap testID="nav-mic" accessibilityLabel="按住问主持人" onPressIn={p.onMic} onPressOut={p.onMicEnd} hitSlop={8}
-              style={[styles.mic, { backgroundColor: c.btn }]}>
+          {p.mic && (
+            <View testID="nav-mic" {...micProps(p.mic)} hitSlop={8} style={[styles.mic, { backgroundColor: c.btn }]}>
               <Icon name="mic" size={25} color={c.btnf} />
-            </Tap>
+            </View>
           )}
         </View>
       )}

@@ -563,6 +563,12 @@ export function isPendingWhisperConfirmed(
   return false;
 }
 
+export interface PendingVoiceRecording {
+  identity: TabletTaskIdentity;
+  recordingId: string;
+  recordingSeq: number;
+}
+
 export interface ComposerPrefill {
   id: number;
   target: 'talk' | 'whisper';
@@ -572,6 +578,9 @@ export interface ComposerPrefill {
     speakerName: string;
     text: string;
   };
+  /** 按住说写好的话，接在草稿后面；原声还在就一起带上 */
+  text?: string;
+  voice?: PendingVoiceRecording | null;
 }
 
 export interface CardRelatedMessage {
@@ -1055,6 +1064,8 @@ export class AppState {
   hostPaused = false;
   hostBusy = false;
   hostMentionOnly = false;
+  /** 正在等主持人回应的人，按先后排，含正在被回应的那位 */
+  hostAsking: readonly string[] = [];
   pendingMentionToast: string | null = null;
   private seenMentionMessageKeys = new Set<string>();
   linkFailure: LinkFailure | null = null;
@@ -2518,6 +2529,7 @@ export class AppState {
     this.hostBusy = false;
     this.hostSpeaking = false;
     this.hostPaused = false;
+    this.hostAsking = [];
     this.resetCardViews();
     this.nextSequence = 0;
     this._sessionId = null;
@@ -2865,6 +2877,7 @@ export class AppState {
         this.hostBusy = false;
         this.hostSpeaking = false;
         this.hostPaused = false;
+        this.hostAsking = [];
         this.resetCardViews();
         this.nextSequence = 0;
         this.unreadTalk = 0;
@@ -2880,6 +2893,7 @@ export class AppState {
         this.hostBusy = false;
         this.hostSpeaking = false;
         this.hostPaused = false;
+        this.hostAsking = [];
         dirty = true;
       }
 
@@ -3247,6 +3261,7 @@ export class AppState {
     this.hostBusy = false;
     this.hostSpeaking = false;
     this.hostPaused = false;
+    this.hostAsking = [];
     this.resetCardViews();
     this.resetReaderAuthorization(true);
     this._readerAuthorizationPending = true;
@@ -3307,6 +3322,11 @@ export class AppState {
       }
       if (this.hostPaused !== nextHostPaused) {
         this.hostPaused = nextHostPaused;
+        changed = true;
+      }
+      const asking = Array.isArray(host.asking) ? host.asking.filter((x): x is string => typeof x === 'string') : [];
+      if (this.hostAsking.join('\n') !== asking.join('\n')) {
+        this.hostAsking = asking;
         changed = true;
       }
       if (typeof host.mentionOnly === 'boolean' && this.hostMentionOnly !== host.mentionOnly) {
@@ -4239,6 +4259,7 @@ export class AppState {
     this.hostBusy = false;
     this.hostSpeaking = false;
     this.hostPaused = false;
+    this.hostAsking = [];
     this.ui = waitingTableUi();
     this.openedKey = storyOpenKey(this.catalog);
     this.recomputeStage();

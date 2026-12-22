@@ -448,6 +448,7 @@
 .v3 .votes .bar{height:14px;border-radius:7px;background:var(--ln);overflow:hidden}
 .v3 .votes .bar i{display:block;height:100%;border-radius:7px;background:var(--mark);animation:v3-grow .9s cubic-bezier(.2,.8,.3,1);transform-origin:left}
 @keyframes v3-grow{from{transform:scaleX(0)}}
+.v3 .votes+.wrote{margin-top:40px}
 .v3 .wrote{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:30px 56px}
 .v3 .wrote dd{font-size:26px;line-height:1.7;margin:6px 0 0;overflow-wrap:anywhere;user-select:text}
 .v3 .truth{padding-top:20px}
@@ -822,8 +823,8 @@
 .v3 .cd0 .blank{font-size:15px;border-radius:9px}
 .v3 .hand i{width:2px;height:22px;background:var(--ln2)}
 .v3 .to0{display:flex;flex-direction:column;align-items:center;gap:10px;font-size:18px}
-.v3 .to0 .fc,.v3 .who{width:72px;height:72px;border-radius:50%;display:grid;place-items:center;font:700 28px var(--song);transition:transform .2s cubic-bezier(.2,.8,.3,1)}
-.v3 .who{box-shadow:inset 0 0 0 2px var(--fg)}
+.v3 .to0 .fc,.v3 .to0 .who{width:72px;height:72px;border-radius:50%;display:grid;place-items:center;font:700 28px var(--song);transition:transform .2s cubic-bezier(.2,.8,.3,1)}
+.v3 .to0 .who{box-shadow:inset 0 0 0 2px var(--fg)}
 .v3 .to0:hover .fc,.v3 .to0:hover .who{transform:scale(1.06)}
 .v3 .pick2{bottom:84px;left:50%;translate:-50% 0;width:210px;padding:10px;display:flex;flex-direction:column}
 .v3 .pick2 button{min-height:48px;display:flex;align-items:center;gap:12px;padding:0 12px;border-radius:12px;font-size:17px}

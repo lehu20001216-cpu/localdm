@@ -74,7 +74,6 @@ public sealed class PcIpcGuard
         ["session.reveal"] = PcCommand.SessionReveal, ["session.complete"] = PcCommand.SessionComplete,
         ["session.restart"] = PcCommand.SessionRestart,
         ["session.cancel-restart"] = PcCommand.SessionCancelRestart,
-        ["session.dispatch-private-audio"] = PcCommand.SessionDispatchPrivateAudio,
         ["settings.refresh-models"] = PcCommand.SettingsRefreshModels, ["settings.check-voices"] = PcCommand.SettingsCheckVoices,
         ["settings.check-updates"] = PcCommand.SettingsCheckUpdates, ["settings.cancel-update-check"] = PcCommand.SettingsCancelUpdateCheck,
         ["settings.cancel-enrollment"] = PcCommand.SettingsCancelVoice,
@@ -416,6 +415,12 @@ public sealed class PcIpcGuard
                         || !ReadText(payload.GetProperty("submissionId"), 256, out submissionId)) return false;
                     if (payload.TryGetProperty("allowPartial", out var allowPartialProp)
                         && !ReadBool(allowPartialProp, out allowPartial)) return false;
+                    break;
+                case "session.dispatch-private-audio":
+                    command = PcCommand.SessionDispatchPrivateAudio;
+                    if (!HasRequiredAndOptionalKeys(payload, [], ["roleId"])) return false;
+                    if (payload.TryGetProperty("roleId", out var privateAudioRoleProp)
+                        && !ReadText(privateAudioRoleProp, 256, out targetRoleId)) return false;
                     break;
                 case "session.send-private-clue":
                     command = PcCommand.SessionSendPrivateClue;

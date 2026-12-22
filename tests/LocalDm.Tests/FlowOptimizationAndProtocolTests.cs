@@ -914,6 +914,37 @@ public sealed class FlowOptimizationAndProtocolTests : IDisposable
         Assert.Equal("规则拒绝原因", host.Status);
     }
 
+    [Fact]
+    public void PcIpcGuard_accepts_dispatch_private_audio_with_optional_roleId_and_rejects_invalid_payloads()
+    {
+        var epoch = Guid.NewGuid();
+        var guard = new PcIpcGuard(epoch);
+
+        string Build(object payload) => JsonSerializer.Serialize(new
+        {
+            version = 1,
+            requestId = Guid.NewGuid(),
+            epoch,
+            revision = 1,
+            command = "session.dispatch-private-audio",
+            payload,
+        });
+
+        Assert.True(guard.TryAccept(PcIpcGuard.DocumentUri, PcIpcGuard.DocumentUri, 1, Build(new { }), out var allReq, out _));
+        Assert.Equal(PcCommand.SessionDispatchPrivateAudio, allReq!.Command);
+        Assert.Null(allReq.RoleId);
+
+        Assert.True(guard.TryAccept(PcIpcGuard.DocumentUri, PcIpcGuard.DocumentUri, 1, Build(new { roleId = "role-a" }), out var singleReq, out _));
+        Assert.Equal(PcCommand.SessionDispatchPrivateAudio, singleReq!.Command);
+        Assert.Equal("role-a", singleReq.RoleId);
+
+        Assert.False(guard.TryAccept(PcIpcGuard.DocumentUri, PcIpcGuard.DocumentUri, 1, Build(new { roleId = "" }), out _, out _));
+        Assert.False(guard.TryAccept(PcIpcGuard.DocumentUri, PcIpcGuard.DocumentUri, 1, Build(new { roleId = "   " }), out _, out _));
+        Assert.False(guard.TryAccept(PcIpcGuard.DocumentUri, PcIpcGuard.DocumentUri, 1, Build(new { roleId = new string('a', 257) }), out _, out _));
+        Assert.False(guard.TryAccept(PcIpcGuard.DocumentUri, PcIpcGuard.DocumentUri, 1, Build(new { roleId = 123 }), out _, out _));
+        Assert.False(guard.TryAccept(PcIpcGuard.DocumentUri, PcIpcGuard.DocumentUri, 1, Build(new { roleId = "role-a", extra = true }), out _, out _));
+    }
+
     private sealed class ThrowingPrivateMessageStore(SessionStore inner) : ISessionStore, IPrivateMessageStore
     {
         public Task InitializeAsync(CancellationToken cancellationToken) => inner.InitializeAsync(cancellationToken);

@@ -130,10 +130,13 @@ describe('生产主持台常驻输入框', () => {
     unlockEmergencyDm()
     fireEvent.click(openComposerMenu().getByRole('button', { name: '要一条提示' }))
     expect(second.sent).toEqual([])
-    const dialog = screen.getByRole('dialog')
-    expect(dialog).toHaveTextContent('哪一项卡住了？')
-    fireEvent.click(within(dialog).getByRole('button', { name: '凶器' }))
-    expect(screen.queryByRole('dialog')).toBeNull()
+    const dialog = screen.getByRole('dialog', { name: '大家推到哪了' })
+    expect(dialog).toHaveTextContent('动机')
+    // 第二条默认藏在「还没推到」后面，点开后才可见并可请求提示
+    fireEvent.click(within(dialog).getByRole('button', { name: '还没推到' }))
+    expect(dialog).toHaveTextContent('凶器')
+    const askButtons = within(dialog).getAllByRole('button', { name: '给点提示' })
+    fireEvent.click(askButtons[1])
     expect(second.sent).toContainEqual({ command: 'host.request-hint', payload: { topic: '凶器' } })
   })
 
@@ -345,17 +348,19 @@ describe('生产主持台常驻输入框', () => {
     const cpBtn = menu.getByRole('button', { name: '推理进度' })
 
     fireEvent.click(cpBtn)
-    const dialog = screen.getByRole('dialog', { name: '推理进度' })
-    expect(within(dialog).getByText('作案动机')).not.toHaveClass('is-solved')
-    expect(within(dialog).getByText('第 2 项')).toHaveClass('is-solved')
+    const dialog = screen.getByRole('dialog', { name: '大家推到哪了' })
+    const firstBox = within(dialog).getByRole('checkbox', { name: '作案动机，说出来了' })
+    const secondBox = within(dialog).getByRole('checkbox', { name: '第 2 项，说出来了' })
+    expect(firstBox).toHaveAttribute('aria-checked', 'false')
+    expect(secondBox).toHaveAttribute('aria-checked', 'true')
 
-    // 点整行触发切换，不关弹窗
-    fireEvent.click(within(dialog).getByText('作案动机'))
+    // 点复选框触发切换，不关弹窗
+    fireEvent.click(firstBox)
     expect(sent).toContainEqual({
       command: 'host.set-checkpoint',
       payload: { index: 0, topic: '作案动机', solved: true },
     })
-    expect(screen.getByRole('dialog', { name: '推理进度' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: '大家推到哪了' })).toBeInTheDocument()
 
     // 换环节后没有节点了自动关弹窗
     act(() => {
@@ -365,7 +370,7 @@ describe('生产主持台常驻输入框', () => {
       }
       listeners.forEach(l => l())
     })
-    expect(screen.queryByRole('dialog', { name: '推理进度' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: '大家推到哪了' })).toBeNull()
   })
 
   it('AI 主动说话开关点击发 host.set-proactive 且不关菜单', () => {
@@ -427,7 +432,7 @@ describe('生产主持台常驻输入框', () => {
     expect(sent).toEqual([])
   })
 
-  it('选题弹窗展示 3 点档位进度、单议题已给提示先弹确认、已耗尽行置灰禁用', () => {
+  it('推理进度面板展示档位说明、单议题已给提示先弹面板、已耗尽行显示「提示给完了」', () => {
     const singleEscalating = createHostSnapshot([
       { command: 'host.request-hint', label: '要一条提示', enabled: true },
     ])
@@ -438,10 +443,8 @@ describe('生产主持台常驻输入框', () => {
     unlockEmergencyDm()
     fireEvent.click(openComposerMenu().getByRole('button', { name: '要一条提示' }))
     expect(first.sent).toEqual([])
-    const singleDialog = screen.getByRole('dialog')
-    const singleDots = within(singleDialog).getByTestId('hint-topic-dots-0')
-    expect(singleDots).toHaveAttribute('data-filled', '1')
-    expect(singleDots).toHaveAttribute('data-max', '3')
+    const singleDialog = screen.getByRole('dialog', { name: '大家推到哪了' })
+    expect(singleDialog).toHaveTextContent('提示分三档，越往后越明白。这一条已给过一档。')
 
     cleanup()
     const multiTopics = createHostSnapshot([
@@ -454,16 +457,13 @@ describe('生产主持台常驻输入框', () => {
     const second = renderHost(multiTopics)
     unlockEmergencyDm()
     fireEvent.click(openComposerMenu().getByRole('button', { name: '要一条提示' }))
-    const dialog = screen.getByRole('dialog')
-    const exhaustedBtn = within(dialog).getByRole('button', { name: /凶器/ })
-    expect(exhaustedBtn).toBeDisabled()
-    expect(exhaustedBtn).toHaveTextContent('已用完')
-    expect(within(dialog).getByTestId('hint-topic-dots-1')).toHaveAttribute('data-filled', '2')
-    expect(within(dialog).getByTestId('hint-topic-dots-1')).toHaveAttribute('data-max', '2')
-    fireEvent.click(exhaustedBtn)
-    expect(second.sent).toEqual([])
+    const dialog = screen.getByRole('dialog', { name: '大家推到哪了' })
+    expect(dialog).toHaveTextContent('凶器')
+    expect(dialog).toHaveTextContent('提示给完了')
+    const askButtons = within(dialog).getAllByRole('button', { name: '给点提示' })
+    expect(askButtons).toHaveLength(1)
 
-    fireEvent.click(within(dialog).getByRole('button', { name: '动机' }))
+    fireEvent.click(askButtons[0])
     expect(second.sent).toContainEqual({ command: 'host.request-hint', payload: { topic: '动机' } })
   })
 })

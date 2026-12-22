@@ -41,11 +41,13 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
     public const int MaxLength = 300;
     public static readonly TimeSpan MinInterval = TimeSpan.FromSeconds(2);
     public static readonly TimeSpan ChatMinInterval = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan QueueWaitLimit = TimeSpan.FromMinutes(10);
 
     private readonly Dictionary<string, DateTimeOffset> _last = new(StringComparer.Ordinal);
     private readonly object _gate = new();
     private readonly ConcurrentQueue<QueuedSpeechWork> _speechQueue = new();
     private readonly SemaphoreSlim _speechQueueGate = new(1, 1);
+    private readonly List<string> _asking = [];
 
     private sealed record QueuedSpeechWork(
         Func<Task<TabletSpeechAck>> Submit,
@@ -56,6 +58,12 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
     public bool HostSpeaking => speech.IsSpeaking;
     public bool HostPaused => speech.IsPaused;
     public bool MentionOnly => speech.MentionOnly;
+
+    /// <summary>正在等主持人回应的人，按先后排，含正在被回应的那位。都是公屏上的发言，可以给全桌看。</summary>
+    public IReadOnlyList<string> Asking
+    {
+        get { lock (_gate) return [.. _asking]; }
+    }
     public float SpeechSpeed => speech.SpeechSpeed;
 
     /// <summary>
@@ -131,15 +139,15 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
 
         if (needsReply && (speech.IsBusy || !_speechQueue.IsEmpty))
         {
-            return EnqueueWithRateLimit(
+            return TrackAsking(speakerName, EnqueueWithRateLimit(
                 sessionKey,
                 minInterval,
                 "发得太快了，请稍等一下。",
                 () => speech.SubmitAsync(speakerName, trimmed, attachment.Cards, IsCurrentSession, audio),
-                "已排队等待主持人回应");
+                "已排队等待主持人回应"));
         }
 
-        return await ExecuteWithRateLimitAsync(
+        var said = await ExecuteWithRateLimitAsync(
             sessionKey,
             minInterval,
             "发得太快了，请稍等一下。",
@@ -152,6 +160,17 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
                 TabletSpeechOutcome.Empty => new TabletSayResult(TabletSayCode.Empty, 400, "EMPTY", "说点什么再发送。", Task.CompletedTask),
                 _ => MapCommonFailureOutcome(ack.Outcome),
             });
+        return needsReply ? TrackAsking(speakerName, said) : said;
+    }
+
+    private TabletSayResult TrackAsking(string speakerName, TabletSayResult result)
+    {
+        if (result.Code != TabletSayCode.Accepted || result.Completion.IsCompleted) return result;
+        lock (_gate) _asking.Add(speakerName);
+        _ = result.Completion.ContinueWith(
+            _ => { lock (_gate) _asking.Remove(speakerName); },
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        return result;
     }
 
     /// <summary>
@@ -439,15 +458,18 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
 
                 try
                 {
-                    var waitAttempts = 0;
-                    while (speech.IsBusy && waitAttempts < 300)
+                    // 主持人想加念常常超过一分钟，已经答应排队的话不能因为等久了就丢掉。
+                    var giveUpAt = Environment.TickCount64 + (long)QueueWaitLimit.TotalMilliseconds;
+                    TabletSpeechAck ack;
+                    while (true)
                     {
-                        work.CancellationToken.ThrowIfCancellationRequested();
+                        while (speech.IsBusy && Environment.TickCount64 < giveUpAt)
+                            await Task.Delay(50, work.CancellationToken).ConfigureAwait(false);
+                        ack = await work.Submit().ConfigureAwait(false);
+                        if (ack.Outcome != TabletSpeechOutcome.Busy || Environment.TickCount64 >= giveUpAt) break;
                         await Task.Delay(50, work.CancellationToken).ConfigureAwait(false);
-                        waitAttempts++;
                     }
 
-                    var ack = await work.Submit().ConfigureAwait(false);
                     if (ack.Completion is not null)
                     {
                         await ack.Completion.WaitAsync(work.CancellationToken).ConfigureAwait(false);

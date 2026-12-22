@@ -301,13 +301,15 @@ describe('PC UI 无障碍修复回归测试', () => {
     expect(within(musicDialog).getByRole('button', { name: '停下音乐' })).toBeVisible()
     fireEvent.keyDown(document, { key: 'Escape' })
 
-    // 私密提交已揭晓按钮（在更多主持操作内）
+    // 私密提交已揭晓场景（在更多主持操作内）
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '私密提交' }))
-    const revealedBtn = screen.getByRole('button', { name: '已揭晓' })
-    expect(revealedBtn).toHaveTextContent('已揭晓')
-    expect(revealedBtn).toHaveAccessibleName(/已揭晓/)
-    fireEvent.keyDown(revealedBtn, { key: 'Escape' })
+    const answersScene = screen.getByRole('region', { name: '收私密答案' })
+    expect(answersScene).toHaveTextContent('已经揭晓')
+    const backBtn = within(answersScene).getByRole('button', { name: '回主持台' })
+    expect(backBtn).toHaveTextContent('回主持台')
+    expect(backBtn).toHaveAccessibleName('回主持台')
+    fireEvent.click(backBtn)
 
     // Host 更多菜单字幕字号按钮（4 档）
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))

@@ -96,7 +96,7 @@ describe('本幕音频按钮与文字作答揭晓', () => {
     }))
 
     openSecretAction('主持指引')
-    const playBtn = screen.getByTestId('ctrl-phase-audio')
+    const playBtn = screen.getByRole('button', { name: '播放本幕音频' })
     expect(playBtn).toHaveTextContent('播放本幕音频')
     expect(playBtn).toBeEnabled()
     fireEvent.click(playBtn)
@@ -108,13 +108,13 @@ describe('本幕音频按钮与文字作答揭晓', () => {
       actions: [{ command: 'host.toggle-phase-audio', label: '停止本幕音频', enabled: true }],
     }))
     openSecretAction('主持指引')
-    expect(screen.getByTestId('ctrl-phase-audio')).toHaveTextContent('停止本幕音频')
+    expect(screen.getByRole('button', { name: '停止本幕音频' })).toHaveTextContent('停止本幕音频')
   })
 
   it('没有本幕音频时不显示播放本幕音频按钮', () => {
     renderHost(createSnapshot({ state: 'Completed', actions: [] }))
     openSecretAction('主持指引')
-    expect(screen.queryByTestId('ctrl-phase-audio')).toBeNull()
+    expect(screen.queryByRole('button', { name: /本幕音频/ })).toBeNull()
   })
 
   it('文字作答揭晓前不显示答案，揭晓后按角色逐条显示', () => {
@@ -127,11 +127,14 @@ describe('本幕音频按钮与文字作答揭晓', () => {
         allCollected: true,
         revealed: false,
         unlockMaterialIds: [],
+        textAnswers: [
+          { roleIndex: 0, answer: '我怀疑书房里的钟表被人为调慢了十分钟。' },
+        ],
       }],
     }))
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '私密提交' }))
-    expect(screen.queryByTestId('submission-text-answers')).toBeNull()
+    expect(screen.queryByText('我怀疑书房里的钟表被人为调慢了十分钟。')).toBeNull()
 
     cleanup()
     renderHost(createSnapshot({
@@ -151,10 +154,10 @@ describe('本幕音频按钮与文字作答揭晓', () => {
     }))
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '私密提交' }))
-    const answersEl = screen.getByTestId('submission-text-answers')
-    expect(answersEl.textContent).toContain('壹')
-    expect(answersEl.textContent).toContain('我怀疑书房里的钟表被人为调慢了十分钟。')
-    expect(answersEl.textContent).toContain('贰')
-    expect(answersEl.textContent).toContain('门锁从内侧反锁，说明当时还有第三人在场。')
+    const scene = screen.getByRole('region', { name: '收私密答案' })
+    expect(scene.textContent).toContain('壹')
+    expect(scene.textContent).toContain('我怀疑书房里的钟表被人为调慢了十分钟。')
+    expect(scene.textContent).toContain('贰')
+    expect(scene.textContent).toContain('门锁从内侧反锁，说明当时还有第三人在场。')
   })
 })

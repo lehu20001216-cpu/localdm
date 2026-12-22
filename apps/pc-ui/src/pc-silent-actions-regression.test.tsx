@@ -120,14 +120,18 @@ describe('PC UI 无静默吞操作回归', () => {
     }))
     render(<ProductionShell adapter={adapter} />)
 
+    vi.useFakeTimers()
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '私密音频' }))
-    const dispatchBtn = screen.getByRole('button', { name: /分发.*发本幕专属音频/ })
+    const dispatchBtn = screen.getByRole('button', { name: /按住发给/ })
+    fireEvent.pointerDown(dispatchBtn, { button: 0, pointerId: 1 })
     await act(async () => {
-      fireEvent.click(dispatchBtn)
+      vi.advanceTimersByTime(950)
     })
+    fireEvent.pointerUp(dispatchBtn, { pointerId: 1 })
+    vi.useRealTimers()
     await waitFor(() => {
-      expect(screen.getByTestId('private-audio-error').textContent).toContain('私密语音派发失败')
+      expect(screen.getByRole('alert').textContent).toContain('专属音频发送失败')
     })
   })
 

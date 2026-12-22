@@ -235,23 +235,30 @@ describe('主持台倒计时手动控制、部分揭晓、演出播控条与实�
     })
     render(<ProductionShell adapter={makeAdapter(snapshot, commands)} />)
 
-    // 打开私密提交抽屉
+    // 打开私密提交场景
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '私密提交' }))
 
-    const chips = screen.getAllByTestId('submission-seat-status')
-    expect(chips).toHaveLength(2)
-    expect(chips[0]).toHaveAttribute('data-submitted', 'true')
-    expect(chips[0]).toHaveTextContent('林深')
-    expect(chips[1]).toHaveAttribute('data-submitted', 'false')
-    expect(chips[1]).toHaveTextContent('沈晚')
+    const scene = screen.getByRole('region', { name: '收私密答案' })
+    expect(scene).toHaveTextContent('林深')
+    expect(scene).toHaveTextContent('写好了')
+    expect(scene).toHaveTextContent('沈晚')
+    expect(scene).toHaveTextContent('还在写')
 
-    fireEvent.click(screen.getByTestId('partial-reveal-trigger-vote-1'))
-    const dialog = screen.getByTestId('partial-reveal-confirm-vote-1')
-    expect(dialog).toHaveTextContent('沈晚')
+    vi.useFakeTimers()
+    const partialBtn = screen.getByRole('button', { name: /等不及，先揭/ })
+    // 短按不触发部分揭晓
+    fireEvent.pointerDown(partialBtn, { button: 0, pointerId: 1 })
+    act(() => { vi.advanceTimersByTime(300) })
+    fireEvent.pointerUp(partialBtn, { pointerId: 1 })
     expect(commands).toHaveLength(0)
 
-    fireEvent.click(screen.getByTestId('partial-reveal-confirm-btn-vote-1'))
+    // 长按 900ms 才发送 allowPartial: true
+    fireEvent.pointerDown(partialBtn, { button: 0, pointerId: 2 })
+    act(() => { vi.advanceTimersByTime(950) })
+    fireEvent.pointerUp(partialBtn, { pointerId: 2 })
+    vi.useRealTimers()
+
     await waitFor(() => {
       expect(commands).toContainEqual({
         command: 'session.reveal-submission',
