@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { fitScreen, Hold } from './kit'
+import { fitScreen, Hold, Pop } from './kit'
+import { ClockStart, clockText, Reading, type ClockProps } from './HostClock'
+import { LogPanel, MorePanel, PhaseIndex, type LogLine } from './HostPanels'
 import { clauses, HostStage, speechLayout, type HostStageProps } from './HostStage'
 
 beforeEach(() => { vi.useFakeTimers() })
@@ -77,4 +79,89 @@ test('卡点没达标时写明原因，按住走强行推进而不是普通推�
   act(() => { vi.advanceTimersByTime(1000) })
   expect(onForce).toHaveBeenCalledTimes(1)
   expect(onDone).not.toHaveBeenCalled()
+})
+
+test('弹层：退出键和点外面关闭，点打开它的按钮不算；叠着时只关最上面；关掉还回焦点', () => {
+  const low = vi.fn(), high = vi.fn()
+  const view = (one: boolean, two: boolean) => <><button aria-expanded="true">开关</button><i data-testid="out" />
+    {one && <Pop label="下层" onClose={low}><button>里面</button></Pop>}{two && <Pop modal label="上层" onClose={high}><button>甲</button><button>乙</button></Pop>}</>
+  const { rerender } = render(view(false, false))
+  const trigger = screen.getByText('开关')
+  trigger.focus()
+  rerender(view(true, false))
+  expect(document.activeElement).toBe(screen.getByRole('dialog', { name: '下层' }))
+  fireEvent.pointerDown(trigger)
+  fireEvent.pointerDown(screen.getByText('里面'))
+  expect(low).not.toHaveBeenCalled()
+  rerender(view(true, true))
+  screen.getByText('乙').focus()
+  fireEvent.keyDown(document.activeElement!, { key: 'Tab' })
+  expect(document.activeElement).toBe(screen.getByText('甲'))
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(high).toHaveBeenCalledTimes(1)
+  expect(low).not.toHaveBeenCalled()
+  rerender(view(true, false))
+  fireEvent.pointerDown(screen.getByTestId('out'))
+  expect(low).toHaveBeenCalledTimes(1)
+  rerender(view(false, false))
+  expect(document.activeElement).toBe(trigger)
+})
+
+test('全部环节：点了只看说明，按住才走；去不了的环节没有按钮', () => {
+  const go = vi.fn()
+  render(<PhaseIndex onClose={noop} acts={[{ name: '下篇', phases: [
+    { id: '1', name: '第一轮搜证', state: 'now', note: '现在就在这一环' }, { id: '2', name: '补充调查', state: 'next', note: '接着走', go: { hint: '按住进入', onDone: go } },
+    { id: '3', name: '指认', state: 'next', note: '中间还隔着 1 环' }] }]} />)
+  fireEvent.click(screen.getByRole('button', { name: '指认' }))
+  expect(screen.getByRole('status').textContent).toContain('中间还隔着 1 环')
+  expect(screen.queryByRole('button', { name: /按住/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '补充调查' }))
+  expect(go).not.toHaveBeenCalled()
+  fireEvent.pointerDown(screen.getByRole('button', { name: '按住进入补充调查' }), { button: 0 })
+  act(() => { vi.advanceTimersByTime(1000) })
+  expect(go).toHaveBeenCalledTimes(1)
+})
+
+test('计时：自己填只收 1 到 120；谁读完、没翻、离线都写出来', () => {
+  const onStart = vi.fn()
+  const clock: ClockProps = { state: 'idle', seconds: 0, presets: [5], onStart }
+  const { rerender } = render(<ClockStart clock={clock} />)
+  const own = screen.getByRole('textbox')
+  for (const bad of ['0', '121', '几']) { fireEvent.change(own, { target: { value: bad } }); fireEvent.submit(own) }
+  expect(onStart).not.toHaveBeenCalled()
+  fireEvent.change(own, { target: { value: '25' } })
+  fireEvent.submit(own)
+  expect(onStart).toHaveBeenLastCalledWith(25)
+  expect([clockText(1420), clockText(59.2), clockText(-3), clockText(6600)]).toEqual(['23:40', '1:00', '0:00', '110:00'])
+  const who = { face: null, total: 40 }
+  rerender(<Reading title="读" clock={{ ...clock, state: 'running', seconds: 60 }} readers={[
+    { ...who, id: 'a', name: '甲', page: 10, done: false }, { ...who, id: 'b', name: '乙', page: 40, done: true },
+    { ...who, id: 'c', name: '丙', page: null, done: false }, { ...who, id: 'd', name: '丁', page: 3, done: false, offline: true }]} />)
+  expect(screen.getAllByRole('listitem').map(item => item.getAttribute('aria-label'))).toEqual(['甲，10 页', '乙，读完了', '丙，还没翻', '丁，离线'])
+})
+
+test('本局记录：搜索和只看一个人能叠着用，没找到写明', () => {
+  const lines: LogLine[] = [{ id: '1', who: '主持人', kind: 'host', text: '请看 ABC 卡' }, { id: '2', who: '甲', kind: 'player', text: '我看过 abc' }, { id: '3', who: '系统', kind: 'event', text: '已发放：一组' }]
+  render(<LogPanel lines={lines} faces={{}} onClose={noop} />)
+  expect(screen.queryByRole('button', { name: '导出记录' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '只看系统' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '只看甲' }))
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'ABC' } })
+  const log = screen.getByRole('log')
+  expect(log.querySelectorAll('.line')).toHaveLength(1)
+  expect(log.querySelector('mark')?.textContent).toBe('abc')
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '没有的' } })
+  expect(log.textContent).toContain('没有找到')
+})
+
+test('带本的人看的几项平时不在页面上，按住才打开', () => {
+  const onOpen = vi.fn()
+  render(<MorePanel items={[]} toggles={[]} onClose={noop} secret={{ open: false, onOpen, onLock: noop, items: [{ id: 'a', icon: 'guide', label: '主持指引', onPress: noop }] }} />)
+  expect(screen.queryByText('主持指引')).toBeNull()
+  const hold = screen.getByRole('button', { name: '按住打开' })
+  fireEvent.click(hold)
+  expect(onOpen).not.toHaveBeenCalled()
+  fireEvent.pointerDown(hold, { button: 0 })
+  act(() => { vi.advanceTimersByTime(1000) })
+  expect(onOpen).toHaveBeenCalledTimes(1)
 })
