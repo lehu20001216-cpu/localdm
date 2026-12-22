@@ -10,6 +10,8 @@ import { V2Provider } from '../../v2/theme';
 import { T } from '../kit';
 import type { ContentBox } from '../pageFlip';
 import type { Tone } from '../Reader';
+import type { Clue } from '../clueLayout';
+import { Clues } from '../Clues';
 import { ReaderPage, type ReaderLeaf } from '../ReaderPage';
 import type { ExportProps, Note, PenColor, PenKind } from '../ReaderTools';
 import { Settings } from '../Settings';
@@ -19,6 +21,7 @@ import { useV3 } from '../theme';
  * 第三版样张：图从设计稿目录实时取，仓库里不放。?s= 选状态，和稿子编号对应：
  * t10 角色本、t11 没拆、t12 放大、t14 跳页、t15 拿笔写、t17 导出、t18 手册、t19 真相、t44 设置、t50 断线，
  * one 一页一页、missing 图没到、cover 封面、notes 便签、errata 勘误、none 一页都没有、big 很厚的本。
+ * 线索：t20、t21、t22、t23、t24、t25、t26、t55 换一本，clue-many 一组很多，clue-none 没有卡。
  * 另加 &tone=night 换纸色、&stage=failed 换导出状态、&day=1 亮灯。
  */
 const base = process.env.EXPO_PUBLIC_V3_DEMO ?? '';
@@ -40,7 +43,7 @@ export default function Demo() {
   useEffect(() => { void ensureLocalFonts().finally(() => setReady(true)); }, []);
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <SafeAreaProvider>{ready && <V2Provider dark={query.get('day') !== '1'} glass="solid" reduced={query.get('still') === '1'} rail><Read /></V2Provider>}</SafeAreaProvider>
+      <SafeAreaProvider>{ready && <V2Provider dark={query.get('day') !== '1'} glass="solid" reduced={query.get('still') === '1'} rail>{/^(t2[0-6]|t55|clue)/.test(state) ? <Look /> : <Read />}</V2Provider>}</SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }
@@ -98,5 +101,46 @@ function Read() {
       overlay={<Settings visible={settings} onClose={() => setSettings(false)} tone={tone} onTone={setTone} two={two} onTwo={setTwo} turn="book" onTurn={noop} tapToFlip={false} onTapToFlip={noop}
         trim={trim} onTrim={setTrim} finger={finger} onFinger={setFinger} motion={{ on: true, onChange: noop }} theme="night" onTheme={noop} glass="regular" onGlass={noop}
         offline={{ text: '412 MB', onCheck: noop, onClear: noop }} wallpaper={{ uri: null, onPick: noop, onReset: noop }} records={{ onList: noop, onData: noop }} onPlay={noop} reset={{ onReset: noop }} />} />
+  );
+}
+
+// ---------- 线索 ----------
+const GROUPS: readonly (readonly [string, string, number])[] = [['c5', '案发现场', 7], ['c4', '校园走访', 6], ['c2', '第二幕人物', 6], ['c9', '场景示意图', 1], ['c0', '第一幕人物', 6], ['c1', '警方卷宗', 9], ['c3', '有毒物质', 3], ['c6', '电脑深入', 3], ['c7', '初步调查', 6], ['c8', '深入勘察', 10], ['c13', '手机解锁后', 6], ['c10', '双面的', 2]];
+const PEOPLE = ['小野', '森田', '藤原', '酒井', '高木', '高海'].map((name, i) => ({ name, face: file(`脸-${i}`) }));
+const other = state === 't55';
+const owner = (i: number) => ({ id: String(i), ...(other ? { name: ['甲', '乙', '丙', '丁', '戊', '己'][i]!, face: file(`瑾人-${i}`) } : PEOPLE[i]!), mine: i === (other ? 3 : 0) });
+const CLUES: Clue[] = state === 'clue-none' ? [] : other
+  ? Array.from({ length: 12 }, (_, k) => ({ id: `瑾卡-${k}`, group: '记忆', order: k + 1, ratio: 1.516, backRatio: 1.516, hasBack: true, showBack: false, opened: false, seen: false, fresh: false, owner: owner([4, 1, 4, 1, 4, 1, 4, 1, 3, 0, 3, 0][k]!) }))
+  : GROUPS.flatMap(([key, , count], g) => Array.from({ length: state === 'clue-many' && g === 0 ? 34 : count }, (_, k) => ({
+    id: `${key}-${k % count}${k >= count ? `x${k}` : ''}`, group: key, order: k + 1, ratio: 0.71, backRatio: 0.71, hasBack: key === 'c10',
+    showBack: key !== 'c10' && !(key === 'c5' && k === 4) && !(key === 'c13' && k > 0), opened: key !== 'c5' || k !== 4, seen: key === 'c5' && k === 1, fresh: (key === 'c4' || key === 'c9') && k === 0,
+    bookmarked: key === 'c5' && k === 0, owner: key === 'c13' ? owner(k) : null,
+  })));
+
+function Look() {
+  const [clues, setClues] = useState(CLUES);
+  const [layout, setLayout] = useState<'fan' | 'grid'>(['t21', 't55'].includes(state) ? 'grid' : 'fan');
+  const [openId, setOpenId] = useState(['t23', 't24', 't25'].includes(state) ? 'c5-0' : null);
+  const [notes, setNotes] = useState<string[]>([]);
+  const patch = (id: string, f: (clue: Clue) => Partial<Clue>) => setClues(list => list.map(x => (x.id === id ? { ...x, ...f(x) } : x)));
+  const [image] = useState(() => (id: string, side: 'front' | 'back') => (query.get('broken') === '1' ? file('没有') : file(other ? id : `${id.split('x')[0]}-${side === 'back' ? 'b' : 'f'}`)));
+  const [matches] = useState(() => (clue: Clue, text: string) => ['c5-0', 'c5-1', 'c8-2', 'c7-0'].includes(clue.id) && '办公室'.includes(text));
+  const [shown] = useState(() => (id: string) => patch(id, () => ({ opened: true, fresh: false })));
+  const [opened] = useState(() => () => setOpenId(null));
+  const frame: Omit<FrameProps, 'section'> = {
+    onSection: noop, fresh: ['talk'], seat: { name: '小野', avatar: file(other ? '瑾人-3' : '脸-0'), admin: false }, onSeat: noop, onDevices: noop,
+    phase: { number: 2, name: '第一轮搜证，你还能查三次' }, onPhase: noop, network: 'online', onReconnect: noop, onSettings: noop,
+  };
+  return (
+    <Clues frame={frame} clues={clues} groups={other ? [{ key: '记忆', paused: false }] : [...GROUPS.map(([key]) => ({ key, paused: false })), { key: '还没到的', paused: true }]}
+      groupName={key => GROUPS.find(g => g[0] === key)?.[1] ?? key} image={image} matches={matches} people={PEOPLE} layout={layout} onLayout={setLayout}
+      onFlip={id => patch(id, x => ({ showBack: !x.showBack }))} onShown={shown} onSeen={id => patch(id, x => ({ seen: !x.seen }))} onBookmark={id => patch(id, x => ({ bookmarked: !x.bookmarked }))}
+      openId={openId} onOpened={opened} tip={query.get('tip')}
+      actions={{
+        rows: () => [{ key: 'all', label: '给大家看', icon: 'talk', onPress: noop }, { key: 'board', label: '贴到黑板', icon: 'note', onPress: noop }, { key: 'line', label: '放进时间线', icon: 'line', onPress: noop }],
+        share: { people: PEOPLE.slice(1).map(x => ({ key: x.name, ...x })), send: async (_, name) => ({ ok: true, message: `已经给${name}了` }) },
+        records: () => [{ key: 'a', who: PEOPLE[2]!, text: '我想查办公室大门。', from: '对话', onPress: noop }, { key: 'b', who: PEOPLE[5]!, text: '门锁没坏，是从里面开的吧。', from: '对话', onPress: noop }, ...notes.map((text, i) => ({ key: `n${i}`, who: PEOPLE[0]!, text, from: '我的笔记' }))],
+        onNote: (_, text) => { setNotes([...notes, text]); return true; },
+      }} />
   );
 }
