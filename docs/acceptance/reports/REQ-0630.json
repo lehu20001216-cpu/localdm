@@ -1,0 +1,20 @@
+{
+  "requirement": "REQ-0630",
+  "claims": [
+    {
+      "statement": "电脑端导入向导卡片裁切页（p20）已接入第三版 CutStep：整版图通过令牌化只读地址展示，行列、镜像、翻面与单元格显隐逐条走 wizard.edit，点击「全部这样切」按序套用到其余组并在中途失败时停下报告失败组。沙盒单测、E2E、.NET 编译及 Windows CI dotnet 测试已通过，待 Windows 真机对照设计稿目视验收。",
+      "status": "待真机",
+      "evidence": [
+        "apps/pc-ui/src/ProductionWizardP2.tsx",
+        "apps/pc-ui/src/pc-shell-contract.ts",
+        "src/LocalDm.App/PcUi/PcShellCommandRouter.cs",
+        "src/LocalDm.App/PcUi/PcWebViewWindow.cs",
+        "apps/pc-ui/src/production-wizard-p2.test.tsx",
+        "apps/pc-ui/e2e/production-wizard-p2.spec.ts"
+      ],
+      "commit": "a538d3301abf5d7a385a6b4d7f2c090d7d39e7bf",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}
