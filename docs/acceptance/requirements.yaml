@@ -1726,7 +1726,7 @@ requirements:
     signed: true
     given: （包 C4，电脑导入）屏 p17「导入 · 归类」仍是旧界面
     when: 用验收方在 src/v3/Import.tsx 写好的 p17 界面（SortStep），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p17.webp 同尺寸并排看，布局、字级、颜色、构件一致：认对的不打扰，只问没认出来的两组。Unconfirmed 传空串，其余 kind 用后端 options；空白文件确认用 blank；缩略图后端没有就传 null。角色海报、背景音乐、公开材料审核后端在核对流程那一步才有数据，入口放 p19 的 extras
+    then: 和 后/p17.webp 同尺寸并排看，布局、字级、颜色、构件一致：认对的不打扰，只问没认出来的两组。Unconfirmed 传空串，其余 kind 用后端 options；空白文件确认用 blank；每组第一页的缩略图由后端给只读地址，真取不到才传 null。角色海报、背景音乐、公开材料审核后端在核对流程那一步才有数据，入口放 p19 的 extras
     allowed_paths:
     - apps/pc-ui/src/ProductionWizardP2.tsx
     - apps/pc-ui/src/ProductionShell.tsx
@@ -1748,7 +1748,7 @@ requirements:
     signed: true
     given: （包 C4，电脑导入）屏 p18「导入 · 读文字」仍是旧界面
     when: 用验收方在 src/v3/Import.tsx 写好的 p18 界面（ReadStep），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p18.webp 同尺寸并排看，布局、字级、颜色、构件一致：正在读的那一页会抬起来。可以放到后台，读完会响一声。原有功能仍点得到：失败重试、放到后台。done 和 total 取 wizard.progress 的页数；页图后端没有就不传 pages；放到后台是离开向导但不取消，回书架后那本显示正在导入，读完用现成的提示音响一声；停下来走 wizard.cancel；失败给重试
+    then: 和 后/p18.webp 同尺寸并排看，布局、字级、颜色、构件一致：正在读的那一页会抬起来。可以放到后台，读完会响一声。原有功能仍点得到：失败重试、放到后台。done 和 total 取 wizard.progress 的页数；正在读的页和前后几页的图由后端给只读地址，真取不到才不传 pages；放到后台是离开向导但不取消，回书架后那本显示正在导入，读完用现成的提示音响一声；停下来走 wizard.cancel；失败给重试
     allowed_paths:
     - apps/pc-ui/src/ProductionWizardP2.tsx
     - apps/pc-ui/src/ProductionShell.tsx
@@ -1770,7 +1770,7 @@ requirements:
     signed: true
     given: （包 C4，电脑导入）屏 p19「导入 · 核对流程」仍是旧界面
     when: 用验收方在 src/v3/Import.tsx 写好的 p19 界面（FlowStep；角色海报、背景音乐、公开材料用 MatchSheet），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p19.webp 同尺寸并排看，布局、字级、颜色、构件一致：只摆出拿不准的那一处，旁边就是手册原页，选一个就行。原有功能仍点得到：环节增、删、上移、下移，逐条改标题和要点，对照原页。conditionsRemoved 和 editable 为假的那几环给 doubt 或 locked；上移下移和拖动都走 flow-move，跨多格就连发；依据页图要后端给地址，没有就传 null；重新认一遍走 wizard.redraft，先能选依据页（draft-page）；blocked 写清还差什么
+    then: 和 后/p19.webp 同尺寸并排看，布局、字级、颜色、构件一致：只摆出拿不准的那一处，旁边就是手册原页，选一个就行。原有功能仍点得到：环节增、删、上移、下移，逐条改标题和要点，对照原页。conditionsRemoved 和 editable 为假的那几环给 doubt 或 locked；上移下移和拖动都走 flow-move，跨多格就连发；依据页图由后端给只读地址，真取不到才传 null；重新认一遍走 wizard.redraft，先能选依据页（draft-page）；blocked 写清还差什么
     allowed_paths:
     - apps/pc-ui/src/ProductionWizardP2.tsx
     - apps/pc-ui/src/ProductionShell.tsx
@@ -1792,7 +1792,7 @@ requirements:
     signed: true
     given: （包 C4，电脑导入）屏 p20「导入 · 卡片裁切」仍是旧界面
     when: 用验收方在 src/v3/Import.tsx 写好的 p20 界面（CutStep），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p20.webp 同尺寸并排看，布局、字级、颜色、构件一致：切线直接画在真卡上。切对一张，其余同样的一起切。原有功能仍点得到：行列数、镜像翻转。card-rows、card-columns、card-mirror、card-flip、card-present 逐条走 wizard.edit；「全部这样切」把这一版的行列和翻面套到其余组再进下一步，中途失败停下并说清停在哪组；整版图要后端给地址，没有就只画格子。裁切线微调旧程序就没有，不做
+    then: 和 后/p20.webp 同尺寸并排看，布局、字级、颜色、构件一致：切线直接画在真卡上。切对一张，其余同样的一起切。原有功能仍点得到：行列数、镜像翻转。card-rows、card-columns、card-mirror、card-flip、card-present 逐条走 wizard.edit；「全部这样切」把这一版的行列和翻面套到其余组再进下一步，中途失败停下并说清停在哪组；整版图由后端按组和版给只读地址，只有真取不到的那版才只画格子。裁切线微调旧程序就没有，不做
     allowed_paths:
     - apps/pc-ui/src/ProductionWizardP2.tsx
     - apps/pc-ui/src/ProductionShell.tsx
