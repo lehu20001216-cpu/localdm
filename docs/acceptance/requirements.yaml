@@ -1418,7 +1418,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0612
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1438,7 +1438,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0613
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1454,7 +1454,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0614
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1470,7 +1470,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0615
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1486,7 +1486,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0616
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1507,7 +1507,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0617
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -1786,7 +1786,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0637
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1801,7 +1801,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0638
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1816,7 +1816,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0639
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1835,7 +1835,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0640
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1850,7 +1850,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0641
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1864,13 +1864,13 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0642
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 B2，电脑主持的流程弹窗、私发、真相）屏 p32「主持人提议改流程」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p32 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p32.webp 同尺寸并排看，布局、字级、颜色、构件一致：用主持人的口气问全桌，说清为什么，两个大按钮选。原有功能仍点得到：改流程提议的同意和不改、必过卡点按住强行推进
+    when: 用验收方在 src/v3/HostScenes.tsx 写好的 p32 界面（Proposal 传给 HostStage 的 proposal），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p32.webp 同尺寸并排看，布局、字级、颜色、构件一致：用主持人的口气问全桌，说清为什么，两个大按钮选。原有功能仍点得到：改流程提议的同意和不改、必过卡点按住强行推进。文案取 host.pendingCorrection，去掉「DM 提议：」，第一句给 text，后果给 note；会跳过必过卡点的给 yes.hold。提议没了就回到平常的样子；同意后命令被退回时提议还在
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
@@ -1893,7 +1893,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0644
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1908,7 +1908,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0645
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1925,10 +1925,10 @@ requirements:
     status: 未完成
   - id: REQ-0646
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 B2，电脑主持的流程弹窗、私发、真相）屏 p36「主持指引」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p36 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p36.webp 同尺寸并排看，布局、字级、颜色、构件一致：按住才显示，松手就藏。带本的人也可以去平板上看。原有功能仍点得到：按住才显示
+    when: 用验收方在 src/v3/HostScenes.tsx 写好的 p36 界面（GuidePanel），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p36.webp 同尺寸并排看，布局、字级、颜色、构件一致：按住才显示，松手就藏。带本的人也可以去平板上看。原有功能仍点得到：按住才显示。从「更多主持操作」按住打开后的「主持指引」进。lines 是 session.guidance 分段，后面接 conditions（dim）；有 host.toggle-phase-audio 才给 audio。旧的带本抽屉里不再重复放指引
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
@@ -1939,10 +1939,10 @@ requirements:
     status: 未完成
   - id: REQ-0647
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 B2，电脑主持的流程弹窗、私发、真相）屏 p37「推理进度」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p37 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p37.webp 同尺寸并排看，布局、字级、颜色、构件一致：只写已经推到的，没推到的不露题目。卡住的那条能让主持人给点提示。
+    when: 用验收方在 src/v3/HostScenes.tsx 写好的 p37 界面（ProgressPanel），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p37.webp 同尺寸并排看，布局、字级、颜色、构件一致：只写已经推到的，没推到的不露题目。卡住的那条能让主持人给点提示。。从同一处的「推理进度」进。goals 用 phaseCheckpoints 和 hintTopicStates，onSolved 走 host.set-checkpoint，提示走 host.request-hint 并带 topic；没有这两个动作就不给对应按钮
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
@@ -1953,10 +1953,10 @@ requirements:
     status: 未完成
   - id: REQ-0648
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 B2，电脑主持的流程弹窗、私发、真相）屏 p38「收私密答案」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p38 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p38.webp 同尺寸并排看，布局、字级、颜色、构件一致：全桌只看得到谁写完了，内容不上屏。按住才一起揭晓。原有功能仍点得到：催没写完的人、揭晓
+    when: 用验收方在 src/v3/HostScenes.tsx 写好的 p38 界面（AnswersScene 传给 HostStage 的 scene），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p38.webp 同尺寸并排看，布局、字级、颜色、构件一致：全桌只看得到谁写完了，内容不上屏。按住才一起揭晓。原有功能仍点得到：揭晓、先揭已经交的。从「更多主持操作」的「私密提交」进，也从 p38 回主持台。揭晓走 session.reveal-submission，先揭一部分带 allowPartial。「催没写完的人」改为当面说，不做按钮；选项票数、密码、文字答案揭晓后都看得到
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
@@ -1967,18 +1967,19 @@ requirements:
     status: 未完成
   - id: REQ-0649
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 B2，电脑主持的流程弹窗、私发、真相）屏 p39「发专属音频」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p39 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p39.webp 同尺寸并排看，布局、字级、颜色、构件一致：主持人提一句，按住一次就发到六个人各自的平板。不抢屏，各人自己点开听。原有功能仍点得到：逐人单发、试听、送达状态。新开发：按住一次发给所有收件人
+    when: 用验收方在 src/v3/HostScenes.tsx 写好的 p39 界面（WhisperScene 传给 HostStage 的 scene；私发线索用 SendCluePanel），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p39.webp 同尺寸并排看，布局、字级、颜色、构件一致：主持人提一句，按住一次就发到六个人各自的平板。不抢屏，各人自己点开听。原有功能仍点得到：逐人单发、试听、送达状态。新开发：按住一次发给所有收件人。从「更多主持操作」的「私密音频」进。session.dispatch-private-audio 不带收件人就发给所有还没发的，带 roleId 只发这一个；没有真实时长就传 null，听不了就不传 onTry。私发线索从按住打开后的「私发线索」进，走 session.send-private-clue，点选代替拖拽，专属卡仍只能给它的主人
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
-    - apps/pc-ui/src/components/PrivateClueCards.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
-    - src/LocalDm.App/PcUi/PcShellCommandRouter.cs
+    - apps/pc-ui/src/components/PrivateClueCards.tsx
     - src/LocalDm.App/PcUi/PcIpcGuard.cs
-    - src/LocalDm.App/TabletAudioLibrary.cs
+    - src/LocalDm.App/PcUi/PcShellCommandRouter.cs
+    - src/LocalDm.App/ViewModels/HostViewModel.cs
     - tests/LocalDm.Tests/**
+    - src/LocalDm.App/TabletAudioLibrary.cs
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1986,10 +1987,10 @@ requirements:
     status: 未完成
   - id: REQ-0650
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 B2，电脑主持的流程弹窗、私发、真相）屏 p40「真相」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p40 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p40.webp 同尺寸并排看，布局、字级、颜色、构件一致：念到哪亮到哪，配这一段的画，底下是段落进度。原有功能仍点得到：本局回顾、公开真相、恢复原定流程、结束
+    when: 用验收方在 src/v3/HostScenes.tsx 写好的 p40 界面（TruthScene 传给 HostStage 的 scene），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p40.webp 同尺寸并排看，布局、字级、颜色、构件一致：念到哪亮到哪，配这一段的画，底下是段落进度。原有功能仍点得到：本局回顾、公开真相、恢复原定流程、结束。lines 是 session.revealedText 按换行分段，shown 和「下一段」沿用现在逐段公开的规则，不提前亮出后面的；onBack 回主持台再回来停在原来那段；最后一段才给按住结束（session.complete）；本局回顾走顶栏的记录和全部环节
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
@@ -2512,7 +2513,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0686
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2532,7 +2533,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0687
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2552,7 +2553,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0688
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2572,7 +2573,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0689
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2592,7 +2593,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0690
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2612,7 +2613,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0691
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2632,7 +2633,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0692
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2820,7 +2821,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0705
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2835,7 +2836,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0706
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2990,7 +2991,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0717
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -3033,7 +3034,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0720
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -3119,4 +3120,4 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
