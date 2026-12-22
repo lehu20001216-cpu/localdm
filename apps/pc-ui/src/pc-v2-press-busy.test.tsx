@@ -238,29 +238,25 @@ describe('ProductionLibraryScreen 异步按钮防重入与忙碌态', () => {
       expect(gocta).not.toBeDisabled()
     })
 
-    // Open detail drawer and test .cta.go1 with rejection path
+    // Open Originals page and test aside start button with rejection path
     fireEvent.click(screen.getByRole('button', { name: '看原件' }))
-    const drawerCta = await waitFor(() => {
-      const el = document.querySelector<HTMLButtonElement>('.cta.go1')
-      expect(el).not.toBeNull()
-      return el!
-    })
+    const orig = await screen.findByRole('region', { name: '迷雾山庄的原件' })
+    const origStart = orig.querySelector<HTMLButtonElement>('aside .bt')!
+    expect(origStart).not.toBeNull()
 
     current = deferred<boolean>()
-    fireEvent.click(drawerCta)
-    fireEvent.click(drawerCta)
+    fireEvent.click(origStart)
+    fireEvent.click(origStart)
 
     expect(run).toHaveBeenCalledTimes(2)
-    expect(drawerCta).toBeDisabled()
-    expect(drawerCta).toHaveAttribute('aria-busy', 'true')
+    expect(origStart).toBeDisabled()
 
     await act(async () => {
       current.reject(new Error('open-failed'))
       await current.promise.catch(() => {})
     })
     await waitFor(() => {
-      expect(drawerCta).not.toBeDisabled()
-      expect(drawerCta).not.toHaveAttribute('aria-busy')
+      expect(origStart).not.toBeDisabled()
     })
   })
 })

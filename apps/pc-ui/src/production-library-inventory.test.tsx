@@ -125,89 +125,77 @@ describe('PC 剧本详情页导入清单、BGM 与勘误', () => {
     const detailBtn = await screen.findByRole('button', { name: '看原件' })
     fireEvent.click(detailBtn)
 
-    // 概览页只显示「官方勘误」入口按钮，不直接挤压简介
-    const errataTrigger = await screen.findByTestId('errata-trigger')
-    expect(errataTrigger.textContent?.trim()).toBe('官方勘误')
-    expect(screen.queryByTestId('errata-section')).toBeNull()
+    // 概览页只显示「有一份官方勘误」入口按钮，不直接挤压简介
+    const errataTrigger = await screen.findByRole('button', { name: /有一份官方勘误/ })
+    expect(screen.queryByRole('dialog', { name: '官方勘误' })).toBeNull()
     fireEvent.click(errataTrigger)
 
-    const errataSection = await screen.findByTestId('errata-section')
-    expect(errataSection.textContent).toContain('与手册冲突时，以勘误为准')
-    expect(errataSection.textContent).toContain('第一幕勘误：时间改为21:30。')
-    fireEvent.click(screen.getByRole('button', { name: '关闭勘误' }))
-    await waitFor(() => expect(screen.queryByTestId('errata-section')).toBeNull())
+    const errataDialog = await screen.findByRole('dialog', { name: '官方勘误' })
+    expect(errataDialog.textContent).toContain('和手册不一样的地方，照这份来')
+    expect(errataDialog.textContent).toContain('第一幕勘误：时间改为21:30。')
+    fireEvent.click(screen.getByRole('button', { name: '看过了' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '官方勘误' })).toBeNull())
 
-    // BGM 页签：中文序号、艺人、状态（没有音频/没用上/环节），路径只在 title 悬停
-    const bgmTab = await screen.findByRole('tab', { name: 'BGM' })
-    expect(bgmTab.textContent?.trim()).toBe('BGM')
+    // 音乐页签：曲名、艺人、去向（没用上/环节）、缺音频标记、不含未实现的补上按钮、不含禁用符号
+    const bgmTab = await screen.findByRole('tab', { name: '音乐' })
     fireEvent.click(bgmTab)
-    const bgmPanel = await screen.findByTestId('bgm-panel')
-    const track1 = await screen.findByTestId('bgm-track-1')
-    const track2 = await screen.findByTestId('bgm-track-2')
-    const track3 = await screen.findByTestId('bgm-track-3')
-    expect(track1.textContent).toContain('一')
-    expect(track1.textContent).toContain('序章曲')
-    expect(track1.textContent).toContain('C歌手')
-    expect(track1.textContent).toContain('开场')
-    expect(track1.textContent).not.toContain('3.开本资料/BGM/C歌手 - 序章曲.mp3')
-    expect(track1.getAttribute('title')).toBe('3.开本资料/BGM/C歌手 - 序章曲.mp3')
-    expect(track2.textContent).toContain('没用上')
-    expect(track3.textContent).toContain('没有音频')
-    expect(track3.classList.contains('x')).toBe(true)
+    const bgmPanel = screen.getByRole('tabpanel')
+    expect(bgmPanel.textContent).toContain('序章曲')
+    expect(bgmPanel.textContent).toContain('C歌手')
+    expect(bgmPanel.textContent).toContain('开场')
+    expect(bgmPanel.textContent).not.toContain('3.开本资料/BGM/C歌手 - 序章曲.mp3')
+    expect(bgmPanel.textContent).toContain('闲置曲')
+    expect(bgmPanel.textContent).toContain('没用上')
+    expect(bgmPanel.textContent).toContain('缺失曲')
+    expect(bgmPanel.textContent).toContain('缺音频')
+    expect(screen.queryByRole('button', { name: /补上/ })).toBeNull()
     expect(bgmPanel.textContent).not.toMatch(/[✓→←›]/)
 
-    // 导入清单页签：左列去向（待定用途排第一带圆点），右列仅当前组文件
-    const tab = await screen.findByRole('tab', { name: '导入清单' })
-    expect(tab.textContent?.trim()).toBe('导入清单')
+    // 清单页签：收齐汇总、等你定分组（展开看文件名与原因）、已归类分组展开看文件名与另有副本
+    const tab = await screen.findByRole('tab', { name: '清单' })
     fireEvent.click(tab)
 
-    const panel = await screen.findByTestId('inventory-panel')
+    const panel = screen.getByRole('tabpanel')
+    expect(panel.textContent).toContain('5 个文件都收了')
+    expect(panel.textContent).toContain('2 个等你定')
+
+    // 展开待定用途分组查看文件名与原因
+    const pendingBtn = screen.getByRole('button', { name: /待定用途/ })
+    fireEvent.click(pendingBtn)
     await waitFor(() => {
       expect(panel.textContent).toContain('未知附件.dat')
+      expect(panel.textContent).toContain('未识别的文件类型，原样保留登记')
     })
 
-    const groupTitles = [...panel.querySelectorAll('[data-testid="inventory-group-title"]')].map(el => el.textContent?.trim())
-    expect(groupTitles[0]).toBe('待定用途')
-    expect(groupTitles[1]).toBe('未用到')
-    expect(groupTitles[2]).toBe('被排除')
-    expect(panel.querySelector('[data-testid="inventory-group-Pending"]')?.classList.contains('w')).toBe(true)
-    // 待定组显示原因
-    expect(panel.textContent).toContain('未识别的文件类型，原样保留登记')
-
-    // 切到封面候选组：副本显示「另有副本」悬停看来源，原因不显示
-    const coverBtn = screen.getByRole('option', { name: '封面候选' })
+    // 切到封面候选组：副本显示「另有副本」来源
+    const coverBtn = screen.getByRole('button', { name: /封面候选/ })
     fireEvent.click(coverBtn)
     await waitFor(() => {
       expect(panel.textContent).toContain('背景.jpg')
+      expect(panel.textContent).toContain('另有副本')
     })
-    const dupBadge = panel.querySelector('em')
-    expect(dupBadge?.textContent).toBe('另有副本')
-    expect(dupBadge?.getAttribute('title')).toBe('3.开本资料/补充包.zip!/重复背景.jpg')
-    expect(panel.textContent).not.toContain('主海报')
     expect(panel.textContent).not.toMatch(/[✓→←›]/)
   })
 
-  it('BGM 无曲目时显示「未登记官方歌单」', async () => {
+  it('BGM 无曲目时显示「这本没有歌单」', async () => {
     mountWithInventory(undefined)
 
     const detailBtn = await screen.findByRole('button', { name: '看原件' })
     fireEvent.click(detailBtn)
 
-    fireEvent.click(await screen.findByRole('tab', { name: 'BGM' }))
-    const empty = await screen.findByTestId('bgm-empty')
-    expect(empty.textContent).toContain('未登记官方歌单')
+    fireEvent.click(await screen.findByRole('tab', { name: '音乐' }))
+    expect(await screen.findByText('这本没有歌单')).toBeVisible()
   })
 
-  it('旧包无清单时正常加载并显示「旧版导入，无清单」', async () => {
+  it('旧包无清单时正常加载并显示「这本是旧版导入的，没有留下清单」', async () => {
     mountWithInventory(undefined)
 
     const detailBtn = await screen.findByRole('button', { name: '看原件' })
     fireEvent.click(detailBtn)
 
-    const tab = await screen.findByRole('tab', { name: '导入清单' })
+    const tab = await screen.findByRole('tab', { name: '清单' })
     fireEvent.click(tab)
 
-    const empty = await screen.findByTestId('inventory-legacy-empty')
-    expect(empty.textContent).toContain('旧版导入，无清单')
+    expect(await screen.findByText('这本是旧版导入的，没有留下清单')).toBeVisible()
   })
 })

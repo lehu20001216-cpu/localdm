@@ -400,17 +400,17 @@ describe('PC UI 无障碍修复回归测试', () => {
     expect(ctaBtn).toHaveTextContent('开局')
     expect(ctaBtn).toHaveAccessibleName('开局')
 
-    // 打开剧本详情抽屉并切换「原件」按钮，两种状态下可访问名称均包含可见文案「原件」
+    // 打开原件页面并切换「原件」页签，两种状态下可访问名称均包含可见文案「原件」
     fireEvent.click(screen.getByRole('button', { name: '看原件' }))
-    const sourceToggle = await screen.findByRole('button', { name: '查看原件源页' })
-    expect(sourceToggle).toHaveTextContent('原件')
-    expect(sourceToggle).toHaveAccessibleName(/原件/)
+    const pagesTab = await screen.findByRole('tab', { name: '原件' })
+    expect(pagesTab).toHaveTextContent('原件')
+    expect(pagesTab).toHaveAccessibleName(/原件/)
 
-    fireEvent.click(sourceToggle)
+    fireEvent.click(pagesTab)
     await waitFor(() => {
-      expect(sourceToggle).toHaveAttribute('aria-pressed', 'true')
-      expect(sourceToggle).toHaveAccessibleName('原件，返回剧本详情')
+      expect(pagesTab).toHaveAttribute('aria-selected', 'true')
+      expect(pagesTab).toHaveAccessibleName(/原件/)
     })
-    expect(sourceToggle).toHaveTextContent('原件')
+    expect(pagesTab).toHaveTextContent('原件')
   })
 })

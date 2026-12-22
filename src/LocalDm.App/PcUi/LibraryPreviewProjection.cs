@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text.Json.Serialization;
 using System.Threading;
 using LocalDm.App.ViewModels;
@@ -34,7 +36,8 @@ public sealed record PcBgmTrackDetail(
     string? Artist,
     string? MatchedAudioPath,
     IReadOnlyList<string> UsedInPhases,
-    bool IsUnused);
+    bool IsUnused,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PreviewAudioUrl = null);
 public sealed record PcBgmSummary(
     IReadOnlyList<PcBgmTrackDetail> Tracks,
     IReadOnlyList<string> UnmatchedTrackTitles,
@@ -50,7 +53,8 @@ public sealed record PcIntroSource(
     string FileId,
     string FileName,
     int PageNumber,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ThumbnailUrl = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ThumbnailUrl = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? GroupName = null);
 public sealed record PcIntroRoleReview(string RoleId, string DisplayName, string? Description,
     string Status, string? ImageUrl, IReadOnlyList<PcIntroSource> Sources);
 public sealed record PcRoleStageItem(int StageIndex, string Label, int StartPage, int EndPage,
@@ -61,6 +65,12 @@ public sealed record PcLibraryIntroReview(PcPackageKey Key, string? SynopsisText
     IReadOnlyList<PcIntroSource> SynopsisSources, IReadOnlyList<PcIntroRoleReview> Roles)
 {
     public IReadOnlyList<PcIntroSource> ClueSources { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PcIntroSource>? HandbookSources { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PcIntroSource>? TruthSources { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PcIntroSource>? RoleBookSources { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<PcRoleStagePlan>? RoleReadingStages { get; init; }
 }
@@ -250,13 +260,18 @@ public static class LibraryPreviewProjection
                         }
                     }
 
+                    var previewAudioUrl = !string.IsNullOrWhiteSpace(track.MatchedAudioRelativePath)
+                        ? PcAudioResource.BuildLibraryTrackUrl(package.PackageId, package.Identity, track.Index)
+                        : null;
+
                     return new PcBgmTrackDetail(
                         track.Index,
                         track.Title,
                         track.Artist,
                         track.MatchedAudioRelativePath,
                         usedPhases,
-                        usedPhases.Count == 0);
+                        usedPhases.Count == 0,
+                        previewAudioUrl);
                 })
                 .ToArray();
             var unmatched = bgm.Tracks
@@ -376,6 +391,8 @@ public static class LibraryPreviewProjection
             }
         }
 
+        var (handbookSources, truthSources, roleBookSources) = BuildOriginalPageLists(package);
+
         return new PcLibraryIntroReview(
             new PcPackageKey(package.PackageId, package.Version, package.Identity),
             syn?.Text,
@@ -384,6 +401,9 @@ public static class LibraryPreviewProjection
             roles)
         {
             ClueSources = LibraryClueSources.For(row).BuildSourcesWithCurrentCache(),
+            HandbookSources = handbookSources.Count > 0 ? handbookSources : null,
+            TruthSources = truthSources.Count > 0 ? truthSources : null,
+            RoleBookSources = roleBookSources.Count > 0 ? roleBookSources : null,
             RoleReadingStages = roleReadingStages,
         };
     }
@@ -393,6 +413,9 @@ public static class LibraryPreviewProjection
         var match = MatchSingle(rows, key);
         return match is null ? null : CreateIntroReview(match);
     }
+
+    private const int OriginalPageThumbnailMaxLongEdge = 1200;
+    private static readonly WicTabletImageScaler OriginalPageScaler = new();
 
     public static PcSourceThumbnail? RenderSourceThumbnail(
         IReadOnlyList<LibraryPackageRow> rows,
@@ -404,8 +427,168 @@ public static class LibraryPreviewProjection
         if (match is null) return null;
         var url = LibraryClueSources.IsClue(fileId)
             ? LibraryClueSources.For(match).TryGetOrCreateUrl(match, fileId, pageNumber)
-            : PublicIntroService.TryGetOrCreateSourceThumbnailUrl(match.Package, fileId, pageNumber);
+            : PublicIntroService.TryGetOrCreateSourceThumbnailUrl(match.Package, fileId, pageNumber)
+              ?? TryGetOrCreatePackageSourceThumbnailUrl(match.Package, fileId, pageNumber);
         return url is null ? null : new PcSourceThumbnail(url);
+    }
+
+    /// <summary>
+    /// 电脑端看原件：列出本包组织者手册、真相、角色本的整本原件页索引，
+    /// 只返回文件显示名（绝不泄露本机 PrivatePath 全路径）与已缓存的缩略图地址。
+    /// </summary>
+    private static (IReadOnlyList<PcIntroSource> Handbook, IReadOnlyList<PcIntroSource> Truth, IReadOnlyList<PcIntroSource> RoleBooks)
+        BuildOriginalPageLists(ScriptPackage package)
+    {
+        if (package.SourceFiles.Count == 0)
+        {
+            return ([], [], []);
+        }
+
+        var filesById = package.SourceFiles.ToDictionary(f => f.FileId, StringComparer.Ordinal);
+        var spans = package.Spans.ToDictionary(s => s.SpanId, StringComparer.Ordinal);
+        var spanLookup = package.Spans.ToLookup(s => (s.FileId, s.PageNumber));
+
+        var rolePages = package.Roles
+            .SelectMany(r => r.SourceSpanIds)
+            .Where(spans.ContainsKey)
+            .Select(id => (spans[id].FileId, spans[id].PageNumber))
+            .ToHashSet();
+        var materialPages = package.Materials
+            .SelectMany(m => m.SourceSpanIds)
+            .Where(spans.ContainsKey)
+            .Select(id => (spans[id].FileId, spans[id].PageNumber))
+            .ToHashSet();
+        var segmentPages = package.Segments
+            .SelectMany(s => s.SourceSpanIds)
+            .Where(spans.ContainsKey)
+            .Select(id => (spans[id].FileId, spans[id].PageNumber))
+            .ToHashSet();
+
+        var truthSpanIds = package.Segments
+            .Where(s => s.Visibility == SegmentVisibility.Truth)
+            .SelectMany(s => s.SourceSpanIds)
+            .ToHashSet(StringComparer.Ordinal);
+        var truthPageKeys = truthSpanIds
+            .Where(spans.ContainsKey)
+            .Select(id => (spans[id].FileId, spans[id].PageNumber))
+            .ToHashSet();
+
+        static string SafeFileName(SourceFile file)
+        {
+            var leaf = Path.GetFileName(file.PrivatePath);
+            return string.IsNullOrWhiteSpace(leaf) ? file.FileId : leaf;
+        }
+
+        static string? ExistingThumbUrl(SourceFile file, int pageNumber) =>
+            string.IsNullOrWhiteSpace(file.ContentHash)
+                ? null
+                : SourceThumbnailCache.TryGetExistingUrl(file.ContentHash, pageNumber, OriginalPageThumbnailMaxLongEdge);
+
+        var handbook = new List<PcIntroSource>();
+        var truth = new List<PcIntroSource>();
+        foreach (var file in package.SourceFiles)
+        {
+            var fileName = SafeFileName(file);
+            for (var page = 1; page <= file.PageCount; page++)
+            {
+                var key = (file.FileId, page);
+                if (truthPageKeys.Contains(key))
+                {
+                    truth.Add(new PcIntroSource(file.FileId, fileName, page, ExistingThumbUrl(file, page)));
+                }
+
+                if (!rolePages.Contains(key) && !materialPages.Contains(key) && segmentPages.Contains(key))
+                {
+                    handbook.Add(new PcIntroSource(file.FileId, fileName, page, ExistingThumbUrl(file, page)));
+                }
+            }
+        }
+
+        var roleBooks = new List<PcIntroSource>();
+        foreach (var role in package.Roles)
+        {
+            var seen = new HashSet<(string FileId, int PageNumber)>();
+            foreach (var spanId in role.SourceSpanIds)
+            {
+                if (!spans.TryGetValue(spanId, out var span)) continue;
+                var key = (span.FileId, span.PageNumber);
+                if (truthSpanIds.Contains(spanId) || truthPageKeys.Contains(key)) continue;
+                if (!seen.Add(key) || !filesById.TryGetValue(span.FileId, out var file)) continue;
+                roleBooks.Add(new PcIntroSource(
+                    file.FileId,
+                    SafeFileName(file),
+                    span.PageNumber,
+                    ExistingThumbUrl(file, span.PageNumber),
+                    role.RoleId));
+            }
+        }
+
+        // 若包内尚无 Span 映射但手册在 SourceFiles 中且被 spanLookup 忽略，保持空集合不猜测。
+        _ = spanLookup;
+        return (handbook, truth, roleBooks);
+    }
+
+    /// <summary>
+    /// 电脑端本包原件只读渲染：严格校验 fileId 属于当前剧本包 SourceFiles、页码在合法范围内且 SHA-256 一致，
+    /// 不放宽 PublicIntroService.IsAllowedSource 的平板公开白名单。
+    /// </summary>
+    private static string? TryGetOrCreatePackageSourceThumbnailUrl(ScriptPackage package, string fileId, int pageNumber)
+    {
+        if (string.IsNullOrWhiteSpace(fileId) || pageNumber < 1) return null;
+        var file = package.SourceFiles.FirstOrDefault(f => string.Equals(f.FileId, fileId, StringComparison.Ordinal));
+        if (file is null || pageNumber > file.PageCount || string.IsNullOrWhiteSpace(file.ContentHash) ||
+            string.IsNullOrWhiteSpace(file.PrivatePath) || !File.Exists(file.PrivatePath))
+        {
+            return null;
+        }
+
+        return SourceThumbnailCache.GetOrCreateUrl(
+            file.ContentHash,
+            pageNumber,
+            OriginalPageThumbnailMaxLongEdge,
+            () => RenderPackageSourcePageJpegBytes(file, pageNumber));
+    }
+
+    private static byte[]? RenderPackageSourcePageJpegBytes(SourceFile file, int pageNumber)
+    {
+        try
+        {
+            using (var stream = File.OpenRead(file.PrivatePath))
+            {
+                var actualHash = Convert.ToHexStringLower(SHA256.HashData(stream));
+                if (!string.Equals(actualHash, file.ContentHash, StringComparison.OrdinalIgnoreCase))
+                {
+                    return null;
+                }
+            }
+
+            var fileBytes = PublicIntroService.TryRenderSourcePageBytes(file, pageNumber);
+            if (fileBytes is null || fileBytes.Length == 0)
+            {
+                return null;
+            }
+
+            var contentType = ScriptFileTypes.IsPdf(file.PrivatePath)
+                ? "image/png"
+                : Path.GetExtension(file.PrivatePath).ToLowerInvariant() switch
+                {
+                    ".jpg" or ".jpeg" => "image/jpeg",
+                    ".webp" => "image/webp",
+                    _ => "image/png",
+                };
+
+            return OriginalPageScaler.ScaleToTabletJpeg(
+                fileBytes,
+                contentType,
+                maxLongEdge: OriginalPageThumbnailMaxLongEdge,
+                quality: 85).Bytes;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
+            InvalidOperationException or NotSupportedException or OverflowException or
+            System.Runtime.InteropServices.ExternalException or System.Security.SecurityException)
+        {
+            return null;
+        }
     }
 
     public static LibraryPackageRow? MatchSingle(IReadOnlyList<LibraryPackageRow> rows, PcPackageKey key)

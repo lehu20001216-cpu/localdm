@@ -119,30 +119,42 @@ describe('PC 原件缩略图缓存', () => {
 
     await waitFor(() => expect(screen.getByRole('button', { name: '看原件' })).toBeVisible())
     fireEvent.click(screen.getByRole('button', { name: '看原件' }))
-    const drawer = await screen.findByTestId('shelf-detail')
-    fireEvent.click(within(drawer).getByRole('button', { name: '查看原件源页' }))
+    const orig = await screen.findByRole('region', { name: '缓存测试剧本的原件' })
+    fireEvent.click(within(orig).getByRole('tab', { name: '原件' }))
 
     // 第一次打开旧包原件标签：没有预置 thumbnailUrl，会发起补生成请求并渲染虚拟主机直链 img
     await waitFor(() => {
-      const imgs = drawer.querySelectorAll('img[src="' + thumbUrl + '"]')
-      expect(imgs.length).toBeGreaterThanOrEqual(2)
+      const imgs = orig.querySelectorAll('img[src="' + thumbUrl + '"]')
+      expect(imgs.length).toBeGreaterThanOrEqual(1)
     })
     expect(previewSourceCalls.length).toBeGreaterThan(0)
+
+    // 切到手册分类也加载并缓存
+    fireEvent.click(within(orig).getByRole('button', { name: '手册' }))
+    await waitFor(() => {
+      const imgs = orig.querySelectorAll('img[src="' + thumbUrl + '"]')
+      expect(imgs.length).toBeGreaterThanOrEqual(1)
+    })
 
     // 记录第二次打开前计数并清零
     previewSourceCalls.length = 0
 
-    // 关闭详情页抽屉再重新打开并切回原件标签
-    fireEvent.keyDown(document, { key: 'Escape' })
-    await waitFor(() => expect(drawer).not.toBeVisible())
+    // 关闭原件页再重新打开并切回原件标签
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('region', { name: '缓存测试剧本的原件' })).toBeNull())
 
     fireEvent.click(screen.getByRole('button', { name: '看原件' }))
-    const reopened = await screen.findByTestId('shelf-detail')
-    fireEvent.click(within(reopened).getByRole('button', { name: '查看原件源页' }))
+    const reopened = await screen.findByRole('region', { name: '缓存测试剧本的原件' })
+    fireEvent.click(within(reopened).getByRole('tab', { name: '原件' }))
 
     await waitFor(() => {
       const imgs = reopened.querySelectorAll('img[src="' + thumbUrl + '"]')
-      expect(imgs.length).toBeGreaterThanOrEqual(2)
+      expect(imgs.length).toBeGreaterThanOrEqual(1)
+    })
+    fireEvent.click(within(reopened).getByRole('button', { name: '手册' }))
+    await waitFor(() => {
+      const imgs = reopened.querySelectorAll('img[src="' + thumbUrl + '"]')
+      expect(imgs.length).toBeGreaterThanOrEqual(1)
     })
     expect(previewSourceCalls).toHaveLength(0)
   })
@@ -168,11 +180,12 @@ describe('PC 原件缩略图缓存', () => {
 
     await waitFor(() => expect(screen.getByRole('button', { name: '看原件' })).toBeVisible())
     fireEvent.click(screen.getByRole('button', { name: '看原件' }))
-    const drawer = await screen.findByTestId('shelf-detail')
-    fireEvent.click(within(drawer).getByRole('button', { name: '查看原件源页' }))
+    const orig = await screen.findByRole('region', { name: '已预热剧本的原件' })
+    fireEvent.click(within(orig).getByRole('tab', { name: '原件' }))
+    fireEvent.click(within(orig).getByRole('button', { name: '手册' }))
 
     await waitFor(() => {
-      expect(drawer.querySelectorAll('img[src="' + thumbUrl + '"]').length).toBeGreaterThanOrEqual(1)
+      expect(orig.querySelectorAll('img[src="' + thumbUrl + '"]').length).toBeGreaterThanOrEqual(1)
     })
     expect(previewSourceCalls).toHaveLength(0)
   })

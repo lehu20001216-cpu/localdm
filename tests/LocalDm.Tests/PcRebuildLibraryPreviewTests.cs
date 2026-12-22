@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text.Json;
 using LocalDm.App.PcUi;
 using LocalDm.App.ViewModels;
@@ -159,5 +160,148 @@ public sealed class PcRebuildLibraryPreviewTests
         var (_, noPhaseBlockers) = LibraryPreviewProjection.DescribeReadiness(noPhaseRow);
         Assert.NotNull(noPhaseBlockers);
         Assert.Contains("尚未声明剧本流程环节", noPhaseBlockers);
+    }
+
+    [Fact]
+    public void IntroReviewListsHandbookTruthAndRoleBookPagesWithoutLeakingPrivatePaths()
+    {
+        var hash = new string('a', 64);
+        var package = Package() with
+        {
+            SourceFiles =
+            [
+                new SourceFile
+                {
+                    FileId = "f-handbook",
+                    PrivatePath = "C:\\secret-root\\handbook.pdf",
+                    ContentHash = hash,
+                    PageCount = 3,
+                    Origin = SourceOrder.PageOrder,
+                    ToolIdentity = "test",
+                    ParseState = FileParseState.Complete,
+                },
+                new SourceFile
+                {
+                    FileId = "f-role",
+                    PrivatePath = "C:\\secret-root\\role1.pdf",
+                    ContentHash = hash,
+                    PageCount = 2,
+                    Origin = SourceOrder.PageOrder,
+                    ToolIdentity = "test",
+                    ParseState = FileParseState.Complete,
+                },
+            ],
+            Spans =
+            [
+                new SourceSpan { SpanId = "sp-h1", FileId = "f-handbook", PageNumber = 1, BlockNumber = 0, ToolLocator = "p1", TextHash = hash, OriginalText = "h1" },
+                new SourceSpan { SpanId = "sp-h2", FileId = "f-handbook", PageNumber = 2, BlockNumber = 0, ToolLocator = "p2", TextHash = hash, OriginalText = "h2" },
+                new SourceSpan { SpanId = "sp-t3", FileId = "f-handbook", PageNumber = 3, BlockNumber = 0, ToolLocator = "p3", TextHash = hash, OriginalText = "t3" },
+                new SourceSpan { SpanId = "sp-r1", FileId = "f-role", PageNumber = 1, BlockNumber = 0, ToolLocator = "p1", TextHash = hash, OriginalText = "r1" },
+            ],
+            Segments =
+            [
+                new CanonicalSegment { SegmentId = "seg-h1", OriginalText = "h1", SourceSpanIds = ["sp-h1"], Visibility = SegmentVisibility.Public },
+                new CanonicalSegment { SegmentId = "seg-h2", OriginalText = "h2", SourceSpanIds = ["sp-h2"], Visibility = SegmentVisibility.Private },
+                new CanonicalSegment { SegmentId = "seg-t3", OriginalText = "t3", SourceSpanIds = ["sp-t3"], Visibility = SegmentVisibility.Truth },
+                new CanonicalSegment { SegmentId = "seg-r1", OriginalText = "r1", SourceSpanIds = ["sp-r1"], Visibility = SegmentVisibility.Private },
+            ],
+            Roles =
+            [
+                new RoleIndex { RoleId = "SYNTHETIC_ROLE_ID", PrivateMaterialRef = "SYNTHETIC_PRIVATE_PATH", SourceSpanIds = ["sp-r1"] },
+            ],
+        };
+
+        var row = new LibraryPackageRow(package.PackageId, package.Title, package.PlayerCount, package.Version,
+            "可以开局", true, 0, "", package);
+        var review = LibraryPreviewProjection.CreateIntroReview(row);
+        Assert.NotNull(review.HandbookSources);
+        Assert.Equal([1, 2, 3], review.HandbookSources!.Select(s => s.PageNumber).ToArray());
+        Assert.All(review.HandbookSources!, s => Assert.Equal("handbook.pdf", s.FileName));
+        Assert.NotNull(review.TruthSources);
+        Assert.Equal([3], review.TruthSources!.Select(s => s.PageNumber).ToArray());
+        Assert.NotNull(review.RoleBookSources);
+        Assert.Single(review.RoleBookSources!);
+        Assert.Equal("SYNTHETIC_ROLE_ID", review.RoleBookSources![0].GroupName);
+
+        var json = AntiLeakJson.Serialize(review, AntiLeakJson.WebOptions);
+        Assert.DoesNotContain("C:\\secret-root", json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void LibraryBgmPreviewUrlAndReadOnlyAudioResourceEnforceInventoryWhitelist()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "localdm-bgm-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var audioDir = Path.Combine(tempRoot, "preserved");
+            Directory.CreateDirectory(audioDir);
+            var mp3Bytes = new byte[] { 0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+            var audioPath = Path.Combine(audioDir, "track1.mp3");
+            File.WriteAllBytes(audioPath, mp3Bytes);
+            var sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(mp3Bytes));
+
+            var package = Package() with
+            {
+                ImportInventory = new ImportInventory
+                {
+                    FolderFileCount = 1,
+                    UniqueZipMemberCount = 0,
+                    Entries =
+                    [
+                        new ImportInventoryEntry
+                        {
+                            RelativePath = "bgm/track1.mp3",
+                            Sha256 = sha,
+                            Disposition = ImportFileDisposition.Audio,
+                            PreservedRelativePath = "preserved/track1.mp3",
+                        },
+                    ],
+                    Bgm = new BgmManifest
+                    {
+                        Tracks =
+                        [
+                            new BgmTrackEntry
+                            {
+                                Index = 1,
+                                Title = "开场曲",
+                                Artist = "作曲",
+                                MatchedAudioRelativePath = "bgm/track1.mp3",
+                                MatchedAudioSha256 = sha,
+                            },
+                            new BgmTrackEntry
+                            {
+                                Index = 2,
+                                Title = "缺音频曲目",
+                                MatchedAudioRelativePath = null,
+                            },
+                        ],
+                    },
+                },
+            };
+
+            var row = new LibraryPackageRow(package.PackageId, package.Title, package.PlayerCount, package.Version,
+                "可以开局", true, 0, Path.Combine(tempRoot, "packages", "pkg.json"), package);
+            var preview = LibraryPreviewProjection.Create(row);
+            Assert.NotNull(preview.BgmSummary);
+            var track1 = preview.BgmSummary!.Tracks[0];
+            var track2 = preview.BgmSummary!.Tracks[1];
+            Assert.NotNull(track1.PreviewAudioUrl);
+            Assert.StartsWith("/audio/library/", track1.PreviewAudioUrl, StringComparison.Ordinal);
+            Assert.Null(track2.PreviewAudioUrl);
+
+            var payload = PcAudioResource.ReadLibraryTrack([row], tempRoot, track1.PreviewAudioUrl!);
+            Assert.NotNull(payload);
+            Assert.Equal("audio/mpeg", payload!.ContentType);
+            Assert.Equal(mp3Bytes, payload.Bytes);
+
+            // 未匹配曲目、不存在包、路径穿越一律拒绝
+            Assert.Null(PcAudioResource.ReadLibraryTrack([row], tempRoot, PcAudioResource.BuildLibraryTrackUrl(package.PackageId, package.Identity, 2)));
+            Assert.Null(PcAudioResource.ReadLibraryTrack([row], tempRoot, "/audio/library/other/id/1"));
+            Assert.Null(PcAudioResource.ReadLibraryTrack([row], tempRoot, "/audio/library/../etc/1"));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+        }
     }
 }

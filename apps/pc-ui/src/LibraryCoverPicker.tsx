@@ -1,218 +1,243 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
-import type { PcCoverInput, PcCoverResult, PcPackageKey, WebView2Adapter } from './webview2-adapter'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { CoverPage, type Picture } from './v3/Originals'
+import type { PcCoverResult, PcPackageKey, WebView2Adapter } from './webview2-adapter'
 
-/** 仅在剧本详情由用户展开，浏览候选不会更改本机或向平板发布。 */
-export type CoverPickerState = {
+export type LibraryCoverPickerProps = {
   adapter: Pick<WebView2Adapter, 'cover'>
   book: PcPackageKey
+  hasCover?: boolean
   onChange: (choice: PcCoverResult) => void
-  /** 传了 host 就把面板挂到详情体里，触发器仍留在书名下方。 */
-  host?: HTMLElement | null
-  open?: boolean
-  onOpenChange?: (open: boolean) => void
+  onBack: () => void
 }
 
-type Phase = '' | 'reading' | 'picked' | 'applied' | 'reset' | 'failed'
+/**
+ * 选封面（p15）的数据与票据封装。
+ * 后端 LibraryCoverPicker.cs 的预览票据是单槽一次性有效：
+ * 1) 按 CoverPage 的 onNeed(at) 逐张拉取并缓存预览图；
+ * 2) 用户点击「用这张」时，先对当前居中索引重新 browse 取回最新 ticket，再紧接着 apply。
+ */
+export function LibraryCoverPicker({
+  adapter,
+  book,
+  hasCover = false,
+  onChange,
+  onBack,
+}: LibraryCoverPickerProps) {
+  const [images, setImages] = useState<Picture[]>([])
+  const [at, setAt] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [locked, setLocked] = useState(false)
+  const [error, setError] = useState('')
+  const [canReset, setCanReset] = useState(hasCover)
 
-type Picker = {
-  open: boolean
-  toggle: () => void
-  close: () => void
-  choice: PcCoverResult | null
-  phase: Phase
-  pending: boolean
-  busyLabel: string
-  notice: string
-  request: (action: PcCoverInput['action'], index?: number) => Promise<void>
-}
-
-/** 触发器与面板共用同一份状态，面板由详情体托管时也只有一个来源。 */
-export function useCoverPicker({ adapter, book, onChange, open: controlledOpen, onOpenChange }: CoverPickerState): Picker {
-  const [choice, setChoice] = useState<PcCoverResult | null>(null)
-  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
-  const isControlled = controlledOpen !== undefined
-  const open = isControlled ? controlledOpen : uncontrolledOpen
-  const setOpen = useCallback((next: boolean) => {
-    if (!isControlled) setUncontrolledOpen(next)
-    onOpenChange?.(next)
-  }, [isControlled, onOpenChange])
-  const [phase, setPhase] = useState<Phase>('')
-  const [pending, setPending] = useState(false)
-  const [notice, setNotice] = useState('')
-  // 浏览返回的票据留到用户点「确认」时使用，不能被这次请求自身清掉。
-  const ticketRef = useRef('')
-  const choiceRef = useRef<PcCoverResult | null>(null)
   const mountedRef = useRef(true)
-  const requestSeqRef = useRef(0)
-
-  const updateChoice = useCallback((updater: PcCoverResult | null | ((previous: PcCoverResult | null) => PcCoverResult | null)) => {
-    setChoice(previous => {
-      const next = typeof updater === 'function' ? updater(previous) : updater
-      choiceRef.current = next
-      return next
-    })
-  }, [])
+  const seqRef = useRef(0)
+  const inFlightIndicesRef = useRef(new Set<number>())
+  const actionBusyRef = useRef(false)
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
-      requestSeqRef.current += 1
+      seqRef.current += 1
     }
   }, [book.packageId, book.packageVersion, book.identity])
 
-  const request = useCallback(async (action: PcCoverInput['action'], index = 0) => {
-    if (pending) return
-    const seq = ++requestSeqRef.current
-    setPending(true)
-    if (action === 'browse') setPhase('reading')
-    setNotice('')
-    try {
-      let result: PcCoverResult | undefined
-      const maxAttempts = action === 'browse' ? 3 : 1
-      for (let attempt = 0; attempt < maxAttempts; attempt++) {
-        try {
-          result = await adapter.cover({
-            package: book,
-            action,
-            index,
-            ticket: action === 'apply' ? ticketRef.current : '',
-          })
-          break
-        } catch (err: unknown) {
-          const message = err instanceof Error ? err.message : ''
-          if (action === 'browse' && (message === 'context-changed' || message === 'selection-superseded') && attempt + 1 < maxAttempts) {
-            await new Promise(resolve => window.setTimeout(resolve, 40))
-            if (!mountedRef.current || requestSeqRef.current !== seq) return
-            continue
-          }
-          throw err
+  const browseWithRetry = useCallback(async (index: number): Promise<PcCoverResult> => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await adapter.cover({ package: book, action: 'browse', index, ticket: '' })
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : ''
+        if ((message === 'context-changed' || message === 'selection-superseded') && attempt < 2) {
+          await new Promise(resolve => window.setTimeout(resolve, 40))
+          continue
         }
+        throw err
       }
-      if (!result || !mountedRef.current || requestSeqRef.current !== seq) return
-      ticketRef.current = result.ticket ?? ''
-      updateChoice(previous => {
-        if (action !== 'apply' && action !== 'reset') return result
-        // 应用后宿主只回封面地址；保留刚才浏览的那张预览与页码，别让面板退化成本机图片。
-        return {
-          ...result,
-          preview: result.preview ?? previous?.preview ?? null,
-          count: result.count || previous?.count || 0,
-          index: result.count ? result.index : (previous?.index ?? 0),
-        }
-      })
-      if (action === 'apply' || action === 'reset') {
-        onChange(result)
-        setNotice(action === 'reset' ? '已恢复默认底色' : '封面已选用，可在主持台调整背景浓淡')
-        setPhase(action === 'apply' ? 'applied' : 'reset')
-      } else if (action === 'pick') {
-        setPhase(result.preview ? 'picked' : '')
-      } else {
-        setPhase('')
-      }
-    } catch {
-      if (!mountedRef.current || requestSeqRef.current !== seq) return
-      setNotice(LABEL.failed)
-      if (!choiceRef.current?.preview) setPhase('failed')
-    } finally {
-      if (mountedRef.current && requestSeqRef.current === seq) setPending(false)
     }
-  }, [adapter, book, onChange, pending, updateChoice])
+    throw new Error('browse-failed')
+  }, [adapter, book])
 
-  return {
-    open,
-    toggle: () => {
-      if (open) { setOpen(false); return }
-      updateChoice(null)
-      setNotice('')
-      setPhase('')
-      ticketRef.current = ''
-      setOpen(true)
-      void request('browse')
-    },
-    close: () => setOpen(false),
-    choice,
-    phase,
-    pending,
-    busyLabel: pending || phase === 'reading' ? '正在读取' : '',
-    notice,
-    request,
-  }
-}
+  // 打开选封面页时先读取第 0 张与总数、外部封面锁定状态
+  useEffect(() => {
+    const seq = ++seqRef.current
+    inFlightIndicesRef.current.clear()
+    setImages([])
+    setAt(0)
+    setLocked(false)
+    setError('')
+    setCanReset(hasCover)
+    setBusy(true)
 
-const LABEL: Record<string, string> = {
-  '': '',
-  reading: '正在读取',
-  picked: '',
-  applied: '封面已选用，可在主持台调整背景浓淡',
-  reset: '已恢复默认底色',
-  failed: '没有更改封面。请核对图片或重新打开详情再试。',
-}
+    void browseWithRetry(0).then(result => {
+      if (!mountedRef.current || seqRef.current !== seq) return
+      if (result.coverUrl) setCanReset(true)
+      if (result.external) {
+        setLocked(true)
+        setImages([])
+        return
+      }
+      if (result.count > 0) {
+        const next: Picture[] = Array.from({ length: result.count }, () => undefined)
+        next[0] = result.preview ?? null
+        setImages(next)
+      } else {
+        setImages([])
+      }
+    }).catch(() => {
+      if (!mountedRef.current || seqRef.current !== seq) return
+      setError('封面候选读不出来，稍后再试一次')
+    }).finally(() => {
+      if (mountedRef.current && seqRef.current === seq) setBusy(false)
+    })
+  }, [browseWithRetry, hasCover])
 
-export function CoverPickerTrigger({ picker }: { picker: Picker }) {
-  return <button
-    type="button"
-    className="tx press"
-    aria-expanded={picker.open}
-    disabled={picker.pending}
-    onClick={picker.toggle}
-  >选用公开封面</button>
-}
+  const handleNeed = useCallback((index: number) => {
+    if (locked || actionBusyRef.current || inFlightIndicesRef.current.has(index)) return
+    const seq = seqRef.current
+    inFlightIndicesRef.current.add(index)
+    void browseWithRetry(index).then(result => {
+      if (!mountedRef.current || seqRef.current !== seq) return
+      if (result.external) {
+        setLocked(true)
+        return
+      }
+      setImages(prev => {
+        if (index < 0 || index >= prev.length) return prev
+        const next = prev.slice()
+        next[index] = result.preview ?? null
+        return next
+      })
+    }).catch(() => {
+      if (!mountedRef.current || seqRef.current !== seq) return
+      setImages(prev => {
+        if (index < 0 || index >= prev.length) return prev
+        const next = prev.slice()
+        next[index] = null
+        return next
+      })
+    }).finally(() => {
+      inFlightIndicesRef.current.delete(index)
+    })
+  }, [browseWithRetry, locked])
 
-/** 面板按第二版补稿排在右侧详情体：左预览、右说明，确认块贴右下。 */
-export function CoverPickerPanel({ picker }: { picker: Picker }) {
-  const confirmId = useId()
-  const { choice, phase, pending, notice } = picker
-  const external = Boolean(choice?.external)
-  const failed = phase === 'failed'
-  const local = phase === 'picked'
-  const showFigure = Boolean(choice?.preview) && !external && !failed
-  const browsing = phase === '' || phase === 'picked'
-  const showConfirm = !external && !failed && !pending && browsing && Boolean(choice?.ticket)
-  const message = pending ? LABEL.reading : failed ? LABEL.failed : notice || LABEL[phase]
-  const wide = !showFigure
-  return <div className="cvp" role="region" aria-label="公开封面" aria-busy={pending}>
-    {showFigure && <figure>
-      <img alt="待确认封面" src={choice?.preview ?? ''} style={pending ? { opacity: .35 } : undefined} />
-      <figcaption>
-        {local ? '本机图片' : <>
-          <button type="button" className="ib" aria-label="上一张" title="上一张" disabled={pending || !choice || choice.index === 0}
-            onClick={() => void picker.request('browse', (choice?.index ?? 0) - 1)}>
-            <svg className="i li" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
-          </button>
-          <span>{choice && choice.count ? `包内已审公开页 · ${choice.index + 1} / ${choice.count}` : '本机图片'}</span>
-          <button type="button" className="ib" aria-label="下一张" title="下一张" disabled={pending || !choice || choice.index + 1 >= choice.count}
-            onClick={() => void picker.request('browse', (choice?.index ?? 0) + 1)}>
-            <svg className="i li" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
-          </button>
-        </>}
-      </figcaption>
-    </figure>}
-    <div className={'r' + (wide ? ' w' : '')}>
-      {message && <p className="nt0" role="status">{message}</p>}
-      {external ? <p>本机已配置外部封面，优先使用外部审核结果。</p> : <>
-        <p>仅选用可向全桌展示的图片。支持不透明 PNG 或 JPEG，最大 8 MB、600 万像素。</p>
-        <div className="ac">
-          <button type="button" className="tx press" disabled={pending} onClick={() => void picker.request('pick')}>选择本机海报</button>
-          {(local || failed) && <button type="button" className="tx press" disabled={pending} onClick={() => void picker.request('browse', 0)}>查看包内公开页</button>}
-          {choice?.coverUrl && <button type="button" className="tx press" disabled={pending} onClick={() => void picker.request('reset')}>恢复默认底色</button>}
-        </div>
-      </>}
-    </div>
-    {showConfirm && <div className="yes">
-      <p id={confirmId}>确认有权公开，选作封面</p>
-      <button type="button" className="cta press" aria-describedby={confirmId} onClick={() => void picker.request('apply')}>选用</button>
-    </div>}
-  </div>
-}
+  const handleUse = useCallback(() => {
+    if (actionBusyRef.current || locked) return
+    const seq = seqRef.current
+    actionBusyRef.current = true
+    setBusy(true)
+    setError('')
 
-/** 独立使用（含自带触发器与内联面板）的兼容形态；给了 host 则把面板送到详情体。 */
-export function LibraryCoverPicker({ adapter, book, onChange, host, open, onOpenChange }: CoverPickerState) {
-  const picker = useCoverPicker({ adapter, book, onChange, open, onOpenChange })
-  const panel = picker.open ? <CoverPickerPanel picker={picker} /> : null
-  return <section className="ov-sec" aria-label="公开封面">
-    <CoverPickerTrigger picker={picker} />
-    {host ? panel && createPortal(panel, host) : panel}
-  </section>
+    void (async () => {
+      try {
+        // 先重新 browse 当前居中索引，确保后端单槽 _pending 票据与选中项一致
+        const fresh = await browseWithRetry(at)
+        if (!mountedRef.current || seqRef.current !== seq) return
+        if (fresh.external) {
+          setLocked(true)
+          return
+        }
+        if (!fresh.ticket) {
+          setError('这张封面暂时用不了，换一张或再试一次')
+          return
+        }
+        const applied = await adapter.cover({
+          package: book,
+          action: 'apply',
+          index: at,
+          ticket: fresh.ticket,
+        })
+        if (!mountedRef.current || seqRef.current !== seq) return
+        setCanReset(Boolean(applied.coverUrl))
+        onChange(applied)
+        onBack()
+      } catch {
+        if (!mountedRef.current || seqRef.current !== seq) return
+        setError('没有换上封面，请再试一次')
+      } finally {
+        actionBusyRef.current = false
+        if (mountedRef.current && seqRef.current === seq) setBusy(false)
+      }
+    })()
+  }, [adapter, at, book, browseWithRetry, locked, onBack, onChange])
+
+  const handleLocal = useCallback(() => {
+    if (actionBusyRef.current || locked) return
+    const seq = seqRef.current
+    actionBusyRef.current = true
+    setBusy(true)
+    setError('')
+
+    void (async () => {
+      try {
+        const picked = await adapter.cover({ package: book, action: 'pick', index: 0, ticket: '' })
+        if (!mountedRef.current || seqRef.current !== seq) return
+        if (picked.external) {
+          setLocked(true)
+          return
+        }
+        if (!picked.ticket) {
+          // 用户取消了本机文件选择
+          return
+        }
+        const applied = await adapter.cover({
+          package: book,
+          action: 'apply',
+          index: 0,
+          ticket: picked.ticket,
+        })
+        if (!mountedRef.current || seqRef.current !== seq) return
+        setCanReset(Boolean(applied.coverUrl))
+        onChange(applied)
+        onBack()
+      } catch {
+        if (!mountedRef.current || seqRef.current !== seq) return
+        setError('换不了这张图片，请确认是 PNG 或 JPEG 且不超过 8 MB')
+      } finally {
+        actionBusyRef.current = false
+        if (mountedRef.current && seqRef.current === seq) setBusy(false)
+      }
+    })()
+  }, [adapter, book, locked, onBack, onChange])
+
+  const handleNone = useCallback(() => {
+    if (actionBusyRef.current || locked) return
+    const seq = seqRef.current
+    actionBusyRef.current = true
+    setBusy(true)
+    setError('')
+
+    void (async () => {
+      try {
+        const resetResult = await adapter.cover({ package: book, action: 'reset', index: 0, ticket: '' })
+        if (!mountedRef.current || seqRef.current !== seq) return
+        setCanReset(false)
+        onChange(resetResult)
+        onBack()
+      } catch {
+        if (!mountedRef.current || seqRef.current !== seq) return
+        setError('没有恢复成底色，请再试一次')
+      } finally {
+        actionBusyRef.current = false
+        if (mountedRef.current && seqRef.current === seq) setBusy(false)
+      }
+    })()
+  }, [adapter, book, locked, onBack, onChange])
+
+  return (
+    <CoverPage
+      images={images}
+      at={at}
+      onAt={setAt}
+      onNeed={handleNeed}
+      onUse={handleUse}
+      onLocal={handleLocal}
+      onNone={canReset ? handleNone : undefined}
+      onBack={onBack}
+      busy={busy}
+      locked={locked}
+      error={error || undefined}
+    />
+  )
 }
