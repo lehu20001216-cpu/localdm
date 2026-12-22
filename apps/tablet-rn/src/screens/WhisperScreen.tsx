@@ -242,7 +242,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
     [setDraftState],
   );
 
-  const { voiceMode, voiceBusy, secs, toggleVoice, clearInterruption } = useVoiceRecorderController({
+  const { voiceMode, voiceBusy, secs, toggleVoice, cancelVoice, clearInterruption } = useVoiceRecorderController({
     app,
     hostBusy,
     hostSpeaking,
@@ -415,6 +415,7 @@ const WhisperComposer = React.memo(function WhisperComposer({
     voiceState: voiceBusy ? 'transcribing' : voiceMode === 'preparing' ? 'recording' : voiceMode,
     voiceSeconds: secs,
     onMicPress: toggleVoice,
+    onVoiceCancel: () => void cancelVoice(),
     canUndoVoice,
     onUndoVoice: () => {
       if (!insertion || !canUndoVoice || draftRef.current !== insertion.after) return;

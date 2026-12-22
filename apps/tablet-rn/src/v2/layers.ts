@@ -37,7 +37,7 @@ export const V2_LAYERS = {
   drawer: 60,
   /** 底部附卡抽屉（clue-attach-sheet） */
   sheet: 61,
-  /** 标准居中弹窗（DevicesModal、ReadingSettingsModal、RoleSeatModal、PdfExportModal、AvatarPickerModal、SecretSubmissionOverlay 等） */
+  /** 标准居中弹窗（DevicesModal、ReadingSettingsModal、RoleSeatModal、PdfExportModal、AvatarPickerModal、Secret 等） */
   modal: 62,
   /** 弹窗内悬浮关闭按钮 */
   modalClose: 63,

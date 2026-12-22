@@ -3,13 +3,7 @@ import { JSDOM } from 'jsdom';
 import { V2CodeInput, V2TextInput } from '../src/v2/kit';
 import { V2Provider, resolveV2Colors } from '../src/v2/theme';
 import { CluesView, type CluesViewProps } from '../src/v2/CluesView';
-import { ChatCore, type ChatCoreProps } from '../src/v2-pages/ChatCore';
 import { ConnectView } from '../src/v2-pages/ConnectView';
-import {
-  PASSCODE_MAX_LENGTH,
-  SecretSubmissionOverlay,
-  type SecretSubmissionProps,
-} from '../src/v2-pages/SecretSubmissionOverlay';
 import { Clues, type CluesProps } from '../src/v3/Clues';
 import { MARK } from '../src/v3/theme';
 
@@ -522,72 +516,6 @@ describe('Migrated screens preserve WCAG 2.2 focus rings, roles, and existing be
     dom.window.close();
   });
 
-  test('SecretSubmissionOverlay: secret-code 无 button 嵌套，secret-text-input 与 secret-code-input 均展示网页焦点环并保留掩码与 128 字上限', () => {
-    const { dom, createRoot } = setupDom();
-    const root = createRoot(dom.window.document.getElementById('root'));
-    const baseProps: SecretSubmissionProps = {
-      items: [
-        { id: 'q-pass', kind: 'Passcode', title: '请输入暗号' },
-        { id: 'q-text', kind: 'SecretText', title: '请写下线索推理' },
-      ],
-      drafts: {},
-      selections: {},
-      expanded: true,
-      submitted: false,
-      online: true,
-      onToggleExpanded: jest.fn(),
-      onChangeDraft: jest.fn(),
-      onToggleOption: jest.fn(),
-      onSubmit: jest.fn(),
-    };
-
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <SecretSubmissionOverlay {...baseProps} activeIndex={0} />
-        </V2Provider>,
-      );
-    });
-
-    const codeBox = dom.window.document.querySelector('[data-testid="secret-code"]')!;
-    const codeInput = dom.window.document.querySelector<HTMLInputElement>('[data-testid="secret-code-input"]')!;
-    expect(codeBox.tagName).toBe('DIV');
-    expect(codeBox.getAttribute('role')).toBeNull();
-    expect(hasButtonAncestor(codeInput)).toBe(false);
-    expect(codeInput.type).toBe('password');
-    expect(codeInput.maxLength).toBe(PASSCODE_MAX_LENGTH);
-
-    act(() => fireFocus(codeInput));
-    const night = resolveV2Colors(true);
-    expect(parseStyle(codeInput).outlineStyle).toBe('solid');
-    expect(parseStyle(codeInput).outlineWidth).toBe(2);
-    expect(parseStyle(codeInput).outlineOffset).toBe(-2);
-    expect(parseStyle(codeInput).outlineColor).toBe(night.acc);
-    act(() => fireBlur(codeInput));
-    expect(parseStyle(codeInput).outlineStyle).toBeUndefined();
-
-    act(() => {
-      root.render(
-        <V2Provider dark={false} glass="regular" reduced>
-          <SecretSubmissionOverlay {...baseProps} activeIndex={1} />
-        </V2Provider>,
-      );
-    });
-
-    const textInput = dom.window.document.querySelector<HTMLInputElement>('[data-testid="secret-text-input"]')!;
-    const day = resolveV2Colors(false);
-    act(() => fireFocus(textInput));
-    expect(parseStyle(textInput).outlineStyle).toBe('solid');
-    expect(parseStyle(textInput).outlineWidth).toBe(2);
-    expect(parseStyle(textInput).outlineOffset).toBe(-2);
-    expect(parseStyle(textInput).outlineColor).toBe(day.acc);
-    act(() => fireBlur(textInput));
-    expect(parseStyle(textInput).outlineStyle).toBeUndefined();
-
-    act(() => root.unmount());
-    dom.window.close();
-  });
-
   test('CluesView: v2 cards-search-input 聚焦显示 2px 焦点环、联动边框并保留清空按钮', () => {
     const { dom, createRoot } = setupDom();
     const root = createRoot(dom.window.document.getElementById('root'));
@@ -654,75 +582,6 @@ describe('Migrated screens preserve WCAG 2.2 focus rings, roles, and existing be
     act(() => fireBlur(searchInput));
     expect(parseStyle(searchInput).outlineStyle).toBeUndefined();
     expect(parseStyle(searchInput.parentElement).borderColor).toBe(night.ink3);
-
-    act(() => root.unmount());
-    dom.window.close();
-  });
-
-  test('ChatCore: chat-text-input 聚焦显示 2px 内缩焦点环并保留 returnKeyType 与 IME 组合事件', () => {
-    const { dom, createRoot } = setupDom();
-    const root = createRoot(dom.window.document.getElementById('root'));
-    const props: ChatCoreProps = {
-      section: 'talk',
-      frame: {
-        seat: { name: '侦探', avatar: null, admin: false },
-        fresh: [],
-        phase: { number: 1, name: '第一幕' },
-        network: 'online',
-        onSection: jest.fn(),
-        onSeat: jest.fn(),
-        onDevices: jest.fn(),
-        onPhase: jest.fn(),
-        onReconnect: jest.fn(),
-        onSettings: jest.fn(),
-      },
-      isAdmin: false,
-      hostBusy: false,
-      playback: 'idle',
-      onTogglePlayback: jest.fn(),
-      onStopPlayback: jest.fn(),
-      messages: [],
-      roles: [],
-      hostAvatar: { kind: 'initials', name: '主持' },
-      meAvatar: { kind: 'initials', name: '侦探' },
-      availableCards: [],
-      groupName: g => g,
-      clueImage: () => null,
-      draft: '',
-      onDraftChange: jest.fn(),
-      attachedCardIds: [],
-      onAttachCardsChange: jest.fn(),
-      onSend: jest.fn(),
-      voiceState: 'idle',
-      onMicPress: jest.fn(),
-      onFlipClue: jest.fn(),
-      onToggleClueSeen: jest.fn(),
-      onClueShown: jest.fn(),
-      online: true,
-    };
-
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <ChatCore {...props} />
-        </V2Provider>,
-      );
-    });
-
-    const chatInput = dom.window.document.querySelector<HTMLInputElement>('[data-testid="chat-text-input"]')!;
-    expect(chatInput.getAttribute('data-return-key-type')).toBe('send');
-    expect(parseStyle(chatInput).outlineStyle).not.toBe('none');
-
-    act(() => fireFocus(chatInput));
-    const night = resolveV2Colors(true);
-    const focused = parseStyle(chatInput);
-    expect(focused.outlineStyle).toBe('solid');
-    expect(focused.outlineWidth).toBe(2);
-    expect(focused.outlineOffset).toBe(-2);
-    expect(focused.outlineColor).toBe(night.acc);
-
-    act(() => fireBlur(chatInput));
-    expect(parseStyle(chatInput).outlineStyle).toBeUndefined();
 
     act(() => root.unmount());
     dom.window.close();

@@ -293,7 +293,7 @@ function withDom(fn: (container: HTMLElement, root: any) => Promise<void>) {
   };
 }
 
-test('底部胶囊在已认领角色时在对话右侧显示「私聊」，未认领时隐藏，且授权等待不阻塞私聊页', withDom(async (container, root) => {
+test('认领了角色才能换到只给主持人，且授权等待不阻塞私聊页', withDom(async (container, root) => {
   mockApp = createBaseApp({
     section: 'whisper',
     readerAuthorizationPending: true,
@@ -304,20 +304,16 @@ test('底部胶囊在已认领角色时在对话右侧显示「私聊」，未�
     root.render(<Shell />);
   });
 
-  const tabTexts = Array.from(container.querySelectorAll('button')).map((b) => b.textContent?.trim());
-  const talkIdx = tabTexts.indexOf('对话');
-  const whisperIdx = tabTexts.indexOf('只给主持人');
-  expect(talkIdx).toBeGreaterThan(-1);
-  expect(whisperIdx).toBe(talkIdx + 1);
-  expect(container.textContent).toContain('私聊 · 主持人');
-  expect(container.textContent).toContain('仅你可见');
+  // 说给谁在输入条左边换
+  expect(container.querySelector('[data-testid="talk-to"]')?.textContent ?? container.textContent).toContain('大家只给主持人');
+  expect(container.textContent).toContain('不想让别人听见的，在这儿问');
   expect(container.textContent).not.toContain('正在重新确认阅读授权');
 
-  const whisperBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === '只给主持人')!;
+  const toAll = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === '大家')!;
   await act(async () => {
-    whisperBtn.click();
+    toAll.click();
   });
-  expect(mockApp.select).toHaveBeenCalledWith('whisper');
+  expect(mockApp.select).toHaveBeenCalledWith('talk');
 
   mockApp = createBaseApp({
     section: 'whisper',

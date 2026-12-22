@@ -226,7 +226,6 @@ import { PhaseDrawer } from '../src/v2-pages/PhaseDrawer';
 import { LobbyView } from '../src/v2-pages/LobbyView';
 import { WaitingView } from '../src/v2-pages/WaitingView';
 import { ConnectView } from '../src/v2-pages/ConnectView';
-import { SecretSubmissionOverlay } from '../src/v2-pages/SecretSubmissionOverlay';
 import { PageDots, StoryCoverArt } from '../src/v2-pages/kitExtra';
 import { AmbientBackdrop } from '../src/components/AmbientBackdrop';
 import { NightFilterImage } from '../src/components/NightFilterImage';
@@ -602,7 +601,7 @@ describe('Tablet RN 7 accessibility fixes', () => {
     expect(waitingDevices.getAttribute('aria-label')).toBe('0 台平板，查看已连平板');
     expect(waitingDevices.getAttribute('aria-label')).toContain('0 台平板');
 
-    // WaitingView reconnecting retry button, ConnectView open settings button, SecretSubmissionOverlay submit button
+    // WaitingView reconnecting retry button, ConnectView open settings button
     await act(async () => {
       root.render(
         <V2Provider dark glass="regular" reduced={false}>
@@ -620,19 +619,6 @@ describe('Tablet RN 7 accessibility fixes', () => {
             webManual={false}
             onOpenSystemSettings={() => {}}
           />
-          <SecretSubmissionOverlay
-            items={[{ id: 'q1', kind: 'SecretText', title: '谁是凶手？' }]}
-            drafts={{ q1: '沈知微' }}
-            selections={{}}
-            expanded
-            submitted={false}
-            sending={false}
-            online
-            onToggleExpanded={() => {}}
-            onChangeDraft={() => {}}
-            onToggleOption={() => {}}
-            onSubmit={() => {}}
-          />
         </V2Provider>,
       );
     });
@@ -643,30 +629,6 @@ describe('Tablet RN 7 accessibility fixes', () => {
     expect(retryBtn.getAttribute('aria-label')).toBe('重试，重新连接主持电脑');
     const openSettingsBtn = container.querySelector('[data-testid="connect-open-settings-btn"]')!;
     expect(openSettingsBtn.getAttribute('aria-label')).toBe('打开系统设置，配置相机权限');
-    const secretSubmitBtn = container.querySelector('[data-testid="secret-submit-btn"]')!;
-    expect(secretSubmitBtn.getAttribute('aria-label')).toBe('提交，私密提交');
-
-    await act(async () => {
-      root.render(
-        <V2Provider dark glass="regular" reduced={false}>
-          <SecretSubmissionOverlay
-            items={[{ id: 'q1', kind: 'SecretText', title: '谁是凶手？' }]}
-            drafts={{ q1: '沈知微' }}
-            selections={{}}
-            expanded
-            submitted={false}
-            sending
-            online
-            onToggleExpanded={() => {}}
-            onChangeDraft={() => {}}
-            onToggleOption={() => {}}
-            onSubmit={() => {}}
-          />
-        </V2Provider>,
-      );
-    });
-    const secretSubmittingBtn = container.querySelector('[data-testid="secret-submit-btn"]')!;
-    expect(secretSubmittingBtn.getAttribute('aria-label')).toBe('提交中，正在私密提交');
 
     // Fix 7: CluesView unselected bookmark/round/person filter chips use controlBorder
     await act(async () => {

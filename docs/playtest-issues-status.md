@@ -29,7 +29,7 @@
 | #14 | `10-25 19:49` (`claude:9cfd258c`) | 手册与角色本相邻页拖动卡顿（1 没法拖到 2、3 没法拖到 4、11 没法拖到 12） | 已实现 | `ReaderScreen.tsx` / `ReaderView.tsx`（`stepPage`） | 无 |
 | #15 | `10-25 23:19` (`claude:2799c177`) | 「继续这一局」占据视觉主导位置，应为可选项 | 已实现 | `apps/pc-ui/src/ProductionLibraryScreen.tsx` | 无 |
 | #16 | `10-26 21:09` (`claude:80e74e81`) | 进入《加个V呗》后平板扫二维码未开相机且仍显演示剧本；右上角漏斗演示未删 | 已实现 | `ConnectScreen.tsx`、`apps/tablet-rn/src/data/models.ts`（`emptyCatalog`） | 无 |
-| #17 | `10-26 14:22` (`claude:f0dc050f`) | 通过平板软件也能直接和 AI 模型交流 | 已实现 | `apps/tablet-rn/src/v2-pages/TalkView.tsx`、`WhisperScreen.tsx` | 无 |
+| #17 | `10-26 14:22` (`claude:f0dc050f`) | 通过平板软件也能直接和 AI 模型交流 | 已实现 | `apps/tablet-rn/src/v3/Talk.tsx`、`WhisperScreen.tsx` | 无 |
 
 ---
 

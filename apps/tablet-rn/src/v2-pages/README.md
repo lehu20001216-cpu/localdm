@@ -13,8 +13,6 @@
 | `icons.tsx` (`ExtraIcon`, `ExtraIconButton`, `ModelLogo`, `formatModelName`) | `src/v2/kit.tsx` 的 `ICONS` 只有选角/线索/顶栏用到的 14 个图标；对话、私聊、阅读、控场、连接页还需要 `play`/`pause`/`stop`/`plus`/`mic`/`send`/`hint`/`card`/`undo`/`redo`/`trash`/`hand`/`hl`/`rub`/`pen`/`share`/`eye`/`dev`/`more`/`cam0` 以及 OpenAI/Claude 模型标志（规整模型名调用 `publicHostModelLabel`）。 |
 | `kitExtra.tsx` (`WaveBars`, `PageDots`, `HoldRingInline`, `HoldUnderlineText`, `ChatAvatarThumb`, `ChatAvatarButton`, `PieRing`, `FloatingPill`, `DownloadBannerPill`, `HostStatusPill`, `BackdropBlur`, `AdminNoticeBanner`) | `src/v2/kit.tsx` 缺少 26px 行内按住圆环（推进条）、带下划线进度按住文字、声纹柱状图、分页圆点滑动窗（`.pc/.ds`）、带边框/长按提及的聊天头像、顶部悬浮胶囊（下载进度/中断/主持状态/私密答题收起入口）、抽屉/弹窗磨砂遮罩（`.mk/.mk.d`）以及全局「成为管理员」横幅。 |
 | `AvatarPickerModal.tsx` | 原有 `AvatarPicker` 使用旧版 `GlassModal` 和 `ThemeContext`，这里按第二版 `.dg.w`/`.avs` 外观补出模型+角色+MBTI 选头像弹窗。 |
-| `ClueFanGallery.tsx` | 原有 `ChatFanGalleryOverlay` 为三卡固定并排扇形，这里复用 `src/v2/fanLayout.ts` 和 `src/v2/ClueCard.tsx` 实现设计稿 `.ga`（公开线索 正面/反面 切换扇形画廊）。 |
-| `SecretSubmissionOverlay.tsx` | 对接 `SecretSubmissionCard` + `OverlaySecretPanel`，并补齐设计稿新增的「多题左右翻题且不丢草稿」、4 位数字下划线密码输入和居中聚焦布局。 |
 | `PenToolbar.tsx` (`PenToolbar`, `InkCanvasOverlay`, `shouldCaptureInk`) | 实现第二版 `.pen` 悬浮画笔条（钢笔/荧光笔/橡皮擦、三色圆点、撤销/重做）与 `.ink` 纸面墨迹叠加层；守住「笔随时可写、手指仅开『手指书写』才写」。 |
 | `ReadingSettingsModal.tsx` | 实现第二版 `.dg` 阅读设置居中弹窗，保留旧 `ReadingSheet.tsx` 全部 8 项设置（布局/主题/纸张/翻页及折叠的玻璃/壁纸/离线/体验导出）。 |
 | `PdfExportModal.tsx` | 实现第二版 `.pdf` 导出角色本弹窗四态（选范围/生成进度底向上亮起/已生成分享/失败重来），对应 `Shell.tsx` 导出浮层。 |
@@ -25,110 +23,9 @@
 
 ---
 
-## 1. 对话：`TalkView`（含公用 `ChatCore`）
+## 1、2. 对话和私聊
 
-### Props 接线表
-
-| props / 字段 | 对应旧代码（`src/screens/` & `src/components/`） |
-|---|---|
-| `frame` | `Shell.tsx` 中 `FrameProps`（`seat`, `phase`, `network`, `fresh`, `onSection`, `onSeat`, `onDevices`, `onPhase`, `onReconnect`, `onSettings`） |
-| `adminNotice` | `App.tsx` 的 `adminNotice`（刚成为管理员时显示 3.5s，不可点击） |
-| `downloadBanner` / `onDownloadBannerPress` | `Shell.tsx` 中 `app.downloadBannerVisible`、`readerCacheProgress(...)` 与重试动作 |
-| `isAdmin` / `online` | `app.isAdmin` / `app.online` |
-| `hostBusy` / `playback` / `onTogglePlayback` / `onStopPlayback` | `app.hostBusy`；`app.hostSpeaking` / `app.hostPaused` → `'speaking' | 'paused' | 'idle'`；`app.pauseSpeaking()` / `app.resumeSpeaking()` / `app.stopSpeaking()` |
-| `advanceProposal` | `TalkScreen.tsx` `activeProposal`（`app.ui.controls` 中 `kind === 'Advance'`、`app.executeFlow('Advance', ...)`、`dismissedKey`、`app.ui.adminRoleNames`） |
-| `hostModelLabel` | `app.ui.hostModelLabel`（组件内经 `publicHostModelLabel` 转成大写无横杠如 `GPT 6.2 Sol`） |
-| `hostAvatar` / `meAvatar` | `TalkScreen.tsx` `resolveHostAvatar` / `resolveMyAvatar` |
-| `myRoleName` / `roles` | `app.catalog.roles`（排除 `myRoleId`），供 `@提及` 浮条与长按头像使用 |
-| `messages` (`flow` / `host` / `peer` / `peer-anonymous` / `me`) | `mergeReleaseEvents(app.messages)` + `app.streamingPublicMessage` + `buildPublicMessagePresentations`；其中 `revealedCount` 对应 `streamingPublicMessage` 已吐出字数；`clues` 对应 `ClueCardChatBlock`；`audio` 对应 `AudioClipChatBlock`（`AudioClipCard` 的 `isPrivate`/`isExpired`/`reportFailed` 回执补报）；`proposal` 对应 `ActionCardChatBlock`（`adminAction('confirm-correction' / 'dismiss-correction')`）；`entityLinks` 对应 `EntityLinkChip`；`sendState` 对应 `message.pending` 与失败重发；`onReplay` 对应 `app.replayMessage(messageId)` |
-| `draft` / `onDraftChange` / `hostMentionOnly` | `TalkComposer` 的 `draftState.text`、`app.hostMentionOnly`（同局离线切页通过 `draftsRef` 保留草稿） |
-| `attachedCardIds` / `availableCards` / `onAttachCardsChange` | `draftState.attachedCardIds`（最多 3 张）、`availableCards` |
-| `clueIndexCards` / `clueImage` / `groupName` | `app.catalog.cards`、`cardThumbImageSource`/`cardImageSource`、`groupLabel` |
-| `voiceState` / `voiceSeconds` / `canUndoVoice` / `onMicPress` / `onUndoVoice` | `TalkComposer` 录音状态机（`voiceActive`/`voiceBusy` → `'recording' | 'transcribing' | 'idle'`、`secs`、`voiceInsertion`、`startHoldToTalk`/`stopHoldToTalk`、`retractVoice`；注：在主持人说话时点麦克风需在容器先调 `app.stopSpeaking()` 满足 T4） |
-| `onSend` | `TalkComposer` `handleSend`（`app.say(trimmed, ...)`） |
-| `hintTopics` / `hintDisabled` / `onRequestHint` | `app.ui.hintTopics`、`TalkComposer` `hintDisabled`、`app.requestHint(topic)` |
-| `secret` | `SecretSubmissionCard.tsx` 中 `snapshot`、`drafts`、`selections`、`sendingId`、`submitError`、`submitAll` |
-| `onFlipClue` / `onToggleClueSeen` / `onClueShown` / `onJumpToClues` | `app.recordCardView`、`app.toggleCardSeen`、`app.inspectCard(id, 'chat')`、`app.jumpToCard` / 跳去线索页 |
-| `avatarPicker` / `onPressMeAvatar` / `onPressHostAvatar` | `AvatarPicker.tsx`（`selectAvatarChoice`、`pickAvatarFromLibrary`、`resetAvatar`） |
-| `tip` / `onDismissTip` | `TalkScreen.tsx` `statusTip` |
-
-### 旧功能核销与新位置对照
-
-| 旧功能 | 新界面位置 |
-|---|---|
-| 顶栏默认模型标识 (`HostModelMark`) | 合并到每段主持消息头像右侧 `.hd1`（`主持人` + 模型名，若换了非模型头像则在模型名左附小图标） |
-| 主持最后一句大字幕 (`hostLead`) & 其余历史常规字号 | `isLatest` 主持消息 34px 宋体 600，其余 22px 宋体 500 |
-| 主持流式逐字点亮 & 重播钮 (`talk-replay-*`) | `revealedCount` 逐字透明度切换；念完后句尾内嵌重播图标按钮 |
-| 行内线索文字引用 (`HostClueText` & `[[id\|label]]`) | 点击直接打开 `ClueZoom` 放大看 |
-| 消息内单张/两张线索卡与三张+画廊 (`ChatFanGalleryOverlay`) | 1–2 张用错位微倾 `.ats` 点击进 `ClueZoom`；3 张+或 `useFanGallery` 用 `.gst` 叠栈点击进 `ClueFanGallery`（正面/反面切换） |
-| 跳转引用芯片 (`EntityLinkChip`)（设计稿未单独画位置） | 放在该条主持消息附卡/音频下方、主持提议上方，用同风格细线圆角芯片展示，外人角色页半透明不可点 |
-| 主持提议卡片 (`ActionProposalCard`) | 主持消息底部半透明胶囊 `.cap.ac`（「主持提议」+ 标题 + 管理员 `x` / `确认`，玩家「等管理员确认」） |
-| 音频条（`AudioProgressPill`：普通/专属/过期/回执补报） | 主持或玩家消息内 `.au` 行内声纹波形（仅你可听 / 语音已过期 / 听完了但电脑还不知道「再发一次」） |
-| 玩家发送中 (`pending`) & 失败重发 | 气泡半透明 + 右侧「等待发送」；失败时下方「没发出去，点击重发」 |
-| 播报控制 (`playbackBar`) & 推进条 (`FloatingProposalBar`) | 统一收进输入栏正上方居中玻璃胶囊 `.nb`（主持在想时显示动画波形） |
-| 问主持人按钮 (`talk-ask-host`) | 输入栏最左侧主持人小头像按钮（无框），点击快速插入 `@主持人 ` |
-| `@` 提及横条 & 长按他人头像提及 & 退格整段删 `@` | 复用 `mentions.ts` 逻辑，输入栏上方弹 `.at` 横向头像条；长按他人头像也可插入 `@名字 ` |
-| `+` 更多菜单（附卡 / 要提示） | 输入栏右侧 `+` 按钮弹出胶囊菜单，选「要提示」话题≥2 时出居中选题弹窗 |
-| 附卡抽屉（最多 3 张）& 输入栏芯片移除 | 底部上滑半透明抽屉 `.sh`（选中卡片上浮 20px 亮金边），输入栏左侧缩略图点击移除 |
-| 语音输入（点按开关 + 读秒 + 撤回）& 识别流光提示 | 录音时输入框换为声纹波形+读秒，按钮变实心停止；识别中禁用并显示「正在识别语音」；完成后左侧出撤回按钮 |
-| 回到最新 (`BackToLatest`) | 上滑超过 120px 在右侧消息流上方显示「回到最新」胶囊 |
-| 私密答题（文本 60 字 / 4 位暗号 / 单多选抉择）& 多题左右翻 | 收起为顶部居中胶囊，展开为全屏专注遮罩 `.sq`；新增多题左右滑动/箭头+点状指示切换，切换不丢草稿；断线保留草稿并禁提交 |
-| 更换头像弹窗 (`AvatarPicker`) | 居中弹窗 `.dg.w`，上排 6 列（模型+本局角色），下排 8 列（32 个 MBTI），底端「从相册选」「恢复默认」 |
-
-### 与设计稿的差异及理由
-
-1. **Claude 模型图标色**：设计稿为 `#d97757`；为遵守工程门禁 `__tests__/noHandMotion.test.ts`（禁止组件内新增颜色字面量，禁止改 `src/v2` 及公共主题例外表），改用 `APP_COLORS.tintD96B5A`（`#D96B5A`，视觉极近的红橙色）。
-2. **换行平衡与部分 Web CSS**：RN 不支持 CSS `text-wrap: balance` 与原生 `backdrop-filter`，改为正常居中/左对齐文本排版；玻璃效果复用 `src/v2/kit.tsx` 的 `Capsule`（iOS 26 走 `GlassView`，其余走 `BlurView`）。
-3. **重播按钮内联排版**：React Native `<Text>` 内嵌 `<Pressable>` 在部分环境下可能与文本基线略有 1–2px 偏差，采用定尺寸行内容器近似实现行尾紧贴。
-4. **未画位置的新增/旧有功能与状态保护**：旧代码 `EntityLinkChip`（跳转到角色本/手册指定页）与 `AudioClipCard` 的部分独立播报时长在原稿中无单独标注，均按统一宋体+细边胶囊风格安放于消息流对应气泡内；私密题多题左右翻题在 `SecretSubmissionOverlay` 已完整实现（含手势滑动与点阵分页）；沿用旧 `OverlaySecretPanel` 防误交保护，在线状态下私密提交圆钮与断线态发送钮均保持亮金高亮以便辨识，点击未填完或断线发送时拦截提交并在页面左下或悬浮条给出保留草稿提示，仅在离线/发送中（私密题）或语音识别中禁用按钮并渲染高对比度镂空环（对齐 `.cta:disabled`）。
-
----
-
-## 2. 私聊：`WhisperView`
-
-直接复用 `ChatCore` 的 `section="whisper"` 模式封装为纯 UI 组件，只收数据与回调，不碰网络、存储和权限。
-
-### Props 接线表
-
-| props / 字段 | 对应旧代码（`src/screens/WhisperScreen.tsx` & `Shell.tsx`） |
-|---|---|
-| `frame` | `Shell.tsx` 中 `FrameProps`（`seat`、`phase`、`network`、`fresh`、`onSection`、`onSeat`、`onDevices`、`onPhase`、`onReconnect`、`onSettings`；`section` 固定 `'whisper'`） |
-| `privateSubtitle` | `WhisperScreen.tsx` `privacyHeader` 右侧「仅你可见」（默认 `'仅你可见'`，顶栏居中同步渲染 `私聊 · 主持人`） |
-| `adminNotice` / `downloadBanner` / `onDownloadBannerPress` | `App.tsx` `adminNotice`；`Shell.tsx` `downloadBannerVisible` 与重试 |
-| `isAdmin` / `online` | `app.isAdmin` / `app.online`（断线保留草稿、禁真实提交） |
-| `hostBusy` / `playback` / `onTogglePlayback` / `onStopPlayback` | `app.hostBusy`、`app.hostSpeaking`/`app.hostPaused` 播报浮条控制 |
-| `hostModelLabel` / `hostAvatar` / `meAvatar` / `myRoleName` | `app.ui.hostModelLabel`、`resolveHostAvatar`、`resolveMyAvatar`、`myRole.name` |
-| `messages` | `app.whisperMessages` + `app.pendingWhisper` + `failedWhisper` + `app.streamingWhisper`；映射同 `TalkView`（`host`/`me`、`revealedCount`、`clues`、`audio`、`sendState`、`onResend`、`onReplay`） |
-| `draft` / `onDraftChange` / `attachedCardIds` / `onAttachCardsChange` | `WhisperScreen.tsx` 的 `draftState` / `sharedDraftState`（切换底部页签、离线重连或断网前后不丢草稿和已附线索，最多 3 张） |
-| `pendingReply` | `isPendingReply`（`Boolean(pendingWhisper) || sending`）；在线空闲时占位符变为「正在等待私聊回复，可先起草」，允许提前写稿，同时拦截并发重发 |
-| `availableCards` / `clueIndexCards` / `clueImage` / `groupName` | `availableCards`、`app.catalog.cards`、`cardThumbImageSource`/`cardImageSource`、`groupLabel` |
-| `onSend` / `onOfflineSend` | `WhisperComposer.handleSend`（`app.whisper(trimmed, ...)`）；断线点发送仅走 `onOfflineSend` 不丢草稿 |
-| `voiceState` / `voiceSeconds` / `canUndoVoice` / `onMicPress` / `onUndoVoice` | `WhisperComposer` 录音状态机（主持人正说话时点麦克风由容器调 `app.stopSpeaking()` 满足 T4） |
-| `onFlipClue` / `onToggleClueSeen` / `onClueShown` / `onJumpToClues` / `onViewerChange` | `app.recordCardView`、`app.toggleCardSeen`、`app.inspectCard(id, 'whisper')`、`app.jumpToCard`、`app.setCardViewerOpen` |
-| `avatarPicker` / `onPressMeAvatar` / `onPressHostAvatar` / `tip` / `onDismissTip` | `AvatarPicker`、`openMeAvatar`/`openHostAvatar`、`error` 提示胶囊 |
-
-### 旧功能核销与新位置对照
-
-| 旧功能 | 新界面位置 |
-|---|---|
-| 顶部「私聊 · 主持人 / 仅你可见」保密标识 | 顶栏 `.pvt` 居中展示 `私聊 · 主持人` + `仅你可见`（竖屏/横屏均保留，不阻塞顶部左右按钮） |
-| 居中私聊消息流 & 首句大字号 & 主持人长按/换头像 | 复用 `ChatCore` 流式区；最新主持回复 34px 宋体 600，其余 22px 宋体 500 |
-| 主持人私聊语音（正常 / 仅你可听 / 已过期 / 回执补报） | 内联 `.au` 声纹波形条及「仅你可听」「语音已过期」「再发一次」 |
-| 行内线索引用 & 附卡缩略卡 & 大图查看 | 复用 `ClueZoom` 原位放大（统一替代旧版 `FullscreenCardViewer` 与 `WhisperPhotoViewerModal`） |
-| 发送中 `pendingWhisper` & 发送失败 `failedWhisper` 点击重发 | 气泡右侧「等待发送」+ 半透明；失败气泡下方「没发出去，点击重发」触发 `onResend` |
-| 等待回复态可先起草防并发 | `pendingReply=true` 时输入框占位改为「正在等待私聊回复，可先起草」且拦截发送直到回复结束 |
-| 断线草稿保留与重连后手动发送 | 断线时 `draft` 与 `attachedCardIds` 原样保留，占位显示「离线，草稿已保留，联网后请手动发送」，点发送不丢失内容 |
-| 私聊附卡抽屉（最多 3 张）& 输入栏直接附卡 | 输入栏右侧无 `+` 菜单和 `@主持人` 头像，直接展示 `card` 附卡按钮，点出 `.sh` 抽屉选卡 |
-| 私聊语音输入（录音波形 / 识别中 / 撤回） | 与对话页一致，支持录音波形读秒、识别中镂空禁麦、写入后左侧 `undo` 撤回 |
-| `@` 不弹提及栏、无推进条、无要提示 | `section="whisper"` 强制关闭 `@` 浮条、推进条 `.nb` 与「要提示」 |
-| 回到最新 | 上滑 > 120px 右下出现「回到最新」胶囊 |
-
-### 与设计稿的差异及理由
-
-1. **看图弹层统一复用 `ClueZoom`**：旧代码 `WhisperScreen.tsx` 混用了 `FullscreenCardViewer` 和 `WhisperPhotoViewerModal`，设计稿统一使用与对话、线索页一致的 `ClueZoom`（支持翻面、标已看与去线索页）。
-2. **等待回复态（`pendingReply`）占位提示与断线点发送保护**：设计稿私聊态仅重用聊天骨架并体现「仅你可见」「断线草稿」，这里按旧代码补充了 `pendingReply` 占位文案及断线/等待中点发送拦截，既保持 `↑` 钮亮金外观与草稿不丢，又满足防重复提交底线。
-3. **断线态顶栏避让**：原设计稿在横屏断线时「离线阅读中」与居中「私聊 · 主持人 仅你可见」正面叠字；RN 端在 `network !== 'online'` 时自动将私聊标识下移至顶栏下方一行（`top: 64 + dt`），避免遮挡不可读。
-4. **未翻开线索卡背样式**：原设计稿 HTML 的 `.um span` 规则意外匹配到卡背 `<span class="bkc">` 导致其发灰/发米；RN 端按「`src/v2` 不改动、卡牌统一复用」要求直接复用 `src/v2/ClueCard.tsx`（与线索页一致的深绿 `COVER` 卡背）。
+已换成第三版：`src/v3/Talk.tsx`（大家和只给主持人同一页）、`Composer.tsx`（输入条）、`TalkMessage.tsx`（一句话）、`Secret.tsx`（写私密答案）。接线在 `src/screens/ChatPort.tsx`。这里的 `ChatCore.tsx` 只剩转出，REQ-0305 的考卷按路径查它。
 
 ---
 

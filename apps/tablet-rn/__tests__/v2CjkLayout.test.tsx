@@ -1,10 +1,8 @@
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
-import { SONG, V2Provider, resolveV2Colors } from '../src/v2/theme';
+import { V2Provider } from '../src/v2/theme';
 import { ConnectView } from '../src/v2-pages/ConnectView';
-import { SecretSubmissionOverlay } from '../src/v2-pages/SecretSubmissionOverlay';
 import { PhaseDrawer } from '../src/v2-pages/PhaseDrawer';
-import { ChatCore } from '../src/v2-pages/ChatCore';
 import { ReadingSettingsModal } from '../src/v2-pages/ReadingSettingsModal';
 import { WaveBars, computeWaveBarCount } from '../src/v2-pages/kitExtra';
 
@@ -236,48 +234,6 @@ describe('Tablet v2 CJK layout & overflow fixes', () => {
     }
   });
 
-  test('SecretSubmissionOverlay optionRow uses minHeight with padding and explicit choice lineHeight', () => {
-    const view = mount(
-      <SecretSubmissionOverlay
-        expanded
-        submitted={false}
-        online
-        items={[
-          {
-            id: 'q1',
-            kind: 'SecretChoice',
-            title: '请从以下两项较长的线索假设中选择其一',
-            options: [
-              '案发当晚十一点半左右在三楼书房门口见过管家拿着带血的铜钥匙离开',
-              '午夜钟声敲响之前书房里已经传出重物倒地与玻璃碎裂的声响',
-            ],
-          },
-        ]}
-        drafts={{}}
-        selections={{ q1: ['案发当晚十一点半左右在三楼书房门口见过管家拿着带血的铜钥匙离开'] }}
-        onToggleExpanded={() => {}}
-        onChangeDraft={() => {}}
-        onToggleOption={() => {}}
-        onSubmit={() => {}}
-      />,
-    );
-    try {
-      const opt0 = view.container.querySelector('[data-testid="secret-opt-press-0"]')!;
-      const opt1 = view.container.querySelector('[data-testid="secret-opt-press-1"]')!;
-      const rowStyle = mockCapturedStyles.get('secret-opt-press-0')!;
-      expect(rowStyle.height).toBeUndefined();
-      expect(rowStyle.minHeight).toBe(68);
-      expect(rowStyle.paddingVertical).toBeGreaterThan(0);
-
-      const selectedTextStyle = JSON.parse(opt0.querySelector('span')!.getAttribute('data-style')!);
-      const unselectedTextStyle = JSON.parse(opt1.querySelector('span')!.getAttribute('data-style')!);
-      expect(selectedTextStyle.lineHeight).toBeGreaterThan(selectedTextStyle.fontSize);
-      expect(unselectedTextStyle.lineHeight).toBeGreaterThan(unselectedTextStyle.fontSize);
-    } finally {
-      view.unmount();
-    }
-  });
-
   test('PhaseDrawer phase-player-footer text wraps cleanly with flex, flexShrink, and explicit lineHeight', () => {
     const view = mount(
       <PhaseDrawer
@@ -314,101 +270,6 @@ describe('Tablet v2 CJK layout & overflow fixes', () => {
       expect(style.flex).toBe(1);
       expect(style.flexShrink).toBe(1);
       expect(style.lineHeight).toBeGreaterThan(style.fontSize);
-    } finally {
-      view.unmount();
-    }
-  });
-
-  test('ChatCore proposalCap shrinks long CJK proposal titles and MessageAudioBlock uses responsive WaveBars', () => {
-    const longTitle = '全员已完成第一轮搜证并核对完时间线，是否立刻推进到下一环节进入公聊集中推理';
-    const view = mount(
-      <ChatCore
-        section="talk"
-        frame={{
-          onSection: () => {},
-          fresh: [],
-          seat: { name: '林黛玉', avatar: null, admin: true },
-          onSeat: () => {},
-          onDevices: () => {},
-          phase: { number: 1, name: '第一幕搜证' },
-          onPhase: () => {},
-          network: 'online',
-          onReconnect: () => {},
-          onSettings: () => {},
-        }}
-        isAdmin
-        online
-        hostBusy={false}
-        playback="idle"
-        onTogglePlayback={() => {}}
-        onStopPlayback={() => {}}
-        hostAvatar={{ kind: 'initials', name: '主' }}
-        meAvatar={{ kind: 'initials', name: '我' }}
-        roles={[]}
-        messages={[
-          {
-            id: 'm1',
-            kind: 'host',
-            showHeader: true,
-            isLatest: true,
-            text: '请听本幕语音并确认推进提议。',
-            audio: {
-              id: 'a1',
-              playing: false,
-              isPrivate: true,
-              onTogglePlay: () => {},
-            },
-            proposal: {
-              label: longTitle,
-              onConfirm: () => {},
-              onDismiss: () => {},
-            },
-          },
-        ]}
-        draft=""
-        onDraftChange={() => {}}
-        attachedCardIds={[]}
-        availableCards={[]}
-        clueImage={() => null}
-        groupName={g => g}
-        onAttachCardsChange={() => {}}
-        onSend={() => {}}
-        voiceState="idle"
-        onMicPress={() => {}}
-        onFlipClue={() => {}}
-        onToggleClueSeen={() => {}}
-        onClueShown={() => {}}
-      />,
-    );
-    try {
-      const labelSpan = Array.from(view.container.querySelectorAll('span')).find(
-        s => s.textContent === longTitle,
-      );
-      expect(labelSpan).toBeDefined();
-      const labelStyle = JSON.parse(labelSpan!.getAttribute('data-style')!);
-      expect(labelStyle.flexShrink).toBe(1);
-      expect(labelStyle.lineHeight).toBeGreaterThan(labelStyle.fontSize);
-
-      const wave = view.container.querySelector('[data-testid="audio-clip-a1-wave"]')!;
-      expect(wave).not.toBeNull();
-      const waveStyle = mockCapturedStyles.get('audio-clip-a1-wave')!;
-      expect(waveStyle.flex).toBe(1);
-      expect(waveStyle.minWidth).toBe(0);
-      expect(wave.children.length).toBe(8);
-
-      // Simulate narrow column layout (e.g. 120px) -> fewer bars than 46
-      const onLayout = mockLayoutHandlers.get('audio-clip-a1-wave')!;
-      act(() => {
-        onLayout({ nativeEvent: { layout: { width: 120, height: 44 } } });
-      });
-      expect(wave.children.length).toBe(computeWaveBarCount(120, 5, 8, 46));
-      expect(wave.children.length).toBeLessThan(46);
-
-      // Simulate wide column layout (e.g. 500px) -> caps at maxCount 46
-      act(() => {
-        onLayout({ nativeEvent: { layout: { width: 500, height: 44 } } });
-      });
-      expect(wave.children.length).toBe(46);
     } finally {
       view.unmount();
     }

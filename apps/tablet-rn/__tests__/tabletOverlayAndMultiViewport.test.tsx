@@ -4,9 +4,6 @@ import { Shell } from '../src/screens/Shell';
 import { ConnectScreen } from '../src/screens/ConnectScreen';
 import { V2_LAYERS } from '../src/v2/layers';
 import { V2Provider } from '../src/v2/theme';
-import { TalkView, type TalkViewProps } from '../src/v2-pages/TalkView';
-import { WhisperView, type WhisperViewProps } from '../src/v2-pages/WhisperView';
-import { SecretSubmissionOverlay, type SecretSubmissionProps } from '../src/v2-pages/SecretSubmissionOverlay';
 import { ConnectView } from '../src/v2-pages/ConnectView';
 import { DevicesModal } from '../src/v2-pages/DevicesModal';
 import { ReadingSettingsModal } from '../src/v2-pages/ReadingSettingsModal';
@@ -626,82 +623,6 @@ function makeShellApp(overrides: Record<string, any> = {}) {
   };
 }
 
-function makeTalkProps(overrides: Partial<TalkViewProps> = {}): TalkViewProps {
-  return {
-    frame: {
-      onSection: jest.fn(),
-      fresh: [],
-      seat: { name: '李明', avatar: null, admin: true },
-      onSeat: jest.fn(),
-      onDevices: jest.fn(),
-      phase: { number: 1, name: '搜证' },
-      onPhase: jest.fn(),
-      network: 'online',
-      onReconnect: jest.fn(),
-      onSettings: jest.fn(),
-    },
-    messages: [
-      { id: 'm1', kind: 'host', text: '欢迎来到现场', showHeader: true, isLatest: false },
-      { id: 'm2', kind: 'me', text: '我发现一条线索', showHeader: true },
-    ],
-    roles: [{ id: 'r1', name: '李明', avatar: { kind: 'initials', name: '李明' } }],
-    hostAvatar: { kind: 'initials', name: '主持人' },
-    meAvatar: { kind: 'initials', name: '李明' },
-    isAdmin: true,
-    online: true,
-    hostBusy: false,
-    hostMentionOnly: false,
-    playback: 'idle',
-    onTogglePlayback: jest.fn(),
-    onStopPlayback: jest.fn(),
-    advanceProposal: null,
-    draft: '',
-    onDraftChange: jest.fn(),
-    attachedCardIds: [],
-    onAttachCardsChange: jest.fn(),
-    availableCards: [
-      { id: 'c1', group: 'g1', order: 1, ratio: 0.72, backRatio: 0.72, hasBack: false, showBack: false, opened: true, seen: true, fresh: false, bookmarked: false },
-      { id: 'c2', group: 'g1', order: 2, ratio: 0.72, backRatio: 0.72, hasBack: false, showBack: false, opened: true, seen: true, fresh: false, bookmarked: true },
-    ],
-    clueImage: () => null,
-    groupName: () => '书房',
-    onSend: jest.fn(),
-    voiceState: 'idle',
-    onMicPress: jest.fn(),
-    onFlipClue: jest.fn(),
-    onToggleClueSeen: jest.fn(),
-    onClueShown: jest.fn(),
-    onRequestHint: jest.fn(),
-    secret: null,
-    ...overrides,
-  };
-}
-
-function makeSecretProps(overrides: Partial<SecretSubmissionProps> = {}): SecretSubmissionProps {
-  return {
-    expanded: true,
-    online: true,
-    onToggleExpanded: jest.fn(),
-    items: [
-      {
-        id: 'q-choice',
-        kind: 'SecretChoice',
-        title: '谁是幕后黑手？',
-        allowMultiple: false,
-        options: Array.from({ length: 10 }, (_, i) => `嫌疑人 ${i + 1} 号`),
-      },
-    ],
-    selections: { 'q-choice': ['嫌疑人 1 号'] },
-    onToggleOption: jest.fn(),
-    drafts: {},
-    onChangeDraft: jest.fn(),
-    submitted: false,
-    canEdit: true,
-    onSubmit: jest.fn(),
-    ...overrides,
-  };
-}
-
 describe('平板端遮挡与层级多视口回归测试', () => {
   beforeEach(() => {
     mockKeyboardInset = { value: 0 };
@@ -731,7 +652,7 @@ describe('平板端遮挡与层级多视口回归测试', () => {
       mockSafeArea = { ...vp.insets };
     });
 
-    test('1. Shell 弹窗遮挡治理：DevicesModal 托管于 shell-v2-overlay-host 且浮条低于弹窗且不压顶栏/私聊顶栏', withDom(async (container, root) => {
+    test('1. Shell 弹窗遮挡治理：DevicesModal 托管于 shell-v2-overlay-host 且浮条低于弹窗且不压顶栏', withDom(async (container, root) => {
       mockApp = makeShellApp({ section: 'book', online: true });
       await act(async () => {
         root.render(
@@ -770,33 +691,11 @@ describe('平板端遮挡与层级多视口回归测试', () => {
       // 倒计时在顶栏里，不再另浮一条
       expect(container.querySelector('[data-testid="v3-now"] [data-testid="tablet-countdown-text"]')).not.toBeNull();
 
-      // 私聊页离线状态下（二行私聊顶栏底边 100 + dt），countdownPillWrap 与 AdminNoticeBanner 仍不压私聊顶栏
-      mockApp = makeShellApp({ section: 'whisper', online: false });
-      await act(async () => {
-        root.render(
-          <SafeAreaInsetsContext.Provider value={vp.insets}>
-            <Shell />
-          </SafeAreaInsetsContext.Provider>,
-        );
-      });
-      const dt = Math.max(0, vp.insets.top - 12);
-      const whisperSubBottom = 100 + dt;
-
-      // 验证独立 WhisperView 下离线私聊顶栏不与 AdminNoticeBanner 重叠，且所有独立弹窗均高于 AdminNoticeBanner
+      // 所有独立弹窗均高于 AdminNoticeBanner
       await act(async () => {
         root.render(
           <SafeAreaInsetsContext.Provider value={vp.insets}>
             <V2Provider dark glass="regular" reduced>
-              <WhisperView
-                {...(() => {
-                  const base = makeTalkProps({ adminNotice: true });
-                  const { roles: _r, hostMentionOnly: _hm, advanceProposal: _ap, onRequestHint: _rh, secret: _s, ...rest } = base;
-                  return {
-                    ...rest,
-                    frame: { ...rest.frame, section: 'whisper', network: 'offline' },
-                  } as WhisperViewProps;
-                })()}
-              />
               <DevicesModal visible devices={[]} onClose={() => {}} />
               <ReadingSettingsModal
                 visible
@@ -820,115 +719,12 @@ describe('平板端遮挡与层级多视口回归测试', () => {
         );
       });
 
-      const whisperAdminWrap = container.querySelector('[data-testid="admin-notice-wrap"]');
       const standaloneAdminWrap = container.querySelector('[data-testid="standalone-admin-notice-wrap"]');
-      expect(readStyle(whisperAdminWrap).top).toBeGreaterThanOrEqual(whisperSubBottom);
-
       const adminZ = readStyle(standaloneAdminWrap).zIndex;
       for (const modalId of ['devices-modal', 'settings', 'disconnect-confirm-modal', 'story-picker-modal']) {
         const modalZ = readStyle(container.querySelector(`[data-testid="${modalId}"]`)).zIndex;
         expect(modalZ).toBeGreaterThan(adminZ);
       }
-    }));
-
-    test('2. ChatCore 线索附带弹窗键盘避让 + SafeArea 高度上限 + 窄屏浮钮错开', withDom(async (container, root) => {
-      const renderChat = async () => {
-        await act(async () => {
-          root.render(
-            <SafeAreaInsetsContext.Provider value={vp.insets}>
-              <V2Provider dark glass="regular" reduced>
-                <TalkView {...makeTalkProps({ hostBusy: true })} />
-              </V2Provider>
-            </SafeAreaInsetsContext.Provider>,
-          );
-        });
-      };
-
-      await renderChat();
-
-      // 滚动离开底部以同时显示 chat-back-latest-wrap 与 chat-nb-wrap
-      await act(async () => {
-        mockChatScrollProps?.onScroll({
-          nativeEvent: {
-            contentOffset: { y: 0 },
-            contentSize: { height: 1400 },
-            layoutMeasurement: { height: 400 },
-          },
-        });
-      });
-
-      const backLatestWrap = container.querySelector('[data-testid="chat-back-latest-wrap"]');
-      const nbWrap = container.querySelector('[data-testid="chat-nb-wrap"]');
-      expect(backLatestWrap).not.toBeNull();
-      expect(nbWrap).not.toBeNull();
-
-      const backBottom = readStyle(backLatestWrap).bottom as number;
-      const nbBottom = readStyle(nbWrap).bottom as number;
-      const dl = Math.max(0, vp.insets.left);
-      const dr = Math.max(0, vp.insets.right);
-      const tall = vp.height > vp.width;
-      const chatW = Math.min(tall ? 738 : 880, Math.max(280, vp.width - 48 - dl - dr));
-      if (chatW < 620) {
-        // 窄屏下纵向错开（nbCap 高度 52px，至少留 8px 间距）
-        expect(backBottom).toBeGreaterThanOrEqual(nbBottom + 52 + 8);
-      } else {
-        expect(backBottom).toBe(78);
-        expect(nbBottom).toBe(78);
-      }
-
-      // 打开 + 菜单 -> 打开 clue-attach-sheet
-      await act(async () => {
-        container.querySelector<HTMLButtonElement>('[data-testid="talk-more-btn"]')!.click();
-      });
-      await act(async () => {
-        container.querySelector<HTMLButtonElement>('[data-testid="talk-attach-btn"]')!.click();
-      });
-
-      expect(container.querySelector('[data-testid="clue-attach-sheet"]')).not.toBeNull();
-      expect(container.querySelector('[data-testid="clue-picker-search-input"]')).not.toBeNull();
-      expect(container.querySelector('[data-testid="clue-picker-card-strip"]')).not.toBeNull();
-
-      // 模拟软键盘抬起
-      mockKeyboardInset.value = vp.keyboardHeight;
-      await renderChat();
-
-      const panel = container.querySelector('[data-testid="clue-attach-sheet-panel"]');
-      const panelStyle = readStyle(panel);
-      const sheetTopReserve = Math.max(16, vp.insets.top + 12);
-      const maxAvailH = Math.max(180, vp.height - sheetTopReserve - vp.keyboardHeight);
-
-      expect(panelStyle.bottom).toBe(vp.keyboardHeight);
-      expect(panelStyle.height).toBeLessThanOrEqual(maxAvailH);
-      expect(panelStyle.maxHeight).toBeLessThanOrEqual(maxAvailH);
-      // 顶边不越出顶部安全区（允许极矮窗口按 180px 保底时不小于 0）
-      const panelTop = vp.height - vp.keyboardHeight - panelStyle.height;
-      expect(panelTop).toBeGreaterThanOrEqual(Math.min(sheetTopReserve, vp.height - vp.keyboardHeight - 180));
-      // 搜索框和线索条仍完整挂载在抬升后的面板中
-      expect(panel!.querySelector('[data-testid="clue-picker-search-input"]')).not.toBeNull();
-      expect(panel!.querySelector('[data-testid="clue-picker-card-strip"]')).not.toBeNull();
-    }));
-
-    test('3. SecretSubmissionOverlay 仅由外层 secret-scroll 垂直滚动，无内层嵌套垂直 ScrollView', withDom(async (container, root) => {
-      await act(async () => {
-        root.render(
-          <SafeAreaInsetsContext.Provider value={vp.insets}>
-            <V2Provider dark glass="regular" reduced>
-              <SecretSubmissionOverlay {...makeSecretProps()} />
-            </V2Provider>
-          </SafeAreaInsetsContext.Provider>,
-        );
-      });
-
-      const outerScroll = container.querySelector('[data-testid="secret-scroll"]');
-      expect(outerScroll).not.toBeNull();
-      expect(outerScroll!.getAttribute('data-scroll-view')).toBe('vertical');
-
-      const nestedVerticalScrolls = outerScroll!.querySelectorAll('[data-scroll-view="vertical"]');
-      expect(nestedVerticalScrolls.length).toBe(0);
-
-      const optionsList = outerScroll!.querySelector('[data-testid="secret-options-list"]');
-      expect(optionsList).not.toBeNull();
-      expect(outerScroll!.querySelectorAll('[data-testid^="secret-opt-press-"]').length).toBe(10);
     }));
 
     test('4. ConnectView 流式 Flex 居中防裁剪 & ConnectScreen panelShift 键盘抬升不压 connect-tbar', withDom(async (container, root) => {

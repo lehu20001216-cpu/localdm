@@ -57,6 +57,7 @@ jest.mock('expo-file-system', () => ({
     delete = jest.fn();
   },
 }));
+jest.mock('../src/v3/kit', () => require('./helpers/v3KitMock'));
 jest.mock('../src/data/api', () => ({ nextRecordingSequence: jest.fn(async () => 42) }));
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'test-uuid' }));
 jest.mock('expo-haptics', () => ({
@@ -390,7 +391,7 @@ describe('Rich Chat UI 组件与页面', () => {
     });
 
     expect(container.textContent).toContain('只给甲的录音');
-    expect(container.textContent).toContain('请佩戴耳机收听');
+    expect(container.textContent).toContain('戴上耳机');
     const play = container.querySelector('button[aria-label="播放这段音频"]') as HTMLButtonElement | null;
     expect(play).not.toBeNull();
     await act(async () => {
@@ -464,7 +465,7 @@ describe('Rich Chat UI 组件与页面', () => {
       await Promise.resolve();
     });
     expect(post).toHaveBeenCalledTimes(1);
-    expect(container.textContent).toContain('回执未发送');
+    expect(container.textContent).toContain('电脑那边还不知道');
     const retry = container.querySelector<HTMLButtonElement>('button[aria-label="重新发送收听回执"]');
     expect(retry).not.toBeNull();
     await act(async () => {
@@ -472,7 +473,7 @@ describe('Rich Chat UI 组件与页面', () => {
       await Promise.resolve();
     });
     expect(post).toHaveBeenCalledTimes(2);
-    expect(container.textContent).not.toContain('回执未发送');
+    expect(container.textContent).not.toContain('电脑那边还不知道');
   }));
 
   test('音频加载失败或链接过期时显示可读状态', withDom(async (container, root) => {
@@ -517,7 +518,7 @@ describe('Rich Chat UI 组件与页面', () => {
     expect(container.textContent).toContain('甲 的原声');
     expect(container.textContent).toContain('【甲】我先说一句');
     expect(container.textContent).toContain('0:13');
-    expect(container.textContent).not.toContain('请佩戴耳机收听');
+    expect(container.textContent).not.toContain('戴上耳机');
     expect(container.textContent).not.toContain('仅你可听');
     expect(post).not.toHaveBeenCalled();
   }));
@@ -574,7 +575,7 @@ describe('Rich Chat UI 组件与页面', () => {
       );
     });
     expect(container.textContent).toContain('推进到集中讨论');
-    expect(container.textContent).toContain('仅管理员可确认');
+    expect(container.textContent).toContain('等管理员点头');
     expect(container.querySelector('button[aria-label="确认提案"]')).toBeNull();
     expect(container.querySelector('button[aria-label="忽略提案"]')).toBeNull();
 
@@ -1213,7 +1214,7 @@ describe('Rich Chat UI 组件与页面', () => {
       expect(playBtn).not.toBeNull();
       expect(playBtn.disabled).toBe(false);
       expect(retryBtn).not.toBeNull();
-      expect(retryBtn.textContent).toContain('重试');
+      expect(retryBtn.textContent).toContain('再试一次');
 
       // 点「重试」先 reload（原生调 replace(source)）再 play
       const callOrder: string[] = [];

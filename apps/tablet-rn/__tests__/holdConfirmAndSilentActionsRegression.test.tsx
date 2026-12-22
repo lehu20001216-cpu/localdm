@@ -4,7 +4,6 @@ import { V2Provider } from '../src/v2/theme';
 import { PickView, type PickRole } from '../src/v3/Pick';
 import { LobbyView, type LobbyStoryItem } from '../src/v2-pages/LobbyView';
 import { PhaseDrawer, type PhaseDrawerProps } from '../src/v2-pages/PhaseDrawer';
-import { ChatCore } from '../src/v2-pages/ChatCore';
 
 const { createRoot } = require('react-dom/client');
 
@@ -418,86 +417,4 @@ describe('按住确认三模式等价（长按 / 两步轻点 / 键盘）与无�
     act(() => root.unmount());
   });
 
-  it('ChatCore：线索抽屉选满 3 张后点击第 4 张不静默吞掉，而是展示明确上限提示', () => {
-    const dom = setupDom();
-    const container = dom.window.document.getElementById('root')!;
-    const root = createRoot(container);
-    const availableCards = [
-      { id: 'c1', label: '线索一', group: '书房', ratio: 0.7, backRatio: 0.7, seen: false, back: false, showBack: false, hasBack: false, opened: false, fresh: false, order: 1 },
-      { id: 'c2', label: '线索二', group: '书房', ratio: 0.7, backRatio: 0.7, seen: false, back: false, showBack: false, hasBack: false, opened: false, fresh: false, order: 2 },
-      { id: 'c3', label: '线索三', group: '书房', ratio: 0.7, backRatio: 0.7, seen: false, back: false, showBack: false, hasBack: false, opened: false, fresh: false, order: 3 },
-      { id: 'c4', label: '线索四', group: '书房', ratio: 0.7, backRatio: 0.7, seen: false, back: false, showBack: false, hasBack: false, opened: false, fresh: false, order: 4 },
-    ];
-    let attached: string[] = [];
-
-    const renderChat = () => {
-      act(() => {
-        root.render(
-          <V2Provider dark glass="regular" reduced={false}>
-            <ChatCore
-              section="whisper"
-              frame={{
-                onSection: jest.fn(),
-                onSettings: jest.fn(),
-                onSeat: jest.fn(),
-                onPhase: jest.fn(),
-                onDevices: jest.fn(),
-                onReconnect: jest.fn(),
-                seat: { name: '甲', avatar: null, admin: false },
-                phase: { number: 1, name: '第一幕' },
-                fresh: [],
-                network: 'online',
-              }}
-              isAdmin={false}
-              online
-              hostBusy={false}
-              playback="idle"
-              onTogglePlayback={jest.fn()}
-              onStopPlayback={jest.fn()}
-              hostAvatar={{ kind: 'initials', name: '主' }}
-              meAvatar={{ kind: 'initials', name: '甲' }}
-              roles={[{ id: 'r1', name: '甲', avatar: { kind: 'initials', name: '甲' } }]}
-              messages={[]}
-              draft=""
-              onDraftChange={jest.fn()}
-              attachedCardIds={attached}
-              availableCards={availableCards}
-              clueImage={() => null}
-              groupName={(g) => g}
-              onAttachCardsChange={(next) => {
-                attached = next;
-                renderChat();
-              }}
-              onSend={jest.fn()}
-              voiceState="idle"
-              onMicPress={jest.fn()}
-              onFlipClue={jest.fn()}
-              onToggleClueSeen={jest.fn()}
-              onClueShown={jest.fn()}
-            />
-          </V2Provider>,
-        );
-      });
-    };
-    renderChat();
-
-    const attachBtn = container.querySelector('[data-testid="whisper-attach-btn"]') as HTMLButtonElement;
-    act(() => attachBtn.click());
-
-    const cardButtons = Array.from(
-      container.querySelectorAll('[data-testid="clue-picker-card-strip"] button'),
-    ) as HTMLButtonElement[];
-    expect(cardButtons.length).toBeGreaterThanOrEqual(4);
-
-    for (let i = 0; i < 3; i++) {
-      act(() => cardButtons[i]!.click());
-    }
-    expect(container.querySelector('[data-testid="clue-picker-limit-tip"]')).toBeNull();
-
-    act(() => cardButtons[3]!.click());
-    const tip = container.querySelector('[data-testid="clue-picker-limit-tip"]');
-    expect(tip?.textContent).toContain('最多附带 3 张线索卡');
-
-    act(() => root.unmount());
-  });
 });

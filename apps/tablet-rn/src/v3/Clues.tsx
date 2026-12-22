@@ -144,7 +144,8 @@ function Pinned({ clue, image, label, onCancel }: { clue: Clue; image: CardShare
 // ---------- 摊开的一叠（t20） ----------
 type CardList = Pick<CardShared, 'image' | 'groupName'> & { onOpen: (clue: Clue, from: Box | null) => void; pinned?: string };
 
-function Hand({ clues, box, onStep, image, groupName, onOpen, pinned }: CardList & { clues: readonly Clue[]; box: { width: number; height: number }; onStep: (by: number) => void }) {
+/** 摊成一把，左右拨。对话里一起翻卡也用它。 */
+export function Hand({ clues, box, onStep, image, groupName, onOpen, pinned }: CardList & { clues: readonly Clue[]; box: { width: number; height: number }; onStep: (by: number) => void }) {
   const { height, spots, max, overlap } = fan(clues.map(ratioOf), box, useV3().tall);
   const offset = useSharedValue(0), start = useSharedValue(0);
   useEffect(() => { offset.value = Math.min(offset.value, max); }, [max, offset]);

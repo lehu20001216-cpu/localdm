@@ -11,7 +11,7 @@ export const PASSCODE_MAX_LENGTH = 128;
 export const SECRET_TEXT_MAX_LENGTH = 500;
 
 interface Props {
-  renderQuestion?: (props: import('../v2-pages/SecretSubmissionOverlay').SecretSubmissionProps) => React.ReactElement | null;
+  renderQuestion?: (props: import('../v3/Secret').SecretProps) => React.ReactElement | null;
   api: TabletSubmissionClient | null;
   readSignal?: AbortSignal;
   online: boolean;
