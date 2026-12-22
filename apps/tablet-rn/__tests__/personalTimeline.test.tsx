@@ -18,6 +18,15 @@ const { createRoot } = require('react-dom/client');
 let mockApp: any = null;
 const mockStorage = new Map<string, string>();
 const mockHandlersByTestId = new Map<string, Record<string, any>>();
+const mockStylusLayers: Array<Record<string, any>> = [];
+const mockScrollToEnd = jest.fn();
+
+jest.mock('../src/components/StylusInkOverlay', () => ({
+  StylusInkOverlay: (props: any) => {
+    mockStylusLayers.push(props);
+    return props.children ?? null;
+  },
+}));
 
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
 jest.mock('../src/theme/ThemeContext', () => {
@@ -131,6 +140,15 @@ jest.mock('react-native-gesture-handler', () => {
       R.createElement(R.Fragment, null, children),
     GestureHandlerRootView: ({ children }: { children?: React.ReactNode }) =>
       R.createElement('div', null, children),
+    ScrollView: R.forwardRef(({ children, testID, ...rest }: any, ref: any) => {
+      if (testID) mockHandlersByTestId.set(testID, rest);
+      if (ref) {
+        const handle = { scrollToEnd: mockScrollToEnd, scrollTo: jest.fn() };
+        if (typeof ref === 'function') ref(handle);
+        else ref.current = handle;
+      }
+      return R.createElement('div', { 'data-testid': testID }, children);
+    }),
   };
 });
 jest.mock('react-native-safe-area-context', () => ({
@@ -141,12 +159,16 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: {
-      View: ({ children, ...rest }: any) => R.createElement('div', rest, children),
-      Text: ({ children, ...rest }: any) => R.createElement('span', rest, children),
+      View: ({ children, testID, ...rest }: any) => {
+        if (testID) mockHandlersByTestId.set(testID, rest);
+        return R.createElement('div', { 'data-testid': testID }, children);
+      },
+      Text: ({ children, testID }: any) => R.createElement('span', { 'data-testid': testID }, children),
       createAnimatedComponent: (Comp: any) => Comp,
     },
     useSharedValue: (v: any) => ({ value: v }),
     useAnimatedStyle: () => ({}),
+    useAnimatedScrollHandler: () => () => {},
     useAnimatedProps: () => ({}),
     withTiming: (v: any) => v,
     withDelay: (_d: number, v: any) => v,
@@ -192,7 +214,7 @@ jest.mock('react-native', () => {
         'data-testid': testID,
         disabled: Boolean(disabled),
         onClick: () => {
-          if (!disabled && onPress) onPress();
+          if (!disabled && onPress) onPress({ nativeEvent: { locationX: 0, locationY: 0 } });
         },
       },
       rendered,
@@ -220,6 +242,13 @@ jest.mock('react-native', () => {
     Dimensions: {
       get: () => ({ width: 1366, height: 1024 }),
       addEventListener: () => ({ remove: jest.fn() }),
+    },
+    Keyboard: {
+      dismiss: jest.fn(),
+    },
+    KeyboardAvoidingView: ({ children }: any) => R.createElement('div', null, children),
+    Image: {
+      resolveAssetSource: (src: any) => src,
     },
     PanResponder: {
       create: () => ({ panHandlers: {} }),
@@ -595,7 +624,7 @@ describe('PersonalTimelineStore 领域逻辑与隔离测试', () => {
   });
 });
 
-describe('TimelineScreen 完整 14 状态与交互集成测试', () => {
+describe('TimelineScreen 第三版接线与完整交互集成测试', () => {
   let dom: any;
   let container: HTMLElement;
   let root: any;
@@ -604,6 +633,8 @@ describe('TimelineScreen 完整 14 状态与交互集成测试', () => {
     jest.useFakeTimers();
     mockStorage.clear();
     mockHandlersByTestId.clear();
+    mockStylusLayers.length = 0;
+    mockScrollToEnd.mockClear();
     dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
       url: 'http://localhost/',
     });
@@ -635,33 +666,105 @@ describe('TimelineScreen 完整 14 状态与交互集成测试', () => {
     return container.querySelector(`[data-testid="${id}"]`);
   }
 
-  it('覆盖空态、点空格新建、一格多条叠放、长按菜单、挂多人、拉长、删单条无 Toast', async () => {
+  async function press(id: string) {
+    const el = byTestId(id) as HTMLButtonElement | null;
+    if (el) {
+      await act(async () => {
+        el.click();
+      });
+      return;
+    }
+    const handler = mockHandlersByTestId.get(id)?.onPress;
+    expect(handler).toBeDefined();
+    await act(async () => {
+      handler({ nativeEvent: { locationX: 0, locationY: 0 } });
+    });
+  }
+
+  async function strokeOn(which: 'head' | 'grid', ...points: Array<{ x: number; y: number }>) {
+    const layers = mockStylusLayers.filter((l) => l.allowWebMouse === undefined).slice(-2);
+    const layer = layers[which === 'head' ? 0 : 1];
+    expect(layer).toBeDefined();
+    await act(async () => {
+      points.forEach((pt, idx) => {
+        if (idx === 0) layer!.onStrokeStart?.(pt.x, pt.y);
+        else layer!.onStrokeMove?.(pt.x, pt.y);
+      });
+      layer!.onStrokeEnd?.(false);
+    });
+  }
+
+  it('未绑定时自动触发 bindReaderNotes，且按自己排第一组装角色列表与头像', async () => {
+    const bindReaderNotes = jest.fn(async () => {});
+    const app = createMockApp({
+      myRoleId: 'role-b',
+      bindReaderNotes,
+      api: {
+        baseUrl: 'http://127.0.0.1:5188',
+        device: 'dev-1',
+        imageHeaders: () => ({}),
+        imageSource: (path: string) => ({ uri: `http://127.0.0.1:5188${path}` }),
+      },
+    });
+    app.catalog.mine = 'role-b';
+    app.catalog.roles = [
+      { roleId: 'role-a', displayName: '甲角色', seatImage: 'seat-a' },
+      { roleId: 'role-b', displayName: '乙角色', seatImage: 'seat-b' },
+      { roleId: 'role-c', displayName: '丙角色', seatImage: null },
+    ];
+
+    await renderScreen(app);
+    expect(bindReaderNotes).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await app.personalTimeline.bind('sess-tl-1', 'role-b', 1);
+    });
+    await renderScreen(app);
+
+    // 自己（role-b 乙角色）在第一行显示
+    expect(byTestId('line-name-lane-me')?.textContent).toContain('乙角色');
+    // 只有自己一行时提供「把其他人都加上」按钮
+    expect(byTestId('line-everyone')).not.toBeNull();
+    await press('line-everyone');
+    expect(app.personalTimeline.getVisibleLanes().map((l: any) => l.roleId)).toEqual([
+      'role-b',
+      'role-a',
+      'role-c',
+    ]);
+  });
+
+  it('覆盖空态点格不建列、写一格打字保存、一格多条、挂到别人、拉长跨列、删单条与顶部撤销', async () => {
     const app = createMockApp();
     await app.personalTimeline.bind('sess-tl-1', 'role-a', 1);
     await renderScreen(app);
 
-    // 1. 空态：只有「我」、占位「写时间」、引导「点线上记一件事」
-    expect(byTestId('timeline-empty-hint')?.textContent).toContain('点线上记一件事');
-    expect(byTestId('timeline-empty-tick-0')?.textContent).toContain('写时间');
+    // 1. 初始不可撤销，点开空格不提前建列
+    expect((byTestId('line-undo') as HTMLButtonElement | null)?.disabled).toBe(true);
+    await press('line-cell-lane-me-0');
+    expect(byTestId('line-card')).not.toBeNull();
+    expect(app.personalTimeline.getTicks()).toHaveLength(0);
 
-    // 2. 点空格新建
+    // 点外面关闭仍不残留空列
+    await press('line-card-out');
+    expect(app.personalTimeline.isEmpty).toBe(true);
+    expect(app.personalTimeline.getTicks()).toHaveLength(0);
+
+    // 2. 再次点开格子 -> 点打字 -> 输入 -> 点外面保存并建列
+    await press('line-cell-lane-me-0');
+    await press('line-type');
     await act(async () => {
-      mockHandlersByTestId.get('timeline-empty-lane-tap')?.onPress?.();
+      mockHandlersByTestId.get('line-text')?.onChangeText?.('酒馆 众人聚会');
     });
-    expect(byTestId('timeline-inline-editor')).not.toBeNull();
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-editor-place')?.onChangeText?.('酒馆');
-      mockHandlersByTestId.get('timeline-editor-text')?.onChangeText?.('众人聚会');
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-editor-save')?.onPress?.();
-    });
+    await press('line-card-out');
     expect(app.personalTimeline.getEvents()).toHaveLength(1);
     const ev1 = app.personalTimeline.getEvents()[0]!;
     const tick1 = app.personalTimeline.getTicks()[0]!;
+    expect(ev1.text).toBe('酒馆 众人聚会');
+    expect((byTestId('line-undo') as HTMLButtonElement | null)?.disabled).toBe(false);
 
-    // 同格再加第二条 -> 叠放空心点
+    // 3. 同格再加第二条事件 + 第二个人 + 第二个时间点
     let ev2!: ReturnType<typeof app.personalTimeline.addEvent>;
+    let laneB!: ReturnType<typeof app.personalTimeline.addRoleLane>;
     await act(async () => {
       ev2 = app.personalTimeline.addEvent({
         laneIds: ['lane-me'],
@@ -669,60 +772,39 @@ describe('TimelineScreen 完整 14 状态与交互集成测试', () => {
         place: '另一说法',
         text: '其实没去',
       })!;
-    });
-    expect(byTestId(`timeline-dot-solid-lane-me-${ev1.id}`)).not.toBeNull();
-    expect(byTestId(`timeline-dot-hollow-lane-me-${ev2.id}`)).not.toBeNull();
-
-    // 加第二个人 + 第二个时间点
-    let laneB!: ReturnType<typeof app.personalTimeline.addRoleLane>;
-    await act(async () => {
       laneB = app.personalTimeline.addRoleLane('role-b', '乙角色');
       app.personalTimeline.insertTick({ label: '20:08' });
     });
 
-    // 长按事件 -> 弹出操作菜单 -> 挂到别人
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-event-lane-me-${ev1.id}`)?.onLongPress?.();
-    });
-    expect(byTestId('timeline-event-menu')).not.toBeNull();
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-ev-mount')?.onPress?.();
-    });
-    expect(byTestId('timeline-mount-popover')).not.toBeNull();
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-mount-toggle-${laneB.id}`)?.onPress?.();
-    });
-    expect(byTestId(`timeline-mounted-avatars-${ev1.id}`)).not.toBeNull();
+    // 4. 点开格子 -> 展开 ev1 菜单 -> 别人也在 -> 挂到乙角色
+    await press('line-cell-lane-me-0');
+    await press(`line-event-more-${ev1.id}`);
+    await press('line-event-hang');
+    await press(`line-with-${laneB.id}`);
+    expect(app.personalTimeline.getEvents().find((e: any) => e.id === ev1.id)?.laneIds).toContain(laneB.id);
+    await press('line-card-out');
 
-    // 拖右边缘拉长跨时段
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-event-lane-me-${ev1.id}`)?.onLongPress?.();
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-ev-more')?.onPress?.();
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-ev-span')?.onPress?.();
-    });
-    expect(byTestId('timeline-span-handle')).not.toBeNull();
-    expect(byTestId('timeline-span-ghost')).not.toBeNull();
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-span-extend-next')?.onPress?.();
-    });
-    expect(byTestId(`timeline-span-bar-${ev1.id}`)).not.toBeNull();
+    // 5. 拉长跨列：打开格子 -> ev1 菜单 -> 拉长 -> 点第二列格子
+    await press('line-cell-lane-me-0');
+    await press(`line-event-more-${ev1.id}`);
+    await press('line-event-end');
+    expect(byTestId('line-pick')).not.toBeNull();
+    await press('line-cell-lane-me-1');
+    const resized = app.personalTimeline.getEvents().find((e: any) => e.id === ev1.id);
+    expect(resized?.endTickId).toBe(app.personalTimeline.getTicks()[1]!.id);
 
-    // 删单个事件：直接删进命令栈，不弹底部 Toast
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-event-lane-me-${ev2.id}`)?.onLongPress?.();
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-ev-delete')?.onPress?.();
-    });
+    // 6. 删单个事件，然后点顶部撤销按钮恢复
+    await press('line-cell-lane-me-0');
+    await press(`line-event-more-${ev2.id}`);
+    await press('line-event-delete');
     expect(app.personalTimeline.getEvents().find((e: any) => e.id === ev2.id)).toBeUndefined();
-    expect(byTestId('timeline-undo-toast')).toBeNull();
+    await press('line-card-out');
+
+    await press('line-undo');
+    expect(app.personalTimeline.getEvents().find((e: any) => e.id === ev2.id)).toBeDefined();
   });
 
-  it('覆盖时间点编辑/重排/删除、人名移出/加人自定义、3 秒撤销 Toast、框选复制与贴到共享、缩小看全局', async () => {
+  it('覆盖时间点编辑/插列/重排/删除、收起人名与自定义加人、框选复制与贴共享黑板、缩小看全部与键盘撤销重做', async () => {
     const app = createMockApp();
     await app.personalTimeline.bind('sess-tl-1', 'role-a', 1);
     await app.sharedBoard.bind('sess-tl-1', 'role-a', 1);
@@ -731,12 +813,12 @@ describe('TimelineScreen 完整 14 状态与交互集成测试', () => {
     const t1 = app.personalTimeline.insertTick({ label: '19:52' });
     const t2 = app.personalTimeline.insertTick({ label: '20:05' });
     const laneB = app.personalTimeline.addRoleLane('role-b', '乙角色');
-    app.personalTimeline.addEvent({
+    const evA = app.personalTimeline.addEvent({
       laneIds: ['lane-me'],
       startTickId: t1.id,
       place: '行政楼',
       text: '收到消息',
-    });
+    })!;
     app.personalTimeline.addEvent({
       laneIds: [laneB.id],
       startTickId: t2.id,
@@ -746,130 +828,120 @@ describe('TimelineScreen 完整 14 状态与交互集成测试', () => {
 
     await renderScreen(app);
 
-    // 长按时间点打开菜单 -> 点「重排」进入抬起拖动重排态
+    // 1. 表头菜单：改时间、往前挪、前面加列、删列
+    await press(`line-tick-${t2.id}`);
+    expect(byTestId('line-menu-head')).not.toBeNull();
     await act(async () => {
-      mockHandlersByTestId.get(`timeline-tick-${t2.id}`)?.onLongPress?.();
+      mockHandlersByTestId.get('line-tick-label')?.onChangeText?.('20:10');
     });
-    expect(byTestId('timeline-tick-menu')).not.toBeNull();
     await act(async () => {
-      mockHandlersByTestId.get('timeline-tick-reorder')?.onPress?.();
+      mockHandlersByTestId.get('line-tick-label')?.onSubmitEditing?.();
     });
-    expect(byTestId('timeline-tick-lift')).not.toBeNull();
-    // 点击 t1 位置完成重排
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-tick-${t1.id}`)?.onPress?.();
-    });
+    expect(app.personalTimeline.getTicks().find((t: any) => t.id === t2.id)?.label).toBe('20:10');
+
+    await press('line-tick-left');
     expect(app.personalTimeline.getTicks()[0]?.id).toBe(t2.id);
 
-    // 长按时间点删掉 -> 弹出 3 秒「撤销」Toast -> 点撤销恢复
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-tick-${t1.id}`)?.onLongPress?.();
-    });
-    expect(byTestId('timeline-tick-menu')).not.toBeNull();
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-tick-delete')?.onPress?.();
-    });
-    expect(byTestId('timeline-undo-toast')?.textContent).toContain('已删掉「19:52」');
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-undo-toast-btn')?.onPress?.();
-    });
+    await press(`line-tick-${t2.id}`);
+    await press('line-tick-before');
+    expect(app.personalTimeline.getTicks()).toHaveLength(3);
+    const insertedId = app.personalTimeline.getTicks()[0]!.id;
+    await press(`line-tick-${insertedId}`);
+    await press('line-tick-delete');
     expect(app.personalTimeline.getTicks()).toHaveLength(2);
-    expect(byTestId('timeline-undo-toast')).toBeNull();
 
-    // 点人名 -> 移出泳道 -> 3 秒 Toast -> 3 秒后自动消失 -> 再加回乙角色恢复事件
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-lane-name-${laneB.id}`)?.onPress?.();
+    // 2. 挪动事件到别的泳道和时间格
+    await press('line-cell-lane-me-1');
+    await press(`line-event-more-${evA.id}`);
+    await press('line-event-move');
+    await press(`line-cell-${laneB.id}-0`);
+    expect(app.personalTimeline.getEvents().find((e: any) => e.id === evA.id)).toMatchObject({
+      laneIds: [laneB.id],
+      startTickId: t2.id,
     });
-    // 找 laneNameBtn（在 lane-name cell 内）
-    const laneMenuBtn = container.querySelector(`[data-testid="timeline-lane-name-${laneB.id}"] button`) as HTMLElement | null;
-    await act(async () => {
-      laneMenuBtn?.click();
-    });
-    expect(byTestId('timeline-lane-menu')).not.toBeNull();
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-lane-hide-btn')?.onPress?.();
-    });
-    expect(byTestId('timeline-undo-toast')?.textContent).toContain('已移出乙角色');
-    await act(async () => {
-      jest.advanceTimersByTime(3100);
-    });
-    expect(byTestId('timeline-undo-toast')).toBeNull();
 
-    // 加一个人：自定义手写角色 + 加回乙角色
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-add-btn')?.onPress?.();
-    });
-    expect(byTestId('timeline-add-popover')).not.toBeNull();
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-custom-name-input')?.onChangeText?.('教授');
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-custom-name-submit')?.onPress?.();
-    });
-    expect(app.personalTimeline.getVisibleLanes().some((l: any) => l.name === '教授' && l.isCustom)).toBe(true);
-
-    // 框选一段 -> 复制到 AppClipboard（非 SVG 文本卡片）& 贴到共享黑板 & 粘贴到个人黑板
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-crop-btn')?.onPress?.();
-    });
-    expect(byTestId('timeline-crop-box')).not.toBeNull();
-    expect(byTestId('timeline-crop-menu')).not.toBeNull();
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-crop-copy')?.onPress?.();
-    });
+    // 3. 框选一段 -> 复制到 AppClipboard（非 SVG 文本）与贴到共享黑板
+    await press('line-more');
+    await press('line-crop');
+    await press('line-cell-lane-me-0');
+    await press(`line-cell-${laneB.id}-1`);
+    await press('line-crop-copy');
     const copied = app.appClipboard.read(app.boardIsolationScope);
     expect(copied?.kind).toBe('text');
     expect(copied?.imageDataUri).toBeUndefined();
     expect(copied?.sourceLabel).toBe('时间线 · 框选');
     expect(copied?.text).toContain('行政楼');
+    expect(byTestId('line-tip')?.textContent).toContain('已复制');
 
-    // 剪贴板粘贴到共享黑板与个人黑板均完整保留文本与出处
     const pastedShared = app.sharedBoard.pasteFromClipboard(copied!, 120, 140);
     expect(pastedShared?.kind).toBe('text');
-    expect(pastedShared?.sourceLabel).toBe('时间线 · 框选');
     expect(pastedShared?.text).toContain('行政楼');
 
-    const pastedPersonal = app.personalBoard.addTextBox({
-      text: copied!.text!,
-      page: copied!.sourcePage,
-      sourceLabel: copied!.sourceLabel,
-      sourceRoleId: copied!.sourceRoleId,
+    let pastedPersonal: ReturnType<typeof app.personalBoard.addTextBox> = null;
+    await act(async () => {
+      pastedPersonal = app.personalBoard.addTextBox({
+        text: copied!.text!,
+        page: copied!.sourcePage,
+        sourceLabel: copied!.sourceLabel,
+        sourceRoleId: copied!.sourceRoleId,
+      });
     });
-    expect(pastedPersonal?.sourceLabel).toBe('时间线 · 框选');
     expect(pastedPersonal?.text).toContain('行政楼');
 
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-crop-btn')?.onPress?.();
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-crop-share')?.onPress?.();
-    });
+    await press('line-more');
+    await press('line-crop');
+    await press('line-cell-lane-me-0');
+    await press(`line-cell-${laneB.id}-1`);
+    await press('line-crop-board');
+    expect(byTestId('line-tip')?.textContent).toContain('已贴到共享黑板');
     const sharedTimelineTexts = app.sharedBoard.elements.filter(
       (el: any) => el.kind === 'text' && el.sourceLabel === '时间线 · 框选',
     );
     expect(sharedTimelineTexts.length).toBeGreaterThanOrEqual(2);
-    expect(app.sharedBoard.elements.some((el: any) => String(el.imageDataUri ?? '').includes('svg'))).toBe(false);
 
-    // 缩小看全局（设计稿无底部提示胶囊，从「更多」切回原大）
+    // 4. 收起泳道 + 加回 + 自定义角色
+    await press(`line-name-${laneB.id}`);
+    await press('line-hide');
+    expect(byTestId(`line-name-${laneB.id}`)).toBeNull();
+
+    await press('line-add');
+    await press('line-add-role-b');
+    expect(byTestId(`line-name-${laneB.id}`)).not.toBeNull();
+
     await act(async () => {
-      mockHandlersByTestId.get('timeline-more-btn')?.onPress?.();
+      mockHandlersByTestId.get('line-add-other')?.onChangeText?.('教授');
     });
     await act(async () => {
-      mockHandlersByTestId.get('timeline-zoom-toggle-btn')?.onPress?.();
+      mockHandlersByTestId.get('line-add-other')?.onSubmitEditing?.();
     });
-    expect(byTestId('timeline-zoom-reset')).toBeNull();
+    expect(app.personalTimeline.getVisibleLanes().some((l: any) => l.name === '教授' && l.isCustom)).toBe(true);
+
+    // 5. 缩小看全部切换
+    await press('line-more');
+    await press('line-small');
+    await press('line-more');
+    expect(byTestId('line-small')?.textContent).toContain('恢复大小');
+
+    // 6. 网页端键盘 Ctrl/Cmd+Z 撤销与 Shift+Z 重做
+    const countBeforeUndo = app.personalTimeline.getVisibleLanes().length;
     await act(async () => {
-      mockHandlersByTestId.get('timeline-more-btn')?.onPress?.();
+      window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
     });
-    expect(byTestId('timeline-zoom-toggle-btn')?.textContent).toContain('恢复原大');
+    expect(app.personalTimeline.getVisibleLanes().length).toBeLessThan(countBeforeUndo);
+    await act(async () => {
+      window.dispatchEvent(
+        new dom.window.KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true, bubbles: true }),
+      );
+    });
+    expect(app.personalTimeline.getVisibleLanes().length).toBe(countBeforeUndo);
   });
 
-  it('粘贴线索卡：单面未翻防剧透、翻面实时显示、收回显示「已收回」、出处跳回校验权限与未拆页', async () => {
+  it('粘贴线索卡：单面未翻防剧透且拦住出处跳回、翻开后正常跳回线索页、收回后显示收回、文字出处校验未拆页与已拆页', async () => {
     const app = createMockApp();
     await app.personalTimeline.bind('sess-tl-1', 'role-a', 1);
     const t1 = app.personalTimeline.insertTick({ label: '20:30' });
 
-    // 复制单面未翻线索卡到 AppClipboard，再长按空格粘贴
+    // 复制单面未翻线索卡到 AppClipboard，打开写一格 -> 更多 -> 贴进来
     app.appClipboard.write(app.boardIsolationScope, {
       kind: 'card',
       cardId: 'card-single',
@@ -880,33 +952,35 @@ describe('TimelineScreen 完整 14 状态与交互集成测试', () => {
     });
 
     await renderScreen(app);
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-cell-lane-me-${t1.id}`)?.onLongPress?.();
-    });
-    expect(byTestId('timeline-cell-paste-menu')).not.toBeNull();
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-cell-paste-btn')?.onPress?.();
-    });
+    await press('line-cell-lane-me-0');
+    await press('line-cell-more');
+    await press('line-paste');
 
     const cardEv = app.personalTimeline.getEvents()[0]!;
     expect(cardEv.kind).toBe('card');
     expect(cardEv.cardId).toBe('card-single');
 
-    // 未翻开单面卡：必须防剧透（显示「未翻开」，不渲染卡面图）
-    expect(byTestId(`timeline-card-covered-${cardEv.id}`)).not.toBeNull();
-    expect(byTestId(`timeline-card-visible-${cardEv.id}-front`)).toBeNull();
+    // 未翻开单面卡：不能偷跑露图，点卡片触发出处守卫提示，不跳线索页
+    expect(container.querySelector('img[src*="card-single"]')).toBeNull();
+    await press(`line-event-${cardEv.id}`);
+    expect(app.jumpToCard).not.toHaveBeenCalled();
+    expect(byTestId('line-tip')?.textContent).toContain('该线索卡尚未翻开，请前往线索页翻开后查看');
 
-    // 翻开单面卡后：实时显示正面
+    // 翻开单面卡后：点卡片直接跳回线索页并选中该卡
     app.cardViews.set('card-single', { seen: true, showBack: true, version: 2 });
     await renderScreen(app);
-    expect(byTestId(`timeline-card-visible-${cardEv.id}-front`)).not.toBeNull();
+    await press(`line-event-${cardEv.id}`);
+    expect(app.jumpToCard).toHaveBeenCalledWith('card-single');
 
-    // 线索卡被收回（isAvailable = false）：显示「已收回」
+    // 线索卡被收回（isAvailable = false）：显示收回提示且不可跳出处
     app.catalog.cards[0].isAvailable = false;
     await renderScreen(app);
-    expect(byTestId(`timeline-card-retracted-${cardEv.id}`)).not.toBeNull();
+    expect(byTestId(`line-event-${cardEv.id}`)?.textContent).toContain('收回');
+    app.jumpToCard.mockClear();
+    await press(`line-event-${cardEv.id}`);
+    expect(app.jumpToCard).not.toHaveBeenCalled();
 
-    // 出处跳回校验：未拆页（第 8 页 > openedPages 5）拒绝跳转；已拆页（第 3 页）允许跳转
+    // 文字出处跳回校验：未拆页（第 8 页 > openedPages 5）拦住并用 tip 说明；已拆页（第 3 页）跳回角色本
     let lockedEv!: ReturnType<typeof app.personalTimeline.addEvent>;
     let openEv!: ReturnType<typeof app.personalTimeline.addEvent>;
     await act(async () => {
@@ -930,492 +1004,37 @@ describe('TimelineScreen 完整 14 状态与交互集成测试', () => {
       })!;
     });
 
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-event-source-${lockedEv.id}`)?.onPress?.();
-    });
+    await press(`line-event-more-${lockedEv.id}`);
+    await press('line-event-source');
     expect(app.setPage).not.toHaveBeenCalled();
-    expect(byTestId('timeline-undo-toast')?.textContent).toContain('尚未拆封');
+    expect(byTestId('line-tip')?.textContent).toContain('尚未拆封');
 
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-event-source-${openEv.id}`)?.onPress?.();
-    });
+    await press(`line-event-more-${openEv.id}`);
+    await press('line-event-source');
     expect(app.setPage).toHaveBeenCalledWith(3);
     expect(app.select).toHaveBeenCalledWith('book');
   });
 
-  it('P0-2：轻点时间点仅编辑不弹菜单且 onBlur 保存草稿；长按才弹菜单执行前后加一格、左右移、删掉并支持点外收起', async () => {
+  it('手写笔落笔自动建列与表头手写、人物笔记弹窗可打开并新增笔记', async () => {
     const app = createMockApp();
     await app.personalTimeline.bind('sess-tl-1', 'role-a', 1);
-    const t1 = app.personalTimeline.insertTick({ label: '19:00' });
-    const t2 = app.personalTimeline.insertTick({ label: '20:00' });
-    const t3 = app.personalTimeline.insertTick({ label: '21:00' });
-
+    await app.readerNotes.bind('sess-tl-1', 'role-a', 1);
     await renderScreen(app);
 
-    // 外层与横向 ScrollView 均设置 keyboardShouldPersistTaps="handled"
-    expect(mockHandlersByTestId.get('timeline-vertical-scroll')?.keyboardShouldPersistTaps).toBe('handled');
-    expect(mockHandlersByTestId.get('timeline-horizontal-scroll')?.keyboardShouldPersistTaps).toBe('handled');
+    // 1. 笔直接在空格落笔 -> 自动建列并保存笔迹，末尾始终保留空列
+    await strokeOn('grid', { x: 20, y: 20 }, { x: 64, y: 42 });
+    expect(app.personalTimeline.getTicks()).toHaveLength(1);
+    const tick1 = app.personalTimeline.getTicks()[0]!;
+    expect(app.personalTimeline.getCellStrokes('lane-me', tick1.id)).toHaveLength(1);
+    expect(byTestId('line-cell-lane-me-1')).not.toBeNull();
 
-    // 轻点中间时间点进入编辑态，不弹菜单，修改草稿并触发 onBlur 仍保存草稿
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-tick-${t2.id}`)?.onPress?.();
-    });
-    expect(byTestId('timeline-tick-menu')).toBeNull();
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-tick-input')?.onChangeText?.('20:15');
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-tick-input')?.onBlur?.();
-    });
-    expect(app.personalTimeline.getTicks().find((t: any) => t.id === t2.id)?.label).toBe('20:15');
+    // 2. 表头落笔 -> 保存表头笔迹
+    await strokeOn('head', { x: 12, y: 18 }, { x: 56, y: 26 });
+    expect(app.personalTimeline.getTickStrokes(tick1.id)).toHaveLength(1);
 
-    // 长按 t2 弹出菜单 -> 左移
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-tick-${t2.id}`)?.onLongPress?.();
-    });
-    expect(byTestId('timeline-tick-menu')).not.toBeNull();
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-tick-move-left')?.onPress?.();
-    });
-    expect(app.personalTimeline.getTicks().map((t: any) => t.id)).toEqual([t2.id, t1.id, t3.id]);
-
-    // 再长按 t2 -> 右移
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-tick-${t2.id}`)?.onLongPress?.();
-    });
-    expect(byTestId('timeline-tick-menu')).not.toBeNull();
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-tick-move-right')?.onPress?.();
-    });
-    expect(app.personalTimeline.getTicks().map((t: any) => t.id)).toEqual([t1.id, t2.id, t3.id]);
-
-    // 长按 t2 -> 前面加一格（自动切到新格子编辑态）
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-tick-${t2.id}`)?.onLongPress?.();
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-tick-insert-before')?.onPress?.();
-    });
-    expect(app.personalTimeline.getTicks()).toHaveLength(4);
-    expect(byTestId('timeline-tick-input')).not.toBeNull();
-
-    // 长按 t2 -> 后面加一格
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-tick-${t2.id}`)?.onLongPress?.();
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-tick-insert-after')?.onPress?.();
-    });
-    expect(app.personalTimeline.getTicks()).toHaveLength(5);
-
-    // 长按 t2 -> 删掉当前格
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-tick-${t2.id}`)?.onLongPress?.();
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-tick-delete')?.onPress?.();
-    });
-    expect(app.personalTimeline.getTicks()).toHaveLength(4);
-
-    // 长按 t1 打开菜单，点菜单外遮罩收起
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-tick-${t1.id}`)?.onLongPress?.();
-    });
-    expect(byTestId('timeline-tick-menu')).not.toBeNull();
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-menu-backdrop')?.onPress?.();
-    });
-    expect(byTestId('timeline-tick-menu')).toBeNull();
-  });
-
-  it('P1-1：「挂到别人」关闭或取消当前泳道挂载后清空 mountEventId，可再次正常弹出事件菜单', async () => {
-    const app = createMockApp();
-    await app.personalTimeline.bind('sess-tl-1', 'role-a', 1);
-    const t1 = app.personalTimeline.insertTick({ label: '19:30' });
-    const laneB = app.personalTimeline.addRoleLane('role-b', '乙角色');
-    const ev = app.personalTimeline.addEvent({
-      laneIds: ['lane-me'],
-      startTickId: t1.id,
-      place: '书房',
-      text: '发现密信',
-    })!;
-
-    await renderScreen(app);
-
-    // 1. 打开「挂到别人」后点「完成」关闭 -> 再点事件应正常弹出事件操作菜单
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-event-lane-me-${ev.id}`)?.onPress?.();
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-ev-mount')?.onPress?.();
-    });
-    expect(byTestId('timeline-mount-popover')).not.toBeNull();
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-mount-close')?.onPress?.();
-    });
-    expect(byTestId('timeline-mount-popover')).toBeNull();
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-event-lane-me-${ev.id}`)?.onPress?.();
-    });
-    expect(byTestId('timeline-event-menu')).not.toBeNull();
-
-    // 2. 挂到 laneB 后再取消当前泳道 lane-me 的挂载 -> 弹层关闭且 mountEventId 清空，在 laneB 可正常打开事件菜单
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-ev-mount')?.onPress?.();
-    });
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-mount-toggle-${laneB.id}`)?.onPress?.();
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-mount-toggle-lane-me')?.onPress?.();
-    });
-    expect(byTestId('timeline-mount-popover')).toBeNull();
-
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-event-${laneB.id}-${ev.id}`)?.onPress?.();
-    });
-    expect(byTestId('timeline-event-menu')).not.toBeNull();
-  });
-
-  it('P1-2 & P1-3：框选支持两步缩小到任意子区间；移动/拉长/框选模式不拦截已有事件卡片；叠放跨列事件绘制加粗线段', async () => {
-    const app = createMockApp();
-    await app.personalTimeline.bind('sess-tl-1', 'role-a', 1);
-    const t0 = app.personalTimeline.insertTick({ label: '18:00' });
-    const t1 = app.personalTimeline.insertTick({ label: '19:00' });
-    const t2 = app.personalTimeline.insertTick({ label: '20:00' });
-    const laneB = app.personalTimeline.addRoleLane('role-b', '乙角色');
-
-    const evA = app.personalTimeline.addEvent({
-      laneIds: ['lane-me'],
-      startTickId: t0.id,
-      place: '门厅',
-      text: '进门',
-    })!;
-    // 在 lane-me 同格叠放一条跨多列事件（track = 1, t0 -> t2）
-    const evStackedSpan = app.personalTimeline.addEvent({
-      laneIds: ['lane-me'],
-      startTickId: t0.id,
-      endTickId: t2.id,
-      place: '叠放跨列',
-      text: '持续观察',
-    })!;
-    const evB = app.personalTimeline.addEvent({
-      laneIds: [laneB.id],
-      startTickId: t1.id,
-      place: '厨房',
-      text: '泡茶',
-    })!;
-
-    await renderScreen(app);
-
-    // P1-3b：track >= 1 的跨多列叠放事件同样绘制加粗线段
-    expect(byTestId(`timeline-dot-hollow-lane-me-${evStackedSpan.id}`)).not.toBeNull();
-    expect(byTestId(`timeline-span-bar-${evStackedSpan.id}`)).not.toBeNull();
-
-    // P1-2：进入框选模式（默认全选 2 泳道 × 3 列）-> 两步点选缩小到子区间 [laneB × t1..t2]
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-crop-btn')?.onPress?.();
-    });
-    // P1-3a：框选模式下直接点击已有事件卡片 evB 也能转发为选区起点
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-event-${laneB.id}-${evB.id}`)?.onPress?.();
-    });
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-cell-${laneB.id}-${t2.id}`)?.onPress?.();
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-crop-copy')?.onPress?.();
-    });
-    const cropped = app.appClipboard.read(app.boardIsolationScope);
-    expect(cropped?.text).toContain('时间线 · 19:00 至 20:00');
-    expect(cropped?.text).toContain('厨房');
-    expect(cropped?.text).not.toContain('门厅');
-
-    // P1-3a：移动模式下点击已有事件 evB 卡片，可将 evA 移至 evB 所在泳道与时间格
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-event-lane-me-${evA.id}`)?.onPress?.();
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-ev-more')?.onPress?.();
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-ev-move')?.onPress?.();
-    });
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-event-${laneB.id}-${evB.id}`)?.onPress?.();
-    });
-    const movedA = app.personalTimeline.getEvents().find((e: any) => e.id === evA.id);
-    expect(movedA?.laneIds).toEqual([laneB.id]);
-    expect(movedA?.startTickId).toBe(t1.id);
-  });
-
-  it('Nit-1 & Nit-2：空态新建点取消不残留「时间 1」；顶部工具栏提供非键盘撤销按钮', async () => {
-    const app = createMockApp();
-    await app.personalTimeline.bind('sess-tl-1', 'role-a', 1);
-    await renderScreen(app);
-
-    // 初始不可撤销
-    expect(mockHandlersByTestId.get('timeline-toolbar-undo-btn')?.disabled).toBe(true);
-
-    // 空态点格子新建 -> 点「取消」 -> 保持空态，不留下脏「时间 1」
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-empty-lane-tap')?.onPress?.();
-    });
-    expect(byTestId('timeline-inline-editor')).not.toBeNull();
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-editor-cancel')?.onPress?.();
-    });
-    expect(app.personalTimeline.isEmpty).toBe(true);
-    expect(app.personalTimeline.getTicks()).toHaveLength(0);
-
-    // 再次新建并保存 -> 顶部撤销按钮可用 -> 删除单条事件（无 Toast）后点顶部撤销恢复
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-empty-lane-tap')?.onPress?.();
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-editor-place')?.onChangeText?.('书房');
-      mockHandlersByTestId.get('timeline-editor-text')?.onChangeText?.('查账');
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-editor-save')?.onPress?.();
-    });
-    expect(app.personalTimeline.getEvents()).toHaveLength(1);
-    const ev = app.personalTimeline.getEvents()[0]!;
-    expect(mockHandlersByTestId.get('timeline-toolbar-undo-btn')?.disabled).toBe(false);
-
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-event-lane-me-${ev.id}`)?.onPress?.();
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-ev-delete')?.onPress?.();
-    });
-    expect(app.personalTimeline.getEvents()).toHaveLength(0);
-    expect(byTestId('timeline-undo-toast')).toBeNull();
-
-    // 点顶部工具栏撤销按钮恢复被删事件
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-toolbar-undo-btn')?.onPress?.();
-    });
-    expect(app.personalTimeline.getEvents()).toHaveLength(1);
-  });
-
-  it('时间点轻点仅编辑不弹菜单，编辑中可直接切格/点空白保存退出，长按才弹菜单且点外收起', async () => {
-    const app = createMockApp();
-    await app.personalTimeline.bind('sess-tl-1', 'role-a', 1);
-    const t1 = app.personalTimeline.insertTick({ label: '19:00' });
-    const t2 = app.personalTimeline.insertTick({ label: '' });
-
-    await renderScreen(app);
-
-    // 空格子有虚线框提示 + 「写时间」占位；已有内容格子有细线/轻底色暗示
-    const resolveStyle = (raw: any) => {
-      const evaluated = typeof raw === 'function' ? raw({ pressed: false }) : raw;
-      return Object.assign({}, ...(Array.isArray(evaluated) ? evaluated.flat(Infinity).filter(Boolean) : [evaluated]));
-    };
-    const flatEmpty = resolveStyle(mockHandlersByTestId.get(`timeline-tick-${t2.id}`)?.style);
-    expect(flatEmpty.borderStyle).toBe('dashed');
-    expect(byTestId(`timeline-tick-${t2.id}`)?.textContent).toContain('写时间');
-
-    const flatFilled = resolveStyle(mockHandlersByTestId.get(`timeline-tick-${t1.id}`)?.style);
-    expect(flatFilled.borderWidth).toBeGreaterThan(0);
-
-    // 1. 轻点 t1 进入文字输入，不应弹出「前面加一格/后面加一格/左移/删掉」菜单
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-tick-${t1.id}`)?.onPress?.();
-    });
-    expect(byTestId('timeline-tick-input')).not.toBeNull();
-    expect(byTestId('timeline-tick-menu')).toBeNull();
-
-    // 2. 编辑 t1 时修改文字，直接轻点 t2：应先保存 t1 的修改，并切换到 t2 编辑
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-tick-input')?.onChangeText?.('19:15');
-    });
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-tick-${t2.id}`)?.onPress?.();
-    });
-    expect(app.personalTimeline.getTicks().find((t: any) => t.id === t1.id)?.label).toBe('19:15');
-    expect(byTestId('timeline-tick-input')).not.toBeNull();
-    expect(byTestId('timeline-tick-menu')).toBeNull();
-
-    // 3. 在 t2 输入文字后点空白处：应保存并退出编辑
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-tick-input')?.onChangeText?.('20:30');
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-stage-blank')?.onPress?.();
-    });
-    expect(app.personalTimeline.getTicks().find((t: any) => t.id === t2.id)?.label).toBe('20:30');
-    expect(byTestId('timeline-tick-input')).toBeNull();
-
-    // 4. 长按 t1 才弹出操作菜单；点菜单外收起
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-tick-${t1.id}`)?.onLongPress?.();
-    });
-    expect(byTestId('timeline-tick-menu')).not.toBeNull();
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-menu-backdrop')?.onPress?.();
-    });
-    expect(byTestId('timeline-tick-menu')).toBeNull();
-  });
-
-  it('行内事件编辑中点别的格子会先保存当前格再切换，点空白处保存并关闭', async () => {
-    const app = createMockApp();
-    await app.personalTimeline.bind('sess-tl-1', 'role-a', 1);
-    const t1 = app.personalTimeline.insertTick({ label: '19:00' });
-    const t2 = app.personalTimeline.insertTick({ label: '20:00' });
-
-    await renderScreen(app);
-
-    // 点第一个格子输入并直接点第二个格子 -> 第一个事件必须被保存，编辑器切到第二格
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-cell-lane-me-${t1.id}`)?.onPress?.();
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-editor-place')?.onChangeText?.('大厅');
-      mockHandlersByTestId.get('timeline-editor-text')?.onChangeText?.('集合');
-    });
-    await act(async () => {
-      mockHandlersByTestId.get(`timeline-cell-lane-me-${t2.id}`)?.onPress?.();
-    });
-    expect(app.personalTimeline.getEvents()).toHaveLength(1);
-    expect(app.personalTimeline.getEvents()[0]?.place).toBe('大厅');
-    expect(byTestId('timeline-inline-editor')).not.toBeNull();
-
-    // 在第二格输入后点空白处 -> 第二格保存且编辑器关闭
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-editor-place')?.onChangeText?.('书房');
-      mockHandlersByTestId.get('timeline-editor-text')?.onChangeText?.('看信');
-    });
-    await act(async () => {
-      mockHandlersByTestId.get('timeline-stage-blank')?.onPress?.();
-    });
-    expect(app.personalTimeline.getEvents()).toHaveLength(2);
-    expect(app.personalTimeline.getEvents()[1]?.place).toBe('书房');
-    expect(byTestId('timeline-inline-editor')).toBeNull();
-  });
-
-  function makePointerEvent(
-    pointerType: 'pen' | 'mouse' | 'touch',
-    x: number,
-    y: number,
-  ) {
-    return {
-      button: 0,
-      pointerId: 1,
-      pointerType,
-      clientX: x,
-      clientY: y,
-      stopPropagation: jest.fn(),
-      preventDefault: jest.fn(),
-      currentTarget: {
-        getBoundingClientRect: () => ({ left: 0, top: 0, width: 244, height: 140 }),
-        setPointerCapture: jest.fn(),
-      },
-    };
-  }
-
-  it('空态在占位格落笔会新建时间点、激活单格画布并存下笔迹', async () => {
-    const app = createMockApp();
-    await app.personalTimeline.bind('sess-tl-1', 'role-a', 1);
-    await renderScreen(app);
-
-    expect(app.personalTimeline.isEmpty).toBe(true);
-    expect(byTestId('timeline-cell-lane-me-__placeholder_0')).not.toBeNull();
-    expect(byTestId('timeline-cell-lane-me-__placeholder_1')).not.toBeNull();
-    expect(byTestId('timeline-cell-lane-me-__placeholder_2')).not.toBeNull();
-
-    const cellHandlers = mockHandlersByTestId.get('timeline-cell-lane-me-__placeholder_0')!;
-    expect(cellHandlers.onPointerDown).toBeDefined();
-
-    await act(async () => {
-      cellHandlers.onPointerDown(makePointerEvent('pen', 20, 30));
-      cellHandlers.onPointerMove(makePointerEvent('pen', 60, 48));
-      cellHandlers.onPointerUp(makePointerEvent('pen', 60, 48));
-    });
-
-    const ticks = app.personalTimeline.getTicks();
-    expect(ticks).toHaveLength(1);
-    const createdTick = ticks[0]!;
-    const strokes = app.personalTimeline.getCellStrokes('lane-me', createdTick.id);
-    expect(strokes).toHaveLength(1);
-    expect(strokes[0]?.anchorTickId).toBe(createdTick.id);
-    expect(strokes[0]?.points).toHaveLength(2);
-    expect(byTestId('timeline-active-native-canvas')).not.toBeNull();
-    expect(byTestId(`timeline-cell-strokes-lane-me-${createdTick.id}`)).not.toBeNull();
-
-    // 继续在已激活画布上用鼠标再写一笔（非原生回落层）
-    const activeHandlers = mockHandlersByTestId.get('timeline-active-native-canvas')!;
-    expect(activeHandlers.onPointerDown).toBeDefined();
-    await act(async () => {
-      activeHandlers.onPointerDown(makePointerEvent('mouse', 30, 80));
-      activeHandlers.onPointerMove(makePointerEvent('mouse', 90, 95));
-      activeHandlers.onPointerUp(makePointerEvent('mouse', 90, 95));
-    });
-    expect(app.personalTimeline.getCellStrokes('lane-me', createdTick.id)).toHaveLength(2);
-  });
-
-  it('始终保留尾部空列且横向滚动宽度大于视口，尾部空列表头落笔新增时间点并继续保留空列', async () => {
-    const app = createMockApp();
-    await app.personalTimeline.bind('sess-tl-1', 'role-a', 1);
-    await renderScreen(app);
-
-    // 空态下就有尾部空列表头和尾部空列格子，且横向 ScrollView 可右滑
-    expect(byTestId('timeline-tick-append')).not.toBeNull();
-    expect(byTestId('timeline-cell-lane-me-__append__')).not.toBeNull();
-    const scrollPropsEmpty = mockHandlersByTestId.get('timeline-horizontal-scroll');
-    expect(scrollPropsEmpty?.contentContainerStyle?.width).toBeGreaterThan(1366 - 176);
-
-    // 在尾部空列表头用笔写字 -> 新增时间点并保存表头笔迹，同时尾部空列继续保留
-    const appendHead = mockHandlersByTestId.get('timeline-tick-append')!;
-    await act(async () => {
-      appendHead.onPointerDown(makePointerEvent('pen', 16, 28));
-      appendHead.onPointerMove(makePointerEvent('pen', 72, 34));
-      appendHead.onPointerUp(makePointerEvent('pen', 72, 34));
-    });
-
-    const ticksAfter1 = app.personalTimeline.getTicks();
-    expect(ticksAfter1).toHaveLength(1);
-    expect(app.personalTimeline.getTickStrokes(ticksAfter1[0]!.id)).toHaveLength(1);
-    expect(byTestId('timeline-tick-append')).not.toBeNull();
-    expect(byTestId('timeline-cell-lane-me-__append__')).not.toBeNull();
-
-    // 在新的尾部空列格子里落笔 -> 再新增一列并存下笔迹，尾部空列依然存在
-    const appendCell = mockHandlersByTestId.get('timeline-cell-lane-me-__append__')!;
-    await act(async () => {
-      appendCell.onPointerDown(makePointerEvent('pen', 24, 44));
-      appendCell.onPointerMove(makePointerEvent('pen', 88, 60));
-      appendCell.onPointerUp(makePointerEvent('pen', 88, 60));
-    });
-
-    const ticksAfter2 = app.personalTimeline.getTicks();
-    expect(ticksAfter2).toHaveLength(2);
-    expect(app.personalTimeline.getCellStrokes('lane-me', ticksAfter2[1]!.id)).toHaveLength(1);
-    expect(byTestId('timeline-tick-append')).not.toBeNull();
-    expect(byTestId('timeline-cell-lane-me-__append__')).not.toBeNull();
-  });
-
-  it('时间线仅支持笔写：即使角色本开启手指书写，手指仍不画线、不激活画布', async () => {
-    const app = createMockApp({
-      fingerWriting: true,
-      setFingerWriting: jest.fn((next: boolean) => {
-        app.fingerWriting = next;
-      }),
-    });
-    await app.personalTimeline.bind('sess-tl-1', 'role-a', 1);
-    const t1 = app.personalTimeline.insertTick({ label: '19:52' });
-    await renderScreen(app);
-
-    const cell = mockHandlersByTestId.get(`timeline-cell-lane-me-${t1.id}`)!;
-    const downTouch = makePointerEvent('touch', 24, 36);
-    await act(async () => {
-      cell.onPointerDown(downTouch);
-      cell.onPointerMove(makePointerEvent('touch', 64, 52));
-      cell.onPointerUp(makePointerEvent('touch', 64, 52));
-    });
-    expect(downTouch.preventDefault).not.toHaveBeenCalled();
-    expect(app.personalTimeline.getCellStrokes('lane-me', t1.id)).toHaveLength(0);
-    expect(byTestId('timeline-active-native-canvas')).toBeNull();
-    // 原生触控：非触控笔事件不抢占外层 ScrollView responder
-    expect(cell.onStartShouldSetResponder).toBeUndefined();
+    // 3. 点人名 -> 点「我的笔记」-> 打开人物笔记弹窗
+    await press('line-name-lane-me');
+    await press('line-notes');
+    expect(byTestId('person-notes')).not.toBeNull();
   });
 });

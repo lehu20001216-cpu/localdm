@@ -211,6 +211,7 @@ jest.mock('react-native', () => {
           ))
         : (ListEmptyComponent ?? null),
     ),
+    KeyboardAvoidingView: ({ children }: { children?: React.ReactNode }) => children,
     Pressable: ({ children, style, onFocus, onHoverIn, onHoverOut, onPress, onPressIn, onPressOut, onBlur, disabled, accessibilityRole, accessibilityLabel, accessibilityState, hitSlop, testID }: {
       children?: React.ReactNode;
       onPress?: () => void;

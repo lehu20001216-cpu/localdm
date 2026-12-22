@@ -263,6 +263,7 @@ jest.mock('react-native', () => {
         children,
       );
     },
+    KeyboardAvoidingView: ({ children }: { children?: React.ReactNode }) => children,
     Pressable: ({
       children,
       testID,

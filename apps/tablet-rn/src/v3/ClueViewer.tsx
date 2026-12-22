@@ -371,13 +371,28 @@ function Records({ list }: { list: readonly ClueRecord[] }) {
   });
 }
 
-function NoteField({ onNote }: { onNote: (text: string) => boolean }) {
+/** 某个人的笔记抽屉，时间线点人名打开。 */
+export function PersonNotes({ name, notes, onNote, onClose }: { name: string; notes: readonly { id: string; text: string; phaseTitle?: string | null }[]; onNote: (text: string) => boolean; onClose: () => void }) {
+  const { c } = useV3();
+  return (
+    <Panel visible title={`${name}的笔记`} onClose={onClose} testID="person-notes" footer={<NoteField label="记一条" onNote={onNote} />}>
+      {notes.length ? notes.map(note => (
+        <View key={note.id} style={[styles.record, { borderColor: c.ln, flexDirection: 'column', gap: 2 }]}>
+          <T song size={20} style={{ lineHeight: 32 }}>{note.text}</T>
+          {!!note.phaseTitle && <T size={14} dim={2}>{note.phaseTitle}</T>}
+        </View>
+      )) : <T song size={20} dim={2} style={{ paddingVertical: 16 }}>还没记过</T>}
+    </Panel>
+  );
+}
+
+function NoteField({ onNote, label = '给这张卡记一笔' }: { onNote: (text: string) => boolean; label?: string }) {
   const { c } = useV3();
   const [draft, setDraft] = useState('');
   const text = draft.trim();
   return (
     <View style={[styles.note, { backgroundColor: c.bg, borderColor: c.ln }]}>
-      <Field testID="clue-note" multiline value={draft} onChangeText={setDraft} placeholder="给这张卡记一笔" accessibilityLabel="给这张卡记一笔" style={{ minHeight: 62, maxHeight: 140, paddingVertical: 19 }} />
+      <Field testID="clue-note" multiline value={draft} onChangeText={setDraft} placeholder={label} accessibilityLabel={label} style={{ minHeight: 62, maxHeight: 140, paddingVertical: 19 }} />
       {!!text && <TextTap testID="clue-note-save" label="记下" bold onPress={() => { if (onNote(text)) setDraft(''); }} />}
     </View>
   );

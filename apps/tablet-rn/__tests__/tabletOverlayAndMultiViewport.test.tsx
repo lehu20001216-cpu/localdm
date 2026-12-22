@@ -416,6 +416,7 @@ jest.mock('react-native', () => {
   return {
     View,
     Text,
+    KeyboardAvoidingView: ({ children }: { children?: React.ReactNode }) => children,
     Pressable,
     ScrollView,
     TextInput,
