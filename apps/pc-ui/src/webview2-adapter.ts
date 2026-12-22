@@ -240,8 +240,39 @@ export class WebView2Adapter {
     return isSerializedSettingsOrZoomCommand(request.command)?this.enqueueSettingsZoom(execute):execute()
   }
   checkMineruReadiness():Promise<PcMineruReadinessResult>{
-    if(this.disposed)return Promise.reject(new Error('disposed'))
-    return Promise.resolve(deriveFallbackMineruReadiness(this.shellState?.setup))
+    return this.enqueueSettingsZoom(async()=>{
+      const startEpoch=this.context.epoch
+      for(let attempt=1;;attempt++){
+        try{
+          const raw=await this.request('settings.check-mineru',{})
+          if(isMineruReadinessProbeData(raw)){
+            return Object.freeze({
+              status:raw.available?'ready':'unavailable',
+              available:raw.available,
+              verified:true,
+              source:'live',
+              supported:true,
+              summary:raw.summary??(raw.available?'MinerU 实时探测可用':'MinerU 实时探测不可用'),
+              detail:raw.detail,
+              errorCode:raw.errorCode,
+              executablePath:Object.hasOwn(raw,'executablePath')?(raw.executablePath??null):(this.shellState?.setup.mineruExecutable??null),
+              ocrPythonPath:Object.hasOwn(raw,'ocrPythonPath')?(raw.ocrPythonPath??null):(this.shellState?.setup.ocrPythonPath??null),
+              elapsedMs:raw.elapsedMs,
+            })
+          }
+          return deriveFallbackMineruReadiness(this.shellState?.setup)
+        }catch(err:unknown){
+          if(isUnsupportedHostError(err)){
+            return deriveFallbackMineruReadiness(this.shellState?.setup)
+          }
+          const msg=err instanceof Error?err.message:''
+          if(attempt<MAX_SAFE_RETRY_ATTEMPTS&&msg==='context-changed'&&!this.disposed&&this.context.epoch===startEpoch){
+            continue
+          }
+          throw err
+        }
+      }
+    })
   }
   private enqueueSettingsZoom<T>(fn:()=>Promise<T>):Promise<T>{
     if(this.disposed)return Promise.reject(new Error('disposed'))
