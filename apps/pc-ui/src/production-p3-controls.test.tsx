@@ -517,7 +517,7 @@ describe('生产主持台 P3', () => {
     const hostEl = screen.getByTestId('v3-host')
     expect(hostEl).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
-    expect(within(screen.getByRole('group', { name: '字幕大小' })).getByRole('button', { name: '舒适' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(screen.getByRole('group', { name: '字幕大小' })).getByRole('button', { name: '大' })).toHaveAttribute('aria-pressed', 'true')
     fireEvent.keyDown(document, { key: 'Escape' })
 
     const stage = hostEl.querySelector('.stage') as HTMLElement
@@ -555,31 +555,31 @@ describe('生产主持台 P3', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
-    expect(within(screen.getByRole('group', { name: '字幕大小' })).getByRole('button', { name: '剧场' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(screen.getByRole('group', { name: '字幕大小' })).getByRole('button', { name: '特大' })).toHaveAttribute('aria-pressed', 'true')
     fireEvent.keyDown(document, { key: 'Escape' })
 
     fireEvent.click(screen.getByRole('button', { name: '外观' }))
-    expect(screen.getByTestId('appearance-narration-30')).toHaveAttribute('aria-pressed', 'true')
+    expect(within(screen.getByRole('group', { name: '主持字幕' })).getByRole('button', { name: '特大' })).toHaveAttribute('aria-pressed', 'true')
 
     // Settings -> Stage immediate sync
-    fireEvent.click(screen.getByTestId('appearance-narration-16'))
+    fireEvent.click(within(screen.getByRole('group', { name: '主持字幕' })).getByRole('button', { name: '小' }))
     expect(localStorage.getItem('localdm.pc.narrationSize')).toBe('compact')
-    expect(screen.getByText('第一轮搜证开始。').className).toContain('preview-fs-16')
+    expect(document.querySelector<HTMLElement>('.prev .say')!.style.fontSize).toBe('38px')
 
     // Stage -> Settings immediate sync via custom event and storage event
     act(() => {
       window.dispatchEvent(new CustomEvent('localdm:narration-size', { detail: 'comfort' }))
     })
-    expect(screen.getByTestId('appearance-narration-24')).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByText('第一轮搜证开始。').className).toContain('preview-fs-24')
+    expect(within(screen.getByRole('group', { name: '主持字幕' })).getByRole('button', { name: '大' })).toHaveAttribute('aria-pressed', 'true')
+    expect(document.querySelector<HTMLElement>('.prev .say')!.style.fontSize).toBe('53px')
 
     act(() => {
       window.dispatchEvent(new StorageEvent('storage', { key: 'localdm.pc.narrationSize', newValue: '20px' }))
     })
-    expect(screen.getByTestId('appearance-narration-20')).toHaveAttribute('aria-pressed', 'true')
+    expect(within(screen.getByRole('group', { name: '主持字幕' })).getByRole('button', { name: '中' })).toHaveAttribute('aria-pressed', 'true')
 
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
-    expect(within(screen.getByRole('group', { name: '字幕大小' })).getByRole('button', { name: '标准' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(screen.getByRole('group', { name: '字幕大小' })).getByRole('button', { name: '中' })).toHaveAttribute('aria-pressed', 'true')
 
     localStorage.removeItem('localdm.pc.narrationSize')
   })

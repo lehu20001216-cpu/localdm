@@ -1,128 +1,81 @@
-import { useRef, useState, type CSSProperties } from 'react'
-import { V2Icon } from './components/V2Icon'
+import { useRef, useState } from 'react'
 import type { PcActionRequest, PcSetupState } from './pc-shell-contract'
 import { readPack, type Experience } from './runtimePack'
 import { usePendingActions } from './usePendingActions'
+import { Seg, Slider, Toggle } from './v3/kit'
+import { Line, PresetCards } from './v3/Settings'
 
-type Props = { onExpand?:(expanded:boolean)=>void; setup: PcSetupState; run:(request:PcActionRequest)=>Promise<boolean> }
+const TONES = [{ id: 'calm', label: '沉稳' }, { id: 'plain', label: '平实' }, { id: 'warm', label: '亲切' }]
+const DETAILS = [{ id: 'brief', label: '简短' }, { id: 'standard', label: '适中' }, { id: 'detailed', label: '详细' }]
+const labelOf = (options: typeof TONES, id: string) => options.find(option => option.id === id)?.label ?? ''
+/** 卡片上那句话从这套预设的真实数值来，导入别人的预设也对得上。 */
+const about = ({ personas: p, soundscapes: s }: Experience) => [
+  p.speed < 1 ? '慢一点' : p.speed > 1.08 ? '快一点' : '不紧不慢', labelOf(TONES, p.tone),
+  { brief: '少说话', standard: '说清楚就停', detailed: '讲得细' }[p.detail], s.volume >= 45 ? '音乐响一点' : '音乐放轻',
+].join('，')
 
-export function ExperiencePanel({setup, run, onExpand}: Props) {
+/** 预设页（p44）：点一张卡整套换上，下面几行改了立刻生效。 */
+export function ExperiencePanel({ setup, run }: { setup: PcSetupState; run: (request: PcActionRequest) => Promise<boolean> }) {
   const active = readPack(setup.experienceJson)
-  const choices = (setup.presets ?? []).map(readPack).filter((p):p is Experience=>p!==null)
-  const [notice,setNotice] = useState('')
-  const [noticeIsError,setNoticeIsError] = useState(false)
-  const [expanded,setExpanded] = useState(false)
-  const [saving,setSaving] = useState(false)
-  const [draft,setDraft] = useState<Experience|null>(null)
+  const stock = (setup.presets ?? []).map(readPack).filter((pack): pack is Experience => pack !== null)
+  const own = active && stock.find(pack => pack.name === active.name)
+  const packs = active && !own ? [active, ...stock] : stock
+  const tuned = Boolean(own && JSON.stringify(own) !== JSON.stringify(active))
+  const [notice, setNotice] = useState<{ text: string; bad: boolean } | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [volume, setVolume] = useState<number | null>(null)
   const { isPending, fireLocked } = usePendingActions()
-  const current = draft ?? active ?? choices[0]
-  const fileRef=useRef<HTMLInputElement>(null)
-  const openButton=useRef<HTMLButtonElement>(null)
-  const closeButton=useRef<HTMLButtonElement>(null)
-  function changeExpanded(next:boolean){
-    setExpanded(next)
-    onExpand?.(next)
-    requestAnimationFrame(()=> (next ? closeButton : openButton).current?.focus())
-  }
-  if (!current) return null
-  const p = current.personas, s = current.soundscapes, t = current.themes
-  async function send(text:string) {
+  const file = useRef<HTMLInputElement>(null)
+  const busy = saving || setup.busy
+  const fail = (text: string) => setNotice({ text, bad: true })
+
+  async function send(text: string) {
     setSaving(true)
+    setNotice(null)
     try {
-      if (await run({command:'settings.experience',payload:{text}})) {
-        setDraft(null)
-        if (expanded) changeExpanded(false)
-        setNoticeIsError(false)
-        setNotice(text === 'default' ? '已恢复本机默认设置。' : '')
-      } else {
-        setNoticeIsError(true)
-        setNotice('暂时无法切换，请稍后重试。')
-      }
-    } finally { setSaving(false) }
+      if (!await run({ command: 'settings.experience', payload: { text } })) fail('没换成，再点一次。')
+      else if (text === 'default') setNotice({ text: '不用预设了，按你自己的设置来。', bad: false })
+    } catch { fail('没换成，再点一次。') } finally { setSaving(false); setVolume(null) }
   }
-  async function load(file:File) {
-    if (file.size > 8192) {
-      setNoticeIsError(true)
-      setNotice('文件超过 8 KB 限制，未更改设置。')
-      return
-    }
+  const tune = (personas: Partial<Experience['personas']>, soundscapes: Partial<Experience['soundscapes']> = {}) => {
+    if (active) void send(JSON.stringify({ ...active, personas: { ...active.personas, ...personas }, soundscapes: { ...active.soundscapes, ...soundscapes } }))
+  }
+  async function load(picked: File) {
+    if (picked.size > 8192) return fail('这个文件超过 8 KB，不是预设，什么都没改。')
     try {
-      const json = await file.text()
-      if (!readPack(json)) {
-        setNoticeIsError(true)
-        setNotice('主题包格式无效，未更改设置。')
-        return
-      }
-      // The desktop parser still validates raw JSON, including duplicate fields.
+      const json = await picked.text()
+      if (!readPack(json)) return fail('这个文件不是预设，什么都没改。')
+      // 桌面端还会按原文再查一遍，包括重复字段
       await send(json)
-    } catch {
-      setNoticeIsError(true)
-      setNotice('文件读取失败，未更改设置。')
-    }
+    } catch { fail('文件读不出来，什么都没改。') }
   }
-  function save() {
-    // WebView2 deliberately denies web downloads. The desktop validates the
-    // same strongly typed pack and chooses the destination outside the page.
-    fireLocked('settings.export-experience', () => run({command:'settings.export-experience',payload:{text:JSON.stringify(current)}}))
-  }
-  function tabs<T extends string>(label:string, selected:T, options:[T,string][], change:(value:T)=>void) {
-    return <div className="line"><b>{label}</b>
-      <div role="group" className="tabs" aria-label={label}>{options.map(([id,text])=>(
-        <button key={id} type="button" className={selected === id ? 'on' : ''} aria-pressed={selected === id} onClick={()=>change(id)}>{text}</button>
-      ))}</div>
+
+  return <>
+    <PresetCards presets={packs.map(pack => ({ id: pack.name, name: pack.name, about: about(pack === own ? active! : pack), tuned: tuned && pack === own }))}
+      value={active?.name ?? null} disabled={busy} onPick={name => {
+        const pack = packs.find(item => item.name === name)
+        if (pack && name !== active?.name) void send(JSON.stringify(pack))
+      }} />
+    <div className="acts0">
+      {tuned && own && <button type="button" className="tx" disabled={busy} onClick={() => void send(JSON.stringify(own))}>恢复这套原样</button>}
+      {active && <button type="button" className="tx" disabled={busy} onClick={() => void send('default')}>不用预设</button>}
+      {active && <button type="button" className="tx" disabled={busy || isPending('settings.export-experience')} aria-busy={isPending('settings.export-experience') || undefined}
+        // WebView2 不许网页下载，由桌面端选位置并保存
+        onClick={() => fireLocked('settings.export-experience', () => run({ command: 'settings.export-experience', payload: { text: JSON.stringify(active) } }))}>导出</button>}
+      <button type="button" className="tx" disabled={busy} onClick={() => file.current?.click()}>导入</button>
+      <input ref={file} hidden type="file" accept=".json,application/json" aria-label="选择预设文件" onChange={event => {
+        const picked = event.currentTarget.files?.[0]
+        event.currentTarget.value = ''
+        if (picked) void load(picked)
+      }} />
+      {(notice || setup.experienceStatus) && <span role={notice?.bad ? 'alert' : 'status'} className={notice?.bad ? 'err' : 't2'}>{notice?.text ?? setup.experienceStatus}</span>}
     </div>
-  }
-  function slider(label:string, value:number, min:number, max:number, step:number, change:(value:number)=>void) {
-    return <div className="line"><b>{label}</b>
-      <span className="rul" style={{'--p': (value-min)/(max-min)*100+'%'} as CSSProperties}>
-        <input type="range" min={min} max={max} step={step} value={value} aria-label={label} onChange={event=>change(event.currentTarget.valueAsNumber)}/>
-      </span><span className="val num">{value}%</span>
-    </div>
-  }
-  function toggle(label:string, pressed:boolean, change:(value:boolean)=>void) {
-    return <div className="line"><b>{label}</b>
-      <button type="button" className="sw" role="switch" aria-label={label} aria-checked={pressed} onClick={()=>change(!pressed)}><i/></button>
-    </div>
-  }
-  return <fieldset className="table-preset" aria-label="整桌预设" disabled={saving || setup.busy}
-    onKeyDown={e=>{ if(expanded && e.key==='Escape'){ e.preventDefault(); changeExpanded(false) } }}>
-    {!expanded ? <div className="line">
-      <b>整桌预设</b>
-      <div role="group" aria-label="切换预设" className="tabs">
-        <button type="button" aria-pressed={!active} className={!active ? 'on' : ''} onClick={()=>send('default')}>默认</button>
-        {choices.map(c=>{
-          const selected=JSON.stringify(c)===JSON.stringify(active)
-          return <button type="button" key={c.name} className={selected ? 'on' : ''}
-            aria-pressed={selected} onClick={()=>send(JSON.stringify(c))}>{c.name}</button>
-        })}
-        {active && !choices.some(c=>JSON.stringify(c)===JSON.stringify(active)) && <span>已自定 · {active.name}</span>}
-      </div>
-      <button ref={openButton} className="ib" type="button" aria-label="高级设置" onClick={()=>changeExpanded(true)}><V2Icon name="more"/></button>
-    </div> : <>
-      <h1 className="h">整桌预设<span className="g" /><button ref={closeButton} type="button" className="ib" aria-label="收起高级设置" onClick={()=>changeExpanded(false)}><V2Icon name="x"/></button></h1>
-      <p className="v2-line-note">{active || draft ? '正在编辑：' : '未应用，先以此为模板：'}{current.name}</p>
-      <div className="adv0">
-        {tabs<typeof t.font>('标题字体',t.font,[['song','宋体'],['sans','黑体']],font=>setDraft({...current,themes:{...t,font}}))}
-        {tabs<typeof t.motion>('动效',t.motion,[['normal','常规'],['quiet','简洁']],motion=>setDraft({...current,themes:{...t,motion}}))}
-        {tabs<typeof p.tone>('语气',p.tone,[['plain','平实'],['calm','沉稳'],['warm','亲切']],tone=>setDraft({...current,personas:{...p,tone}}))}
-        {tabs<typeof p.detail>('详略',p.detail,[['brief','简短'],['standard','适中'],['detailed','详细']],detail=>setDraft({...current,personas:{...p,detail}}))}
-        {slider('语速',Math.round(p.speed*100),80,150,5,value=>setDraft({...current,personas:{...p,speed:value/100}}))}
-        {slider('背景音量',s.volume,0,100,1,volume=>setDraft({...current,soundscapes:{...s,volume}}))}
-        {toggle('平板仅提及主持时回答',s.mentionOnly,mentionOnly=>setDraft({...current,soundscapes:{...s,mentionOnly}}))}
-        {toggle('倾听提示音',s.feedback,feedback=>setDraft({...current,soundscapes:{...s,feedback}}))}
-      </div>
-      <div className="preset-actions">
-        <input ref={fileRef} hidden type="file" accept=".json,application/json" aria-label="选择主题包" onChange={e=>{
-          const file=e.currentTarget.files?.[0]
-          e.currentTarget.value=''
-          if(file) void load(file)
-        }}/>
-        <button type="button" className="tx" onClick={()=>fileRef.current?.click()}>导入主题包</button>
-        <button type="button" className="tx" disabled={isPending('settings.export-experience')} aria-busy={isPending('settings.export-experience') || undefined} onClick={save}>导出主题包</button>
-        <button type="button" className="tx" onClick={()=>{setDraft(null);changeExpanded(false)}}>放弃微调</button>
-        <button type="button" className="cta s" aria-label="应用预设" onClick={()=>send(JSON.stringify(current))}>应用</button>
-      </div>
-    </>}
-    {(notice || setup.experienceStatus) && <span role={notice && noticeIsError ? 'alert' : 'status'} className="v2-line-note">{notice || setup.experienceStatus}</span>}
-  </fieldset>
+    {active && <fieldset disabled={busy}>
+      <Line name="语气"><Seg label="语气" options={TONES} value={active.personas.tone} onPick={tone => tune({ tone: tone as Experience['personas']['tone'] })} /></Line>
+      <Line name="话多话少"><Seg label="话多话少" options={DETAILS} value={active.personas.detail} onPick={detail => tune({ detail: detail as Experience['personas']['detail'] })} /></Line>
+      <Toggle label="平板上点名才回答" on={active.soundscapes.mentionOnly} onToggle={mentionOnly => tune({}, { mentionOnly })} />
+      <Line name="背景音量"><span className="sld"><Slider label="背景音量" value={volume ?? active.soundscapes.volume} onChange={setVolume}
+        onCommit={() => { if (volume !== null && volume !== active.soundscapes.volume) tune({}, { volume }) }} /></span><span className="val num">{volume ?? active.soundscapes.volume}</span></Line>
+    </fieldset>}
+  </>
 }

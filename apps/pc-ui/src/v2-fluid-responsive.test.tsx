@@ -194,7 +194,6 @@ describe('PC v2 流式响应式布局与缩放回归守卫 (WCAG 2.2 SC 1.4.4 / 
   it('CSS 样式表移除 1600x860 / 1040 固定锁死尺寸，定义 rem 令牌、响应式断点与 >=24px 最小点击目标', () => {
     const tokensCss = readFileSync(path.join(SRC_ROOT, 'styles/v2-tokens.css'), 'utf8')
     const pcCss = readFileSync(path.join(SRC_ROOT, 'generated/v2-pc.css'), 'utf8')
-    const settingsCss = readFileSync(path.join(SRC_ROOT, 'styles/v2-settings.css'), 'utf8')
     const importCss = readFileSync(path.join(SRC_ROOT, 'styles/v2-import.css'), 'utf8')
 
     // Relative rem tokens in v2-tokens.css
@@ -210,8 +209,6 @@ describe('PC v2 流式响应式布局与缩放回归守卫 (WCAG 2.2 SC 1.4.4 / 
     expect(pcCss).toMatch(/#dm-v2\{[^}]*width:100%;min-height:100dvh/)
     expect(pcCss).not.toMatch(/#dm-v2\{[^}]*overflow-x:hidden;overflow-y:visible/)
     expect(pcCss).toMatch(/#dm-v2\{[^}]*overflow-x:clip;overflow-y:visible/)
-    expect(settingsCss).not.toMatch(/#dm-v2 \.settings-screen \.pane\{[^}]*overflow-x:hidden;overflow-y:visible/)
-    expect(settingsCss).toMatch(/#dm-v2 \.settings-screen \.pane\{[^}]*overflow-x:clip;overflow-y:visible/)
 
     // Responsive breakpoints, unfixed sticky header on <=640px, media scaling, word wrapping
     expect(pcCss).toContain('@media (max-width: 1100px)')
@@ -225,9 +222,7 @@ describe('PC v2 流式响应式布局与缩放回归守卫 (WCAG 2.2 SC 1.4.4 / 
     expect(pcCss).toMatch(/#dm-v2 \.prep \.st0 \.tx\{[^}]*min-width:var\(--v2-target-icon\);min-height:var\(--v2-target-icon\)/)
     expect(importCss).toMatch(/#dm-v2 \.import-screen \.wz-preflight \.tx\{[^}]*min-height:var\(--v2-target-icon\);min-width:var\(--v2-target-icon\)/)
 
-    // Settings & Import responsive breakpoints
-    expect(settingsCss).toContain('@media (max-width: 1100px)')
-    expect(settingsCss).toContain('@media (max-width: 640px)')
+    // Import responsive breakpoints
     expect(importCss).toContain('@media (max-width: 1100px)')
     expect(importCss).toContain('@media (max-width: 640px)')
   })

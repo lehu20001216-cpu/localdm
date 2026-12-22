@@ -271,7 +271,7 @@ export function SessionPanel({ rows, error, art, onSettings, light, onClose }: {
     {error && <p className="err" role="alert">{error}</p>}
     <ul className="sc">{rows.map(row => <li key={row.id}>
       <div><b className="s">{row.title}</b><p className="t2">{row.note}</p></div>
-      <Hold className="mini" label={row.hold} disabled={row.disabled} aria-label={`${row.hold}，${row.title}`} onDone={row.onDone} />
+      <Hold className="mini" label={row.hold} disabled={row.disabled} onDone={row.onDone} />
     </li>)}</ul>
     <div className="ft">
       {art && <><span className="nw">背景画面</span><Slider label="背景画面浓淡" value={art.value} onChange={art.onChange} onCommit={art.onCommit} /></>}

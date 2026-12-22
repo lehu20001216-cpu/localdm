@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
 import {
-  ArrowDown, ArrowUp, BookOpen, ChevronDown, ChevronLeft, ChevronRight, Clock, Download, Ellipsis, FolderOpen, GripVertical, Keyboard, KeyRound, Layers, LayoutGrid, Lightbulb, Lock, LockOpen, Mic, Minus, Music, Pause, Play,
+  ArrowDown, ArrowUp, BookOpen, ChevronDown, Copy, RefreshCw, ChevronLeft, ChevronRight, Clock, Download, Ellipsis, FolderOpen, GripVertical, Keyboard, KeyRound, Layers, LayoutGrid, Lightbulb, Lock, LockOpen, Mic, Minus, Music, Pause, Play,
   Plus, Pointer, RotateCcw, Route, ScrollText, Search, Send, Settings2, SkipForward, Square, SunMoon, Tablet, Trash2, Volume2, VolumeX, X, ZoomIn, ZoomOut, type LucideIcon,
 } from 'lucide-react'
 import logo from '../assets/ui-app-logo.webp'
@@ -14,7 +14,7 @@ const ICONS = {
   search: Search, sound: Volume2, mute: VolumeX, skip: SkipForward, hint: Lightbulb, send: Send, guide: BookOpen, route: Route,
   lock: Lock, unlock: LockOpen, settings: Settings2, light: SunMoon, keys: Keyboard, grant: KeyRound, cards: Layers, clock: Clock, save: Download,
   folder: FolderOpen, grid: LayoutGrid, prev: ChevronLeft, next: ChevronRight, less: ZoomOut, bigger: ZoomIn,
-  grip: GripVertical, bin: Trash2, up: ArrowUp, fall: ArrowDown, point: Pointer,
+  grip: GripVertical, bin: Trash2, up: ArrowUp, fall: ArrowDown, point: Pointer, refresh: RefreshCw, copy: Copy, stop: Square,
 } satisfies Record<string, LucideIcon>
 export type IconName = keyof typeof ICONS
 
@@ -55,7 +55,7 @@ export function Hold({ hint, label, holdMs = 900, onDone, disabled, className, s
   useEffect(() => () => window.clearTimeout(timer.current), [])
   useEffect(() => { if (disabled) { window.clearTimeout(timer.current); timer.current = undefined; setDown(false) } }, [disabled])
   return <button type="button" {...rest} disabled={disabled} className={cx('hold', down && 'dn', className)}
-    aria-label={hint ? `${hint}${label}` : label} style={{ ...style, '--hold': `${holdMs}ms` } as CSSProperties}
+    aria-label={rest['aria-label'] ?? (hint ? `${hint}${label}` : label)} style={{ ...style, '--hold': `${holdMs}ms` } as CSSProperties}
     onPointerDown={event => { if (event.button === 0) { event.currentTarget.setPointerCapture?.(event.pointerId); start() } }}
     onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop} onBlur={stop}
     onPointerMove={event => {
@@ -105,17 +105,24 @@ export function Seg({ label, options, value, onPick }: { label: string; options:
       disabled={option.disabled} onClick={() => onPick(option.id)}>{option.label}</button>)}</span>
 }
 
-export function Slider({ label, value, onChange, onCommit, disabled }: {
+export function Slider({ label, value, onChange, onStart, onCommit, disabled, min = 0, max = 100, step = 1, text, testId }: {
   label: string
   value: number
   onChange: (value: number) => void
+  onStart?: () => void
   /** 松手时再报一次，给要落盘的设置用 */
   onCommit?: () => void
   disabled?: boolean
+  min?: number
+  max?: number
+  step?: number
+  /** 读屏念的话，比如「1.2 倍」 */
+  text?: string
+  testId?: string
 }) {
-  return <input type="range" className="rg" min={0} max={100} aria-label={label} value={value} disabled={disabled}
-    style={{ '--v': `${value}%` } as CSSProperties} onChange={event => onChange(Number(event.target.value))}
-    onPointerUp={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
+  return <input type="range" className="rg" min={min} max={max} step={step} aria-label={label} aria-valuetext={text} data-testid={testId} value={value} disabled={disabled}
+    style={{ '--v': `${(value - min) / (max - min) * 100}%` } as CSSProperties} onChange={event => onChange(Number(event.target.value))}
+    onPointerDown={onStart} onPointerUp={onCommit} onPointerCancel={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
 }
 
 // 弹层可以叠一层（线索放大盖在侧栏上），只有最上面那层响应退出键和点空白
