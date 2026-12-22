@@ -594,6 +594,8 @@ describe('v3 PenBar stroke-width presets parity', () => {
     const renderBar = () => (
       <V2Provider dark glass="regular" reduced>
         <PenBar
+          on
+          onToggle={jest.fn()}
           kind="pen"
           onKind={jest.fn()}
           color="ink"

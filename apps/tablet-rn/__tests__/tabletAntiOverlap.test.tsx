@@ -445,6 +445,7 @@ describe('平板端全页面防重叠几何回归测试', () => {
             ratio={0.707}
             renderThumb={() => null}
             onPick={() => {}}
+            onBookmark={() => {}}
           />,
         );
 

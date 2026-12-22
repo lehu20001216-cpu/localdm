@@ -183,7 +183,7 @@ const ROLE_LEAVES = [
 
 function makeProps(overrides: Partial<ReaderPageProps> = {}): ReaderPageProps {
   return {
-    section: 'book',
+    kind: 'role',
     frame: {
       onSection: jest.fn(),
       fresh: [],
@@ -200,32 +200,27 @@ function makeProps(overrides: Partial<ReaderPageProps> = {}): ReaderPageProps {
     index: 1,
     onIndex: jest.fn(),
     opened: 3,
-    total: 5,
     two: false,
     tone: 'orig',
-    swap: 'slide',
+    swap: false,
     tapToFlip: true,
     trim: false,
     ratio: 0.707,
-    onUnseal: jest.fn(),
+    onOpen: jest.fn(),
+    onBookmark: jest.fn(),
     ink: { still: () => null, canvas: () => null },
-    jump: { open: false, onToggle: jest.fn() },
+    jump: { open: false, onOpen: jest.fn() },
     pen: {
       on: false,
       onToggle: jest.fn(),
       kind: 'pen',
       color: 'ink',
-      width: 1,
+      width: 0.45,
       finger: false,
-      canUndo: false,
-      canRedo: false,
       onKind: jest.fn(),
       onColor: jest.fn(),
       onWidth: jest.fn(),
       onFinger: jest.fn(),
-      onUndo: jest.fn(),
-      onRedo: jest.fn(),
-      onClear: jest.fn(),
     },
     ...overrides,
   };
@@ -240,16 +235,17 @@ describe('v3 ReaderPage & ReadingSettingsModal', () => {
     jest.useRealTimers();
   });
 
-  it('角色本第 4 页未按满不拆封、按满后回调；跳页网格禁用未到顺序页且按有批注筛选', () => {
+  it('角色本第 4 页未按满不拆封、按满后回调；跳页网格限制跳到未到顺序页且按有批注筛选', () => {
     const dom = setupDom();
-    const onUnseal = jest.fn();
+    const onOpen = jest.fn();
+    const onIndex = jest.fn();
     const onJump = jest.fn();
     const root = createRoot(dom.window.document.getElementById('root'));
 
     act(() => {
       root.render(
         <V2Provider dark glass="regular" reduced>
-          <ReaderPage {...makeProps({ index: 4, opened: 3, onUnseal })} />
+          <ReaderPage {...makeProps({ index: 4, opened: 3, onOpen, onIndex })} />
         </V2Provider>,
       );
     });
@@ -262,29 +258,32 @@ describe('v3 ReaderPage & ReadingSettingsModal', () => {
       jest.advanceTimersByTime(100);
       sealBtn.dispatchEvent(new dom.window.MouseEvent('mouseup', { bubbles: true }));
     });
-    expect(onUnseal).not.toHaveBeenCalled();
+    expect(onOpen).not.toHaveBeenCalled();
 
     // 按满后触发拆封第 4 页
     act(() => {
       sealBtn.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true }));
       jest.advanceTimersByTime(1100);
     });
-    expect(onUnseal).toHaveBeenCalledWith(4);
+    expect(onOpen).toHaveBeenCalledWith(4);
 
-    // 打开跳页网格：封面和第 4 页可用，第 5 页禁用；按有批注筛选仅展示 2/3 页
+    // 打开跳页网格：封面和第 4 页可用，点第 5 页被夹紧到第 4 页；按有批注筛选仅展示 2/3 页
     act(() => {
       root.render(
         <V2Provider dark glass="regular" reduced>
-          <ReaderPage {...makeProps({ index: 1, opened: 3, jump: { open: true, onToggle: onJump } })} />
+          <ReaderPage {...makeProps({ index: 1, opened: 3, onIndex, jump: { open: true, onOpen: onJump } })} />
         </V2Provider>,
       );
     });
     const coverCell = dom.window.document.querySelector('[data-testid="jump-0"]') as HTMLButtonElement;
     const cell4 = dom.window.document.querySelector('[data-testid="jump-4"]') as HTMLButtonElement;
     const cell5 = dom.window.document.querySelector('[data-testid="jump-5"]') as HTMLButtonElement;
-    expect(coverCell.disabled).toBe(false);
-    expect(cell4.disabled).toBe(false);
-    expect(cell5.disabled).toBe(true);
+    expect(coverCell).not.toBeNull();
+    expect(cell4).not.toBeNull();
+    expect(cell5).not.toBeNull();
+    expect(cell5.getAttribute('aria-label')).toContain('还没拆');
+    act(() => cell5.click());
+    expect(onIndex).toHaveBeenLastCalledWith(4);
 
     const filterInk = dom.window.document.querySelector('[data-testid="jump-filter-ink"]') as HTMLButtonElement;
     expect(filterInk).not.toBeNull();
@@ -346,7 +345,7 @@ describe('v3 ReaderPage & ReadingSettingsModal', () => {
             onChangeLayout={jest.fn()}
             two={false}
             onChangeTwo={onChangeTwo}
-            turn="slide"
+            turn="swap"
             onChangeTurn={onChangeTurn}
             themeMode="night"
             onChangeThemeMode={jest.fn()}

@@ -237,6 +237,7 @@ const ReaderInkCanvas = React.memo(function ReaderInkCanvas({
   return (
     <View style={StyleSheet.absoluteFill} onLayout={handleLayout}>
       <StylusInkOverlay
+        testID={`fallback-ink-pad-${inkPage}`}
         allowWebMouse={allowWebMouse}
         allowFingerDrawing={allowFingerDrawing}
         onStrokeStart={handleStart}
@@ -550,19 +551,19 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
   const activeHasInk = activeWritable && (notes.strokesFor(activeInkKey).length > 0 || (native && annotatedSet.has(activeInkKey)));
 
   const handleUndo = useCallback(() => {
-    if (!activeWritable || activeInkKey < 0) return;
+    if (!activeWritable) return;
     if (native) void PencilKitBridge.undo?.(activeNativeKey)?.then(() => refreshNativeHistory());
     if (notes.canUndo(activeInkKey)) notes.undoStroke(activeInkKey);
   }, [activeWritable, activeInkKey, activeNativeKey, native, notes, refreshNativeHistory]);
 
   const handleRedo = useCallback(() => {
-    if (!activeWritable || activeInkKey < 0) return;
+    if (!activeWritable) return;
     if (native) void PencilKitBridge.redo?.(activeNativeKey)?.then(() => refreshNativeHistory());
     if (notes.canRedo(activeInkKey)) notes.redoStroke(activeInkKey);
   }, [activeWritable, activeInkKey, activeNativeKey, native, notes, refreshNativeHistory]);
 
   const handleClear = useCallback(() => {
-    if (!activeWritable || activeInkKey < 0) return;
+    if (!activeWritable) return;
     notes.clearPageStrokes(activeInkKey);
     if (native) {
       void PencilKitBridge.clearPage(app.pencilSessionKey, app.pencilRoleKey, activeNativeKey)?.then(() => refreshNativeHistory());

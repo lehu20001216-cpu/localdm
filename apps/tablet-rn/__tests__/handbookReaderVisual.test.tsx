@@ -139,6 +139,7 @@ jest.mock('react-native-svg', () => {
     Polyline: shape,
     Rect: shape,
     Defs: box,
+    LinearGradient: box,
     RadialGradient: box,
     Stop: shape,
   };
@@ -413,7 +414,7 @@ describe('流程手册（Handbook / Manual）无白色边框、柔和层级与�
 
     const activeImg = mockCapturedImages.find((img) => img.uri.endsWith('/handbook/source/2'));
     expect(activeImg).toBeDefined();
-    expect(activeImg!.contentFit).toBe('contain');
+    expect(activeImg!.contentFit).toBe('fill');
 
     // 官方勘误页直接以排版文本渲染
     await act(async () => {

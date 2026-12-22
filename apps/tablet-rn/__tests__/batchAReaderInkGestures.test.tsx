@@ -331,19 +331,17 @@ describe('Batch A: Reader ink, notes, PencilKit undo/redo & width control (v3)',
       root.render(
         <V2Provider dark glass="regular" reduced>
           <PenBar
-            tool="pen"
+            on
+            onToggle={jest.fn()}
+            kind="pen"
             color="ink"
-            width={0}
+            width={0.2}
             finger={false}
-            canUndo={false}
-            canRedo={false}
-            onTool={jest.fn()}
+            onKind={jest.fn()}
             onColor={jest.fn()}
             onWidth={onWidth}
             onFinger={jest.fn()}
-            onUndo={jest.fn()}
-            onRedo={jest.fn()}
-            onClear={onClear}
+            clear={{ num: 1, onClear }}
           />
         </V2Provider>,
       );

@@ -302,7 +302,7 @@ function createApp(overrides: Record<string, any> = {}) {
   notes.setShowcaseInMemory(true);
   const app: Record<string, any> = {
     online: true,
-    api: null,
+    api: { imageSource: (p: string) => ({ uri: `https://host${p}` }) },
     night: 'off',
     paperTone: 'orig',
     flipMode: 'swipe',

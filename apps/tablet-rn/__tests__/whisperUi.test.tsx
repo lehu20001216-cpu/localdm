@@ -317,14 +317,14 @@ test('底部胶囊在已认领角色时在对话右侧显示「私聊」，未�
 
   const tabTexts = Array.from(container.querySelectorAll('button')).map((b) => b.textContent?.trim());
   const talkIdx = tabTexts.indexOf('对话');
-  const whisperIdx = tabTexts.indexOf('私聊');
+  const whisperIdx = tabTexts.indexOf('只给主持人');
   expect(talkIdx).toBeGreaterThan(-1);
   expect(whisperIdx).toBe(talkIdx + 1);
   expect(container.textContent).toContain('私聊 · 主持人');
   expect(container.textContent).toContain('仅你可见');
   expect(container.textContent).not.toContain('正在重新确认阅读授权');
 
-  const whisperBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === '私聊')!;
+  const whisperBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === '只给主持人')!;
   await act(async () => {
     whisperBtn.click();
   });
@@ -338,7 +338,7 @@ test('底部胶囊在已认领角色时在对话右侧显示「私聊」，未�
   await act(async () => {
     root.render(<Shell />);
   });
-  expect(Array.from(container.querySelectorAll('button')).map((b) => b.textContent?.trim())).not.toContain('私聊');
+  expect(Array.from(container.querySelectorAll('button')).map((b) => b.textContent?.trim())).not.toContain('只给主持人');
   expect(container.textContent).toContain('TalkStage');
 }));
 

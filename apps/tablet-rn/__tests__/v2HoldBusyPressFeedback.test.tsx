@@ -719,6 +719,8 @@ describe('Part B: V2Pressable feedback, reduced motion & accurate disabled state
     const { container, rerender, unmount } = mount(
       <V2Provider dark glass="regular" reduced={false}>
         <PenBar
+          on
+          onToggle={jest.fn()}
           kind="pen"
           onKind={jest.fn()}
           color="ink"
@@ -740,6 +742,8 @@ describe('Part B: V2Pressable feedback, reduced motion & accurate disabled state
     rerender(
       <V2Provider dark glass="regular" reduced={false}>
         <PenBar
+          on
+          onToggle={jest.fn()}
           kind="pen"
           onKind={jest.fn()}
           color="ink"
