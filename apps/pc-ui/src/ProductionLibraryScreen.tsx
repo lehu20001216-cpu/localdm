@@ -66,6 +66,9 @@ export const PREVIEW_LOAD_TIMEOUT_MS = 10_000
 export type ProductionLibraryActiveSession = Readonly<{
   title: string
   phaseTitle: string
+  onContinue: () => void
+  /** 现在不能重开就不给 */
+  onRestart?: () => void
 }>
 
 export function ProductionLibrary({
@@ -636,6 +639,14 @@ export function ProductionLibrary({
     if (selectedProgress !== undefined) {
       return [{ label: '看原件', onPress: () => openDrawer() }]
     }
+    // 没玩完的直接接着玩，不重新装载
+    if (activeSession && matchedStoppedKey === selectedKey) {
+      return [
+        { label: '接着玩', onPress: activeSession.onContinue },
+        ...(activeSession.onRestart ? [{ label: '重新开局', onPress: activeSession.onRestart }] : []),
+        { label: '看原件', onPress: () => openDrawer() },
+      ]
+    }
     return [
       {
         label: selected.canStart ? '开局' : '继续准备',
@@ -647,16 +658,17 @@ export function ProductionLibrary({
         onPress: () => openDrawer(),
       },
     ]
-  }, [selected, selectedProgress, startOrContinue, startPending, openDrawer])
+  }, [selected, selectedKey, selectedProgress, activeSession, matchedStoppedKey, startOrContinue, startPending, openDrawer])
 
   const handleOpenBook = useMemo(() => {
     if (!selected || selectedProgress !== undefined) return undefined
     return (id: string) => {
       const target = sortedRows.find(row => libraryRowKey(row.key) === id) ?? selected
       if (!target || getRowProgress(target) !== undefined) return
-      startOrContinue(target)
+      if (activeSession && matchedStoppedKey === id) activeSession.onContinue()
+      else startOrContinue(target)
     }
-  }, [selected, selectedProgress, sortedRows, getRowProgress, startOrContinue])
+  }, [selected, selectedProgress, sortedRows, getRowProgress, activeSession, matchedStoppedKey, startOrContinue])
 
   const handlePickById = useCallback((id: string) => {
     const row = sortedRows.find(item => libraryRowKey(item.key) === id)

@@ -242,11 +242,26 @@ describe('Package C2: v3 Library (p03-p06)', () => {
       expect(selectedOption.querySelector('.ty')).toHaveTextContent('迷雾山庄')
     })
 
-    // 点击已选中封面触发主动作 library.open
+    // 没玩完的本：点封面、点「接着玩」都回到这一局，不重新装载
     fireEvent.click(selectedOption)
-    await waitFor(() => {
-      expect(sent.some(m => m.command === 'library.open' && (m.payload as PcLibraryRow['key']).packageId === 'pkg-fog')).toBe(true)
-    })
+    await waitFor(() => expect(sent.some(m => m.command === 'nav.host')).toBe(true))
+    expect(sent.some(m => m.command === 'library.open')).toBe(false)
+  })
+
+  it('没玩完的本给「接着玩」和「重新开局」；别的本仍是「开局」', async () => {
+    const snap = makeSnapshot()
+    const playing = { ...snap, session: { ...snap.session, hasSession: true, sessionId: 'sess-1', state: 'Playing', title: '迷雾山庄', phaseTitle: '第二幕搜证',
+      actions: [{ command: 'session.restart', label: '重新开始', enabled: true }] } } as PcShellSnapshot
+    const { sent } = mountV3Library({ rows: SAMPLE_ROWS, snapshot: playing })
+    await screen.findByTestId('v3-library')
+    expect(screen.queryByRole('button', { name: '开局' })).toBeNull()
+    expect(screen.getByRole('button', { name: '接着玩' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('option', { name: /雪夜列车/ }))
+    fireEvent.click(await screen.findByRole('button', { name: '开局' }))
+    await waitFor(() => expect(sent.some(m => m.command === 'library.open' && (m.payload as PcLibraryRow['key']).packageId === 'pkg-train')).toBe(true))
+    fireEvent.click(screen.getByRole('option', { name: /迷雾山庄/ }))
+    fireEvent.click(await screen.findByRole('button', { name: '重新开局' }))
+    await waitFor(() => expect(sent.some(m => m.command === 'session.restart')).toBe(true))
   })
 
   it('REQ-0614 p04: 全部剧本支持 4 种排序、搜索与清空恢复、点选关闭不误开局', async () => {

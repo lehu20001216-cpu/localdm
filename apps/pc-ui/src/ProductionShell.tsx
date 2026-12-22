@@ -6537,7 +6537,19 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               importing={isShellPending('wizard.open') || Boolean(state.wizard?.busy)}
               activeSession={
                 state.session.hasSession && (state.session.state === 'Playing' || state.session.state === 'Paused') && state.session.phaseTitle.trim()
-                  ? { title: state.session.title, phaseTitle: state.session.phaseTitle.trim() }
+                  ? {
+                      title: state.session.title,
+                      phaseTitle: state.session.phaseTitle.trim(),
+                      onContinue: () => navigate('host'),
+                      onRestart: restartAction?.enabled
+                        // 确认窗在主持台上；先切页会让命令过期，所以收下后再切
+                        ? () => fireShellLocked('session.restart', async () => {
+                            const accepted = await run({ command: 'session.restart', payload: {} })
+                            if (accepted) navigate('host')
+                            return accepted
+                          })
+                        : undefined,
+                    }
                   : null
               }
               top={{
