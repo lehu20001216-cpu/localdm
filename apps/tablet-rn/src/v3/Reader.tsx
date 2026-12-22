@@ -74,8 +74,10 @@ export interface SealProps {
   /** 一直拆到本阶段的停读页；不传就不出现第二个按钮 */
   toStop?: { pageNumber: number; onOpen: () => void } | null;
   busy?: boolean;
+  /** 摊开时在左边：折角折在外侧，不挨着书脊 */
+  left?: boolean;
 }
-export function Seal({ pageNumber, width, height, onOpen, toStop, busy }: SealProps) {
+export function Seal({ pageNumber, width, height, onOpen, toStop, busy, left }: SealProps) {
   const { c } = useV3();
   // 窄窗里一页比按钮还窄时整体缩一点
   const fit = Math.min(1, (width - 24) / 300);
@@ -87,7 +89,7 @@ export function Seal({ pageNumber, width, height, onOpen, toStop, busy }: SealPr
   const fold = Math.round(width * 0.18);
   return (
     <View testID="seal" style={[styles.seal, { width, height }]}>
-      <Svg width={fold} height={fold} style={styles.fold}>
+      <Svg width={fold} height={fold} style={[styles.fold, left ? { left: 0, transform: [{ scaleX: -1 }] } : { right: 0 }]}>
         <Path d={`M0 0H${fold}V${fold}Z`} fill={c.bg} />
         <Path d={`M0 0L${fold} ${fold}H8Q0 ${fold} 0 ${fold - 8}Z`} fill="#c6cbc2" />
       </Svg>
@@ -318,7 +320,7 @@ const styles = StyleSheet.create({
   center: { alignItems: 'center', justifyContent: 'center' },
   missing: { fontFamily: SONG, fontWeight: '600', fontSize: 20, color: '#4a5751' },
   seal: { backgroundColor: '#e4e6df', alignItems: 'center', justifyContent: 'center', gap: 20 },
-  fold: { position: 'absolute', right: 0, top: 0 },
+  fold: { position: 'absolute', top: 0 },
   number: { fontFamily: SONG, fontWeight: '400', color: INK, fontVariant: ['tabular-nums'], textAlign: 'center' },
   inkFill: { position: 'absolute', left: 0, right: 0, bottom: 0, overflow: 'hidden' },
   inkText: { position: 'absolute', left: 0, right: 0, bottom: 0 },

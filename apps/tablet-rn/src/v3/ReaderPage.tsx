@@ -125,8 +125,9 @@ export function ReaderPage(p: ReaderPageProps) {
   const ready = (num: number) => (waiting && num === peel.from ? () => setPeel(x => x && { ...x, ready: true }) : undefined);
   const endPeel = useCallback(() => setPeel(null), []);
 
+  const onLeft = (i: number) => i > 0 && firstPageOf(spreadOf(i, two), two) === i;
   const seal = (num: number, s: Size) => num === (peel?.from ?? opened + 1)
-    ? <Seal pageNumber={num} {...s} busy={p.opening} onOpen={() => { setAsked(true); p.onOpen?.(num); }}
+    ? <Seal pageNumber={num} {...s} left={two && onLeft(num - 1 + cover)} busy={p.opening} onOpen={() => { setAsked(true); p.onOpen?.(num); }}
         toStop={p.stop && p.stop.num > num ? { pageNumber: p.stop.num, onOpen: () => { setAsked(true); p.stop?.onOpenAll(); } } : null} />
     : <Blank pageNumber={num} {...s} />;
 

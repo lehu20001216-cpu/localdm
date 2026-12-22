@@ -60,7 +60,7 @@ export function Settings(p: SettingsProps) {
           return (
             <Tap key={tone} testID={`set-tone-${tone}`} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={label} onPress={() => { if (!on) p.onTone(tone); }} style={{ flex: 1, alignItems: 'center', gap: 10 }}>
               <View style={[styles.tone, { backgroundColor: tone === 'night' ? '#26302c' : PAPER, boxShadow: on ? `0 0 0 3px ${c.sf}, 0 0 0 6px ${MARK}` : `0 0 0 1px ${c.ln2}` }]}>
-                <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 15, lineHeight: 25, color: tone === 'night' ? '#d9d4c4' : INK }}>雾从走廊尽头漫过来</Text>
+                <Text style={{ fontFamily: SONG, fontWeight: '600', fontSize: 13, lineHeight: 23, color: tone === 'night' ? '#d9d4c4' : INK }}>雾从走廊尽头漫过来</Text>
                 <View style={[StyleSheet.absoluteFill, { backgroundColor: TINT[tone] }]} />
               </View>
               <T bold={on} dim={on ? undefined : 2}>{label}</T>
@@ -108,7 +108,7 @@ const styles = StyleSheet.create({
   row: { minHeight: 62, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 12, borderTopWidth: 1, paddingVertical: 7 },
   right: { flexDirection: 'row', alignItems: 'center', flexShrink: 1 },
   tones: { flexDirection: 'row', gap: 18, padding: 6, marginBottom: 20 },
-  tone: { width: '100%', height: 118, borderRadius: 14, padding: 14, overflow: 'hidden' },
+  tone: { width: '100%', height: 118, borderRadius: 14, paddingVertical: 14, paddingHorizontal: 10, overflow: 'hidden' },
   wall: { width: 44, height: 44, borderRadius: 8, marginRight: 6 },
   links: { flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: 1, paddingVertical: 10, marginLeft: -10 },
 });
