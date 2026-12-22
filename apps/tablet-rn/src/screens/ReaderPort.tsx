@@ -735,6 +735,8 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
         startPage: Math.min(Math.max(1, b.pageCount), Math.max(1, startPage)),
       });
     }
+    // 按页导入的本子每页算一章，标题就是「第 n 页」，等于没分章
+    if (out.every(ch => /^第\s*\d+\s*页$/.test(ch.title))) out.length = 0;
     if (out.length === 0 && app.readingStages?.stages?.length) {
       for (const st of app.readingStages.stages) {
         out.push({
@@ -841,6 +843,7 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
       kind={kind}
       frame={frame}
       leaves={leaves}
+      boxes={isRole ? app.readerManifest?.roleBoxes : undefined}
       ratio={b.pageAspectRatio > 0 ? b.pageAspectRatio : DEFAULT_PAGE_ASPECT}
       index={currentIndex}
       onIndex={handleIndex}

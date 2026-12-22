@@ -317,6 +317,8 @@ public sealed class TabletReaderManifestTests
 
                 AssertBoxEqual(expectedBox, roleItem.GetProperty("contentBox"));
                 AssertBoxEqual(expectedBox, handbookItem.GetProperty("contentBox"));
+                Assert.All(roleDoc.RootElement.GetProperty("roleBoxes").EnumerateArray(), box => AssertBoxEqual(expectedBox, box));
+                Assert.NotEmpty(roleDoc.RootElement.GetProperty("roleBoxes").EnumerateArray());
                 Assert.False(truthItem.TryGetProperty("contentBox", out _));
                 Assert.Equal(TabletReaderManifestVersions.Resolve(roleHash, scaled: true), roleItem.GetProperty("version").GetString());
             }

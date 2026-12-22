@@ -38,6 +38,8 @@ export interface ReaderPageProps {
   leaves: readonly ReaderLeaf[];
   /** 整本的宽高比，取第一张正文图的 */
   ratio: number;
+  /** 全本抽样的正文框，书的形状按它定。不传就用已有各页的，会随拆封慢慢变 */
+  boxes?: readonly ContentBox[];
   /** leaves 里的第几张 */
   index: number;
   onIndex: (index: number) => void;
@@ -98,7 +100,7 @@ export function ReaderPage(p: ReaderPageProps) {
   const [cropping, setCropping] = useState(false);
 
   // ---------- 一页怎么画 ----------
-  const shared = useMemo(() => bookBox(leaves.map(l => l.box)), [leaves]);
+  const shared = useMemo(() => bookBox(p.boxes?.length ? p.boxes : leaves.map(l => l.box)), [leaves, p.boxes]);
   const book = trim ? shared : null;
   // 裁掉白边后按正文的形状定纸的形状，字才能最大；太长太扁的收回来一点，别不像一页纸
   const ratio = book ? Math.max(0.58, Math.min(0.86, p.ratio * book.width / book.height)) : p.ratio;
@@ -235,7 +237,7 @@ export function ReaderPage(p: ReaderPageProps) {
             onBookmark={p.onBookmark} onNotes={openNotes} onExport={narrow && p.exporting ? p.exporting.onOpen : undefined} />
         ) : (
           <Book count={leaves.length} index={Math.min(index, leaves.length - 1)} last={Math.min(readable, leaves.length - 1)} onIndex={p.onIndex} two={two} ratio={ratio}
-            swap={p.swap} night={tone === 'night'} enabled={!writing} tapToFlip={p.tapToFlip} renderPage={page} live={live}
+            mouseWrites={p.pen.on} swap={p.swap} night={tone === 'night'} enabled={!writing} tapToFlip={p.tapToFlip} renderPage={page} live={live}
             onZoom={(i, x, y) => { if (leaves[i] && leaves[i].num <= opened && !leaves[i].errata) { p.onIndex(i); setZoomed({ x, y }); } }} />
         )}
     </Frame>

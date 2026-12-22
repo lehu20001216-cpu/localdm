@@ -148,7 +148,7 @@ export async function executeReaderCaptureAction(
         width: stickerW,
         height: stickerH,
       });
-      onTip?.('已贴到个人黑板');
+      onTip?.('已贴到我的黑板');
       return true;
     } else if (action === 'paste-shared') {
       app.sharedBoardQueue.enqueue(scope, {
@@ -161,7 +161,7 @@ export async function executeReaderCaptureAction(
         width: captured.width,
         height: captured.height,
       });
-      onTip?.('已贴到共享黑板');
+      onTip?.('已贴到大家的黑板');
       return true;
     } else if (action === 'ask-host') {
       app.prefillComposer({
@@ -208,7 +208,7 @@ export async function executeReaderCaptureAction(
           phaseTitle: app.ui?.phaseTitle ?? null,
         });
       }
-      onTip?.('已记入笔记');
+      onTip?.('已记成便签');
       return true;
     }
     onTip?.('暂不支持该截取操作');
