@@ -166,13 +166,8 @@ export function TalkScreen({
     dismissedKey !== advanceKey &&
     !hasPendingCorrection &&
     !hasUnhandledActionCard;
-  const activeProposal = hasProposalHint
-    ? {
-        kicker: '下一环节',
-        label: app.isAdmin ? control!.label : '等【' + (app.ui.adminRoleNames?.join('、') || '管理员') + '】进入下一环节',
-        ctaLabel: '按住推进',
-      }
-    : null;
+  const phases = app.ui.phases ?? [];
+  const nextPhase = phases[phases.findIndex((phase) => phase.status === 'Current') + 1]?.title;
 
   const shownMessages = useMemo(() => mergeReleaseEvents(app.messages), [app.messages]);
 
@@ -256,11 +251,10 @@ export function TalkScreen({
           composer: input,
           available: availableCards,
           messages: shownMessages,
-          advance: activeProposal
+          advance: hasProposalHint
             ? {
                 scope: advanceKey,
-                phaseName: '下一环节',
-                actionLabel: activeProposal.ctaLabel,
+                phaseName: nextPhase || '下一环节',
                 adminName: app.ui.adminRoleNames?.join('、'),
                 disabled: proposalSubmitting || !app.online || app.hostBusy,
                 holdMs: HOLD_ACTION_MS,
@@ -431,6 +425,7 @@ const TalkComposer = React.memo(function TalkComposer({
     interruptionMessage,
     clearInterruption,
     toggleVoice,
+    cancelVoice,
   } = useVoiceRecorderController<number>({
     app,
     hostBusy,
@@ -697,6 +692,7 @@ const TalkComposer = React.memo(function TalkComposer({
     voiceSeconds: secs,
     canUndoVoice: Boolean(voiceInsertion && !voiceActive && !voiceBusy),
     onUndoVoice: retractVoice,
+    onVoiceCancel: () => void cancelVoice(),
     onMicPress: () => {
       if (!voiceActive && !voiceBusy && hostSpeaking) {
         app.stopSpeaking();

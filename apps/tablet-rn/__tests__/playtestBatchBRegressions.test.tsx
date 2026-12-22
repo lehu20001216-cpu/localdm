@@ -2,11 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
-import { V2Provider } from '../src/v2/theme';
-import { TalkView, type TalkViewProps } from '../src/v2-pages/TalkView';
-import { TalkScreen } from '../src/screens/TalkScreen';
 import { NumeralFill } from '../src/components/unseal/NumeralFill';
-import { computeReaderStageLayout } from '../src/utils/readerLayout';
 import { readerDrag } from '../src/utils/readerDrag';
 import { APP_COLORS } from '../src/theme/appColors';
 import { alpha as designAlpha } from '../src/theme/design';
@@ -323,51 +319,6 @@ function setupDom() {
   return dom;
 }
 
-function makeTalkProps(overrides: Partial<TalkViewProps> = {}): TalkViewProps {
-  return {
-    frame: {
-      onSection: jest.fn(),
-      fresh: [],
-      seat: { name: '角色甲', avatar: null, admin: true },
-      onSeat: jest.fn(),
-      onDevices: jest.fn(),
-      phase: { number: 1, name: '第一幕' },
-      onPhase: jest.fn(),
-      network: 'online',
-      onReconnect: jest.fn(),
-      onSettings: jest.fn(),
-    },
-    isAdmin: true,
-    online: true,
-    hostBusy: false,
-    playback: 'idle',
-    onTogglePlayback: jest.fn(),
-    onStopPlayback: jest.fn(),
-    hostModelLabel: 'codex/gpt-6.2-sol',
-    hostAvatar: { kind: 'model', vendor: 'codex' },
-    meAvatar: { kind: 'initials', name: '角色甲' },
-    myRoleName: '角色甲',
-    roles: [{ id: 'r2', name: '角色乙', avatar: { kind: 'initials', name: '角色乙' } }],
-    messages: [],
-    draft: '',
-    onDraftChange: jest.fn(),
-    attachedCardIds: [],
-    availableCards: [],
-    groupName: (g) => g,
-    clueImage: () => null,
-    onAttachCardsChange: jest.fn(),
-    onSend: jest.fn(),
-    voiceState: 'idle',
-    onMicPress: jest.fn(),
-    onRequestHint: jest.fn(),
-    secret: null,
-    onFlipClue: jest.fn(),
-    onToggleClueSeen: jest.fn(),
-    onClueShown: jest.fn(),
-    ...overrides,
-  };
-}
-
 describe('Playtest Batch B regressions (#94, #95, #97, #98, #106)', () => {
   beforeEach(() => {
     jest.useFakeTimers();
@@ -446,52 +397,6 @@ describe('Playtest Batch B regressions (#94, #95, #97, #98, #106)', () => {
     expect(pageInkSwift).toMatch(/override func canPerformAction\(_ action: Selector, withSender sender: Any\?\) -> Bool\s*\{\s*false\s*\}/);
     // 严禁在全局 UIResponder / UITextView / UITextField 扩展上禁用菜单
     expect(pageInkSwift).not.toMatch(/extension\s+(UIResponder|UITextField|UITextView)/);
-  });
-
-  it('#106: V2 ChatCore / TalkView 在常规、有草稿、主持忙碌与附卡及竖横屏状态下均常驻显示 talk-ask-host 且不遮挡输入框', () => {
-    const states: Array<{ name: string; win: { width: number; height: number }; overrides: Partial<TalkViewProps> }> = [
-      { name: '横屏空闲', win: { width: 1194, height: 834 }, overrides: { draft: '', hostBusy: false } },
-      { name: '竖屏13寸有草稿', win: { width: 1032, height: 1376 }, overrides: { draft: '我想问线索', hostBusy: false } },
-      { name: '主持朗读忙碌', win: { width: 834, height: 1194 }, overrides: { draft: '', hostBusy: true } },
-      {
-        name: '已附带线索卡',
-        win: { width: 1032, height: 1376 },
-        overrides: {
-          draft: '看这张卡',
-          attachedCardIds: ['c1'],
-          availableCards: [
-            { id: 'c1', group: '客厅', order: 1, ratio: 0.7, backRatio: 0.7, hasBack: false, showBack: false, opened: true, seen: false, fresh: false },
-          ],
-        },
-      },
-    ];
-
-    for (const st of states) {
-      mockWin = st.win;
-      const dom = setupDom();
-      const onDraftChange = jest.fn();
-      const root = createRoot(dom.window.document.getElementById('root'));
-      act(() => {
-        root.render(
-          <V2Provider dark glass="regular" reduced>
-            <TalkView {...makeTalkProps({ ...st.overrides, onDraftChange })} />
-          </V2Provider>,
-        );
-      });
-
-      const askBtn = dom.window.document.querySelector('[data-testid="talk-ask-host"]') as HTMLButtonElement;
-      const inputEl = dom.window.document.querySelector('[data-testid="chat-text-input"]') as HTMLInputElement;
-      expect(askBtn).not.toBeNull();
-      expect(inputEl).not.toBeNull();
-      // 点击问主持人不遮挡、且能插入 @主持人
-      act(() => {
-        askBtn.click();
-      });
-      expect(onDraftChange).toHaveBeenCalled();
-      const inserted = onDraftChange.mock.calls[0]?.[0] as string;
-      expect(inserted).toContain('@主持人 ');
-      act(() => root.unmount());
-    }
   });
 
 });

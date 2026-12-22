@@ -49,7 +49,7 @@
 | `apps/tablet-rn/src/v2/ClueZoom.tsx:69` | 线索放大镜遮罩 | iOS 用 `AnimatedBlur` 渐变模糊 | 安卓用 `AndroidLiquidGlass` `role="veil"` | 用已有退路 | 避免安卓无 `BlurTargetView` 模糊失效 |
 | `apps/tablet-rn/src/v2/kit.tsx` (367, 374) | V2 `Capsule` 胶囊玻璃容器 | iOS 优先 `expo-glass-effect` `GlassView` | 安卓渲染 `AndroidLiquidGlass` `role="capsule"` | 用已有退路 | 统一日夜透明度与边缘高光 |
 | `apps/tablet-rn/src/v2/primitives.tsx:106` | V2 基础图标 | iOS 可选 SF Symbol `SymbolView` | 安卓直接返回统一 SVG 图标 | 用已有退路 | 跨平台一致 |
-| `apps/tablet-rn/src/v2-pages/ChatCore.tsx:266` | V2 聊天输入栏键盘避让 | 用 `keyboardInset` | 安卓监听 `keyboardDidShow`/`Hide` 配合 `v2ChatInputBottom` / `v2ChatListBottom` | 同等实现 | 适配 `adjustResize` |
+| `apps/tablet-rn/src/v3/Talk.tsx` | 「说」的输入条键盘避让 | 用 `keyboardInset` | 安卓监听 `keyboardDidShow`/`Hide`，窗口自己变矮，输入条贴底、底部导航收起 | 同等实现 | 适配 `adjustResize` |
 | `apps/tablet-rn/src/v2-pages/icons.tsx:191` | V2 扩展图标 | iOS 可选 SF Symbol `SymbolView` | 安卓直接返回统一 SVG 图标 | 用已有退路 | 跨平台一致 |
 | `apps/tablet-rn/src/v2-pages/kitExtra.tsx` (678, 778) | V2 浮条底色与全屏遮罩 | iOS/Web 使用半透明底色与 `BlurView` | 安卓使用 `AndroidLiquidGlass` 兜底 | 用已有退路 | 统一视觉层级 |
 | `apps/tablet-rn/src/v2-pages/PenToolbar.tsx` (96, 155, 158) | V2 笔工具浮条材质 | 非安卓半透明背景 | 安卓使用 `AndroidLiquidGlass` `role="toolbar"` 与 `overflow: 'hidden'` | 用已有退路 | 避免圆角外溢与背景透字 |

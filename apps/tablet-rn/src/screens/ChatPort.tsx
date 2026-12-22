@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Image, Platform } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { publicHostModelLabel } from '../../../hostModelName';
-import { SecretSubmissionOverlay } from '../v2-pages/SecretSubmissionOverlay';
 import type { SecretSubmissionCard } from '../components/SecretSubmissionCard';
 import { ChatMessageBlocks } from '../components/ChatMessageBlocks';
 import { MessageBodyMenu, type MessageBodyMenuTarget } from '../components/MessageBodyMenu';
@@ -19,29 +18,29 @@ import { cardFaceAspectRatio, type ChatMessageBlock, type ClueCard, type PublicM
 import { resolveClueGroupLabel } from '../utils/clueIndex';
 import { playSfx } from '../utils/sfx';
 import { useTheme } from '../theme/ThemeContext';
-import type { ClueImage, V2Clue } from '../v2/ClueCard';
 import type { AvatarPickerModalProps, AvatarPickerOption } from '../v2-pages/AvatarPickerModal';
-import type { ChatAdvanceProposal, ChatCoreProps, ChatMessage } from '../v2-pages/ChatCore';
 import { inferModelVendor } from '../v2-pages/icons';
 import type { ChatAvatarSource } from '../v2-pages/kitExtra';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
-import { TalkView, type TalkViewProps } from '../v2-pages/TalkView';
-import { WhisperView } from '../v2-pages/WhisperView';
-import { clueBookmarkScope, comparisonScope } from './utils/clueBindings';
-import { useClueZoomCardActions } from './utils/useClueZoomCardActions';
+import type { Clue, ClueImage } from '../v3/clueLayout';
+import { Secret } from '../v3/Secret';
+import { Talk, type AdvanceProposal, type TalkMessage, type TalkProps } from '../v3/Talk';
+import type { Said } from '../v3/TalkMessage';
+import { clueBookmarkScope, comparisonScope, useRoleFaces } from './utils/clueBindings';
+import { useV3ClueActions } from './utils/useClueZoomCardActions';
 import { useSessionFrame } from './ReaderPort';
 
 type Session = ReturnType<typeof useAppState>;
 type Chrome = { justReconnected: boolean; adminNotice?: boolean; onDevices: () => void; onDownload: () => void };
-export type ComposerBinding = Pick<ChatCoreProps, 'draft' | 'onDraftChange' | 'attachedCardIds' | 'onAttachCardsChange' |
-  'onSend' | 'onOfflineSend' | 'voiceState' | 'voiceSeconds' | 'canUndoVoice' | 'onMicPress' | 'onUndoVoice' | 'inputLocked'>;
-export type TalkInput = ComposerBinding & Pick<TalkViewProps, 'hintTopics' | 'hintTopicStates' | 'hintDisabled' | 'onRequestHint'>;
+export type ComposerBinding = Pick<TalkProps, 'draft' | 'onDraftChange' | 'attachedCardIds' | 'onAttachCardsChange' |
+  'onSend' | 'onOfflineSend' | 'voiceState' | 'voiceSeconds' | 'canUndoVoice' | 'onMicPress' | 'onVoiceCancel' | 'onUndoVoice' | 'inputLocked'>;
+export type TalkInput = ComposerBinding & Pick<TalkProps, 'hintTopics' | 'hintTopicStates' | 'hintDisabled' | 'onRequestHint'>;
 export type TalkBinding = {
   composer: TalkInput;
   available: readonly ClueCard[];
   messages: readonly PublicMessage[];
-  advance: ChatAdvanceProposal | null;
+  advance: AdvanceProposal | null;
   question: React.ReactElement<React.ComponentProps<typeof SecretSubmissionCard>>;
   onReplay: (id: string) => void;
   tip: string | null;
@@ -94,17 +93,21 @@ function useChatCards(app: Session, available: readonly ClueCard[], source: 'cha
   }).join('');
   const cardInspectionRevision = app.cardInspectionRevision;
   const readerAuthorizationPending = app.readerAuthorizationPending;
-  const availableCards = useMemo<V2Clue[]>(() => {
+  const { roleById } = useRoleFaces(app);
+  const availableCards = useMemo<Clue[]>(() => {
     void cardInspectionRevision;
     void scope;
+    const places = new Map<string, number>();
+    const place = (group: string) => { const n = (places.get(group) ?? 0) + 1; places.set(group, n); return n; };
     return readerAuthorizationPending ? [] : available.map((card, i) => ({
-      id: card.cardId, group: card.groupName, order: card.sourceOrder,
+      id: card.cardId, group: card.groupName, order: place(card.groupName),
       ratio: cardFaceAspectRatio(card, false), backRatio: cardFaceAspectRatio(card, true),
       hasBack: card.hasBack, showBack: (Number(flags[i]) & 1) !== 0,
       opened: app.hasInspectedCard(card.cardId), seen: (Number(flags[i]) & 2) !== 0, fresh: false,
       bookmarked: bookmarkedIds.has(card.cardId),
+      owner: card.recipientRoleId ? roleById.get(card.recipientRoleId) ?? null : null,
     }));
-  }, [available, flags, app, cardInspectionRevision, readerAuthorizationPending, scope, bookmarkedIds]);
+  }, [available, flags, app, cardInspectionRevision, readerAuthorizationPending, scope, bookmarkedIds, roleById]);
   const byId = useMemo(() => new Map(availableCards.map(c => [c.id, c])), [availableCards]);
   const current = useCallback((id: string) => {
     if (scope !== comparisonScope(app) || app.readerAuthorizationPending) return;
@@ -139,7 +142,6 @@ function useChatCards(app: Session, available: readonly ClueCard[], source: 'cha
     clueIndexCards: app.readerAuthorizationPending ? [] : available,
     onToggleClueSeen: (id: string) => { if (current(id)) { playSfx('tap'); void app.toggleCardSeen(id); } },
     onToggleClueBookmark: (id: string) => { if (current(id)) { playSfx('tap'); toggleBookmark(id); } },
-    onJumpToClues: (id?: string) => { if (id && current(id)) app.jumpToCard(id); else app.select('cards'); },
   } };
 }
 
@@ -147,7 +149,6 @@ function useConversation(chrome: Chrome, available: readonly ClueCard[], source:
   const app = useAppState();
   const palette = useTheme();
   const { frame, controls, seatModal } = useSessionFrame(chrome.justReconnected, chrome.onDevices);
-  const cardActions = useClueZoomCardActions(app);
   const [target, setTarget] = useState<AvatarTarget | null>(null);
   const [messageMenuTarget, setMessageMenuTarget] = useState<MessageBodyMenuTarget | null>(null);
   const [noteTip, setNoteTip] = useState<string | null>(null);
@@ -172,6 +173,7 @@ function useConversation(chrome: Chrome, available: readonly ClueCard[], source:
   }, []);
   const channel: 'talk' | 'whisper' = source === 'whisper' ? 'whisper' : 'talk';
   const { byId, props: cards } = useChatCards(app, available, source);
+  const clueActions = useV3ClueActions(app, { resolveGroupName: cards.groupName, onTip: showNoteTip });
   const { roles, avatars } = app.catalog;
   const mine = app.myRoleId;
   const useSeatPhotos = shouldUseSeatPhotos(roles);
@@ -206,8 +208,7 @@ function useConversation(chrome: Chrome, available: readonly ClueCard[], source:
     const retained = rows.filter(b => b.kind !== 'text' && b.kind !== 'clue_card');
     const blockText = rows.filter(b => b.kind === 'text').map(b => b.text).join('\n').trim();
     const text = blockText || plain;
-    return { text, clues, useFanGallery: rows.some(b => b.kind === 'clue_card' && b.layout === 'fan'),
-      extra: retained.length ? <ChatMessageBlocks blocks={retained} isHost={host} textColor={palette.ink}
+    return { text, clues, extra: retained.length ? <ChatMessageBlocks blocks={retained} isHost={host} textColor={palette.ink}
         source={source} deliveryId={source === 'whisper' && seq > 0 ? seq : undefined} /> : null };
   }, [byId, palette.ink, source]);
   const open = useCallback((next: AvatarTarget | null) => {
@@ -218,7 +219,7 @@ function useConversation(chrome: Chrome, available: readonly ClueCard[], source:
   const onPressHostAvatar = useCallback(() => open('host'), [open]);
   const handleLongPressMessageText = useCallback(
     (
-      msg: Exclude<ChatMessage, { kind: 'flow' }>,
+      msg: Said,
       anchorRect?: { x: number; y: number; width: number; height: number } | null,
     ) => {
       const text = msg.text.trim();
@@ -283,11 +284,11 @@ function useConversation(chrome: Chrome, available: readonly ClueCard[], source:
     },
     [app, channel, showNoteTip],
   );
-  const playback: ChatCoreProps['playback'] = !mine ? 'idle' : app.hostPaused ? 'paused' : app.hostSpeaking ? 'speaking' : 'idle';
+  const playback: TalkProps['playback'] = !mine ? 'idle' : app.hostPaused ? 'paused' : app.hostSpeaking ? 'speaking' : 'idle';
   const base = {
-    ...cards, cardActions, onLongPressMessageText: handleLongPressMessageText,
+    ...cards, clueActions, onLongPressMessageText: handleLongPressMessageText,
     frame, adminNotice: Boolean(chrome.adminNotice), roles: peers, meAvatar, hostAvatar, hostModelLabel,
-    myRoleName: app.myRole?.displayName, isAdmin: app.isAdmin, online: app.online,
+    isAdmin: app.isAdmin, online: app.online,
     hostBusy: app.hostBusy && playback === 'idle', playback,
     onTogglePlayback: () => { if (app.myRoleId) void (app.hostPaused ? app.resumeSpeaking() : app.pauseSpeaking()); },
     onStopPlayback: () => { if (app.myRoleId) void app.stopSpeaking(); },
@@ -313,7 +314,7 @@ function useConversation(chrome: Chrome, available: readonly ClueCard[], source:
   return { app, base, byId, peer, rich, modals, noteTip, dismissNoteTip };
 }
 
-export type WhisperInput = ComposerBinding & Pick<ChatCoreProps, 'tip' | 'onDismissTip'> & { pendingReply: boolean };
+export type WhisperInput = ComposerBinding & Pick<TalkProps, 'tip' | 'onDismissTip'> & { pendingReply: boolean };
 export type WhisperBinding = {
   composer: WhisperInput;
   available: readonly ClueCard[];
@@ -329,13 +330,14 @@ export function PrivateChatPort({ chrome, binding: b }: { chrome: Chrome; bindin
   const whisperMessages = app.whisperMessages;
   const readerAuthorizationPending = app.readerAuthorizationPending;
   const { failed: failedWhisper, retry: retryWhisper } = b;
-  const messages = useMemo<ChatMessage[]>(() => {
+  const { pendingReply, ...composer } = b.composer;
+  const messages = useMemo<TalkMessage[]>(() => {
     if (!mine || readerAuthorizationPending) return [];
     const source = whisperMessages;
     const pendingUserConfirmed = pending != null && hasPendingWhisperUserMessage(source, pending);
     const pendingReplyConfirmed = pending != null && isPendingWhisperConfirmed(source, pending);
     const headers = computeWhisperShowHeaders(source);
-    const rows = source.map((m, n): ChatMessage => {
+    const rows = source.map((m, n): TalkMessage => {
       const host = m.role === 'assistant';
       const body = rich(m.blocks, m.text, host, m.sequence);
       const meta = { ...body, id: String(m.sequence), showHeader: headers[n] ?? true };
@@ -349,7 +351,7 @@ export function PrivateChatPort({ chrome, binding: b }: { chrome: Chrome; bindin
       rows.push({
         id: pending?.requestId ?? failedWhisper!.id, kind: 'me', text: tail.text, showHeader: rows.at(-1)?.kind !== 'me',
         clues: tail.attachedCardIds.flatMap(key => { const card = byId.get(key); return card ? [card] : []; }),
-        sendState: pending ? 'pending' : 'failed', onResend: pending ? undefined : retryWhisper,
+        sendState: pending ? 'pending' : 'failed', error: pending ? undefined : failedWhisper?.error, onResend: pending ? undefined : retryWhisper,
       });
     }
     if (pending && !pendingReplyConfirmed && stream?.requestId === pending.requestId && stream.text.trim()) {
@@ -368,18 +370,19 @@ export function PrivateChatPort({ chrome, binding: b }: { chrome: Chrome; bindin
     app.consumePendingFocusMessage?.('whisper');
   }, [app]);
   return <>
-    <WhisperView
+    <Talk
+      section="whisper"
       {...base}
-      {...b.composer}
+      {...composer}
+      sendLocked={pendingReply}
       focusMessageId={focusMessageId}
       onFocusMessageHandled={handleFocusMessageHandled}
-      tip={noteTip ?? b.composer.tip}
+      tip={noteTip ?? composer.tip}
       onDismissTip={() => {
         dismissNoteTip();
-        b.composer.onDismissTip?.();
+        composer.onDismissTip?.();
       }}
       messages={messages}
-      privateSubtitle="仅你可见"
     />
     {modals}
   </>;
@@ -391,11 +394,11 @@ export function PublicChatPort({ chrome, binding: b }: { chrome: Chrome; binding
   const { messages: publicMessages, onReplay: handleReplay } = b;
   const { myRoleId, online, hostBusy, hostSpeaking, myRole } = app;
   const catalogRoles = app.catalog.roles;
-  const messages = useMemo<ChatMessage[]>(() => {
+  const messages = useMemo<TalkMessage[]>(() => {
     const list = buildPublicMessagePresentations(publicMessages, { roles: catalogRoles, mine: myRoleId, online });
     const lastFlow = list.filter(p => p.speaker.side === 'system').at(-1);
     const latest = list.filter(p => p.speaker.side === 'host').at(-1);
-    const rows = list.map((item): ChatMessage => {
+    const rows = list.map((item): TalkMessage => {
       const { message: m, speaker: s, showHeader } = item;
       const id = m.messageId || String(m.sequence);
       if (s.side === 'system') return { id, kind: 'flow', text: s.displayText, latest: item === lastFlow };
@@ -428,11 +431,11 @@ export function PublicChatPort({ chrome, binding: b }: { chrome: Chrome; binding
     app.consumePendingFocusMessage?.('talk');
   }, [app]);
   return <>
-    <TalkView {...base} {...b.composer} hostMentionOnly={app.hostMentionOnly} messages={messages} secret={null}
+    <Talk section="talk" {...base} {...b.composer} hostMentionOnly={app.hostMentionOnly} messages={messages}
       focusMessageId={focusMessageId}
       onFocusMessageHandled={handleFocusMessageHandled}
       question={React.cloneElement(b.question, {
-        renderQuestion: props => <SecretSubmissionOverlay {...props} belowDownload={!!base.downloadBanner} />,
+        renderQuestion: props => <Secret {...props} belowDownload={!!base.downloadBanner} />,
       })}
       advanceProposal={b.advance}
       tip={noteTip ?? b.tip}

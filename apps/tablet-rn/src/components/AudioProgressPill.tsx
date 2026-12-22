@@ -1,23 +1,13 @@
-import { ActionPressable } from './ActionPressable';
-import { hitArea } from '../theme/touch';
-import { LEADING, SPACE } from '../theme/design';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { MotionView } from '../theme/cssMotion';
-import { designAnimation } from '../theme/designAnimation';
-import { AppIcon } from './AppIcon';
-import { sliderA11y } from './webAria';
-import { useAudioClipPlayback, type AudioSourceLike } from './audioClipPlayback';
-import { withAlpha } from './chatPalette';
+import React, { useEffect, useRef, useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Icon, T, Tap, TextTap } from '../v3/kit';
+import { useV3 } from '../v3/theme';
 import { playSfx } from '../utils/sfx';
-import { useAppReducedMotion } from '../theme/motion';
-import { FONT } from '../theme/tokens';
-import { useTheme } from '../theme/ThemeContext';
+import { useAudioClipPlayback, type AudioSourceLike } from './audioClipPlayback';
+import { sliderA11y } from './webAria';
 
-const WAVE_HEIGHTS = [
-  10, 16, 24, 14, 28, 18, 12, 26, 20, 14, 24, 30,
-  16, 12, 22, 26, 14, 18, 24, 12, 16, 22, 14, 10,
-] as const;
+/** 声纹是画的，不是真波形：高低只要看着不重复。 */
+const barHeight = (k: number, seed: number, max: number) => max * (0.24 + 0.76 * Math.abs(Math.sin((k + seed * 5) * 1.7) * Math.cos((k + seed) * 0.6)));
 
 /** 同一时刻只让一条语音胶囊在响：开始新的先把其它条暂停。 */
 const live = new Set<() => void>();
@@ -58,55 +48,7 @@ export interface AudioProgressPillProps {
   testId?: string;
 }
 
-const WaveBar = React.memo(function WaveBar({
-  height,
-  lit,
-  active,
-  expired,
-  reducedMotion,
-  litColor,
-  dimColor,
-  expColor,
-}: {
-  height: number;
-  lit: boolean;
-  active: boolean;
-  expired: boolean;
-  reducedMotion: boolean;
-  litColor: string;
-  dimColor: string;
-  expColor: string;
-}) {
-  const barMotion = useMemo(
-    () =>
-      active && !expired
-        ? designAnimation('t6bar', '#t6s3 .vcaps.playing .vwave b.cur', { reducedMotion })
-        : null,
-    [active, expired, reducedMotion],
-  );
-
-  return (
-    <MotionView
-      style={[
-        styles.bar,
-        { height },
-        expired
-          ? {
-              backgroundColor: expColor,
-            }
-          : {
-              backgroundColor: lit ? litColor : dimColor,
-            },
-        barMotion,
-      ]}
-    />
-  );
-});
-
-/**
- * 声纹语音胶囊：圆形播放钮、24 根声纹柱与等宽时长；
- * 支持私聊专属金边锁徽与过期虚线降噪态。
- */
+/** 一段能听的话：播放、声纹、时长。只给你一个人的那种放大一号，下面提醒戴耳机。 */
 export function AudioProgressPill({
   title,
   source,
@@ -125,8 +67,7 @@ export function AudioProgressPill({
   accessibilityLabel,
   testId,
 }: AudioProgressPillProps) {
-  const palette = useTheme();
-  const reducedMotion = useAppReducedMotion();
+  const { c } = useV3();
   const { player, status } = useAudioClipPlayback(source);
   const stopRef = useRef<() => void>(() => {});
   const finishedRef = useRef(false);
@@ -257,260 +198,45 @@ export function AudioProgressPill({
     seek((current + deltaSeconds) / duration);
   };
 
-  const barHeights = useMemo(
-    () => WAVE_HEIGHTS.map((h, i) => Math.max(8, h - (((barSeedIndex * 2) + (i % 3)) % 6))),
-    [barSeedIndex],
-  );
-  const litN = Math.round(fraction * barHeights.length);
-  const dimBarColor = withAlpha(palette.ink, 0.22);
-  const expBarColor = withAlpha(palette.ink, 0.16);
-
-  const pillSurfaceStyle = inferredExpired
-    ? {
-        opacity: 0.58,
-        backgroundColor: 'transparent',
-        borderWidth: 0,
-      }
-    : {
-        backgroundColor: 'transparent',
-        borderWidth: 0,
-      };
-
-  const resolvedMeta = metaLabel ?? title;
-  const resolvedHint = hintText ?? (isPrivate && !inferredExpired ? '这段语音只给你，请佩戴耳机收听' : null);
-
+  const big = isPrivate, tall = big ? 46 : 30, size = big ? 76 : 52;
+  const bars = Math.max(8, Math.floor((waveWidth || 300) / 7)), lit = Math.round(fraction * bars);
+  const line = metaLabel ?? title;
+  const hint = hintText ?? (isPrivate && !inferredExpired ? '戴上耳机，或者贴近听筒' : null);
+  const broken = !!status.error && !isUnsupported;
   return (
-    <View style={[styles.vrow, alignment === 'right' ? styles.vrowMine : styles.vrowHost]}>
-      {resolvedMeta ? (
-        <Text style={[styles.vmeta, { color: palette.ink3, fontFamily: FONT.sans }]}>{resolvedMeta}</Text>
-      ) : null}
-
-      <View
-        style={[styles.vcaps, pillSurfaceStyle]}
-        accessibilityLabel={inferredExpired ? `${accessibilityLabel} 语音已过期` : accessibilityLabel}
-        testID={testId}
-      >
-        <ActionPressable
-          hitSlop={hitArea(40)}
-          accessibilityRole="button"
-          accessibilityLabel={
-            inferredExpired ? '语音已过期' : isPlaying ? '暂停这段音频' : '播放这段音频'
-          }
-          testID={testId ? `${testId}-play` : undefined}
-          disabled={inferredExpired}
-          onPress={toggle}
-          style={[
-            styles.vplay,
-            {
-              backgroundColor: inferredExpired ? withAlpha(palette.ink, 0.1) : palette.brass,
-            },
-          ]}
-        >
-          <AppIcon
-            name={isPlaying ? 'pause' : 'play'}
-            size={18}
-            strokeWidth={1.8}
-            color={inferredExpired ? palette.ink3 : palette.on}
-          />
-        </ActionPressable>
-
-        <Pressable
-          hitSlop={hitArea(32)}
-          {...sliderA11y({
-            min: 0,
-            max: 100,
-            now: Math.round(fraction * 100),
-            text: `播放进度 ${Math.round(fraction * 100)}%`,
-          })}
-          accessibilityLabel="点击或拖动调整播放位置"
-          accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-          disabled={inferredExpired}
-          onAccessibilityAction={(event) => {
-            if (event.nativeEvent.actionName === 'increment') nudge(10);
-            else if (event.nativeEvent.actionName === 'decrement') nudge(-10);
-          }}
-          onLayout={(event) => {
-            const next = event.nativeEvent.layout.width;
-            setWaveWidth((prev) => (Math.abs(prev - next) < 0.5 ? prev : next));
-          }}
-          onPress={(event) => {
-            const x = (event as unknown as { nativeEvent?: { locationX?: number } })?.nativeEvent?.locationX;
-            if (typeof x === 'number' && waveWidth > 0) seek(x / waveWidth);
-          }}
-          style={styles.vwave}
-        >
-          {barHeights.map((h, i) => (
-            <WaveBar
-              key={i}
-              height={h}
-              lit={i < litN}
-              active={isPlaying && i === Math.max(0, litN - 1)}
-              expired={inferredExpired}
-              reducedMotion={reducedMotion}
-              litColor={palette.brass}
-              dimColor={dimBarColor}
-              expColor={expBarColor}
-            />
-          ))}
+    <View style={{ width: '100%', maxWidth: big ? 836 : 520, gap: big ? 14 : 6, marginTop: big ? 4 : 8, alignSelf: alignment === 'right' ? 'flex-end' : 'flex-start' }}>
+      {!!line && <T size={big ? 18 : 14} dim={3}>{line}</T>}
+      <View testID={testId} accessibilityLabel={inferredExpired ? `${accessibilityLabel} 语音已过期` : accessibilityLabel} style={[styles.row, { gap: big ? 24 : 16 }, inferredExpired && { opacity: 0.5 }]}>
+        <Tap testID={testId ? `${testId}-play` : undefined} accessibilityLabel={inferredExpired ? '语音已过期' : isPlaying ? '暂停这段音频' : '播放这段音频'} disabled={inferredExpired} onPress={toggle}
+          style={[styles.play, { width: size, height: size, borderRadius: size / 2, backgroundColor: c.btn }]}>
+          <Icon name={isPlaying ? 'pause' : 'play'} size={big ? 30 : 22} color={c.btnf} />
+        </Tap>
+        <Pressable hitSlop={8} {...sliderA11y({ min: 0, max: 100, now: Math.round(fraction * 100), text: `播放进度 ${Math.round(fraction * 100)}%` })}
+          accessibilityLabel="点击或拖动调整播放位置" accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]} disabled={inferredExpired}
+          onAccessibilityAction={e => nudge(e.nativeEvent.actionName === 'increment' ? 10 : -10)}
+          onLayout={e => { const next = e.nativeEvent.layout.width; setWaveWidth(prev => (Math.abs(prev - next) < 0.5 ? prev : next)); }}
+          onPress={e => { const x = e?.nativeEvent?.locationX; if (typeof x === 'number' && waveWidth > 0) seek(x / waveWidth); }}
+          style={[styles.wave, { height: tall }]}>
+          {Array.from({ length: bars }, (_, k) => <View key={k} style={{ width: 3, borderRadius: 2, height: barHeight(k, barSeedIndex, tall), backgroundColor: k < lit || (!lit && !isPlaying) ? c.fg : c.ln2 }} />)}
         </Pressable>
-
-        <View style={styles.vinfo}>
-          {inferredExpired ? (
-            <Text style={[styles.vexp, { color: palette.ink3, fontFamily: FONT.serif }]}>语音已过期</Text>
-          ) : (
-            <>
-              {isPrivate ? (
-                <Text style={[styles.vlockTxt, { color: palette.ink2, fontFamily: FONT.serif }]}>
-                  仅你可听
-                </Text>
-              ) : badge ? (
-                <Text style={[styles.badgeTxt, { color: palette.ink2, fontFamily: FONT.serif }]} numberOfLines={1}>
-                  {badge}
-                </Text>
-              ) : null}
-              <Text style={[styles.clock, { color: palette.ink3, fontFamily: FONT.sans }, FONT.tabularNums]}>
-                {`${clock(current)} / ${duration > 0 ? clock(duration) : '--:--'}`}
-              </Text>
-            </>
-          )}
-        </View>
+        {inferredExpired ? <T dim={2}>语音已过期</T> : (
+          <T song bold size={big ? 28 : 19} style={{ fontVariant: ['tabular-nums'] }}>{duration <= 0 ? '' : isPlaying || (current > 0 && current < duration) ? `-${clock(duration - current)}` : clock(duration)}</T>
+        )}
       </View>
-
-      {resolvedHint ? (
-        <Text style={[styles.vhint, { color: palette.ink3, fontFamily: FONT.sans }]}>{resolvedHint}</Text>
-      ) : null}
-
-      {statusMessage ? (
-        status.error && !isUnsupported ? (
-          <View style={styles.statusErrorRow}>
-            <Text
-              accessibilityRole="status"
-              style={[styles.status, styles.statusErrorText, { color: palette.warn, fontFamily: FONT.sans }]}
-            >
-              {statusMessage}
-            </Text>
-            <ActionPressable
-              hitSlop={hitArea(32)}
-              accessibilityRole="button"
-              accessibilityLabel="重试加载音频"
-              testID={testId ? `${testId}-retry` : undefined}
-              style={styles.retryHit}
-              onPress={toggle}
-            >
-              <Text style={[styles.retryText, { color: palette.brass, fontFamily: FONT.sans }]}>
-                重试
-              </Text>
-            </ActionPressable>
-          </View>
-        ) : (
-          <Text
-            accessibilityRole="status"
-            style={[styles.status, { color: palette.ink2, fontFamily: FONT.sans }]}
-          >
-            {statusMessage}
-          </Text>
-        )
-      ) : null}
+      {!!badge && !isPrivate && <T size={14} dim={2}>{badge}</T>}
+      {!!hint && <T size={18} dim={2}>{hint}</T>}
+      {!!statusMessage && (
+        <View accessibilityRole="alert" style={[styles.row, { gap: 4 }]}>
+          <T dim={2}>{statusMessage}</T>
+          {broken && <TextTap testID={testId ? `${testId}-retry` : undefined} accessibilityLabel="重试加载音频" label="再试一次" bold size={16} onPress={toggle} />}
+        </View>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  vrow: {
-    width: '100%',
-    maxWidth: '100%',
-    gap: 4,
-  },
-  vrowMine: {
-    alignItems: 'flex-start',
-  },
-  vrowHost: {
-    alignItems: 'flex-start',
-  },
-  vmeta: {
-    fontSize: 12,
-    lineHeight: LEADING.control,
-    letterSpacing: 0.96,
-    paddingHorizontal: SPACE[2],
-  },
-  vcaps: {
-    width: 472,
-    maxWidth: '100%',
-    minHeight: 52,
-    paddingVertical: 4,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16,
-  },
-  vplay: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  vwave: {
-    flex: 1,
-    height: 40,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    minWidth: 0,
-  },
-  bar: {
-    flex: 1,
-    borderRadius: 2,
-  },
-  vinfo: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flexShrink: 0,
-  },
-  vlockTxt: {
-    fontSize: 15,
-  },
-  badgeTxt: {
-    fontSize: 15,
-  },
-  vexp: {
-    fontSize: 15,
-    letterSpacing: 0.4,
-  },
-  clock: {
-    fontVariant: ['tabular-nums'],
-    fontSize: 13,
-  },
-  vhint: {
-    fontSize: 12,
-    lineHeight: LEADING.control,
-    paddingLeft: SPACE[2],
-    marginTop: 2,
-  },
-  status: {
-    marginTop: 2,
-    fontSize: 11,
-    paddingHorizontal: SPACE[2],
-  },
-  statusErrorRow: {
-    marginTop: 2,
-    paddingHorizontal: SPACE[2],
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flexWrap: 'wrap',
-  },
-  statusErrorText: {
-    marginTop: 0,
-    paddingHorizontal: 0,
-  },
-  retryHit: {
-    paddingVertical: 2,
-    paddingHorizontal: 4,
-  },
-  retryText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
+  row: { flexDirection: 'row', alignItems: 'center' },
+  play: { alignItems: 'center', justifyContent: 'center' },
+  wave: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 4, overflow: 'hidden' },
 });

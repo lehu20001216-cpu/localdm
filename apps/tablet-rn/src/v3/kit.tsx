@@ -28,6 +28,10 @@ const OWN = {
   pic: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2M9 7a2 2 0 1 0 0 4 2 2 0 0 0 0-4M21 15l-3.1-3.1a2 2 0 0 0-2.8 0L6 21',
   paste: 'M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2M9 2h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1M12 10.5v6.5M9 14l3 3 3-3',
   flag: 'M5 22V3M5 4h14l-3.5 5L19 14H5',
+  up: 'M12 19V5M5 12l7-7 7 7',
+  play: 'M7 4.5v15l12-7.5z',
+  pause: 'M7 4h3v16H7zM14 4h3v16h-3z',
+  stop: 'M6 6h12v12H6z',
   dig: 'M2 22v-5l5-5 5 5-5 5zM9.5 14.5 16 8M17 2l5 5-.5.5a3.5 3.5 0 0 1-5 0 3.5 3.5 0 0 1 0-5z',
 } as const;
 const BASE = ['grid', 'x', 'more', 'set', 'dev', 'find', 'undo', 'redo', 'star', 'starFill', 'cols', 're', 'flip', 'pc', 'seat', 'lasso'] as const satisfies readonly V2Icon[];
@@ -115,18 +119,19 @@ export function Button({ label, ...rest }: Omit<TapProps, 'style' | 'children'> 
 }
 
 /** 几个里面选一个。 */
-export function Seg<K extends string>({ items, value, onChange, label, testID }: {
-  items: readonly (readonly [K, string])[]; value: K; onChange: (key: K) => void; label: string; testID?: string;
+export function Seg<K extends string>({ items, value, onChange, label, fresh, round, testID }: {
+  items: readonly (readonly [K, string])[]; value: K; onChange: (key: K) => void; label: string; /** 有新东西的那个 */ fresh?: K; /** 放在圆头的条里 */ round?: boolean; testID?: string;
 }) {
   const { c } = useV3();
   return (
-    <View accessibilityRole="radiogroup" accessibilityLabel={label} style={[styles.seg, { backgroundColor: c.ln }]}>
+    <View accessibilityRole="radiogroup" accessibilityLabel={label} style={[styles.seg, { backgroundColor: c.ln }, round && { borderRadius: 26 }]}>
       {items.map(([key, text]) => {
         const on = key === value;
         return (
-          <Tap key={key} testID={testID && `${testID}-${key}`} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={text}
-            hitSlop={{ top: 5, bottom: 5 }} onPress={() => { if (!on) onChange(key); }} style={[styles.segItem, on && { backgroundColor: c.btn }]}>
+          <Tap key={key} testID={testID && `${testID}-${key}`} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={key === fresh ? `${text}，有新内容` : text}
+            hitSlop={{ top: 5, bottom: 5 }} onPress={() => { if (!on) onChange(key); }} style={[styles.segItem, on && { backgroundColor: c.btn }, round && { height: 44, borderRadius: 22 }]}>
             <T bold={on} dim={on ? undefined : 2} style={on && { color: c.btnf }}>{text}</T>
+            {key === fresh && <View style={styles.segDot} />}
           </Tap>
         );
       })}
@@ -267,6 +272,7 @@ const styles = StyleSheet.create({
   textTap: { minHeight: 46, paddingHorizontal: 10, justifyContent: 'center' },
   button: { height: 56, paddingHorizontal: 28, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   seg: { flexDirection: 'row', padding: 4, borderRadius: 14, alignSelf: 'flex-start' },
+  segDot: { position: 'absolute', top: 6, right: 6, width: 8, height: 8, borderRadius: 4, backgroundColor: MARK },
   segItem: { height: 38, paddingHorizontal: 18, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   switch: { minHeight: 62, flexDirection: 'row', alignItems: 'center', gap: 16 },
   switchCompact: { minHeight: 46, gap: 10, paddingLeft: 12, paddingRight: 6 },

@@ -1,6 +1,10 @@
+import type { ImageSource } from 'expo-image';
+import { useMemo } from 'react';
 import type { useAppState } from '../../data/AppStateContext';
 import type { ClueCard, ClueGroupMeta } from '../../data/models';
+import { seatImageSource } from '../../data/pageImages';
 import { clueGroupFlowRank } from '../../utils/clueIndex';
+import type { Owner } from '../../v3/clueLayout';
 
 export function orderCards(
   cards: readonly ClueCard[],
@@ -50,6 +54,19 @@ export function orderCards(
     ordered.push(...normal, ...secret);
   }
   return ordered;
+}
+
+/** 同桌的人和头像。私下发的线索按角色查归谁。 */
+export function useRoleFaces(app: ReturnType<typeof useAppState>) {
+  const mine = app.catalog.mine || app.myRoleId || null;
+  return useMemo(() => {
+    const roleById = new Map<string, Owner>();
+    for (const r of app.catalog.roles ?? []) {
+      const face: ImageSource | null = r.seatImage ? seatImageSource(app.api, r.seatImage) ?? null : null;
+      roleById.set(r.roleId, { id: r.roleId, name: r.displayName, face, mine: r.roleId === mine });
+    }
+    return { roleById, people: [...roleById.values()].map(({ name, face }) => ({ name, face })) };
+  }, [app.api, app.catalog.roles, mine]);
 }
 
 // 只保存编号，不保留跨局的卡片快照。释放后重领同角色也要清空。

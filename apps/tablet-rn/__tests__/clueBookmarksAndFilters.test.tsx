@@ -16,7 +16,6 @@ import type { V2Clue } from '../src/v2/ClueCard';
 import { CluesView, type CluesViewProps } from '../src/v2/CluesView';
 import { ClueCompare, ClueZoom } from '../src/v2/ClueZoom';
 import { V2Provider } from '../src/v2/theme';
-import { TalkView, type TalkViewProps } from '../src/v2-pages/TalkView';
 
 const { createRoot } = require('react-dom/client');
 
@@ -174,12 +173,6 @@ function setupDom() {
   (global as any).window = dom.window;
   (global as any).document = dom.window.document;
   return dom;
-}
-
-function setInputValue(dom: JSDOM, input: HTMLInputElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!;
-  setter.call(input, value);
-  input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
 }
 
 function makeFrame() {
@@ -560,110 +553,6 @@ describe('CluesView 收藏与分面芯片筛选（守卫 C3 与 V1）', () => {
     });
     expect(dom.window.document.querySelector('[data-testid="cards-facet-bar"]')).toBeNull();
     expect(dom.window.document.querySelector('[data-testid="cards-filter-bookmarked"]')).toBeTruthy();
-    act(() => root.unmount());
-  });
-});
-
-describe('ChatCore 附卡抽屉搜索与分面筛选', () => {
-  it('支持关键词、已收藏、回合/人物芯片筛选，且跨筛选保留已选草稿卡最多 3 张', () => {
-    const dom = setupDom();
-    const root = createRoot(dom.window.document.getElementById('root'));
-    const onAttachCardsChange = jest.fn();
-    const indexCards: ClueCard[] = [
-      makeClueCard('c1', '第一轮随身物品-小甲', 1, { inspected: true, inspectedText: '带血袖扣' }),
-      makeClueCard('c2', '第一轮随身物品-小乙', 2, { inspected: false, inspectedText: '未翻开禁搜正文' }),
-      makeClueCard('c3', '第二轮随身物品-小甲', 3, { inspected: true, inspectedText: '列车票根' }),
-      makeClueCard('c4', '第二轮环境线索', 4, { inspected: true, inspectedText: '走廊脚印' }),
-    ];
-    const availableCards: V2Clue[] = [
-      makeV2Clue('c1', '第一轮随身物品-小甲', 1, { opened: true, bookmarked: true }),
-      makeV2Clue('c2', '第一轮随身物品-小乙', 2, { opened: false, bookmarked: false }),
-      makeV2Clue('c3', '第二轮随身物品-小甲', 3, { opened: true, bookmarked: true }),
-      makeV2Clue('c4', '第二轮环境线索', 4, { opened: true, bookmarked: false }),
-    ];
-    const props: TalkViewProps = {
-      frame: makeFrame(),
-      isAdmin: true,
-      online: true,
-      hostBusy: false,
-      playback: 'idle',
-      onTogglePlayback: jest.fn(),
-      onStopPlayback: jest.fn(),
-      hostAvatar: { kind: 'model', vendor: 'codex' },
-      meAvatar: { kind: 'initials', name: '小野可可' },
-      myRoleName: '小野可可',
-      roles: [],
-      messages: [],
-      draft: '',
-      onDraftChange: jest.fn(),
-      attachedCardIds: ['c4'],
-      availableCards,
-      clueIndexCards: indexCards,
-      clueImage: () => null,
-      groupName: groupLabel,
-      onAttachCardsChange,
-      onSend: jest.fn(),
-      voiceState: 'idle',
-      onMicPress: jest.fn(),
-      onRequestHint: jest.fn(),
-      secret: null,
-      onFlipClue: jest.fn(),
-      onToggleClueSeen: jest.fn(),
-      onToggleClueBookmark: jest.fn(),
-      onClueShown: jest.fn(),
-    };
-
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <TalkView {...props} />
-        </V2Provider>,
-      );
-    });
-
-    // 打开更多 -> 附卡抽屉
-    act(() => {
-      (dom.window.document.querySelector('[data-testid="talk-more-btn"]') as HTMLButtonElement).click();
-    });
-    act(() => {
-      (dom.window.document.querySelector('[data-testid="talk-attach-btn"]') as HTMLButtonElement).click();
-    });
-    expect(dom.window.document.querySelector('[data-testid="clue-attach-sheet"]')).toBeTruthy();
-
-    // 1) 点已收藏芯片：只显示 c1、c3，之前已选中的 c4 仍在草稿中
-    act(() => {
-      (dom.window.document.querySelector('[data-testid="clue-picker-filter-bookmarked"]') as HTMLButtonElement).click();
-    });
-    expect(dom.window.document.querySelector('[data-testid="clue-attach-sheet"] [data-testid="grid-card-c1"]')).toBeTruthy();
-    expect(dom.window.document.querySelector('[data-testid="clue-attach-sheet"] [data-testid="grid-card-c3"]')).toBeTruthy();
-    expect(dom.window.document.querySelector('[data-testid="clue-attach-sheet"] [data-testid="grid-card-c2"]')).toBeNull();
-    expect(dom.window.document.querySelector('[data-testid="clue-attach-sheet"] [data-testid="grid-card-c4"]')).toBeNull();
-
-    // 选中 c1 与 c3（加上保留的 c4，共 3 张达到上限）
-    act(() => {
-      (dom.window.document.querySelector('[data-testid="clue-attach-sheet"] [data-testid="grid-card-c1"]') as HTMLButtonElement).click();
-      (dom.window.document.querySelector('[data-testid="clue-attach-sheet"] [data-testid="grid-card-c3"]') as HTMLButtonElement).click();
-    });
-
-    // 2) 搜索未翻开卡的正文，命中为空并可一键清除筛选
-    const input = dom.window.document.querySelector('[data-testid="clue-picker-search-input"]') as HTMLInputElement;
-    act(() => { setInputValue(dom, input, '禁搜正文'); });
-    expect(dom.window.document.querySelector('[data-testid="clue-picker-no-match"]')).toBeTruthy();
-    act(() => {
-      (dom.window.document.querySelector('[data-testid="clue-picker-filter-reset"]') as HTMLButtonElement).click();
-    });
-    expect(dom.window.document.querySelector('[data-testid="clue-attach-sheet"] [data-testid="grid-card-c2"]')).toBeTruthy();
-
-    // 尝试再选 c2 不应超过 MAX_ATTACHED (3)
-    act(() => {
-      (dom.window.document.querySelector('[data-testid="clue-attach-sheet"] [data-testid="grid-card-c2"]') as HTMLButtonElement).click();
-    });
-    // 确认附上
-    act(() => {
-      (dom.window.document.querySelector('[data-testid="clue-picker-confirm"]') as HTMLButtonElement).click();
-    });
-    expect(onAttachCardsChange).toHaveBeenCalledWith(['c4', 'c1', 'c3']);
-
     act(() => root.unmount());
   });
 });

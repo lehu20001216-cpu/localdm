@@ -1,26 +1,10 @@
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
-import { View } from 'react-native';
-import {
-  BOOK_STAGE_UNSEAL_HEIGHT,
-  computeBookStage,
-} from '../src/data/bookLayout';
-import {
-  computeReaderStageLayout,
-  READER_DOTS_BOTTOM_OFFSET,
-  READER_DOTS_HEIGHT,
-  READER_STAGE_BOTTOM_OFFSET,
-  READER_STAGE_UNSEAL_BOTTOM_OFFSET,
-  READER_STAGE_UNSEAL_EXTRA_BOTTOM,
-  READER_STAGE_UNSEAL_HEIGHT,
-} from '../src/utils/readerLayout';
 import type { V2Clue } from '../src/v2/ClueCard';
 import type { Clue } from '../src/v3/clueLayout';
 import { Clues } from '../src/v3/Clues';
 import type { FrameProps } from '../src/v2/Frame';
 import { V2Provider } from '../src/v2/theme';
-import { ChatCore } from '../src/v2-pages/ChatCore';
-import { TalkView } from '../src/v2-pages/TalkView';
 
 const { createRoot } = require('react-dom/client');
 
@@ -52,10 +36,6 @@ function mockFlattenStyle(style: unknown): Record<string, any> {
   return typeof style === 'object' ? (style as Record<string, any>) : {};
 }
 
-function rectsOverlap(a: Rect, b: Rect): boolean {
-  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-}
-
 function readStyle(el: Element | null): Record<string, any> {
   if (!el) return {};
   const raw = el.getAttribute('data-style');
@@ -73,54 +53,6 @@ function num(v: unknown, fallback = 0): number {
 }
 
 /** 根据 RN 绝对定位样式与视口宽高解析真实矩形。 */
-function rectFromAbsStyle(
-  st: Record<string, any>,
-  viewport: { width: number; height: number },
-  fallbackSize?: { width?: number; height?: number },
-): Rect {
-  const left = typeof st.left === 'number' ? st.left : undefined;
-  const right = typeof st.right === 'number' ? st.right : undefined;
-  const top = typeof st.top === 'number' ? st.top : undefined;
-  const bottom = typeof st.bottom === 'number' ? st.bottom : undefined;
-  const w = typeof st.width === 'number' ? st.width : fallbackSize?.width;
-  const h = typeof st.height === 'number' ? st.height : fallbackSize?.height;
-
-  let resolvedLeft = 0;
-  let resolvedWidth = viewport.width;
-  if (left !== undefined && right !== undefined) {
-    resolvedLeft = left;
-    resolvedWidth = viewport.width - left - right;
-  } else if (left !== undefined && w !== undefined) {
-    resolvedLeft = left;
-    resolvedWidth = w;
-  } else if (right !== undefined && w !== undefined) {
-    resolvedWidth = w;
-    resolvedLeft = viewport.width - right - w;
-  }
-
-  let resolvedTop = 0;
-  let resolvedHeight = viewport.height;
-  if (top !== undefined && bottom !== undefined) {
-    resolvedTop = top;
-    resolvedHeight = viewport.height - top - bottom;
-  } else if (top !== undefined && h !== undefined) {
-    resolvedTop = top;
-    resolvedHeight = h;
-  } else if (bottom !== undefined && h !== undefined) {
-    resolvedHeight = h;
-    resolvedTop = viewport.height - bottom - h;
-  }
-
-  return {
-    left: resolvedLeft,
-    top: resolvedTop,
-    right: resolvedLeft + resolvedWidth,
-    bottom: resolvedTop + resolvedHeight,
-    width: resolvedWidth,
-    height: resolvedHeight,
-  };
-}
-
 jest.mock('@react-native-masked-view/masked-view', () => {
   const React = require('react');
   return {
@@ -471,125 +403,4 @@ describe('平板端全页面防重叠几何回归测试', () => {
     }
   });
 
-  describe('4. 对话页与私聊页（含顶部悬浮胶囊、管理员提示条、离线顶栏与键盘弹起）', () => {
-    const commonChatProps = {
-      frame: BASE_FRAME,
-      isAdmin: false,
-      online: true,
-      hostBusy: false,
-      playback: 'idle' as const,
-      onTogglePlayback: () => {},
-      onStopPlayback: () => {},
-      hostAvatar: { kind: 'initials' as const, name: '主持' },
-      meAvatar: { kind: 'initials' as const, name: '林' },
-      roles: [{ id: 'r1', name: '林疏桐', avatar: { kind: 'initials' as const, name: '林' } }],
-      messages: [
-        { id: 'm1', kind: 'me' as const, showHeader: true, text: '第一条消息' },
-        { id: 'm2', kind: 'host' as const, showHeader: true, isLatest: true, text: '主持人回复最后一条消息' },
-      ],
-      draft: '',
-      onDraftChange: () => {},
-      attachedCardIds: [] as string[],
-      availableCards: [] as V2Clue[],
-      clueImage: () => null,
-      groupName: (g: string) => g,
-      onAttachCardsChange: () => {},
-      onSend: () => {},
-      voiceState: 'idle' as const,
-      onMicPress: () => {},
-      onFlipClue: () => {},
-      onToggleClueSeen: () => {},
-      onClueShown: () => {},
-    };
-
-    for (const vp of VIEWPORTS) {
-      it.skip(`${vp.name}: 公聊页（含顶部下载胶囊与管理员条）消息列表与顶栏/胶囊/底部输入区/底栏零重叠`, () => {
-        mockWindow = { width: vp.width, height: vp.height };
-        mockInsets = vp.insets;
-        const dt = Math.max(0, vp.insets.top - 12);
-
-        renderInV2(
-          <TalkView
-            {...commonChatProps}
-            onRequestHint={() => {}}
-            secret={null}
-            adminNotice
-            downloadBanner={{ state: 'downloading', progress: 0.6 }}
-          />,
-        );
-
-        const bannerRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="v3-now"]')), vp, { height: 50 });
-        const navRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="v3-rail"]')), vp);
-        const listRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="chat-list-frame"]')), vp);
-        const dockStyle = readStyle(container.querySelector('[data-testid="chat-bottom-dock"]'));
-        // chat-bottom-dock 为 pointerEvents="box-none" 容器，可视输入区（输入栏 60px + 状态浮条至 124px）贴底停靠在 bottom = dockStyle.bottom
-        const dockBottomY = vp.height - num(dockStyle.bottom);
-        const dockVisibleRect: Rect = {
-          left: 0,
-          right: vp.width,
-          top: dockBottomY - 124,
-          bottom: dockBottomY,
-          width: vp.width,
-          height: 124,
-        };
-
-        // 顶部下载胶囊 bottom = 72 + dt + 46 = 118 + dt
-        expect(listRect.top).toBeGreaterThanOrEqual(bannerRect.bottom);
-        expect(listRect.top).toBeGreaterThanOrEqual(118 + dt);
-        expect(rectsOverlap(listRect, bannerRect)).toBe(false);
-        expect(rectsOverlap(listRect, dockVisibleRect)).toBe(false);
-        expect(listRect.bottom).toBeLessThanOrEqual(dockVisibleRect.top);
-        expect(rectsOverlap(dockVisibleRect, navRect)).toBe(false);
-        expect(dockVisibleRect.bottom).toBeLessThanOrEqual(navRect.top);
-      });
-
-      it(`${vp.name}: 私聊页（离线副标题 + topOverlay 悬浮胶囊 + 键盘弹起）零重叠`, () => {
-        mockWindow = { width: vp.width, height: vp.height };
-        mockInsets = vp.insets;
-        mockKeyboardInset = 320;
-        const dt = Math.max(0, vp.insets.top - 12);
-
-        renderInV2(
-          <ChatCore
-            {...commonChatProps}
-            section="whisper"
-            roles={[]}
-            allowHints={false}
-            advanceProposal={null}
-            privateSubtitle="仅你可见"
-            frame={{ ...BASE_FRAME, network: 'offline' }}
-            online={false}
-            topOverlay={
-              <View
-                testID="whisper-top-overlay"
-                style={{ position: 'absolute', top: 74 + dt, left: 24, right: 24, height: 46 }}
-              />
-            }
-          />,
-        );
-
-        const topOverlayEl = container.querySelector('[data-testid="whisper-top-overlay"]');
-        expect(topOverlayEl).not.toBeNull();
-        const topOverlayRect = rectFromAbsStyle(readStyle(topOverlayEl), vp);
-        const listRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="chat-list-frame"]')), vp);
-        const dockStyle = readStyle(container.querySelector('[data-testid="chat-bottom-dock"]'));
-        const dockBottomY = vp.height - num(dockStyle.bottom);
-        const dockVisibleRect: Rect = {
-          left: 0,
-          right: vp.width,
-          top: dockBottomY - 124,
-          bottom: dockBottomY,
-          width: vp.width,
-          height: 124,
-        };
-
-        // 私聊离线副标题（+34）+ topOverlay 悬浮胶囊（+56）：chTop = 66 + dt + 34 + 56 = 156 + dt >= topOverlay.bottom (120 + dt)
-        expect(listRect.top).toBeGreaterThanOrEqual(topOverlayRect.bottom);
-        expect(listRect.top).toBeGreaterThanOrEqual(156 + dt);
-        expect(rectsOverlap(listRect, topOverlayRect)).toBe(false);
-        expect(rectsOverlap(listRect, dockVisibleRect)).toBe(false);
-        expect(listRect.bottom).toBeLessThanOrEqual(dockVisibleRect.top);
-      });
-    }
-  });
 });
