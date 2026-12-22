@@ -14,6 +14,15 @@ let mockTheme: Record<string, any>;
 let lastPanHandlers: Record<string, (...args: any[]) => any> = {};
 let seatWallpaperHookCalls = 0;
 
+jest.mock('expo-audio', () => ({
+  createAudioPlayer: jest.fn(() => ({ play: jest.fn(), pause: jest.fn(), seekTo: jest.fn(), remove: jest.fn() })),
+  setAudioModeAsync: jest.fn(async () => {}),
+}));
+jest.mock('@shopify/react-native-skia', () => ({
+  Canvas: () => null,
+  Picture: () => null,
+  Skia: { PictureRecorder: jest.fn(), Paint: jest.fn(), Path: { Make: jest.fn() } },
+}));
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
 jest.mock('../src/theme/ThemeContext', () => ({ useTheme: () => mockTheme }));
 jest.mock('../src/screens/CardTitle', () => require('../src/screens/CardTitle.web'));
@@ -81,7 +90,7 @@ jest.mock('../src/screens/ReaderScreen', () => ({
   ReaderScreen: ({ mode, renderFrame }: { mode: 'role' | 'manual'; renderFrame?: (b: any) => React.ReactNode }) =>
     renderFrame ? renderFrame({
       pageKind: mode === 'role' ? 'role' : 'handbook',
-      stage: null, displayPage: 1, pageCount: 3, cover: null, hasCover: false,
+      displayPage: 1, pageCount: 3, cover: null, hasCover: false,
       onNavigate: () => {}, onUnseal: () => {}, jumpOpen: false, onJump: () => {},
       penOpen: false, onPen: () => {}, onSpread: () => {}, tip: null, dismiss: () => {},
     }) : null,
@@ -151,7 +160,7 @@ jest.mock('react-native-gesture-handler', () => {
     const obj: Record<string, unknown> = {};
     for (const k of [
       'enabled', 'minDistance', 'activeOffsetX', 'activeOffsetY', 'failOffsetX', 'failOffsetY',
-      'maxPointers', 'onTouchesDown', 'maxDuration', 'onBegin', 'onStart', 'onUpdate', 'onEnd', 'onFinalize',
+      'maxPointers', 'onTouchesDown', 'maxDuration', 'maxDistance', 'numberOfTaps', 'onBegin', 'onStart', 'onUpdate', 'onEnd', 'onFinalize',
     ]) {
       obj[k] = (fn?: (...args: any[]) => any) => {
         if (isPan && typeof fn === 'function') {
@@ -172,6 +181,7 @@ jest.mock('react-native-gesture-handler', () => {
       LongPress: () => chain(false),
       Simultaneous: () => ({}),
       Exclusive: () => ({}),
+      Race: () => ({}),
     },
   };
 });
@@ -191,10 +201,11 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, Text: AnimatedView, createAnimatedComponent: (c: unknown) => c },
-    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}), ease: () => ({}) },
+    Easing: { bezier: () => ({}), inOut: () => ({}), out: () => ({}), in: () => ({}), cubic: () => 0, quad: () => 0, linear: () => ({}), ease: () => ({}) },
     ReduceMotion: { Never: 'never', System: 'system', Always: 'always' },
     Extrapolation: { CLAMP: 'clamp' },
     useSharedValue: (v: number) => React.useRef({ value: v }).current,
+    useDerivedValue: (fn: () => unknown) => ({ value: typeof fn === 'function' ? fn() : 0 }),
     useAnimatedStyle: () => ({}),
     useAnimatedProps: () => ({}),
     useAnimatedReaction: () => {},
@@ -746,7 +757,7 @@ describe('Wave 2：Shell 消除 V1 弹层回退，全面接入 V2 弹窗与 Phas
     });
     await act(async () => root.render(<Shell />));
 
-    expect(container.querySelector('[data-testid="reading-settings-modal"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="settings"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="role-seat-modal"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="phase-drawer-overlay"]')).not.toBeNull();
   }));
@@ -765,12 +776,6 @@ describe('Wave 2：Shell 消除 V1 弹层回退，全面接入 V2 弹窗与 Phas
     const backdrop = () => container.querySelector('[data-testid="ambient-backdrop"]');
     expect(backdrop()?.getAttribute('data-wallpaper-uri')).toBe('');
 
-    const moreToggle = container.querySelector<HTMLButtonElement>('[data-testid="rset-more-toggle"]');
-    expect(moreToggle).not.toBeNull();
-    await act(async () => {
-      moreToggle!.click();
-    });
-
     const pickBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('选照片'));
     expect(pickBtn).toBeDefined();
     await act(async () => {
@@ -778,7 +783,7 @@ describe('Wave 2：Shell 消除 V1 弹层回退，全面接入 V2 弹窗与 Phas
     });
     expect(backdrop()?.getAttribute('data-wallpaper-uri')).toBe('file:///custom-wallpaper.jpg');
 
-    const resetBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('恢复默认'));
+    const resetBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('用回原来的'));
     expect(resetBtn).toBeDefined();
     await act(async () => {
       resetBtn!.click();
@@ -864,7 +869,7 @@ describe('Wave 2：Shell 消除 V1 弹层回退，全面接入 V2 弹窗与 Phas
       {
         label: 'readingSheetOpen',
         flags: { roleSheetOpen: false, readingSheetOpen: true, phaseSheetOpen: false },
-        overlayTestId: 'reading-settings-modal',
+        overlayTestId: 'settings',
         expectBackdropDim: false,
       },
       {
@@ -940,7 +945,7 @@ describe('Wave 2：Waiting / Lobby / Download / ReaderPort / ChatPort 容器接�
 
     const setBtn = container.querySelector<HTMLButtonElement>('[data-testid="waiting-settings-btn"]')!;
     await act(async () => setBtn.click());
-    expect(container.querySelector('[data-testid="reading-settings-modal"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="settings"]')).not.toBeNull();
   }));
 
   test('LobbyScreen A1 权限区分：非管理员隐藏按住选定圆钮，管理员按住选定触发开本', withDom(async (container, root) => {
@@ -966,7 +971,7 @@ describe('Wave 2：Waiting / Lobby / Download / ReaderPort / ChatPort 容器接�
     expect(mockApp.skipDownload).not.toHaveBeenCalled();
 
     await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="download-settings-btn"]')!.click());
-    expect(container.querySelector('[data-testid="reading-settings-modal"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="settings"]')).not.toBeNull();
   }));
 
   test('ReaderPort 离线点环节仍打开只读 PhaseDrawer 并触发 refreshNow，手册支持切换真相（V1）', withDom(async (container, root) => {
@@ -983,9 +988,11 @@ describe('Wave 2：Waiting / Lobby / Download / ReaderPort / ChatPort 容器接�
             onClose: jest.fn(), onShare: jest.fn(), onExportAll: jest.fn(), onRetry: jest.fn(),
           }}
           pages={{
-            pageKind: 'handbook', stage: null, displayPage: 1, pageCount: 2, cover: null, hasCover: false,
-            onNavigate: jest.fn(), onUnseal: jest.fn(), jumpOpen: false, onJump: jest.fn(),
-            penOpen: false, onPen: jest.fn(), onSpread: jest.fn(), tip: null, dismiss: jest.fn(),
+            pageKind: 'handbook', scopeKey: 'test:handbook', displayPage: 1, pageCount: 2, openedPages: 2,
+            cover: null, hasCover: false, pageAspectRatio: 1 / 1.414,
+            onNavigate: jest.fn(), onOpen: jest.fn(), stop: null, opening: false, meteorPage: null, flash: null,
+            jumpOpen: false, onJump: jest.fn(), penOpen: false, onPen: jest.fn(),
+            tip: null, showTip: jest.fn(), dismiss: jest.fn(),
           }}
         />
       </V2Screen>,

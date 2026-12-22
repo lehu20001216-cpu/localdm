@@ -1,4 +1,5 @@
 import { samePalette } from '../../../../design/tokens/runtimePalette';
+import { setUserMotionEnabled } from '../theme/motion';
 import * as Haptics from 'expo-haptics';
 import { Platform } from 'react-native';
 import {
@@ -1022,9 +1023,25 @@ export class AppState {
   night: NightMode = 'dim';
   themePref: ThemeModePref = 'dark';
   glassStyle: GlassStylePref = 'regular';
-  readingLayout: 'orig' | 'fit' | 'spread' = 'orig';
-  paperTone: 'orig' | 'eye' | 'dark' = 'orig';
+  readingLayout: 'orig' | 'fit' | 'spread' | 'one' = 'orig';
+  paperTone: 'orig' | 'eye' | 'soft' | 'dark' | 'night' = 'orig';
+  paperToneExplicit = false;
   flipMode: 'slide' | 'tap' = 'slide';
+  trimMargins = true;
+  turnMode: 'book' | 'swap' = 'book';
+  tapToFlip = false;
+  motionEnabled = true;
+
+  resolvePaperTone(isDark: boolean): 'orig' | 'eye' | 'soft' | 'night' {
+    if (this.paperTone === 'dark' || this.paperTone === 'night') return 'night';
+    if (this.paperTone === 'eye') return 'eye';
+    if (this.paperTone === 'soft') return 'soft';
+    return isDark && !this.paperToneExplicit ? 'soft' : 'orig';
+  }
+
+  get preferTwoPages(): boolean {
+    return this.readingLayout !== 'one' && this.readingLayout !== 'fit';
+  }
 
   private _connectionHealth: ConnectionHealth = 'online';
   consecutiveControlFailures = 0;
@@ -1829,19 +1846,59 @@ export class AppState {
         this.glassStyle = glass;
       }
       const readingLayout = await getPref('localdm.readingLayout');
-      if (readingLayout === 'orig' || readingLayout === 'fit' || readingLayout === 'spread') {
-        this.readingLayout = readingLayout;
+      if (readingLayout === 'one' || readingLayout === 'fit') {
+        this.readingLayout = 'one';
+      } else if (readingLayout === 'spread' || readingLayout === 'orig') {
+        this.readingLayout = 'spread';
       } else {
         this.readingLayout = 'orig';
       }
       const paperTone = await getPref('localdm.paperTone');
-      if (paperTone === 'orig' || paperTone === 'eye' || paperTone === 'dark') {
+      const paperToneV3 = await getPref('localdm.paperToneV3');
+      if (paperTone === 'dark' || paperTone === 'night') {
+        this.paperTone = 'night';
+        this.paperToneExplicit = true;
+      } else if (paperTone === 'soft' || paperTone === 'eye') {
         this.paperTone = paperTone;
+        this.paperToneExplicit = true;
+      } else if (paperTone === 'orig') {
+        if (paperToneV3 === '1') {
+          this.paperTone = 'orig';
+          this.paperToneExplicit = true;
+        } else {
+          this.paperTone = this.themePref === 'light' ? 'orig' : 'soft';
+          this.paperToneExplicit = this.themePref === 'light';
+        }
       }
       const flipMode = await getPref('localdm.flipMode');
       if (flipMode === 'slide' || flipMode === 'tap') {
         this.flipMode = flipMode;
       }
+      const tapToFlipPref = await getPref('localdm.tapToFlip');
+      if (tapToFlipPref === 'true') {
+        this.tapToFlip = true;
+      } else if (tapToFlipPref === 'false') {
+        this.tapToFlip = false;
+      } else {
+        this.tapToFlip = this.flipMode === 'tap';
+      }
+      const trimPref = await getPref('localdm.trimMargins');
+      if (trimPref === 'false') {
+        this.trimMargins = false;
+      } else if (trimPref === 'true') {
+        this.trimMargins = true;
+      }
+      const turnPref = await getPref('localdm.turnMode');
+      if (turnPref === 'book' || turnPref === 'swap') {
+        this.turnMode = turnPref;
+      }
+      const motionPref = await getPref('localdm.motionEnabled');
+      if (motionPref === 'false') {
+        this.motionEnabled = false;
+      } else if (motionPref === 'true') {
+        this.motionEnabled = true;
+      }
+      setUserMotionEnabled(this.motionEnabled);
     } catch {
       // ignore
     }
@@ -4509,21 +4566,59 @@ export class AppState {
     this.notify();
   }
 
-  setReadingLayout(layout: 'orig' | 'fit' | 'spread'): void {
+  setReadingLayout(layout: 'orig' | 'fit' | 'spread' | 'one'): void {
     this.readingLayout = layout;
     if (!this.showDemoMode) void setPref('localdm.readingLayout', layout);
     this.notify();
   }
 
-  setPaperTone(tone: 'orig' | 'eye' | 'dark'): void {
-    this.paperTone = tone;
-    if (!this.showDemoMode) void setPref('localdm.paperTone', tone);
+  setPaperTone(tone: 'orig' | 'eye' | 'soft' | 'dark' | 'night'): void {
+    const normalized = tone === 'dark' ? 'night' : tone;
+    this.paperTone = normalized;
+    this.paperToneExplicit = true;
+    if (!this.showDemoMode) {
+      void setPref('localdm.paperTone', normalized);
+      void setPref('localdm.paperToneV3', '1');
+    }
     this.notify();
   }
 
   setFlipMode(mode: 'slide' | 'tap'): void {
     this.flipMode = mode;
-    if (!this.showDemoMode) void setPref('localdm.flipMode', mode);
+    this.tapToFlip = mode === 'tap';
+    if (!this.showDemoMode) {
+      void setPref('localdm.flipMode', mode);
+      void setPref('localdm.tapToFlip', String(this.tapToFlip));
+    }
+    this.notify();
+  }
+
+  setTrimMargins(enabled: boolean): void {
+    this.trimMargins = enabled;
+    if (!this.showDemoMode) void setPref('localdm.trimMargins', String(enabled));
+    this.notify();
+  }
+
+  setTurnMode(mode: 'book' | 'swap'): void {
+    this.turnMode = mode;
+    if (!this.showDemoMode) void setPref('localdm.turnMode', mode);
+    this.notify();
+  }
+
+  setTapToFlip(enabled: boolean): void {
+    this.tapToFlip = enabled;
+    this.flipMode = enabled ? 'tap' : 'slide';
+    if (!this.showDemoMode) {
+      void setPref('localdm.tapToFlip', String(enabled));
+      void setPref('localdm.flipMode', this.flipMode);
+    }
+    this.notify();
+  }
+
+  setMotionEnabled(enabled: boolean): void {
+    this.motionEnabled = enabled;
+    setUserMotionEnabled(enabled);
+    if (!this.showDemoMode) void setPref('localdm.motionEnabled', String(enabled));
     this.notify();
   }
 
@@ -4578,7 +4673,14 @@ export class AppState {
     this.glassStyle = 'regular';
     this.readingLayout = 'orig';
     this.paperTone = 'orig';
+    this.paperToneExplicit = false;
     this.flipMode = 'slide';
+    this.trimMargins = true;
+    this.turnMode = 'book';
+    this.tapToFlip = false;
+    this.motionEnabled = true;
+    setUserMotionEnabled(true);
+    this.fingerWriting = false;
     this.personalBoardOpen = false;
     this.readerPenOpen = false;
     this.readerJumpOpen = false;

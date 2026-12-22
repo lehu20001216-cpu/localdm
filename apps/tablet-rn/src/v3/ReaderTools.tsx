@@ -6,10 +6,10 @@ import { V2_PEN } from '../v2/theme';
 import { Button, Dialog, Hold, Icon, IconButton, Panel, Seg, Switch, T, Tap, TextTap, type IconName } from './kit';
 import { HEI, MARK, useV3 } from './theme';
 
-function Field({ style, ...rest }: V2TextInputProps) {
+export function Field({ style, ...rest }: V2TextInputProps) {
   const { c } = useV3();
   return <V2TextInput placeholderTextColor={c.fg3} focusRingColor={MARK} focusRingRadius={14} {...rest}
-    style={[{ flex: 1, minHeight: 50, paddingHorizontal: 16, fontFamily: HEI, fontSize: 17, color: c.fg }, style]} />;
+    style={[{ flex: 1, minWidth: 0, minHeight: 50, paddingHorizontal: 16, fontFamily: HEI, fontSize: 17, color: c.fg }, style]} />;
 }
 
 // ---------- 跳页 ----------
@@ -225,7 +225,7 @@ export function PenBar(p: PenProps) {
 }
 
 // ---------- 便签 ----------
-export interface Note { id: string; num: number; text: string; phase?: string | null }
+export interface Note { id: string; num: number; text: string; phase?: string | null; /** 截下来的那一块 */ image?: string | null }
 export interface NotesProps {
   notes: readonly Note[];
   /** 新写的记在哪一页，还没翻到正文就是 null */
@@ -250,9 +250,10 @@ export function Notes({ visible, onClose, onPick, notes, num, draft, onDraft, on
     )}>
       {list.length ? list.map(n => (
         <View key={n.id} style={[styles.row, { borderTopWidth: 1, borderColor: c.ln }]}>
-          <Tap testID={`note-${n.id}`} accessibilityLabel={`第 ${n.num} 页，${n.text}`} accessibilityHint="去这一页" onPress={() => onPick(n.num)} style={{ flex: 1, paddingVertical: 16 }}>
+          <Tap testID={`note-${n.id}`} accessibilityLabel={`第 ${n.num} 页，${n.text || '截下来的图'}`} accessibilityHint="去这一页" onPress={() => onPick(n.num)} style={{ flex: 1, paddingVertical: 16 }}>
             <T size={14} dim={3}>{`第 ${n.num} 页${n.phase ? `，${n.phase}` : ''}`}</T>
-            <T song size={20} style={{ marginTop: 4, lineHeight: 31 }}>{n.text}</T>
+            {!!n.image && <Image source={{ uri: n.image }} contentFit="contain" contentPosition="left" style={{ height: 120, marginTop: 10 }} />}
+            {!!n.text && <T song size={20} style={{ marginTop: 4, lineHeight: 31 }}>{n.text}</T>}
           </Tap>
           <IconButton testID={`note-remove-${n.id}`} icon="trash" label="删掉这条便签" onPress={() => onRemove(n.id)} />
         </View>

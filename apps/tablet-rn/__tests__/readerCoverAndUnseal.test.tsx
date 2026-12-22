@@ -633,7 +633,7 @@ describe('角色封面独立可返回与未拆封透明度/模糊还原', () => 
       root.render(React.createElement(ReaderScreen, { mode: 'role', renderFrame }));
     });
     await act(async () => {
-      latestBinding.onUnseal(2);
+      latestBinding.onOpen(2);
     });
     expect(offlineOpenPage).toHaveBeenCalledWith(2, expect.any(Function), expect.any(Function));
     expect(container.querySelector('[data-testid="v2-toast"]')?.textContent).toContain('离线');
@@ -645,7 +645,7 @@ describe('角色封面独立可返回与未拆封透明度/模糊还原', () => 
       root.render(React.createElement(ReaderScreen, { mode: 'role', renderFrame }));
     });
     await act(async () => {
-      latestBinding.onUnseal(2);
+      latestBinding.onOpen(2);
     });
     expect(container.querySelector('[data-testid="v2-toast"]')?.textContent).toContain('重新长按');
 
@@ -667,7 +667,7 @@ describe('角色封面独立可返回与未拆封透明度/模糊还原', () => 
     expect(container.querySelector('[data-testid="v2-toast"]')).toBeNull();
 
     await act(async () => {
-      latestBinding.onUnseal(2);
+      latestBinding.onOpen(2);
     });
     await act(async () => {
       triggerRejected?.();
@@ -676,7 +676,7 @@ describe('角色封面独立可返回与未拆封透明度/模糊还原', () => 
 
     // 4. 正常确认 -> 翻到目标页
     await act(async () => {
-      latestBinding.onUnseal(2);
+      latestBinding.onOpen(2);
     });
     await act(async () => {
       mockApp.openedPages = 2;
@@ -695,7 +695,7 @@ describe('角色封面独立可返回与未拆封透明度/模糊还原', () => 
       root.render(React.createElement(ReaderScreen, { mode: 'role', renderFrame }));
     });
     await act(async () => {
-      latestBinding.onUnseal(3);
+      latestBinding.onOpen(3);
     });
     await act(async () => {
       root.unmount();

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector, PointerType } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { type KeyDownEventLike, webKeyProps } from '../v2/kit';
@@ -47,6 +47,8 @@ export interface FlipBookProps {
   live?: React.ReactNode;
   /** 正在用手指写字时关掉手势 */
   enabled?: boolean;
+  /** 拿着笔时鼠标也是用来写的，不翻页 */
+  mouseWrites?: boolean;
   /** 点左右边缘翻页 */
   tapToFlip?: boolean;
   /** 直接换页，不要翻的动作 */
@@ -57,7 +59,7 @@ export interface FlipBookProps {
   onZoom?: (index: number, x: number, y: number) => void;
 }
 
-export function FlipBook({ count, index, onIndex, two, page, renderPage, last = count - 1, live, enabled = true, tapToFlip = false, swap = false, night = false, onZoom }: FlipBookProps) {
+export function FlipBook({ count, index, onIndex, two, page, renderPage, last = count - 1, live, enabled = true, mouseWrites = false, tapToFlip = false, swap = false, night = false, onZoom }: FlipBookProps) {
   const reduced = useV3().reduced || swap;
   const { width: W, height: H } = page;
   const spread = spreadOf(Math.min(index, last), two);
@@ -148,7 +150,7 @@ export function FlipBook({ count, index, onIndex, two, page, renderPage, last = 
       .onTouchesDown((e, manager) => {
         'worklet';
         // 笔随时能写，不翻页
-        if (e.pointerType === PointerType.STYLUS) manager.fail();
+        if (e.pointerType === PointerType.STYLUS || (mouseWrites && e.pointerType === PointerType.MOUSE)) manager.fail();
       })
       .onStart(() => {
         'worklet';
@@ -205,7 +207,7 @@ export function FlipBook({ count, index, onIndex, two, page, renderPage, last = 
       if (ok && (at < 0.28 || at > 0.72)) step(at > 0.5);
     });
     return Gesture.Race(pan, Gesture.Exclusive(twice, once));
-  }, [H, W, count, drag, enabled, fly, leafFor, letGo, pose, step, tapToFlip, two, zoom]);
+  }, [H, W, count, drag, enabled, fly, leafFor, letGo, mouseWrites, pose, step, tapToFlip, two, zoom]);
 
   /** 从书边起手拖完，松手时按钮也会收到一次点击，不能再多翻一页 */
   const press = (forward: boolean) => { if (Date.now() - letGo.value > 350) step(forward); };
@@ -270,14 +272,19 @@ function Edge({ width, night }: { width: number; night: boolean }) {
   );
 }
 
+const WEB = Platform.OS === 'web';
+
 interface SheetProps { pose: SharedValue<Pose>; leaf: number; back?: boolean; /** 落定后露在最上面的那一面，只有它能点 */ top: boolean; x: number; width: number; height: number; children: React.ReactNode }
 
 /** 一张纸的一面。里面拍成图片，外面只转角度、改影子浓淡。 */
 function Sheet({ pose, leaf, back = false, top, x, width, height, children }: SheetProps) {
   const turn = useAnimatedStyle(() => {
     const a = angleOf(pose.value, leaf);
+    const shown = back === a > 90;
     return {
-      opacity: back === a > 90 ? 1 : 0,
+      opacity: shown ? 1 : 0,
+      // 网页上 pointerEvents 管不到图片里层，翻过去的那面看不见也会挡住点击
+      ...(WEB ? { visibility: shown ? 'visible' : 'hidden' } : null),
       transform: [{ perspective: DEPTH }, { rotateY: `${back ? 180 - a : -a}deg` }],
     };
   });

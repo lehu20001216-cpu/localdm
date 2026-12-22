@@ -234,7 +234,7 @@ describe('WhisperChannel 平板私聊', () => {
     await Promise.resolve();
 
     expect(await getPref('localdm.readingLayout')).toBe('spread');
-    expect(await getPref('localdm.paperTone')).toBe('dark');
+    expect(await getPref('localdm.paperTone')).toBe('night');
     expect(await getPref('localdm.flipMode')).toBe('tap');
 
     // Demo mode must not overwrite persisted preferences
@@ -244,14 +244,14 @@ describe('WhisperChannel 平板私聊', () => {
     state.setFlipMode('slide');
     await Promise.resolve();
     expect(await getPref('localdm.readingLayout')).toBe('spread');
-    expect(await getPref('localdm.paperTone')).toBe('dark');
+    expect(await getPref('localdm.paperTone')).toBe('night');
     expect(await getPref('localdm.flipMode')).toBe('tap');
 
     // Hydrate into a fresh AppState instance
     const reloaded = new AppState();
     await reloaded.loadLocalPrefs();
     expect(reloaded.readingLayout).toBe('spread');
-    expect(reloaded.paperTone).toBe('dark');
+    expect(reloaded.paperTone).toBe('night');
     expect(reloaded.flipMode).toBe('tap');
 
     // Invalid stored values fall back to defaults

@@ -60,10 +60,16 @@ jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
 jest.mock('expo-linear-gradient', () => ({
   LinearGradient: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
-jest.mock('react-native-gesture-handler', () => ({
-  GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
-  Gesture: { Pan: () => ({ onUpdate: () => ({ onEnd: () => ({}) }) }) },
-}));
+jest.mock('react-native-gesture-handler', () => {
+  const chain = (): unknown => {
+    const proxy: unknown = new Proxy({}, { get: () => () => proxy });
+    return proxy;
+  };
+  return {
+    GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
+    Gesture: { Pan: chain, Pinch: chain, Tap: chain, LongPress: chain, Simultaneous: chain, Exclusive: chain, Race: chain },
+  };
+});
 jest.mock('@react-native-masked-view/masked-view', () => ({
   __esModule: true,
   default: ({ children }: { children?: React.ReactNode }) => children ?? null,
@@ -74,11 +80,18 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, createAnimatedComponent: (c: unknown) => c },
-    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
+    Easing: { bezier: () => ({}), inOut: () => ({}), out: () => ({}), cubic: () => ({}), linear: () => ({}) },
+    ReduceMotion: { Never: 'never', System: 'system', Always: 'always' },
+    Extrapolation: { CLAMP: 'clamp' },
+    runOnJS: (fn: unknown) => fn,
     useSharedValue: (v: number) => ({ value: v }),
+    useDerivedValue: (f: () => unknown) => ({ value: f() }),
     useAnimatedStyle: () => ({}),
+    useAnimatedReaction: () => {},
+    cancelAnimation: () => {},
     withTiming: (v: number) => v,
     withSpring: (v: number) => v,
+    withDelay: (_d: number, v: number) => v,
     withRepeat: (v: number) => v,
     withSequence: (v: number) => v,
   };
@@ -293,14 +306,14 @@ test('底部胶囊在已认领角色时在对话右侧显示「私聊」，未�
 
   const tabTexts = Array.from(container.querySelectorAll('button')).map((b) => b.textContent?.trim());
   const talkIdx = tabTexts.indexOf('对话');
-  const whisperIdx = tabTexts.indexOf('私聊');
+  const whisperIdx = tabTexts.indexOf('只给主持人');
   expect(talkIdx).toBeGreaterThan(-1);
   expect(whisperIdx).toBe(talkIdx + 1);
   expect(container.textContent).toContain('私聊 · 主持人');
   expect(container.textContent).toContain('仅你可见');
   expect(container.textContent).not.toContain('正在重新确认阅读授权');
 
-  const whisperBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === '私聊')!;
+  const whisperBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === '只给主持人')!;
   await act(async () => {
     whisperBtn.click();
   });
@@ -314,7 +327,7 @@ test('底部胶囊在已认领角色时在对话右侧显示「私聊」，未�
   await act(async () => {
     root.render(<Shell />);
   });
-  expect(Array.from(container.querySelectorAll('button')).map((b) => b.textContent?.trim())).not.toContain('私聊');
+  expect(Array.from(container.querySelectorAll('button')).map((b) => b.textContent?.trim())).not.toContain('只给主持人');
   expect(container.textContent).toContain('TalkStage');
 }));
 

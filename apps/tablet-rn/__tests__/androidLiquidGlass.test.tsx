@@ -205,7 +205,6 @@ import { V2Provider } from '../src/v2/theme';
 import { Capsule } from '../src/v2/kit';
 import { BackdropBlur } from '../src/v2-pages/kitExtra';
 import { ClueZoom } from '../src/v2/ClueZoom';
-import { PenToolbar } from '../src/v2-pages/PenToolbar';
 
 const { AndroidLiquidGlass: NoopGlass } = jest.requireActual('../src/components/AndroidLiquidGlass.tsx');
 
@@ -371,7 +370,7 @@ describe('Android Skia Liquid Glass (0kzh/glisse recipe)', () => {
     expect(container.innerHTML).toBe('');
   }));
 
-  test('v2 Capsule, BackdropBlur, ClueZoom Veil, and PenToolbar use Skia glass on Android and never BlurView', withDom(async (container, root) => {
+  test('v2 Capsule, BackdropBlur, and ClueZoom Veil use Skia glass on Android and never BlurView', withDom(async (container, root) => {
     mockPlatformOS = 'android';
     const sampleClue = {
       id: 'c1',
@@ -390,17 +389,6 @@ describe('Android Skia Liquid Glass (0kzh/glisse recipe)', () => {
         <V2Provider dark glass="regular" reduced={false}>
           <Capsule><span>cap</span></Capsule>
           <BackdropBlur opacity={0.6} blurPx={12} />
-          <PenToolbar
-            visible
-            tool="pen"
-            color="#121715"
-            canUndo={false}
-            canRedo={false}
-            onChangeTool={jest.fn()}
-            onChangeColor={jest.fn()}
-            onUndo={jest.fn()}
-            onRedo={jest.fn()}
-          />
           <ClueZoom
             album={[sampleClue]}
             index={0}
@@ -423,7 +411,7 @@ describe('Android Skia Liquid Glass (0kzh/glisse recipe)', () => {
     expect(container.querySelector('[data-testid="expo-blur-view"]')).toBeNull();
     expect(container.querySelector('[data-testid="skia-canvas"]')).toBeNull();
     await fireAllLayouts(320, 64);
-    expect(container.querySelectorAll('[data-testid="skia-canvas"]').length).toBeGreaterThanOrEqual(4);
+    expect(container.querySelectorAll('[data-testid="skia-canvas"]').length).toBeGreaterThanOrEqual(3);
   }));
 
   test('iOS paths remain completely untouched (GlassView & BlurView)', withDom(async (container, root) => {

@@ -1,14 +1,12 @@
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
 import { HoldButton } from '../src/components/HoldButton';
-import { PensBar } from '../src/components/PensBar';
 import { ThemeProvider } from '../src/theme/ThemeContext';
 import { ClueCompare, ClueZoom } from '../src/v2/ClueZoom';
 import { type V2Clue } from '../src/v2/ClueCard';
 import { HoldDial } from '../src/v2/kit';
 import { V2Provider } from '../src/v2/theme';
 import { HoldIconButton, HoldRingInline, HoldUnderlineText, PageDots } from '../src/v2-pages/kitExtra';
-import { ReaderView, type ReaderViewProps } from '../src/v2-pages/ReaderView';
 
 const { createRoot } = require('react-dom/client');
 
@@ -456,87 +454,6 @@ describe('Hold controls keyboard & single-pointer two-step parity', () => {
 
     unmount();
   });
-
-  test('ReaderView sealed page supports keyboard Enter/Space/Escape and single-pointer two-step unseal without double firing on hold', () => {
-    const onUnsealPage = jest.fn();
-    const props: ReaderViewProps = {
-      frame: {
-        seat: { name: '张三', avatar: null, admin: false },
-        phase: { number: 1, name: '第一幕' },
-        network: 'online',
-        fresh: [],
-        onSection: jest.fn(),
-        onSeat: jest.fn(),
-        onPhase: jest.fn(),
-        onSettings: jest.fn(),
-        onDevices: jest.fn(),
-        onReconnect: jest.fn(),
-      },
-      section: 'book',
-      pages: [
-        { index: 0, pageNum: 0, isCover: true, source: null },
-        { index: 1, pageNum: 1, source: null },
-        { index: 2, pageNum: 2, source: null },
-      ],
-      currentIndex: 2,
-      openedPages: 1,
-      layout: 'orig',
-      onChangeLayout: jest.fn(),
-      paperTone: 'orig',
-      flipMode: 'swipe',
-      penBarOpen: false,
-      penTool: 'pen',
-      penColor: '#000',
-      fingerWriting: false,
-      strokesByKey: {},
-      canUndo: false,
-      canRedo: false,
-      unsealHoldMs: 120,
-      onChangeIndex: jest.fn(),
-      onUnsealPage,
-      onTogglePenBar: jest.fn(),
-      onChangePenTool: jest.fn(),
-      onChangePenColor: jest.fn(),
-      onCommitStroke: jest.fn(),
-      onEraseAt: jest.fn(),
-      onToggleFingerWriting: jest.fn(),
-      onUndo: jest.fn(),
-      onRedo: jest.fn(),
-      onClearPage: jest.fn(),
-    };
-
-    const { container, unmount } = mount(
-      <V2Provider dark glass="regular" reduced>
-        <ReaderView {...props} />
-      </V2Provider>,
-    );
-
-    const seal = container.querySelector('[data-testid="reader-seal-2"]') as HTMLButtonElement;
-    expect(seal).not.toBeNull();
-    expect(seal.textContent).toContain('长按拆开');
-
-    // Keyboard arm + Escape cancel
-    dispatchKey(seal, 'Enter');
-    expect(onUnsealPage).not.toHaveBeenCalled();
-    expect(seal.textContent).toContain('再次确认拆开');
-    dispatchKey(seal, 'Escape');
-    expect(seal.textContent).toContain('长按拆开');
-
-    // Keyboard arm + Space confirm
-    dispatchKey(seal, ' ');
-    dispatchKey(seal, 'Enter');
-    expect(onUnsealPage).toHaveBeenCalledTimes(1);
-    expect(onUnsealPage).toHaveBeenCalledWith(2);
-
-    // Timed hold + trailing click fires only once more
-    act(() => { seal.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true })); });
-    act(() => { jest.advanceTimersByTime(150); });
-    act(() => { seal.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true })); });
-    act(() => { seal.click(); });
-    expect(onUnsealPage).toHaveBeenCalledTimes(2);
-
-    unmount();
-  });
 });
 
 describe('PageDots keyboard and single-pointer parity', () => {
@@ -583,97 +500,6 @@ describe('PageDots keyboard and single-pointer parity', () => {
     );
     expect((container.querySelector('[data-testid="dots-prev"]') as HTMLButtonElement).disabled).toBe(true);
     expect((container.querySelector('[data-testid="dots-next"]') as HTMLButtonElement).disabled).toBe(false);
-
-    unmount();
-  });
-});
-
-describe('PensBar stroke-width keyboard and stepper parity', () => {
-  test('PensBar exposes adjustable slider with ArrowUp/ArrowDown and single-pointer inc/dec buttons across full range', () => {
-    let ratio = 0.45;
-    const setPenWidthRatio = jest.fn((next: number) => { ratio = next; });
-    const renderBar = () => {
-      mockAppStateValue = {
-        themePref: 'dark',
-        stage: 'book',
-        sessionId: 's1',
-        catalog: { generation: 0 },
-        ui: {},
-        readerNotes: {
-          tool: 'pen',
-          penColorKey: 'ink',
-          penWidthRatio: ratio,
-          setPenWidthRatio,
-          selectTool: jest.fn(),
-          setPenColorKey: jest.fn(),
-          canUndo: () => false,
-          canRedo: () => false,
-          undoStroke: jest.fn(),
-          redoStroke: jest.fn(),
-        },
-      };
-      return (
-        <ThemeProvider>
-          <PensBar pageNum={1} pageKey="p1" />
-        </ThemeProvider>
-      );
-    };
-
-    const { container, rerender, unmount } = mount(renderBar());
-    const slider = () => container.querySelector('[data-testid="pen-width-slider"]') as HTMLButtonElement;
-    const inc = () => container.querySelector('[data-testid="pen-width-inc"]') as HTMLButtonElement;
-    const dec = () => container.querySelector('[data-testid="pen-width-dec"]') as HTMLButtonElement;
-
-    expect(slider().getAttribute('role')).toBe('adjustable');
-    expect(slider().getAttribute('aria-valuenow')).toBe('45');
-
-    // Touch-drag responder handlers must live on the inner View, NOT on Pressable (where usePressability clobbers them on native)
-    const pressableResponder = mockResponderProps.get('pen-width-slider');
-    expect(pressableResponder?.onStartShouldSetResponder).toBeUndefined();
-    expect(pressableResponder?.onMoveShouldSetResponder).toBeUndefined();
-    expect(pressableResponder?.onResponderGrant).toBeUndefined();
-    expect(pressableResponder?.onResponderMove).toBeUndefined();
-
-    const dragResponder = mockResponderProps.get('pen-width-slider-drag');
-    expect(dragResponder?.onStartShouldSetResponder?.()).toBe(true);
-    expect(dragResponder?.onMoveShouldSetResponder?.()).toBe(true);
-    act(() => {
-      dragResponder?.onResponderGrant?.({ nativeEvent: { locationY: 26 } });
-    });
-    expect(setPenWidthRatio).toHaveBeenLastCalledWith(0.5);
-    rerender(renderBar());
-    act(() => {
-      dragResponder?.onResponderMove?.({ nativeEvent: { locationY: 0 } });
-    });
-    expect(setPenWidthRatio).toHaveBeenLastCalledWith(1);
-    // Restore to 0.45 for keyboard & stepper assertions
-    ratio = 0.45;
-    rerender(renderBar());
-
-    dispatchKey(slider(), 'ArrowUp');
-    expect(setPenWidthRatio).toHaveBeenLastCalledWith(0.6);
-    rerender(renderBar());
-    expect(slider().getAttribute('aria-valuenow')).toBe('60');
-
-    dispatchKey(slider(), 'ArrowDown');
-    expect(setPenWidthRatio).toHaveBeenLastCalledWith(0.45);
-    rerender(renderBar());
-
-    // Step to minimum via single-pointer dec button
-    for (let i = 0; i < 4; i++) {
-      act(() => { dec().click(); });
-      rerender(renderBar());
-    }
-    expect(ratio).toBe(0.1);
-    expect(dec().disabled).toBe(true);
-
-    // Step to maximum via single-pointer inc button
-    for (let i = 0; i < 8; i++) {
-      act(() => { inc().click(); });
-      rerender(renderBar());
-    }
-    expect(ratio).toBe(1);
-    expect(inc().disabled).toBe(true);
 
     unmount();
   });

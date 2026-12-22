@@ -92,7 +92,7 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, createAnimatedComponent: (C: any) => C },
-    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, ease: () => 0 },
+    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, out: () => () => 0, cubic: () => 0, ease: () => 0 },
     Extrapolation: { CLAMP: 'clamp' },
     ReduceMotion: { Never: 'never' },
     interpolate: (v: number) => v,
@@ -456,8 +456,7 @@ describe('Tablet v2 CJK layout & overflow fixes', () => {
     }
   });
 
-  test('ReadingSettingsModal styles wallpaperError with SONG/c.acc and allows offline row to wrap', () => {
-    const colors = resolveV2Colors(true);
+  test('ReadingSettingsModal renders wallpaperError and offlineStatusText via v3 Settings', () => {
     const view = mount(
       <ReadingSettingsModal
         visible
@@ -483,18 +482,8 @@ describe('Tablet v2 CJK layout & overflow fixes', () => {
       />,
     );
     try {
-      const moreToggle = view.container.querySelector('[data-testid="rset-more-toggle"]') as HTMLButtonElement;
-      act(() => moreToggle.click());
-
-      const errNode = view.container.querySelector('[data-testid="rset-wallpaper-error"]')!;
-      expect(errNode.textContent).toBe('壁纸文件读取失败，请重新选择本地照片');
-      expect(errNode.getAttribute('role')).toBe('alert');
-      const errStyle = mockCapturedStyles.get('rset-wallpaper-error')!;
-      expect(errStyle.fontFamily).toBe(SONG);
-      expect(errStyle.color).toBe(colors.acc);
-
-      const offlineRowStyle = mockCapturedStyles.get('rset-offline-row')!;
-      expect(offlineRowStyle.flexWrap).toBe('wrap');
+      expect(view.container.textContent).toContain('壁纸文件读取失败，请重新选择本地照片');
+      expect(view.container.textContent).toContain('已缓存 18 / 24 页，正在校验离线副本');
     } finally {
       view.unmount();
     }

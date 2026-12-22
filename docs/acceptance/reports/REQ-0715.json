@@ -1,0 +1,18 @@
+{
+  "requirement": "REQ-0715",
+  "claims": [
+    {
+      "statement": "ReadingSettingsModal 切换为第三版 Settings 适配层，useTabletControls 与 AppState/motion 接入纸色四选一、单双页、裁白边、翻页方式、点击翻页、动效开关与恢复默认，待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/v2-pages/ReadingSettingsModal.tsx",
+        "apps/tablet-rn/src/screens/useTabletControls.ts",
+        "apps/tablet-rn/src/data/appState.ts",
+        "apps/tablet-rn/src/theme/motion.ts"
+      ],
+      "commit": "cec6d194a62941ec7524de90af6e44cbf32dfb5a",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

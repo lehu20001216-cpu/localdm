@@ -1,4 +1,4 @@
-import { Canvas, Picture, Skia, type SkCanvas } from '@shopify/react-native-skia';
+import type { SkCanvas } from '@shopify/react-native-skia';
 import React, { useEffect, useMemo } from 'react';
 import {
   cancelAnimation,
@@ -9,12 +9,28 @@ import {
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
-import { makeCtx } from './art';
 import type { Ctx } from './core';
-import { buildMeteor, drawMeteor } from './meteor';
 import type { UnsealKind } from './kinds';
 import { playUnsealSfx } from './sfx';
 import { EASE } from '../../theme/designEasing';
+
+type SkiaModule = typeof import('@shopify/react-native-skia');
+type ArtModule = typeof import('./art');
+type MeteorModule = typeof import('./meteor');
+
+let skiaMod: SkiaModule | null = null;
+let artMod: ArtModule | null = null;
+let meteorMod: MeteorModule | null = null;
+try {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  skiaMod = require('@shopify/react-native-skia') as SkiaModule;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  artMod = require('./art') as ArtModule;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  meteorMod = require('./meteor') as MeteorModule;
+} catch {
+  // Jest/Node 无 Skia 原生或 ESM 环境时静默降级，setup() 返回 null 并直接结束拆封动画
+}
 
 /** 画布比页面四周各外扩这么多，火花、流星、碎块才能飞出页外 */
 export const FX_PAD = 160;
@@ -23,13 +39,22 @@ interface FxDef {
   build: (c: Ctx) => { d: unknown; total: number };
   draw: (canvas: SkCanvas, tm: number, c: Ctx, d: never) => void;
 }
-const FX: Record<UnsealKind, FxDef> = { meteor: { build: buildMeteor, draw: drawMeteor } };
+
+function getFxDef(kind: UnsealKind): FxDef | null {
+  if (!meteorMod) return null;
+  const defs: Record<UnsealKind, FxDef> = {
+    meteor: { build: meteorMod.buildMeteor, draw: meteorMod.drawMeteor },
+  };
+  return defs[kind];
+}
 
 function setup(kind: UnsealKind, w: number, h: number, paperColor: string) {
+  if (!skiaMod || !artMod) return null;
   try {
-    const c = makeCtx(w, h, FX_PAD, paperColor);
+    const c = artMod.makeCtx(w, h, FX_PAD, paperColor);
     if (!c) return null;
-    const def = FX[kind];
+    const def = getFxDef(kind);
+    if (!def) return null;
     const { d, total } = def.build(c);
     return { c, d, total, draw: def.draw };
   } catch {
@@ -86,7 +111,9 @@ export function UnsealFx({
   const draw = fx?.draw;
   const c = fx?.c;
   const d = fx?.d;
+  const Skia = skiaMod?.Skia;
   const picture = useDerivedValue(() => {
+    if (!Skia) return null as never;
     const rec = Skia.PictureRecorder();
     const canvas = rec.beginRecording(Skia.XYWHRect(0, 0, width + 2 * FX_PAD, height + 2 * FX_PAD));
     if (draw && c) {
@@ -100,7 +127,8 @@ export function UnsealFx({
     return rec.finishRecordingAsPicture();
   });
 
-  if (!fx) return null;
+  if (!fx || !skiaMod) return null;
+  const { Canvas, Picture } = skiaMod;
   return (
     <Canvas style={canvasStyle(width, height)} pointerEvents="none">
       <Picture picture={picture} />

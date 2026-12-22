@@ -1622,12 +1622,23 @@ public static partial class TabletWebHost
                     }
                 }
 
+                // 整本的版心从全本均匀抽几页量，和拆到哪页无关，不然边拆书的形状边变。只有框，没有内容。
+                var rolePages = activeContent.GetReaderManifestItems(role.RoleId)
+                    .Where(item => item.Path.StartsWith("/tablet/role/source/", StringComparison.Ordinal))
+                    .Skip(book.CoverPageOffset).ToArray();
+                var step = Math.Max(1, (rolePages.Length + 11) / 12);
+                var roleBoxes = rolePages.Where((_, index) => index % step == 0)
+                    .Select(item => ResolveContentBox(activeContent, item, imageScaler, role.RoleId, contentBoxCache))
+                    .OfType<PageContentBox>().Where(box => box.IsValid)
+                    .Select(box => new { x = box.X, y = box.Y, width = box.Width, height = box.Height }).ToArray();
+
                 if (!state.IsTaskIdentityCurrent(identity, key, liveId)) return Results.Conflict();
                 return Results.Json(new
                 {
                     sessionId = liveId,
                     generation = identity.Generation,
                     roleId = role.RoleId,
+                    roleBoxes,
                     storyTitle = activeContent.StoryTitle,
                     storyId = activeContent.StoryId,
                     gameId = activeContent.GameId,

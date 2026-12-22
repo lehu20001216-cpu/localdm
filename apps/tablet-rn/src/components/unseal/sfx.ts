@@ -1,5 +1,14 @@
-import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
+import type { AudioPlayer } from 'expo-audio';
 import type { UnsealKind } from './kinds';
+
+type ExpoAudioModule = typeof import('expo-audio');
+let audioMod: ExpoAudioModule | null = null;
+try {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  audioMod = require('expo-audio') as ExpoAudioModule;
+} catch {
+  // Jest/Node 无原生音频模块时静默降级
+}
 
 // 由 scripts/gen-unseal-sfx.mjs 离线合成；iOS 默认遵循静音开关
 /* eslint-disable @typescript-eslint/no-require-imports */
@@ -12,10 +21,11 @@ const VOLUME = 0.8;
 const players: Partial<Record<keyof typeof SRC, AudioPlayer>> = {};
 
 function get(name: keyof typeof SRC): AudioPlayer | null {
+  if (!audioMod) return null;
   try {
     let p = players[name];
     if (!p) {
-      p = createAudioPlayer(SRC[name]);
+      p = audioMod.createAudioPlayer(SRC[name]);
       p.volume = VOLUME;
       players[name] = p;
     }
@@ -41,5 +51,8 @@ function play(name: keyof typeof SRC) {
   }
 }
 
-export const playOpenSfx = () => { void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).then(() => play('open')).catch(() => {}); };
+export const playOpenSfx = () => {
+  if (!audioMod) return;
+  void audioMod.setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).then(() => play('open')).catch(() => {});
+};
 export const playUnsealSfx = (kind: UnsealKind) => play(kind);

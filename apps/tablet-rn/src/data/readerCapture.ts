@@ -5,7 +5,14 @@ import { PencilKitBridge, isNativePencilKitAvailable, type RolePageCropRect } fr
 import { pageImageSource } from './pageImages';
 import type { InkStroke, NotebookCropRect } from './readerNotes';
 import { readerInkPage } from '../utils/readerLayout';
-import type { ReaderCaptureAction } from '../components/ReaderCaptureOverlay';
+
+export type ReaderCaptureAction =
+  | 'note'
+  | 'paste-shared'
+  | 'paste-mine'
+  | 'ask-host'
+  | 'ask-host-whisper'
+  | 'copy';
 
 function arrayBufferToBase64(buffer: ArrayBufferLike): string {
   const bytes = new Uint8Array(buffer);
@@ -86,95 +93,51 @@ export async function executeReaderCaptureAction(
     sourcePage: number;
     onTip?: (msg: string) => void;
   },
-): Promise<void> {
+): Promise<boolean> {
   const { action, cropRect, displayPage, sourcePage, onTip } = params;
-  const rawSrc = resolveImageSource(pageImageSource(app, 'role', sourcePage));
-  const imageUri =
-    typeof rawSrc === 'object' && rawSrc !== null && 'uri' in rawSrc && typeof rawSrc.uri === 'string'
-      ? rawSrc.uri
-      : null;
-  const targetInkPage = readerInkPage('role', sourcePage);
-  const sourceBase64 =
-    (Platform.OS === 'ios' && isNativePencilKitAvailable()) || Platform.OS === 'android'
-      ? await loadRolePageSourceBase64(app, sourcePage)
-      : null;
+  try {
+    const rawSrc = resolveImageSource(pageImageSource(app, 'role', sourcePage));
+    const imageUri =
+      typeof rawSrc === 'object' && rawSrc !== null && 'uri' in rawSrc && typeof rawSrc.uri === 'string'
+        ? rawSrc.uri
+        : null;
+    const targetInkPage = readerInkPage('role', sourcePage);
+    const sourceBase64 =
+      (Platform.OS === 'ios' && isNativePencilKitAvailable()) || Platform.OS === 'android'
+        ? await loadRolePageSourceBase64(app, sourcePage)
+        : null;
 
-  const captured = await captureReaderPageRegion({
-    sessionKey: app.pencilSessionKey,
-    roleKey: app.pencilRoleKey,
-    sourcePage,
-    displayPage,
-    imageUri,
-    sourceBase64,
-    strokes: app.readerNotes.committedStrokesFor(targetInkPage),
-    cropRect,
-    maxDimension: 480,
-  });
+    const captured = await captureReaderPageRegion({
+      sessionKey: app.pencilSessionKey,
+      roleKey: app.pencilRoleKey,
+      sourcePage,
+      displayPage,
+      imageUri,
+      sourceBase64,
+      strokes: app.readerNotes.committedStrokesFor(targetInkPage),
+      cropRect,
+      maxDimension: 480,
+    });
 
-  const scope = app.boardIsolationScope;
-  const roleId = app.myRoleId ?? app.catalog.mine ?? null;
-  const stickerW = Math.min(320, Math.max(160, captured.width));
-  const stickerH = Math.min(200, Math.max(96, captured.height));
+    const scope = app.boardIsolationScope;
+    const roleId = app.myRoleId ?? app.catalog.mine ?? null;
+    const stickerW = Math.min(320, Math.max(160, captured.width));
+    const stickerH = Math.min(200, Math.max(96, captured.height));
 
-  if (action === 'copy') {
-    app.appClipboard.write(scope, {
-      kind: 'reader-capture',
-      imageDataUri: captured.imageDataUri,
-      sourcePage: displayPage,
-      sourceRoleId: roleId,
-      sourceLabel: captured.sourceLabel,
-      cropRect: captured.cropRect,
-      width: captured.width,
-      height: captured.height,
-    });
-    onTip?.('已复制到应用内剪贴板');
-  } else if (action === 'paste-mine') {
-    app.personalBoard.pasteSticker({
-      page: displayPage,
-      imageDataUri: captured.imageDataUri,
-      cropRect: captured.cropRect,
-      sourceRoleId: roleId,
-      sourceLabel: captured.sourceLabel,
-      phaseTitle: app.ui?.phaseTitle ?? null,
-      width: stickerW,
-      height: stickerH,
-    });
-    onTip?.('已贴到个人黑板');
-  } else if (action === 'paste-shared') {
-    app.sharedBoardQueue.enqueue(scope, {
-      kind: 'reader-capture',
-      imageDataUri: captured.imageDataUri,
-      sourcePage: displayPage,
-      sourceRoleId: roleId,
-      sourceLabel: captured.sourceLabel,
-      cropRect: captured.cropRect,
-      width: captured.width,
-      height: captured.height,
-    });
-    onTip?.('已贴到共享黑板');
-  } else if (action === 'ask-host') {
-    app.prefillComposer({
-      target: 'talk',
-      mentionHost: true,
-      quote: {
-        speakerName: '',
-        text: `${captured.sourceLabel} 截取片段`,
-      },
-    });
-    app.select('talk');
-  } else if (action === 'ask-host-whisper') {
-    app.prefillComposer({
-      target: 'whisper',
-      mentionHost: false,
-      quote: {
-        speakerName: '',
-        text: `${captured.sourceLabel} 截取片段`,
-      },
-    });
-    app.select('whisper');
-  } else if (action === 'note') {
-    // 走 personalBoard.pasteSticker：既写入同一份 NotebookEntry，又能被个人黑板统一撤销栈撤回。
-    if (app.personalBoard?.pasteSticker) {
+    if (action === 'copy') {
+      app.appClipboard.write(scope, {
+        kind: 'reader-capture',
+        imageDataUri: captured.imageDataUri,
+        sourcePage: displayPage,
+        sourceRoleId: roleId,
+        sourceLabel: captured.sourceLabel,
+        cropRect: captured.cropRect,
+        width: captured.width,
+        height: captured.height,
+      });
+      onTip?.('已复制到应用内剪贴板');
+      return true;
+    } else if (action === 'paste-mine') {
       app.personalBoard.pasteSticker({
         page: displayPage,
         imageDataUri: captured.imageDataUri,
@@ -185,17 +148,74 @@ export async function executeReaderCaptureAction(
         width: stickerW,
         height: stickerH,
       });
-    } else {
-      app.readerNotes.addCaptureNote({
-        page: displayPage,
+      onTip?.('已贴到我的黑板');
+      return true;
+    } else if (action === 'paste-shared') {
+      app.sharedBoardQueue.enqueue(scope, {
+        kind: 'reader-capture',
         imageDataUri: captured.imageDataUri,
-        cropRect: captured.cropRect,
+        sourcePage: displayPage,
         sourceRoleId: roleId,
         sourceLabel: captured.sourceLabel,
-        phaseTitle: app.ui?.phaseTitle ?? null,
+        cropRect: captured.cropRect,
+        width: captured.width,
+        height: captured.height,
       });
+      onTip?.('已贴到大家的黑板');
+      return true;
+    } else if (action === 'ask-host') {
+      app.prefillComposer({
+        target: 'talk',
+        mentionHost: true,
+        quote: {
+          speakerName: '',
+          text: `${captured.sourceLabel} 截取片段`,
+        },
+      });
+      app.select('talk');
+      return true;
+    } else if (action === 'ask-host-whisper') {
+      app.prefillComposer({
+        target: 'whisper',
+        mentionHost: false,
+        quote: {
+          speakerName: '',
+          text: `${captured.sourceLabel} 截取片段`,
+        },
+      });
+      app.select('whisper');
+      return true;
+    } else if (action === 'note') {
+      // 走 personalBoard.pasteSticker：既写入同一份 NotebookEntry，又能被个人黑板统一撤销栈撤回。
+      if (app.personalBoard?.pasteSticker) {
+        app.personalBoard.pasteSticker({
+          page: displayPage,
+          imageDataUri: captured.imageDataUri,
+          cropRect: captured.cropRect,
+          sourceRoleId: roleId,
+          sourceLabel: captured.sourceLabel,
+          phaseTitle: app.ui?.phaseTitle ?? null,
+          width: stickerW,
+          height: stickerH,
+        });
+      } else {
+        app.readerNotes.addCaptureNote({
+          page: displayPage,
+          imageDataUri: captured.imageDataUri,
+          cropRect: captured.cropRect,
+          sourceRoleId: roleId,
+          sourceLabel: captured.sourceLabel,
+          phaseTitle: app.ui?.phaseTitle ?? null,
+        });
+      }
+      onTip?.('已记成便签');
+      return true;
     }
-    onTip?.('已记入笔记');
+    onTip?.('暂不支持该截取操作');
+    return false;
+  } catch {
+    onTip?.('截取失败，请稍后重试');
+    return false;
   }
 }
 
