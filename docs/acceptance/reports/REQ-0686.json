@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0686",
+  "claims": [
+    {
+      "statement": "已通过 CardsScreen.tsx 将全部铺开网格模式切换到第三版 src/v3/Clues，按真实宽高比展示每张卡，将 recipientRoleId 映射为 owner 并保留对他人专属卡零门槛可直接点开翻看（守卫 V1），同时保持 localdm.cardLayout 网格与扇形偏好读写。沙盒已完成 tsc、eslint 与全量 Android Jest 回归，待真机加载真实剧本核对 t21 截图与交互。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0685/sandbox-verify.md"
+      ],
+      "commit": "42046a8a0162145efc019d94732975c13a5854b9",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

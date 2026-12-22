@@ -10,9 +10,8 @@ import {
   SecretSubmissionOverlay,
   type SecretSubmissionProps,
 } from '../src/v2-pages/SecretSubmissionOverlay';
-import { CardStage, CardTiming } from '../src/screens/CardStage';
-import { ThemeProvider } from '../src/theme/ThemeContext';
-import { DAY_PALETTE, NIGHT_PALETTE } from '../src/theme/tokens';
+import { Clues, type CluesProps } from '../src/v3/Clues';
+import { MARK } from '../src/v3/theme';
 
 let mockPlatformOS: 'web' | 'ios' | 'android' = 'web';
 let mockThemePref: 'dark' | 'light' = 'dark';
@@ -296,6 +295,20 @@ jest.mock('react-native', () => {
         typeof children === 'function' ? children({ pressed: false }) : children,
       ),
     ScrollView: ({ children, testID }: any) => React.createElement('div', { 'data-testid': testID }, children),
+    FlatList: ({ data = [], renderItem, keyExtractor, ListEmptyComponent, testID }: any) =>
+      React.createElement(
+        'div',
+        { 'data-testid': testID },
+        data.length > 0
+          ? data.map((item: any, index: number) =>
+              React.createElement(
+                React.Fragment,
+                { key: keyExtractor ? keyExtractor(item, index) : String(index) },
+                renderItem ? renderItem({ item, index }) : null,
+              ),
+            )
+          : (ListEmptyComponent ?? null),
+      ),
     useWindowDimensions: () => ({ width: 1194, height: 834 }),
     useColorScheme: () => mockThemePref,
   };
@@ -715,40 +728,70 @@ describe('Migrated screens preserve WCAG 2.2 focus rings, roles, and existing be
     dom.window.close();
   });
 
-  test('CardStage: 旧版 cards-search-input 聚焦时在外层 GlassSurface 展示匹配 ActionPressable 的 2px 焦点环，失焦清除', () => {
-    for (const [pref, expectedInk] of [['dark', NIGHT_PALETTE.ink], ['light', DAY_PALETTE.ink]] as const) {
-      mockThemePref = pref;
-      const { dom, createRoot } = setupDom();
-      const root = createRoot(dom.window.document.getElementById('root'));
+  test('v3 Clues: find-input 聚焦时高亮外层搜索框边框并保留收起按钮，失焦还原', () => {
+    const { dom, createRoot } = setupDom();
+    const root = createRoot(dom.window.document.getElementById('root'));
+    const props: CluesProps = {
+      frame: {
+        onSection: () => {},
+        fresh: [],
+        seat: { name: '林疏桐', avatar: null, admin: false },
+        onSeat: () => {},
+        onDevices: () => {},
+        phase: { number: 1, name: '第一轮搜证' },
+        onPhase: () => {},
+        network: 'online',
+        onReconnect: () => {},
+        onSettings: () => {},
+      },
+      clues: [
+        {
+          id: 'c1',
+          group: '书房',
+          order: 1,
+          ratio: 0.71,
+          backRatio: 0.71,
+          hasBack: true,
+          showBack: false,
+          opened: true,
+          seen: false,
+          fresh: false,
+        },
+      ],
+      groups: [{ key: '书房', paused: false }],
+      groupName: (k) => k,
+      image: () => null,
+      matches: () => true,
+      layout: 'fan',
+      onLayout: () => {},
+      onFlip: () => {},
+      onSeen: () => {},
+      onShown: () => {},
+    };
 
-      act(() => {
-        root.render(
-          <ThemeProvider>
-            <CardTiming.Provider value={{ arrival: { duration: 0 }, flip: { duration: 0 }, reset: { duration: 0 } } as any}>
-              <CardStage />
-            </CardTiming.Provider>
-          </ThemeProvider>,
-        );
-      });
+    act(() => {
+      root.render(
+        <V2Provider dark glass="solid" reduced>
+          <Clues {...props} />
+        </V2Provider>,
+      );
+    });
 
-      const searchInput = dom.window.document.querySelector<HTMLInputElement>('[data-testid="cards-search-input"]')!;
-      const glassContainer = searchInput.parentElement!;
-      expect(parseStyle(searchInput).outlineStyle).not.toBe('none');
+    const findBtn = dom.window.document.querySelector<HTMLButtonElement>('[data-testid="clues-find"]')!;
+    act(() => findBtn.click());
 
-      act(() => fireFocus(searchInput));
-      const containerStyle = parseStyle(glassContainer);
-      expect(containerStyle.outlineStyle).toBe('solid');
-      expect(containerStyle.outlineWidth).toBe(2);
-      expect(containerStyle.outlineOffset).toBe(-2);
-      expect(containerStyle.outlineColor).toBe(expectedInk);
-      // 聚焦后仍触发原 setSearchOpen(true) 展示收起按钮
-      expect(dom.window.document.querySelector('[data-testid="cards-search-close"]')).not.toBeNull();
+    const searchInput = dom.window.document.querySelector<HTMLInputElement>('[data-testid="find-input"]')!;
+    expect(searchInput).not.toBeNull();
+    const fieldBox = searchInput.parentElement!;
 
-      act(() => fireBlur(searchInput));
-      expect(parseStyle(glassContainer).outlineStyle).toBeUndefined();
+    act(() => fireFocus(searchInput));
+    expect(parseStyle(fieldBox).borderColor).toBe(MARK);
+    expect(dom.window.document.querySelector('[data-testid="find-close"]')).not.toBeNull();
 
-      act(() => root.unmount());
-      dom.window.close();
-    }
+    act(() => fireBlur(searchInput));
+    expect(parseStyle(fieldBox).borderColor).not.toBe(MARK);
+
+    act(() => root.unmount());
+    dom.window.close();
   });
 });
