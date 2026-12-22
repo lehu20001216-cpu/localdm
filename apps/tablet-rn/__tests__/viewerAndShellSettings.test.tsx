@@ -77,6 +77,7 @@ jest.mock('react-native-gesture-handler', () => {
       Tap: () => chain('Tap'),
       Simultaneous: (...args: unknown[]) => args,
       Exclusive: (...args: unknown[]) => args,
+      Race: (...args: unknown[]) => args,
     },
   };
 });
@@ -92,7 +93,8 @@ jest.mock('react-native-reanimated', () => {
     interpolateColor: () => '#ffffff',
     runOnJS: (fn: (...args: unknown[]) => unknown) => fn,
     runOnUI: (fn: (...args: unknown[]) => unknown) => fn,
-    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}), ease: () => ({}) },
+    Easing: { bezier: () => ({}), inOut: () => ({}), out: () => ({}), in: () => ({}), cubic: (t: number) => t, linear: () => ({}), ease: () => ({}) },
+    useDerivedValue: (fn: () => unknown) => ({ value: fn() }),
     useSharedValue: (v: number) => ({ value: v }),
     useAnimatedProps: () => ({}),
     useAnimatedReaction: (prepare: () => unknown, react: (value: unknown, old: unknown) => void) => {
@@ -438,30 +440,30 @@ test('角色本面板先预览，取消后立即重做；旧任务不得覆盖�
   }));
   const click = async (id: string) => act(async () => container.querySelector<HTMLButtonElement>('[data-testid="' + id + '"]')!.click());
   await act(async () => root.render(React.createElement(Shell)));
-  await click('reader-export-btn');
-  expect(container.textContent).toContain('导出角色本');
-  expect(container.textContent).toContain('共 2 页');
+  await click('reader-export');
+  expect(container.textContent).toContain('把本子带走');
+  expect(container.textContent).toContain('2 页');
   expect(generate).not.toHaveBeenCalled();
-  await click('pdf-action-btn');
-  await click('pdf-cancel-btn');
+  await click('export-go');
+  await click('export-cancel');
   expect(runs[0]!.options.isCancelled!()).toBe(true);
-  await click('reader-export-btn');
-  await click('pdf-action-btn');
+  await click('reader-export');
+  await click('export-go');
   await act(async () => {
     runs[1]!.options.onProgress!({ page: 1, total: 2 });
     runs[0]!.options.onProgress!({ page: 2, total: 2 });
     runs[0]!.finish('old');
   });
-  expect(container.textContent).toContain('第 1 / 2 页');
+  expect(container.textContent).toContain('正在存');
   await act(async () => runs[1]!.finish('new'));
-  expect(container.textContent).toContain('PDF 已生成');
-  await click('pdf-cancel-btn');
-  await click('reader-export-btn');
+  expect(container.textContent).toContain('存好了');
+  await click('export-cancel');
+  await click('reader-export');
   jest.mocked(shareRolePdfFile).mockRejectedValueOnce(new Error('disk'));
-  await click('pdf-action-btn');
+  await click('export-go');
   expect(container.textContent).toContain('分享失败');
   expect(shareRolePdfFile).toHaveBeenCalledWith('new');
-  await click('pdf-action-btn');
+  await click('export-go');
   expect(verifyRolePdfAccess).toHaveBeenCalledTimes(2);
   expect(generate).toHaveBeenCalledTimes(2);
   expect(shareRolePdfFile).toHaveBeenCalledTimes(2);
@@ -473,13 +475,16 @@ test('分享含手写批注的已拆页需要单独点击，不改变下次默�
   generate.mockResolvedValueOnce({ ok: true, message: '' }).mockResolvedValueOnce({ ok: true, uri: 'original', message: '' });
   const click = async (id: string) => act(async () => container.querySelector<HTMLButtonElement>('[data-testid="' + id + '"]')!.click());
   await act(async () => root.render(React.createElement(Shell)));
-  await click('reader-export-btn');
-  expect(container.textContent).toContain('分享已拆的 1 页，含手写批注');
+  await click('reader-export');
+  expect(container.textContent).toContain('整本 2 页，按原样存成一个 PDF。');
   expect(generate).not.toHaveBeenCalled();
-  await click('pdf-export-opened-btn');
+  await click('export-ink');
+  expect(container.textContent).toContain('拆开的 1 页连同写的字，存成一个 PDF。');
+  await click('export-go');
   expect(generate.mock.calls[0]?.[1]).toMatchObject({ share: true, includeLocalInk: true });
-  await click('reader-export-btn');
-  await click('pdf-action-btn');
+  await click('reader-export');
+  await click('export-ink');
+  await click('export-go');
   expect(generate.mock.calls[1]?.[1]).toMatchObject({ share: false, includeLocalInk: false });
 }));
 
@@ -569,10 +574,10 @@ test('冷启动恢复同一份 PDF，分享被拒绝时绝不打开系统面板'
   setRolePdfStoreForTest({ find: async () => 'saved', save: async (_, uri) => uri, clear: async () => {} });
   try {
     await act(async () => root.render(React.createElement(Shell)));
-    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="reader-export-btn"]')!.click());
-    expect(container.textContent).toContain('PDF 已生成');
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="reader-export"]')!.click());
+    expect(container.textContent).toContain('存好了');
     jest.mocked(verifyRolePdfAccess).mockResolvedValueOnce({ ok: false, message: '授权已失效' });
-    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="pdf-action-btn"]')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="export-go"]')!.click());
     expect(container.textContent).toContain('授权已失效');
     expect(generate).not.toHaveBeenCalled();
     expect(share).not.toHaveBeenCalled();

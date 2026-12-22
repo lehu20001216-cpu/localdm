@@ -5,16 +5,14 @@ import { ReaderNotes } from '../src/data/readerNotes';
 import { ReaderPort, type ReaderBinding } from '../src/screens/ReaderPort';
 import { ReaderScreen } from '../src/screens/ReaderScreen';
 import { V2Provider } from '../src/v2/theme';
-import { type ReaderViewProps } from '../src/v2-pages/ReaderView';
+import type { ReaderPageProps } from '../src/v3/ReaderPage';
 
 const { createRoot } = require('react-dom/client');
 
 let mockApp: any;
 let mockPencilKitAvailable = false;
-let mockZoomIndexOverride: number | undefined;
-let lastReaderViewProps: ReaderViewProps | null = null;
+let lastReaderPageProps: ReaderPageProps | null = null;
 const mockGestureByTestId = new Map<string, any>();
-const mockStageSwipeHandlers: Array<any> = [];
 
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
 
@@ -25,20 +23,21 @@ jest.mock('../src/data/nativeBridge', () => ({
     clearPage: jest.fn(async () => {}),
     preloadDrawings: jest.fn(async () => {}),
     setToolPickerVisible: jest.fn(async () => {}),
+    undo: jest.fn(async () => {}),
+    redo: jest.fn(async () => {}),
+    getHistoryState: jest.fn(async () => ({ canUndo: false, canRedo: false })),
+    addHistoryListener: () => () => {},
   },
 }));
 
-jest.mock('../src/v2-pages/ReaderView', () => {
-  const actual = jest.requireActual('../src/v2-pages/ReaderView');
+jest.mock('../src/v3/ReaderPage', () => {
+  const actual = jest.requireActual('../src/v3/ReaderPage');
   const React = require('react');
   return {
     ...actual,
-    ReaderView: (props: ReaderViewProps) => {
-      lastReaderViewProps = props;
-      const effectiveProps = mockZoomIndexOverride !== undefined
-        ? { ...props, zoomIndex: mockZoomIndexOverride }
-        : props;
-      return React.createElement(actual.ReaderView, effectiveProps);
+    ReaderPage: (props: ReaderPageProps) => {
+      lastReaderPageProps = props;
+      return React.createElement(actual.ReaderPage, props);
     },
   };
 });
@@ -88,21 +87,6 @@ jest.mock('@react-native-masked-view/masked-view', () => ({
   default: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
 jest.mock('../src/components/androidSystemUi', () => ({ useAndroidBack: () => {} }));
-jest.mock('../src/components/AppIcon', () => ({ AppIcon: ({ name }: { name: string }) => name }));
-jest.mock('../src/components/GlassModal', () => ({
-  GlassModal: ({ visible, children }: { visible: boolean; children?: React.ReactNode }) => {
-    const React = require('react');
-    return visible ? React.createElement('div', { 'data-testid': 'jump-modal' }, children) : null;
-  },
-}));
-jest.mock('../src/components/GlassSurface', () => ({
-  GlassSurface: ({ children }: { children?: React.ReactNode }) => children ?? null,
-}));
-jest.mock('../src/components/NightFilterImage', () => ({ NightFilterImage: () => null }));
-jest.mock('../src/components/SegmentedControl', () => ({ SegmentedControl: () => null }));
-jest.mock('../src/components/unseal/kinds', () => ({ KINDS: ['meteor'], shakeAt: () => 0 }));
-jest.mock('../src/components/unseal/sfx', () => ({ preloadUnsealSfx: () => {}, playOpenSfx: () => {} }));
-jest.mock('../src/components/unseal/NumeralFill', () => ({ NumeralFill: () => null }));
 jest.mock('../src/components/unseal/UnsealFx', () => ({ UnsealFx: () => null }));
 jest.mock('../src/data/meteorPage', () => ({ getMeteorPage: async () => null }));
 jest.mock('../src/data/pageImages', () => ({
@@ -165,12 +149,6 @@ jest.mock('react-native-gesture-handler', () => {
       if (testID && gesture?.__handlers) {
         mockGestureByTestId.set(testID, gesture.__handlers);
       }
-      if (Array.isArray(gesture?.__simultaneous)) {
-        const pan = gesture.__simultaneous.find((g: any) => g?.__kind === 'Pan');
-        if (pan?.__handlers && !testID) {
-          mockStageSwipeHandlers.push(pan.__handlers);
-        }
-      }
       return children ?? null;
     },
     Gesture: {
@@ -180,6 +158,7 @@ jest.mock('react-native-gesture-handler', () => {
       LongPress: () => chain('LongPress'),
       Simultaneous: (...args: any[]) => ({ __simultaneous: args }),
       Exclusive: (...args: any[]) => ({ __exclusive: args }),
+      Race: (...args: any[]) => ({ __race: args }),
     },
   };
 });
@@ -191,15 +170,23 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, createAnimatedComponent: (C: any) => C },
-    Easing: { bezier: () => () => 0, inOut: () => () => 0, linear: () => 0, ease: () => 0 },
+    Easing: { bezier: () => () => 0, inOut: () => () => 0, out: (f: any) => f, in: (f: any) => f, cubic: (x: number) => x, linear: () => 0, ease: () => 0 },
     Extrapolation: { CLAMP: 'clamp' },
-    ReduceMotion: { Never: 'never' },
+    ReduceMotion: { Never: 'never', System: 'system', Always: 'always' },
     interpolate: (v: number) => v,
     runOnJS: (fn: any) => fn,
-    useSharedValue: (v: any) => React.useRef({ value: v }).current,
+    useSharedValue: (v: any) =>
+      React.useRef({
+        value: v,
+        modify(fn: (cur: any) => any) {
+          this.value = fn(this.value);
+        },
+      }).current,
+    useDerivedValue: (fn: any) => ({ value: typeof fn === 'function' ? fn() : undefined }),
     useAnimatedStyle: () => ({}),
     useAnimatedProps: () => ({}),
     useAnimatedReaction: () => {},
+    cancelAnimation: () => {},
     withDelay: (_d: number, v: any) => v,
     withRepeat: (v: any) => v,
     withSequence: (v: any) => v,
@@ -225,6 +212,7 @@ jest.mock('react-native-svg', () => {
     Ellipse: shape,
     G: box,
     Line: shape,
+    LinearGradient: box,
     Path: shape,
     Polyline: shape,
     RadialGradient: box,
@@ -236,14 +224,17 @@ jest.mock('react-native-svg', () => {
 jest.mock('react-native', () => {
   const React = require('react');
   return {
-    Platform: { OS: 'android' },
+    Platform: { OS: 'android', select: (o: Record<string, unknown>) => o.android ?? o.default },
     AppState: { addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
       isReduceMotionEnabled: async () => true,
       addEventListener: () => ({ remove: () => {} }),
+      announceForAccessibility: () => {},
     },
+    Dimensions: { get: () => ({ width: 1180, height: 820 }), addEventListener: () => ({ remove: () => {} }) },
     StyleSheet: {
       create: (styles: unknown) => styles,
+      flatten: (s: unknown) => (Array.isArray(s) ? Object.assign({}, ...s.filter(Boolean)) : s ?? {}),
       absoluteFill: {},
       absoluteFillObject: {},
       hairlineWidth: 1,
@@ -252,10 +243,31 @@ jest.mock('react-native', () => {
       React.createElement('div', { 'data-testid': testID }, children),
     Text: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
       React.createElement('span', { 'data-testid': testID }, children),
+    TextInput: ({ testID, value, onChangeText }: any) =>
+      React.createElement('input', {
+        'data-testid': testID,
+        value: value ?? '',
+        onChange: (e: any) => onChangeText?.(e.target.value),
+      }),
     ScrollView: React.forwardRef(({ children, testID }: { children?: React.ReactNode; testID?: string }, ref: any) => {
       if (ref && typeof ref === 'object') ref.current = { scrollTo: () => {} };
       return React.createElement('div', { 'data-testid': testID }, children);
     }),
+    FlatList: React.forwardRef((props: any, ref: any) => {
+      if (ref && typeof ref === 'object') ref.current = { scrollToIndex: () => {}, scrollToOffset: () => {} };
+      return React.createElement(
+        'div',
+        { 'data-testid': props.testID },
+        (props.data ?? []).map((item: any, index: number) =>
+          React.createElement(
+            React.Fragment,
+            { key: props.keyExtractor ? props.keyExtractor(item, index) : String(index) },
+            props.renderItem({ item, index }),
+          ),
+        ),
+      );
+    }),
+    Image: { resolveAssetSource: () => null },
     useWindowDimensions: () => ({ width: 1180, height: 820 }),
     Pressable: ({
       children,
@@ -294,6 +306,9 @@ function createApp(overrides: Record<string, any> = {}) {
     night: 'off',
     paperTone: 'orig',
     flipMode: 'swipe',
+    pageTurnMode: 'swap',
+    tapToFlip: true,
+    trimMargins: false,
     readingLayout: 'orig',
     connectionHealth: 'online',
     immersive: false,
@@ -309,7 +324,6 @@ function createApp(overrides: Record<string, any> = {}) {
     pencilRoleKey: 'role-1',
     pencilToolPickerVisible: false,
     readerPenOpen: false,
-    bookViewOpen: false,
     readingSheetOpen: false,
     roleSheetOpen: false,
     phaseSheetOpen: false,
@@ -341,8 +355,6 @@ function createApp(overrides: Record<string, any> = {}) {
     toggleImmersive: jest.fn((v: boolean) => { app.immersive = v; triggerAppRerender?.(); }),
     setPencilToolPickerVisible: jest.fn((v: boolean) => { app.pencilToolPickerVisible = v; triggerAppRerender?.(); }),
     setReaderPenOpen: jest.fn((v: boolean) => { app.readerPenOpen = v; triggerAppRerender?.(); }),
-    setBookViewOpen: jest.fn((v: boolean) => { app.bookViewOpen = v; triggerAppRerender?.(); }),
-    setBookMorphProgress: jest.fn(),
     setReadingLayout: jest.fn((v: string) => { app.readingLayout = v; triggerAppRerender?.(); }),
     setViewingTruthInHandbook: jest.fn((v: boolean) => { app.viewingTruthInHandbook = v; triggerAppRerender?.(); }),
     openPage: jest.fn((_p: number, ok?: () => void) => { ok?.(); return true; }),
@@ -355,6 +367,7 @@ function setupDom() {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
   (global as any).window = dom.window;
   (global as any).document = dom.window.document;
+  (global as any).IS_REACT_ACT_ENVIRONMENT = true;
   return dom;
 }
 
@@ -393,23 +406,13 @@ function Harness({ mode }: { mode: 'role' | 'manual' }) {
   );
 }
 
-function renderV2Reader(dom: JSDOM, mode: 'role' | 'manual') {
+function renderV3Reader(dom: JSDOM, mode: 'role' | 'manual') {
   const container = dom.window.document.getElementById('root')!;
   const root = createRoot(container);
   act(() => {
     root.render(<Harness mode={mode} />);
   });
   return { container, root };
-}
-
-function triggerStageSwipeLeft() {
-  const swipe = mockStageSwipeHandlers[mockStageSwipeHandlers.length - 1];
-  expect(swipe).toBeDefined();
-  act(() => {
-    swipe.onStart?.({ pointerType: 0 });
-    swipe.onUpdate?.({ pointerType: 0, translationX: -160 });
-    swipe.onEnd?.({ pointerType: 0, translationX: -160, velocityX: -900 }, true);
-  });
 }
 
 function drawStylusStroke(testId: string) {
@@ -425,14 +428,12 @@ function drawStylusStroke(testId: string) {
   expect(manager.activate).toHaveBeenCalled();
 }
 
-describe('Stream 14: Tablet v2 non-PencilKit handwriting', () => {
+describe('Stream 14: Tablet v3 non-PencilKit handwriting', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     mockGestureByTestId.clear();
-    mockStageSwipeHandlers.length = 0;
     mockPencilKitAvailable = false;
-    mockZoomIndexOverride = undefined;
-    lastReaderViewProps = null;
+    lastReaderPageProps = null;
     (Platform as any).OS = 'android';
   });
 
@@ -440,157 +441,119 @@ describe('Stream 14: Tablet v2 non-PencilKit handwriting', () => {
     jest.useRealTimers();
   });
 
-  it('suppresses v2 stage swipe and page taps during pen drawing on Android and non-PencilKit iOS, while preserving PencilKit iPadOS', () => {
+  it('activates pen bar on Android/non-PencilKit iOS and mounts NativePencilCanvas on PencilKit iPadOS', () => {
     for (const os of ['android', 'ios'] as const) {
       mockGestureByTestId.clear();
-      mockStageSwipeHandlers.length = 0;
       (Platform as any).OS = os;
       mockPencilKitAvailable = false;
 
       const { app } = createApp();
       mockApp = app;
       const dom = setupDom();
-      const { container, root } = renderV2Reader(dom, 'role');
+      const { container, root } = renderV3Reader(dom, 'role');
 
-      // Open pen bar via reader-pen-btn: activates pen tool and penBarOpen
-      const penBtn = container.querySelector('[data-testid="reader-pen-btn"]') as HTMLButtonElement;
+      const penBtn = container.querySelector('[data-testid="reader-pen"]') as HTMLButtonElement;
       expect(penBtn).not.toBeNull();
       act(() => { penBtn.click(); });
       expect(app.readerNotes.tool).toBe('pen');
+      expect(container.querySelector('[data-testid="pen-bar"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="fallback-ink-pad-1"]')).not.toBeNull();
 
-      // Horizontal swipe must be suppressed while pen drawing is active
-      expect(container.querySelector('[data-testid="reader-page-seal-1"]')).not.toBeNull();
-      triggerStageSwipeLeft();
-      // Still on page 1 (displayPage did not advance to 2)
-      expect(lastReaderViewProps?.currentIndex).toBe(0);
-
-      // Page tap must be suppressed (does not open fullscreen viewer / toggleImmersive)
-      const page1Btn = container.querySelector('[data-testid="reader-page-seal-1"]') as HTMLButtonElement;
-      act(() => { page1Btn.click(); });
-      expect(app.toggleImmersive).not.toHaveBeenCalledWith(true);
-
-      // Close pen bar: swipe paging resumes
       act(() => { penBtn.click(); });
       expect(app.readerNotes.tool).toBe('off');
-      triggerStageSwipeLeft();
-      expect(lastReaderViewProps?.currentIndex).toBe(1);
-
       act(() => { root.unmount(); });
     }
 
-    // Native PencilKit iPadOS preserves existing behavior: no FallbackInkPad, stage swipe active, center Pressable tap suppressed
+    // Native PencilKit iPadOS mounts NativePencilCanvas and does not mount JS FallbackInkPad
     mockGestureByTestId.clear();
-    mockStageSwipeHandlers.length = 0;
     (Platform as any).OS = 'ios';
     mockPencilKitAvailable = true;
     const { app: pkApp } = createApp();
     mockApp = pkApp;
     const pkDom = setupDom();
-    const { container: pkContainer, root: pkRoot } = renderV2Reader(pkDom, 'role');
+    const { container: pkContainer, root: pkRoot } = renderV3Reader(pkDom, 'role');
 
     expect(pkContainer.querySelector('[data-testid="fallback-ink-pad-1"]')).toBeNull();
-    const pkPage1 = pkContainer.querySelector('[data-testid="reader-page-seal-1"]') as HTMLButtonElement;
-    act(() => { pkPage1.click(); });
-    expect(pkApp.toggleImmersive).not.toHaveBeenCalledWith(true);
-
-    triggerStageSwipeLeft();
-    expect(lastReaderViewProps?.currentIndex).toBe(1);
-
+    expect(pkContainer.querySelector('[data-testid="native-pencil-canvas-1"]')).not.toBeNull();
     act(() => { pkRoot.unmount(); });
   });
 
-  it('wires reactive fingerWriting state and onToggleFingerWriting in ReaderPort so zoom-finger-btn renders, toggles, and commits strokes', () => {
+  it('wires reactive fingerWriting toggle in ReaderPort via v3 PenBar pen-finger button', () => {
     (Platform as any).OS = 'android';
     mockPencilKitAvailable = false;
-    mockZoomIndexOverride = 0; // open ReaderView zoom overlay on page 1
 
     const { app, notes } = createApp();
     mockApp = app;
     const dom = setupDom();
-    const { container, root } = renderV2Reader(dom, 'role');
+    const { container, root } = renderV3Reader(dom, 'role');
 
-    expect(typeof lastReaderViewProps?.onToggleFingerWriting).toBe('function');
-    expect(lastReaderViewProps?.fingerWriting).toBe(false);
+    const penBtn = container.querySelector('[data-testid="reader-pen"]') as HTMLButtonElement;
+    act(() => { penBtn.click(); });
+    expect(lastReaderPageProps?.pen.finger).toBe(false);
 
-    const fingerBtn = container.querySelector('[data-testid="zoom-finger-btn"]') as HTMLButtonElement;
+    const fingerBtn = container.querySelector('[data-testid="pen-finger"]') as HTMLButtonElement;
     expect(fingerBtn).not.toBeNull();
 
     // Toggle fingerWriting ON
     act(() => { fingerBtn.click(); });
-    expect(lastReaderViewProps?.fingerWriting).toBe(true);
+    expect(lastReaderPageProps?.pen.finger).toBe(true);
     expect(notes.tool).toBe('pen');
 
-    // Commit a stroke through ReaderPort's onCommitStroke while fingerWriting is on
-    act(() => {
-      lastReaderViewProps?.onCommitStroke('role-1', {
-        id: 'finger-stroke-1',
-        color: '#121715',
-        highlighter: false,
-        points: [[10, 20], [50, 80]],
-      });
-    });
+    // Draw stroke on page 1
+    drawStylusStroke('fallback-ink-pad-1');
     expect(notes.strokesFor(1).length).toBe(1);
 
     // Toggle fingerWriting OFF
     act(() => { fingerBtn.click(); });
-    expect(lastReaderViewProps?.fingerWriting).toBe(false);
+    expect(lastReaderPageProps?.pen.finger).toBe(false);
 
     act(() => { root.unmount(); });
   });
 
-  it('mounts FallbackInkPad on Android manual pages with negative inkPage IDs and supports pen, undo, redo, clear, and swipe guard', () => {
+  it('mounts FallbackInkPad on Android manual pages with negative inkPage IDs and supports pen, undo, redo, clear', () => {
     (Platform as any).OS = 'android';
     mockPencilKitAvailable = false;
 
-    const { app, notes } = createApp({ viewingTruthInHandbook: false });
+    const { app, notes } = createApp({ viewingTruthInHandbook: false, handbookPage: 2 });
     mockApp = app;
     const dom = setupDom();
-    const { container, root } = renderV2Reader(dom, 'manual');
+    const { container, root } = renderV3Reader(dom, 'manual');
 
-    // Handbook page 1 maps to negative inkPage -1
-    expect(container.querySelector('[data-testid="fallback-ink-pad--1"]')).not.toBeNull();
-
-    // With pen mode OFF, manual page swipe works normally (page 1 -> page 2 -> back to page 1)
-    triggerStageSwipeLeft();
-    expect(lastReaderViewProps?.currentIndex).toBe(1);
+    // Handbook page 2 maps to negative inkPage -3
     expect(container.querySelector('[data-testid="fallback-ink-pad--3"]')).not.toBeNull();
 
-    // Open pen bar on handbook page 2 (inkPage -3)
-    const penBtn = container.querySelector('[data-testid="reader-pen-btn"]') as HTMLButtonElement;
+    // Open pen bar on handbook page 2
+    const penBtn = container.querySelector('[data-testid="reader-pen"]') as HTMLButtonElement;
     act(() => { penBtn.click(); });
     expect(notes.tool).toBe('pen');
-    expect(container.querySelector('[data-testid="pen-toolbar"]')).not.toBeNull();
-
-    // Swipe and page tap are suppressed while pen mode is active on manual page
-    triggerStageSwipeLeft();
-    expect(lastReaderViewProps?.currentIndex).toBe(1);
-    const page2Btn = container.querySelector('[data-testid="reader-page-seal-2"]') as HTMLButtonElement;
-    act(() => { page2Btn.click(); });
-    expect(app.toggleImmersive).not.toHaveBeenCalledWith(true);
+    expect(container.querySelector('[data-testid="pen-bar"]')).not.toBeNull();
 
     // Draw a stylus stroke on FallbackInkPad for handbook page 2 (inkPage = -3)
     drawStylusStroke('fallback-ink-pad--3');
     expect(notes.strokesFor(-3).length).toBe(1);
 
-    // Undo via PenToolbar
+    // Undo via v3 PenBar
     const undoBtn = container.querySelector('[data-testid="pen-undo"]') as HTMLButtonElement;
     expect(undoBtn).not.toBeNull();
     act(() => { undoBtn.click(); });
     expect(notes.strokesFor(-3).length).toBe(0);
 
-    // Redo via PenToolbar
+    // Redo via v3 PenBar
     const redoBtn = container.querySelector('[data-testid="pen-redo"]') as HTMLButtonElement;
     expect(redoBtn).not.toBeNull();
     act(() => { redoBtn.click(); });
     expect(notes.strokesFor(-3).length).toBe(1);
 
-    // Clear via reader-clear-ink-hold (holdMs = 1200)
-    const clearBtn = container.querySelector('[data-testid="reader-clear-ink-hold"]') as HTMLButtonElement;
+    // Clear via v3 PenBar (pen-clear -> pen-clear-hold)
+    const clearBtn = container.querySelector('[data-testid="pen-clear"]') as HTMLButtonElement;
     expect(clearBtn).not.toBeNull();
+    act(() => { clearBtn.click(); });
+    const holdBtn = container.querySelector('[data-testid="pen-clear-hold"]') as HTMLButtonElement;
+    expect(holdBtn).not.toBeNull();
     act(() => {
-      clearBtn.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true }));
+      holdBtn.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true }));
       jest.advanceTimersByTime(1250);
-      clearBtn.dispatchEvent(new dom.window.MouseEvent('mouseup', { bubbles: true }));
+      holdBtn.dispatchEvent(new dom.window.MouseEvent('mouseup', { bubbles: true }));
     });
     expect(notes.strokesFor(-3).length).toBe(0);
 
@@ -598,11 +561,10 @@ describe('Stream 14: Tablet v2 non-PencilKit handwriting', () => {
 
     // Truth manual page 1 maps to negative inkPage -2
     mockGestureByTestId.clear();
-    mockStageSwipeHandlers.length = 0;
-    const { app: truthApp } = createApp({ viewingTruthInHandbook: true });
+    const { app: truthApp } = createApp({ viewingTruthInHandbook: true, truthPage: 1 });
     mockApp = truthApp;
     const truthDom = setupDom();
-    const { container: truthContainer, root: truthRoot } = renderV2Reader(truthDom, 'manual');
+    const { container: truthContainer, root: truthRoot } = renderV3Reader(truthDom, 'manual');
     expect(truthContainer.querySelector('[data-testid="fallback-ink-pad--2"]')).not.toBeNull();
     act(() => { truthRoot.unmount(); });
   });

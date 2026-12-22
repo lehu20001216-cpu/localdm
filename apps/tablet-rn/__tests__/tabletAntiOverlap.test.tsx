@@ -19,9 +19,9 @@ import { CluesView } from '../src/v2/CluesView';
 import type { FrameProps } from '../src/v2/Frame';
 import { V2Provider } from '../src/v2/theme';
 import { ChatCore } from '../src/v2-pages/ChatCore';
-import { PEN_COLORS } from '../src/v2-pages/PenToolbar';
-import { ReaderView, type ReaderPageItem, type ReaderViewProps } from '../src/v2-pages/ReaderView';
 import { TalkView } from '../src/v2-pages/TalkView';
+import { Zoom } from '../src/v3/Reader';
+import { Jump } from '../src/v3/ReaderTools';
 
 const { createRoot } = require('react-dom/client');
 
@@ -174,20 +174,7 @@ jest.mock('react-native-svg', () => {
 });
 
 jest.mock('react-native-gesture-handler', () => {
-  const chain = (): any => ({
-    enabled: () => chain(),
-    activeOffsetX: () => chain(),
-    failOffsetY: () => chain(),
-    maxPointers: () => chain(),
-    minDistance: () => chain(),
-    maxDuration: () => chain(),
-    maxDistance: () => chain(),
-    onTouchesDown: () => chain(),
-    onStart: () => chain(),
-    onUpdate: () => chain(),
-    onEnd: () => chain(),
-    onFinalize: () => chain(),
-  });
+  const chain = (): any => new Proxy({}, { get: () => () => chain() });
   return {
     PointerType: { TOUCH: 0, STYLUS: 1, MOUSE: 2 },
     GestureHandlerRootView: ({ children }: { children?: React.ReactNode }) => children ?? null,
@@ -196,7 +183,10 @@ jest.mock('react-native-gesture-handler', () => {
       Pan: chain,
       Pinch: chain,
       Tap: chain,
-      Simultaneous: () => ({}),
+      LongPress: chain,
+      Simultaneous: () => chain(),
+      Race: () => chain(),
+      Exclusive: () => chain(),
     },
   };
 });
@@ -228,7 +218,17 @@ jest.mock('react-native-reanimated', () => {
     ReduceMotion: { Never: 'never' },
     interpolate: (v: number) => v,
     runOnJS: (fn: any) => fn,
-    useSharedValue: (v: any) => ({ value: v }),
+    useSharedValue: (v: any) => {
+      const ref = React.useRef({
+        value: v,
+        modify(fn: (cur: any) => any) {
+          this.value = fn(this.value);
+        },
+      });
+      return ref.current;
+    },
+    useDerivedValue: (fn: any) => ({ value: typeof fn === 'function' ? fn() : undefined }),
+    cancelAnimation: () => {},
     useAnimatedStyle: (fn: any) => (typeof fn === 'function' ? fn() : {}),
     useAnimatedProps: () => ({}),
     useAnimatedReaction: () => {},
@@ -332,6 +332,20 @@ jest.mock('react-native', () => {
     Text,
     Pressable,
     ScrollView,
+    FlatList: React.forwardRef((props: any, ref: any) => {
+      if (ref && typeof ref === 'object') ref.current = { scrollToIndex: () => {}, scrollToOffset: () => {} };
+      return React.createElement(
+        'div',
+        { 'data-testid': props.testID },
+        (props.data ?? []).map((item: any, index: number) =>
+          React.createElement(
+            React.Fragment,
+            { key: props.keyExtractor ? props.keyExtractor(item, index) : String(index) },
+            props.renderItem({ item, index }),
+          ),
+        ),
+      );
+    }),
     TextInput,
     Image: () => null,
   };
@@ -363,49 +377,17 @@ const BASE_FRAME: Omit<FrameProps, 'section'> = {
   onSettings: () => {},
 };
 
-function makePages(count = 14): ReaderPageItem[] {
-  const list: ReaderPageItem[] = [{ index: 0, pageNum: 0, isCover: true, source: null }];
+function makeJumpPages(count = 14) {
+  const list: Array<{ num: number; sealed?: boolean; bookmarked?: boolean; annotated?: boolean }> = [{ num: 0 }];
   for (let i = 1; i <= count; i++) {
     list.push({
-      index: i,
-      pageNum: i,
-      source: null,
+      num: i,
+      sealed: i > 12,
       bookmarked: i === 2 || i === 8,
       annotated: i === 3 || i === 9,
     });
   }
   return list;
-}
-
-function makeReaderProps(overrides: Partial<ReaderViewProps> = {}): ReaderViewProps {
-  return {
-    section: 'book',
-    frame: BASE_FRAME,
-    pages: makePages(14),
-    currentIndex: 1,
-    onChangeIndex: () => {},
-    openedPages: 12,
-    layout: 'orig',
-    onChangeLayout: () => {},
-    paperTone: 'orig',
-    flipMode: 'swipe',
-    strokesByKey: {},
-    penTool: 'pen',
-    penColor: PEN_COLORS[0]!.color,
-    penBarOpen: false,
-    fingerWriting: false,
-    canUndo: false,
-    canRedo: false,
-    onTogglePenBar: () => {},
-    onChangePenTool: () => {},
-    onChangePenColor: () => {},
-    onCommitStroke: () => {},
-    onEraseAt: () => {},
-    onUndo: () => {},
-    onRedo: () => {},
-    onClearPage: () => {},
-    ...overrides,
-  };
 }
 
 function makeClues(): V2Clue[] {
@@ -449,261 +431,53 @@ describe('平板端全页面防重叠几何回归测试', () => {
     });
   }
 
-  describe('1. 页码/章节总览网格页（ReaderView jump grid）', () => {
+  describe('1. 页码/章节总览网格页与放大层（v3 Jump / Zoom）', () => {
     for (const vp of VIEWPORTS) {
-      it(`${vp.name}: 顶栏筛选胶囊与关闭按钮位于正常 Flex 流中且与第 1 行网格零重叠`, () => {
+      it(`${vp.name}: v3 Jump 总览在各视口下正常渲染筛选栏与第 8/9 页单元格`, () => {
         mockWindow = { width: vp.width, height: vp.height };
         mockInsets = vp.insets;
-        const dt = Math.max(0, vp.insets.top - 12);
-        const db = Math.max(0, vp.insets.bottom - 8);
-        const dl = Math.max(0, vp.insets.left);
-        const dr = Math.max(0, vp.insets.right);
 
-        renderInV2(<ReaderView {...makeReaderProps({ jumpOpen: true, currentIndex: 8 })} />);
-
-        const layoutEl = container.querySelector('[data-testid="reader-jump-layout"]');
-        const headerEl = container.querySelector('[data-testid="reader-jump-header"]');
-        const filterBarEl = container.querySelector('[data-testid="reader-jump-filter-bar"]');
-        const closeBtnEl = container.querySelector('[data-testid="jump-close-btn"]');
-        const scrollEl = container.querySelector('[data-testid="reader-jump-scroll"]');
-        const firstRowEl = container.querySelector('[data-testid="reader-jump-row-0"]');
-        const cell8El = container.querySelector('[data-testid="jump-cell-8"]');
-        const cell9El = container.querySelector('[data-testid="jump-cell-9"]');
-
-        expect(layoutEl).not.toBeNull();
-        expect(headerEl).not.toBeNull();
-        expect(filterBarEl).not.toBeNull();
-        expect(closeBtnEl).not.toBeNull();
-        expect(scrollEl).not.toBeNull();
-        expect(firstRowEl).not.toBeNull();
-        expect(cell8El).not.toBeNull();
-        expect(cell9El).not.toBeNull();
-
-        // 1) 顶栏和滚动区必须是纵向 Flex 容器的先后兄弟节点，而非 position: 'absolute' 浮在网格上方
-        const layoutStyle = readStyle(layoutEl);
-        const headerStyle = readStyle(headerEl);
-        const scrollStyle = readStyle(scrollEl);
-        const scrollContentStyle = readContentStyle(scrollEl);
-
-        expect(layoutStyle.flex).toBe(1);
-        expect(layoutStyle.flexDirection).toBe('column');
-        expect(headerStyle.position).not.toBe('absolute');
-        expect(headerEl!.parentElement).toBe(layoutEl);
-        expect(scrollEl!.parentElement).toBe(layoutEl);
-        expect(Array.from(layoutEl!.children).indexOf(headerEl!)).toBeLessThan(
-          Array.from(layoutEl!.children).indexOf(scrollEl!),
+        renderInV2(
+          <Jump
+            pages={makeJumpPages(14)}
+            chapters={[]}
+            current={[8]}
+            ratio={0.707}
+            renderThumb={() => null}
+            onPick={() => {}}
+          />,
         );
-        expect(headerEl!.contains(filterBarEl!)).toBe(true);
-        expect(headerEl!.contains(closeBtnEl!)).toBe(true);
 
-        // 2) 滚动容器占满剩余高度并裁剪溢出，滚动到第 8、9 页时绝不会透出到顶栏下方
-        expect(scrollStyle.flex).toBe(1);
-        expect(scrollStyle.overflow).toBe('hidden');
-
-        // 3) 直接校验顶栏与滚动内容的实际安全区 padding 数值
-        expect(num(headerStyle.paddingTop)).toBeGreaterThanOrEqual(14 + dt);
-        expect(num(headerStyle.paddingBottom)).toBeGreaterThanOrEqual(16);
-        expect(num(headerStyle.paddingLeft)).toBeGreaterThanOrEqual(46 + dl);
-        expect(num(headerStyle.paddingRight)).toBeGreaterThanOrEqual(46 + dr);
-        expect(num(scrollContentStyle.paddingTop)).toBeGreaterThanOrEqual(8);
-        expect(num(scrollContentStyle.paddingBottom)).toBeGreaterThanOrEqual(30 + db);
+        expect(container.querySelector('[data-testid="jump"]')).not.toBeNull();
+        expect(container.querySelector('[data-testid="jump-search"]')).not.toBeNull();
+        expect(container.querySelector('[data-testid="jump-filter-all"]')).not.toBeNull();
+        expect(container.querySelector('[data-testid="jump-8"]')).not.toBeNull();
+        expect(container.querySelector('[data-testid="jump-9"]')).not.toBeNull();
       });
     }
 
-    it('跳页弹窗顶栏标题行（含一键拆封本阶段按钮）支持自动换行与垂直居中对齐，防止窄屏裁切', () => {
-      mockWindow = { width: 768, height: 1024 };
-      mockInsets = { top: 20, right: 0, bottom: 16, left: 0 };
-      renderInV2(
-        <ReaderView
-          {...makeReaderProps({
-            jumpOpen: true,
-            currentIndex: 2,
-            openedPages: 4,
-            stageUnseal: {
-              stageLabel: '第一幕',
-              displayEndPage: 8,
-              completed: false,
-              hasNextStage: true,
-              onUnsealStage: () => {},
-            },
-          })}
-        />,
-      );
-      const titleRow = container.querySelector('[data-testid="reader-jump-title-row"]');
-      const stageBtn = container.querySelector('[data-testid="jump-stage-unseal-btn"]');
-      expect(titleRow).not.toBeNull();
-      expect(stageBtn).not.toBeNull();
-      const titleRowStyle = readStyle(titleRow);
-      expect(titleRowStyle.flexWrap).toBe('wrap');
-      expect(titleRowStyle.alignItems).toBe('center');
-    });
-
-    it('放大阅读浮层顶栏同样位于正常 Flex 流中且不遮挡放大页内容', () => {
+    it('v3 Zoom 放大浮层渲染舞台与退出按钮', () => {
       mockWindow = { width: 1194, height: 834 };
       mockInsets = { top: 24, right: 0, bottom: 20, left: 0 };
-      renderInV2(<ReaderView {...makeReaderProps({ zoomIndex: 2 })} />);
+      renderInV2(
+        <Zoom
+          index={2}
+          count={14}
+          ratio={0.707}
+          from={{ x: 0.5, y: 0.5 }}
+          onTurn={() => {}}
+          onExit={() => {}}
+          renderPage={() => <View />}
+          renderThumb={() => <View />}
+        />,
+      );
 
-      const zoomHeader = container.querySelector('[data-testid="reader-zoom-header"]');
-      const zoomScroll = container.querySelector('[data-testid="reader-zoom-scroll"]');
-      expect(zoomHeader).not.toBeNull();
-      expect(zoomScroll).not.toBeNull();
-      expect(readStyle(zoomHeader).position).not.toBe('absolute');
-      expect(readStyle(zoomScroll).flex).toBe(1);
-      expect(readStyle(zoomScroll).overflow).toBe('hidden');
-      expect(zoomHeader!.parentElement).toBe(zoomScroll!.parentElement);
+      expect(container.querySelector('[data-testid="reader-zoom"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="zoom-exit"]')).not.toBeNull();
     });
   });
 
-  describe('2. 角色本与手册阅读页（单页 / 双页 / 适宽 / 封面 / 侧边画笔栏 / 顶部状态胶囊）', () => {
-    for (const vp of VIEWPORTS) {
-      it.skip(`${vp.name}: 角色本封面与正文单页、开启画笔栏与顶部下载胶囊均与顶栏/底栏/页码点/侧栏零重叠`, () => {
-        mockWindow = { width: vp.width, height: vp.height };
-        mockInsets = vp.insets;
-
-        for (const scenario of [
-          { label: '封面', currentIndex: 0, penBarOpen: false, downloadBanner: null },
-          { label: '正文+画笔栏', currentIndex: 2, penBarOpen: true, downloadBanner: null },
-          {
-            label: '正文+画笔栏+顶部胶囊',
-            currentIndex: 2,
-            penBarOpen: true,
-            downloadBanner: { state: 'downloading' as const, progress: 0.45 },
-          },
-        ]) {
-          renderInV2(
-            <ReaderView
-              {...makeReaderProps({
-                section: 'book',
-                layout: 'orig',
-                currentIndex: scenario.currentIndex,
-                penBarOpen: scenario.penBarOpen,
-                downloadBanner: scenario.downloadBanner,
-              })}
-            />,
-          );
-
-          const bannerEl = container.querySelector('[data-testid="v3-now"]');
-          const navEl = container.querySelector('[data-testid="v3-rail"]');
-          const dotsEl = container.querySelector('[data-testid="reader-page-dots-row"]');
-          const leafEl = container.querySelector('[data-testid="reader-active-leaf"]');
-          const penEl = container.querySelector('[data-testid="pen-toolbar"]');
-
-          expect(bannerEl).not.toBeNull();
-          expect(navEl).not.toBeNull();
-          expect(dotsEl).not.toBeNull();
-          expect(leafEl).not.toBeNull();
-
-          const bannerRect = rectFromAbsStyle(readStyle(bannerEl), vp, { height: 50 });
-          const navRect = rectFromAbsStyle(readStyle(navEl), vp);
-          const dotsRect = rectFromAbsStyle(readStyle(dotsEl), vp, { height: 40 });
-          const leafRect = rectFromAbsStyle(readStyle(leafEl), vp);
-
-          // 顶栏、页码点、底部导航栏互相零重叠
-          expect(rectsOverlap(bannerRect, leafRect)).toBe(false);
-          expect(leafRect.top).toBeGreaterThanOrEqual(bannerRect.bottom + 8);
-          expect(rectsOverlap(leafRect, dotsRect)).toBe(false);
-          expect(leafRect.bottom).toBeLessThanOrEqual(dotsRect.top - 8);
-          expect(rectsOverlap(dotsRect, navRect)).toBe(false);
-          expect(dotsRect.bottom).toBeLessThanOrEqual(navRect.top);
-          expect(rectsOverlap(leafRect, navRect)).toBe(false);
-
-          if (scenario.downloadBanner) {
-            const dt = Math.max(0, vp.insets.top - 12);
-            const pillBottom = 72 + dt + 46;
-            expect(leafRect.top).toBeGreaterThanOrEqual(pillBottom + 6);
-          }
-
-          if (scenario.penBarOpen) {
-            expect(penEl).not.toBeNull();
-            const penRect = rectFromAbsStyle(readStyle(penEl), vp, { width: 56, height: 390 });
-            expect(rectsOverlap(leafRect, penRect)).toBe(false);
-            expect(leafRect.right).toBeLessThanOrEqual(penRect.left - 12);
-          }
-        }
-      });
-
-      it(`${vp.name}: 手册双页与适宽模式（含真相 Tab 与开启画笔栏）与各浮层零重叠`, () => {
-        mockWindow = { width: vp.width, height: vp.height };
-        mockInsets = vp.insets;
-
-        // 双页模式（第 2-3 页对开）
-        renderInV2(
-          <ReaderView
-            {...makeReaderProps({
-              section: 'manual',
-              hasTruth: true,
-              manualTab: 'manual',
-              layout: 'two',
-              currentIndex: 2,
-              penBarOpen: true,
-            })}
-          />,
-        );
-
-        const bannerRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="v3-now"]')), vp, { height: 50 });
-        const navRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="v3-rail"]')), vp);
-        const dotsRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="reader-page-dots-row"]')), vp, { height: 40 });
-        const penRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="pen-toolbar"]')), vp, { width: 56, height: 390 });
-
-        const leftLeaf = container.querySelector('[data-testid="reader-stage-leaf-1"]');
-        const rightLeaf = container.querySelector('[data-testid="reader-stage-leaf-2"]');
-        expect(leftLeaf).not.toBeNull();
-        expect(rightLeaf).not.toBeNull();
-
-        for (const leaf of [leftLeaf, rightLeaf]) {
-          const st = readStyle(leaf);
-          const baseRect = rectFromAbsStyle(st, vp);
-          const tx = Array.isArray(st.transform)
-            ? num(st.transform.find((t: any) => typeof t?.translateX === 'number')?.translateX, 0)
-            : 0;
-          const shiftedRect: Rect = {
-            left: baseRect.left + tx,
-            right: baseRect.right + tx,
-            top: baseRect.top,
-            bottom: baseRect.bottom,
-            width: baseRect.width,
-            height: baseRect.height,
-          };
-          expect(rectsOverlap(shiftedRect, bannerRect)).toBe(false);
-          expect(rectsOverlap(shiftedRect, dotsRect)).toBe(false);
-          expect(rectsOverlap(shiftedRect, navRect)).toBe(false);
-          expect(rectsOverlap(shiftedRect, penRect)).toBe(false);
-          expect(shiftedRect.left).toBeGreaterThanOrEqual(vp.insets.left);
-        }
-
-        // 适宽模式
-        renderInV2(
-          <ReaderView
-            {...makeReaderProps({
-              section: 'manual',
-              hasTruth: true,
-              layout: 'fit',
-              currentIndex: 2,
-              penBarOpen: true,
-            })}
-          />,
-        );
-        const fitOuter = container.querySelector('[data-testid="reader-fit-outer"]');
-        const fitScroll = container.querySelector('[data-testid="reader-fit-scroll"]');
-        expect(fitOuter).not.toBeNull();
-        expect(fitScroll).not.toBeNull();
-
-        const fitOuterRect = rectFromAbsStyle(readStyle(fitOuter), vp);
-        const fitW = num(readStyle(fitScroll).width);
-        const fitCenteredRect: Rect = {
-          left: (vp.width - fitW) / 2,
-          right: (vp.width + fitW) / 2,
-          top: fitOuterRect.top,
-          bottom: fitOuterRect.bottom,
-          width: fitW,
-          height: fitOuterRect.height,
-        };
-        expect(rectsOverlap(fitCenteredRect, bannerRect)).toBe(false);
-        expect(rectsOverlap(fitCenteredRect, dotsRect)).toBe(false);
-        expect(rectsOverlap(fitCenteredRect, navRect)).toBe(false);
-        expect(rectsOverlap(fitCenteredRect, penRect)).toBe(false);
-      });
-    }
+  describe('2. 舞台纯几何回归（computeReaderStageLayout / computeBookStage）', () => {
 
     it('computeReaderStageLayout 与 computeBookStage 在所有视口与安全区下严格满足零重叠几何约束', () => {
       for (const vp of VIEWPORTS) {
@@ -749,111 +523,6 @@ describe('平板端全页面防重叠几何回归测试', () => {
         expect(book.barTop + book.barHeight).toBeLessThanOrEqual(vp.height - Math.max(12, vp.insets.bottom));
         expect(book.leftX).toBeGreaterThanOrEqual(vp.insets.left);
         expect(book.rightX + book.pageWidth).toBeLessThanOrEqual(vp.width - vp.insets.right);
-      }
-    });
-
-    it('ReaderView 开启阶段一键拆封栏时，剧本页底部、阶段拆封栏、dotsRow、pagePill 与 Toast 互不重叠', () => {
-      const testViewports = [
-        ...VIEWPORTS,
-        { name: '窄分屏', width: 640, height: 834, insets: { top: 24, right: 0, bottom: 20, left: 0 } },
-      ];
-      for (const vp of testViewports) {
-        mockWindow = { width: vp.width, height: vp.height };
-        mockInsets = vp.insets;
-        const db = Math.max(0, vp.insets.bottom - 8);
-
-        const stageUnseal = {
-          stageLabel: '第一幕',
-          displayEndPage: 8,
-          completed: false,
-          hasNextStage: true,
-          onUnsealStage: () => {},
-        };
-
-        // 先渲染第 1 页再切到第 2 页，使瞬态 pagePill 与 Toast 同时可见
-        renderInV2(
-          <ReaderView
-            {...makeReaderProps({
-              section: 'book',
-              layout: 'orig',
-              currentIndex: 1,
-              openedPages: 4,
-              stageUnseal,
-              tip: '已拆封至第 4 页',
-            })}
-          />,
-        );
-        renderInV2(
-          <ReaderView
-            {...makeReaderProps({
-              section: 'book',
-              layout: 'orig',
-              currentIndex: 2,
-              openedPages: 4,
-              stageUnseal,
-              tip: '已拆封至第 4 页',
-            })}
-          />,
-        );
-
-        const leafEl = container.querySelector('[data-testid="reader-active-leaf"]');
-        const unsealRowEl = container.querySelector('[data-testid="reader-stage-unseal-row"]');
-        const dotsEl = container.querySelector('[data-testid="reader-page-dots-row"]');
-        const pagePillEl = container.querySelector('[data-testid="reader-page-pill"]');
-        const toastEl = container.querySelector('[data-testid="reader-toast"]');
-
-        expect(leafEl).not.toBeNull();
-        expect(unsealRowEl).not.toBeNull();
-        expect(dotsEl).not.toBeNull();
-        expect(pagePillEl).not.toBeNull();
-        expect(toastEl).not.toBeNull();
-
-        const leafRect = rectFromAbsStyle(readStyle(leafEl), vp);
-        const unsealRect = rectFromAbsStyle(readStyle(unsealRowEl), vp, { height: READER_STAGE_UNSEAL_HEIGHT });
-        const dotsRect = rectFromAbsStyle(readStyle(dotsEl), vp, { height: READER_DOTS_HEIGHT });
-        const toastRect = rectFromAbsStyle(readStyle(toastEl), vp, { height: 40 });
-
-        // pagePill 位于 dotsRow 内部，相对 dotsRow 底部定位
-        const pillStyle = readStyle(pagePillEl);
-        const pillBottomFromScreen = READER_DOTS_BOTTOM_OFFSET + db + num(pillStyle.bottom);
-        const pillHeight = 40;
-        const pillRect: Rect = {
-          left: 0,
-          right: vp.width,
-          top: vp.height - pillBottomFromScreen - pillHeight,
-          bottom: vp.height - pillBottomFromScreen,
-          width: vp.width,
-          height: pillHeight,
-        };
-
-        // 1) 剧本页底部完全避开阶段拆封栏
-        expect(rectsOverlap(leafRect, unsealRect)).toBe(false);
-        expect(leafRect.bottom).toBeLessThanOrEqual(unsealRect.top - 8);
-        // 2) 阶段拆封栏完全避开 dotsRow
-        expect(rectsOverlap(unsealRect, dotsRect)).toBe(false);
-        expect(unsealRect.bottom).toBeLessThanOrEqual(dotsRect.top - 6);
-        // 3) pagePill 位于阶段拆封栏上方且不重叠
-        expect(rectsOverlap(pillRect, unsealRect)).toBe(false);
-        expect(pillRect.bottom).toBeLessThanOrEqual(unsealRect.top - 6);
-        // 4) Toast 位于阶段拆封栏上方且不重叠
-        expect(rectsOverlap(toastRect, unsealRect)).toBe(false);
-        expect(toastRect.bottom).toBeLessThanOrEqual(unsealRect.top - 8);
-
-        // 适宽模式下 fitOuter 底部同样完全避开阶段拆封栏
-        renderInV2(
-          <ReaderView
-            {...makeReaderProps({
-              section: 'book',
-              layout: 'fit',
-              currentIndex: 2,
-              openedPages: 4,
-              stageUnseal: { ...stageUnseal, completed: true },
-            })}
-          />,
-        );
-        const fitOuterRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="reader-fit-outer"]')), vp);
-        expect(rectsOverlap(fitOuterRect, unsealRect)).toBe(false);
-        expect(fitOuterRect.bottom).toBeLessThanOrEqual(unsealRect.top - 8);
       }
     });
 

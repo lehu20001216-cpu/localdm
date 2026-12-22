@@ -185,8 +185,9 @@ jest.mock('react-native-gesture-handler', () => {
   const chain = (): Record<string, unknown> => {
     const obj: Record<string, unknown> = {};
     for (const k of [
-      'enabled', 'minDistance', 'activeOffsetX', 'failOffsetY', 'maxPointers',
-      'onTouchesDown', 'maxDuration', 'onBegin', 'onStart', 'onUpdate', 'onEnd', 'onFinalize',
+      'enabled', 'minDistance', 'activeOffsetX', 'activeOffsetY', 'failOffsetX', 'failOffsetY', 'maxPointers',
+      'onTouchesDown', 'maxDuration', 'maxDistance', 'minDuration', 'numberOfTaps',
+      'onBegin', 'onStart', 'onUpdate', 'onEnd', 'onFinalize',
     ]) {
       obj[k] = () => obj;
     }
@@ -194,7 +195,7 @@ jest.mock('react-native-gesture-handler', () => {
   };
   return {
     GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
-    Gesture: { Pan: chain, Pinch: chain, Tap: chain, Simultaneous: () => ({}) },
+    Gesture: { Pan: chain, Pinch: chain, Tap: chain, LongPress: chain, Simultaneous: () => ({}), Exclusive: () => ({}), Race: () => ({}) },
   };
 });
 jest.mock('react-native-safe-area-context', () => {
@@ -245,7 +246,8 @@ jest.mock('react-native-reanimated', () => {
       Text: AnimatedText,
       createAnimatedComponent: (comp: unknown) => comp,
     },
-    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
+    Easing: { bezier: () => ({}), inOut: () => ({}), out: () => ({}), in: () => ({}), cubic: (t: number) => t, linear: () => ({}), ease: () => ({}) },
+    useDerivedValue: (fn: () => unknown) => ({ value: fn() }),
     ReduceMotion: { Never: 'never', Always: 'always', System: 'system' },
     Extrapolation: { CLAMP: 'clamp' },
     useSharedValue: (v: number) => React.useRef({ value: v }).current,
@@ -823,7 +825,7 @@ describe('平板端遮挡与层级多视口回归测试', () => {
       expect(readStyle(whisperAdminWrap).top).toBeGreaterThanOrEqual(whisperSubBottom);
 
       const adminZ = readStyle(standaloneAdminWrap).zIndex;
-      for (const modalId of ['devices-modal', 'reading-settings-modal', 'disconnect-confirm-modal', 'story-picker-modal']) {
+      for (const modalId of ['devices-modal', 'settings', 'disconnect-confirm-modal', 'story-picker-modal']) {
         const modalZ = readStyle(container.querySelector(`[data-testid="${modalId}"]`)).zIndex;
         expect(modalZ).toBeGreaterThan(adminZ);
       }

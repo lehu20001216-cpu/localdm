@@ -108,7 +108,8 @@ jest.mock('react-native-gesture-handler', () => {
     const obj: Record<string, unknown> = {};
     for (const k of [
       'enabled', 'minDistance', 'activeOffsetX', 'activeOffsetY', 'failOffsetX', 'failOffsetY',
-      'maxPointers', 'onTouchesDown', 'maxDuration', 'onBegin', 'onStart', 'onUpdate', 'onEnd', 'onFinalize',
+      'maxPointers', 'onTouchesDown', 'maxDuration', 'maxDistance', 'minDuration', 'numberOfTaps',
+      'onBegin', 'onStart', 'onUpdate', 'onEnd', 'onFinalize',
     ]) {
       obj[k] = () => obj;
     }
@@ -116,7 +117,7 @@ jest.mock('react-native-gesture-handler', () => {
   };
   return {
     GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
-    Gesture: { Pan: chain, Pinch: chain, Tap: chain, LongPress: chain, Simultaneous: () => ({}), Exclusive: () => ({}) },
+    Gesture: { Pan: chain, Pinch: chain, Tap: chain, LongPress: chain, Simultaneous: () => ({}), Exclusive: () => ({}), Race: () => ({}) },
   };
 });
 jest.mock('react-native-reanimated', () => {
@@ -126,7 +127,8 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, Text: AnimatedView, createAnimatedComponent: (c: unknown) => c },
-    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}), ease: () => ({}) },
+    Easing: { bezier: () => ({}), inOut: () => ({}), out: () => ({}), in: () => ({}), cubic: (t: number) => t, linear: () => ({}), ease: () => ({}) },
+    useDerivedValue: (fn: () => unknown) => ({ value: fn() }),
     ReduceMotion: { Never: 'never', System: 'system', Always: 'always' },
     Extrapolation: { CLAMP: 'clamp' },
     useSharedValue: (v: number) => React.useRef({ value: v }).current,
@@ -363,14 +365,14 @@ describe('V2 容器接线与不变量验证', () => {
   test('ConnectScreen 接入 V2 ReadingSettingsModal，点击设置收起键盘并打开 V2 设置弹窗', withDom(async (container, root) => {
     mockApp = makeApp({ stage: 'connect', api: null, online: false, discoveryStatus: 'notFound' });
     await act(async () => root.render(<ConnectScreen forceCameraUnavailable />));
-    expect(container.querySelector('[data-testid="reading-settings-modal"]')).toBeNull();
+    expect(container.querySelector('[data-testid="settings"]')).toBeNull();
 
     const setBtn = container.querySelector<HTMLButtonElement>('button[aria-label="设置"]')!;
     expect(setBtn).not.toBeNull();
     await act(async () => setBtn.click());
 
     expect(mockKeyboardDismiss).toHaveBeenCalled();
-    expect(container.querySelector('[data-testid="reading-settings-modal"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="settings"]')).not.toBeNull();
   }));
 
   test('RolePickScreen 正确映射 seatArtImageKey 且缺失时不兜底角色页，并接入 V2 设置与座位弹窗', withDom(async (container, root) => {
@@ -387,7 +389,7 @@ describe('V2 容器接线与不变量验证', () => {
 
     const settingsBtn = container.querySelector<HTMLButtonElement>('[data-testid="tool-settings-btn"]')!;
     await act(async () => settingsBtn.click());
-    expect(container.querySelector('[data-testid="reading-settings-modal"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="settings"]')).not.toBeNull();
 
     const seatBtn = container.querySelector<HTMLButtonElement>('[data-testid="seat-details"]')!;
     await act(async () => seatBtn.click());
@@ -402,7 +404,7 @@ describe('V2 容器接线与不变量验证', () => {
     const settingsBtn = container.querySelector<HTMLButtonElement>('[data-testid="tool-settings-btn"]')!;
     expect(settingsBtn).not.toBeNull();
     await act(async () => settingsBtn.click());
-    expect(container.querySelector('[data-testid="reading-settings-modal"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="settings"]')).not.toBeNull();
     expect(mockApp.readingSheetOpen).toBe(false);
 
     const seatBtn = container.querySelector<HTMLButtonElement>('button[aria-label*="沈知微"]')!;
@@ -444,12 +446,12 @@ describe('V2 容器接线与不变量验证', () => {
 
     const settingsBtn = container.querySelector<HTMLButtonElement>('[data-testid="tool-settings-btn"]')!;
     await act(async () => settingsBtn.click());
-    expect(container.querySelector('[data-testid="reading-settings-modal"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="settings"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="cards-activity-strip"]')).toBeNull();
 
-    const closeSettingsBtn = container.querySelector<HTMLButtonElement>('button[aria-label="关闭阅读设置"]')!;
+    const closeSettingsBtn = container.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!;
     await act(async () => closeSettingsBtn.click());
-    expect(container.querySelector('[data-testid="reading-settings-modal"]')).toBeNull();
+    expect(container.querySelector('[data-testid="settings"]')).toBeNull();
     expect(container.querySelector('[data-testid="cards-activity-strip"]')).not.toBeNull();
 
     const seatBtn = container.querySelector<HTMLButtonElement>('button[aria-label*="沈知微"]')!;

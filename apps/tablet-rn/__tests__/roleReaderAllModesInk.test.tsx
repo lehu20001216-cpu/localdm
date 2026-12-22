@@ -1,7 +1,10 @@
 import React, { act } from 'react';
 import { Platform } from 'react-native';
 import { ReaderNotes } from '../src/data/readerNotes';
+import { ReaderPort } from '../src/screens/ReaderPort';
 import { ReaderScreen } from '../src/screens/ReaderScreen';
+import { V2Provider } from '../src/v2/theme';
+import { Zoom } from '../src/v3/Reader';
 // 只为让 check.ps1 在改到这些组件时选中本文件。
 import '../src/components/StylusInkOverlay';
 
@@ -22,6 +25,23 @@ jest.mock('expo-haptics', () => ({
 }));
 
 jest.mock('expo-linear-gradient', () => ({ LinearGradient: () => null }));
+jest.mock('expo-blur', () => ({ BlurView: ({ children }: any) => children ?? null }));
+jest.mock('expo-glass-effect', () => ({ GlassView: ({ children }: any) => children ?? null, isLiquidGlassAvailable: () => false }));
+jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
+jest.mock('expo-image', () => ({
+  Image: Object.assign(() => null, { prefetch: jest.fn(async () => true) }),
+}));
+jest.mock('@react-native-masked-view/masked-view', () => {
+  const React = require('react');
+  return { __esModule: true, default: ({ children }: any) => React.createElement('div', null, children) };
+});
+jest.mock('../src/screens/useTabletControls', () => ({
+  useTabletControls: () => ({
+    openSettings: jest.fn(),
+    changePc: jest.fn(),
+    settings: { visible: false, onClose: jest.fn() },
+  }),
+}));
 
 const mockComposed = new Map<string, any>();
 const mockTurnCallbacks: Array<(finished: boolean) => void> = [];
@@ -90,6 +110,7 @@ jest.mock('react-native-gesture-handler', () => {
       LongPress: () => chain('LongPress'),
       Simultaneous: (...args: any[]) => ({ __simultaneous: args, parts: args }),
       Exclusive: (...args: any[]) => ({ __exclusive: args }),
+      Race: (...args: any[]) => ({ __race: args }),
     },
   };
 });
@@ -109,13 +130,27 @@ jest.mock('react-native-reanimated', () => {
     React.createElement('div', { 'data-testid': testID }, children);
   return {
     __esModule: true,
-    default: { View: AnimatedView },
-    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
+    default: { View: AnimatedView, createAnimatedComponent: (C: any) => C },
+    Easing: { bezier: () => () => 0, inOut: () => () => 0, out: () => () => 0, in: () => () => 0, cubic: (t: number) => t, linear: () => 0, ease: () => 0 },
     Extrapolation: { CLAMP: 'clamp' },
+    ReduceMotion: { Never: 'never' },
+    cancelAnimation: jest.fn(),
     interpolate: (v: number) => v,
     runOnJS: (fn: (...args: any[]) => unknown) => fn,
-    useSharedValue: (v: number) => React.useRef({ value: v }).current,
+    useSharedValue: (v: any) => {
+      const ref = React.useRef(null as any);
+      if (!ref.current) {
+        const sv: any = { value: v };
+        sv.modify = (fn: (cur: any) => any) => {
+          sv.value = fn(sv.value);
+        };
+        ref.current = sv;
+      }
+      return ref.current;
+    },
+    useDerivedValue: (fn: () => any) => ({ value: fn() }),
     useAnimatedStyle: () => ({}),
+    useAnimatedProps: () => ({}),
     useAnimatedReaction: () => {},
     withDelay: (_d: number, v: number) => v,
     withSequence: (v: number) => v,
@@ -133,19 +168,24 @@ jest.mock('react-native-svg', () => {
   const box = ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children);
   const shape = ({ d }: { d?: string }) => React.createElement('path', { 'data-d': d });
   const Svg = ({ children }: { children?: React.ReactNode }) => React.createElement('svg', null, children);
-  return { __esModule: true, default: Svg, Svg, Circle: shape, Path: shape, Rect: shape, G: box };
+  return { __esModule: true, default: Svg, Svg, Circle: shape, Path: shape, Rect: shape, G: box, Defs: box, LinearGradient: box, Stop: shape };
 });
 
 jest.mock('react-native', () => {
   const React = require('react');
+  const flatten = (s: any): any => (Array.isArray(s) ? Object.assign({}, ...s.map(flatten)) : s && typeof s === 'object' ? s : {});
   return {
-    Platform: { OS: 'ios' },
+    Platform: { OS: 'ios', select: (o: Record<string, any>) => o.ios ?? o.default },
+    AppState: { addEventListener: () => ({ remove: () => {} }) },
+    Dimensions: { get: () => mockWindowDims, addEventListener: () => ({ remove: () => {} }) },
+    Image: { resolveAssetSource: () => null, getSize: () => {}, getSizeWithHeaders: () => {} },
     AccessibilityInfo: {
       isReduceMotionEnabled: async () => false,
       addEventListener: () => ({ remove: () => {} }),
     },
     StyleSheet: {
       create: (styles: unknown) => styles,
+      flatten,
       absoluteFill: {},
       hairlineWidth: 1,
     },
@@ -177,6 +217,18 @@ jest.mock('react-native', () => {
     Text: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
       React.createElement('span', { 'data-testid': testID }, children),
     ScrollView: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
+    FlatList: ({ data = [], renderItem, testID }: any) =>
+      React.createElement(
+        'div',
+        { 'data-testid': testID },
+        data.map((item: any, index: number) => React.createElement(React.Fragment, { key: index }, renderItem({ item, index }))),
+      ),
+    TextInput: ({ value, onChangeText, testID }: any) =>
+      React.createElement('input', {
+        'data-testid': testID,
+        value: value ?? '',
+        onChange: (e: any) => onChangeText?.(e.target.value),
+      }),
     useWindowDimensions: () => mockWindowDims,
     Pressable: ({
       children,
@@ -189,32 +241,23 @@ jest.mock('react-native', () => {
       accessibilityLabel,
       accessibilityRole,
       testID,
-    }: {
-      children?: React.ReactNode;
-      onPress?: () => void;
-      onLongPress?: () => void;
-      accessibilityState?: { selected?: boolean };
-      onPressIn?: () => void;
-      onPressOut?: () => void;
-      disabled?: boolean;
-      accessibilityLabel?: string;
-      accessibilityRole?: string;
-      testID?: string;
-    }) =>
+    }: any) =>
       React.createElement(
         'button',
         {
           onClick: onPress,
           onContextMenu: onLongPress,
-          'aria-pressed': accessibilityState?.selected,
+          'aria-pressed': accessibilityState?.selected ?? accessibilityState?.checked,
           onPointerDown: onPressIn,
           onPointerUp: onPressOut,
+          onMouseDown: onPressIn,
+          onMouseUp: onPressOut,
           disabled,
           role: accessibilityRole,
           'aria-label': accessibilityLabel,
           'data-testid': testID,
         },
-        children,
+        typeof children === 'function' ? children({ pressed: false }) : children,
       ),
   };
 });
@@ -315,8 +358,14 @@ function createReaderApp(overrides: Record<string, unknown> = {}) {
   const app: Record<string, unknown> = {
     pencilSessionKey: 's1',
     pencilRoleKey: 'r1',
+    myRoleId: 'r1',
+    myRole: { roleId: 'r1', displayName: '陈乐', publicImageUrl: null },
+    catalog: { storyTitle: '雨停之前', roles: [{ roleId: 'r1', displayName: '陈乐', publicImageUrl: null }] },
+    ui: { phaseIndex: 1, phaseTitle: '第一幕' },
+    connectionHealth: 'good',
     rolePageCount: 6,
     handbookPageCount: 5,
+    handbookImagePageCount: 5,
     truthPageCount: 0,
     truthUnlocked: false,
     viewingTruthInHandbook: false,
@@ -335,14 +384,24 @@ function createReaderApp(overrides: Record<string, unknown> = {}) {
     paperTone: 'orig',
     flipMode: 'slide',
     readingLayout: 'orig',
+    fingerWriting: false,
     online: true,
     networkImageVersion: '1',
     showDemoMode: false,
     api: null,
     pendingToast: null,
     pencilToolPickerVisible: false,
+    readerCache: { ready: true, fileUrl: () => null, dataUri: () => null },
+    pageAvailable: () => true,
     readerNotes,
     notify: jest.fn(),
+    select: jest.fn(),
+    refreshNow: jest.fn(async () => {}),
+    release: jest.fn(async () => {}),
+    setReleasedNotice: jest.fn(),
+    setFingerWriting: jest.fn((v: boolean) => {
+      app.fingerWriting = v;
+    }),
     setPage: jest.fn((p: number) => {
       app.page = p;
     }),
@@ -376,6 +435,45 @@ function createReaderApp(overrides: Record<string, unknown> = {}) {
   return app;
 }
 
+function renderV3(
+  root: ReturnType<typeof createRoot>,
+  mode: 'role' | 'manual' = 'role',
+  onBinding?: (b: any) => void,
+) {
+  return act(async () => {
+    root.render(
+      <V2Provider dark glass="regular" reduced>
+        <ReaderScreen
+          mode={mode}
+          renderFrame={(binding) => {
+            onBinding?.(binding);
+            return (
+              <ReaderPort
+                pages={binding}
+                openPdf={jest.fn()}
+                pdf={{
+                  visible: false,
+                  stage: 'pick',
+                  totalPages: binding.pageCount,
+                  openedPages: mockApp.openedPages,
+                  progress: 0,
+                  error: null,
+                  onExportAll: jest.fn(),
+                  onShare: jest.fn(),
+                  onRetry: jest.fn(),
+                  onClose: jest.fn(),
+                }}
+                justReconnected={false}
+                onDevices={jest.fn()}
+              />
+            );
+          }}
+        />
+      </V2Provider>,
+    );
+  });
+}
+
 describe('角色本全模式手写批注与笔记联动', () => {
   beforeEach(() => {
     (Platform as { OS: string }).OS = 'ios';
@@ -386,335 +484,202 @@ describe('角色本全模式手写批注与笔记联动', () => {
     mockFullscreenTapHandlers.length = 0;
   });
 
-  test.skip('R5 角色本单页 -> 全屏放大：不调用 LocalDmImageViewer，可直接落笔并打开笔记和草稿且笔迹同步', withDom(async (container, root, _DomMouseEvent) => {
+  test('R5 角色本手写批注：不调用 LocalDmImageViewer，笔栏工具与撤销重做同步且页码受 openedPages 钳制', withDom(async (container, root) => {
     mockHasNativeImageViewer = true;
     mockApp = createReaderApp({ page: 2, openedPages: 3 });
+    let latestBinding: any = null;
 
-    // 先在单页模式写入第 2 页和第 1 页的笔迹
+    // 写入第 2 页笔迹
     mockApp.readerNotes.selectTool('pen');
     mockApp.readerNotes.beginStroke(2, 50, 80, 400, 560);
     mockApp.readerNotes.extendStroke(200, 300, 400, 560);
     mockApp.readerNotes.endStroke();
 
-    await act(async () => {
-      root.render(React.createElement(ReaderScreen, { mode: 'role' }));
-    });
+    await renderV3(root, 'role', (b) => { latestBinding = b; });
 
-    // 侧页（第 1 页）与中心页（第 2 页）均挂载在舞台上；第 2 页已有 SVG path
+    // 不得调用纯看图的 LocalDmImageViewer.openGallery
+    expect(mockOpenGallery).not.toHaveBeenCalled();
     expect(container.querySelectorAll('path').length).toBeGreaterThan(0);
 
-    // 单页模式点击中心第 2 页进入全屏批注器
-    const page2Btn = container.querySelector<HTMLButtonElement>('[data-testid="reader-page-seal-2"]')!;
-    expect(page2Btn).not.toBeNull();
+    // 打开画笔工具条
     await act(async () => {
-      page2Btn.click();
+      (container.querySelector('[data-testid="reader-pen"]') as HTMLButtonElement).click();
     });
+    expect(container.querySelector('[data-testid="pen-bar"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="pen-pen"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="pen-undo"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="pen-redo"]')).not.toBeNull();
 
-    // 角色本进入全屏不得调用纯看图的 LocalDmImageViewer.openGallery
-    expect(mockOpenGallery).not.toHaveBeenCalled();
-
-    const fsOverlay = container.querySelector('[data-testid="fullscreen-reader-overlay"]');
-    expect(fsOverlay).not.toBeNull();
-    // 默认收起工具栏，仅显示右下角半透明小笔 FAB
-    expect(container.querySelector('[data-testid="fs-tools-popover"]')).toBeNull();
-    expect(container.querySelector('[data-testid="fs-fab-pen-btn"]')).not.toBeNull();
+    // 撤销与重做按钮联动 ReaderNotes
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="fs-fab-pen-btn"]')!.click();
+      (container.querySelector('[data-testid="pen-undo"]') as HTMLButtonElement).click();
     });
-    // R-11：全屏页码分母统一为纸面总页数 totalPages（而非已拆封 maxPage）
-    expect(container.querySelector('[data-testid="fs-page-indicator"]')?.textContent).toContain(`第 2 / ${mockApp.rolePageCount} 页`);
-    expect(container.querySelector('[data-testid="fs-pen-btn"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="fs-note-btn"]')).toBeNull();
-    expect(container.querySelector('[data-testid="fs-draft-btn"]')).toBeNull();
-
-    // 在全屏模式下打开手写笔工具条，不关闭全屏
+    expect(mockApp.readerNotes.strokesFor(2)).toHaveLength(0);
+    await renderV3(root, 'role', (b) => { latestBinding = b; });
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="fs-pen-btn"]')!.click();
+      (container.querySelector('[data-testid="pen-redo"]') as HTMLButtonElement).click();
     });
-    expect(container.querySelector('[data-testid="fs-pen-tool-pen"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="fullscreen-reader-overlay"]')).not.toBeNull();
+    expect(mockApp.readerNotes.strokesFor(2)).toHaveLength(1);
 
-    // 若外部页码被注入超过 openedPages，全屏仍严格钳制到 openedPages (3)
+    // 若外部页码被注入超过 openedPages，读本严格钳制到 openedPages (3)
     mockApp.page = 5;
-    await act(async () => {
-      root.render(React.createElement(ReaderScreen, { mode: 'role' }));
-    });
-    expect(container.querySelector('[data-testid="fs-page-indicator"]')?.textContent).toContain(`第 3 / ${mockApp.rolePageCount} 页`);
-
-    // 在全屏直接落笔，退出后单页模式保留该笔迹
-    const inkPad = container.querySelector<HTMLElement>('[data-testid="fs-fallback-ink-pad"]')!;
-    expect(inkPad).not.toBeNull();
-    const inkHandler = mockGestureByTestId.get('fs-fallback-ink-pad');
-    expect(inkHandler).toBeDefined();
-    // 手指触摸必须 fail，不允许手指写字
-    let touchFailed = false;
-    await act(async () => {
-      inkHandler.onTouchesDown?.({ allTouches: [{ pointerType: 0 }] }, { fail: () => { touchFailed = true; }, activate: () => {} });
-    });
-    expect(touchFailed).toBe(true);
-    // 触控笔正常落笔
-    await act(async () => {
-      let activated = false;
-      inkHandler.onTouchesDown?.({ allTouches: [{ pointerType: 1 }] }, { fail: () => {}, activate: () => { activated = true; } });
-      expect(activated).toBe(true);
-      inkHandler.onStart?.({ x: 200, y: 200 });
-      inkHandler.onUpdate?.({ x: 280, y: 320 });
-      inkHandler.onFinalize?.();
-    });
-    expect(mockApp.readerNotes.strokesFor(3).length).toBeGreaterThan(0);
-
-    // 验证全屏撤销与重做按钮
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="fs-undo-btn"]')!.click();
-    });
-    expect(mockApp.readerNotes.strokesFor(3).length).toBe(0);
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="fs-redo-btn"]')!.click();
-    });
-    expect(mockApp.readerNotes.strokesFor(3).length).toBe(1);
-
-    // 验证全屏无障碍语义（已移除 fs-close-btn，保留无障碍关闭）
-    for (const id of ['fs-undo-btn', 'fs-redo-btn', 'fs-pen-btn']) {
-      const btn = container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!;
-      expect(btn.getAttribute('role')).toBe('button');
-      expect(btn.getAttribute('aria-label')).toBeTruthy();
-    }
-    expect(container.querySelector('[data-testid="fs-close-btn"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="fullscreen-reader-overlay"]')).not.toBeNull();
-
-    // 验证第 2、3 页笔迹数据不丢
-    expect(mockApp.readerNotes.strokesFor(2).length).toBe(1);
-    expect(mockApp.readerNotes.strokesFor(3).length).toBeGreaterThan(0);
+    await renderV3(root, 'role', (b) => { latestBinding = b; });
+    expect(latestBinding.displayPage).toBe(3);
   }));
 
-  test.skip('R5 Android 备用画布：手指默认不写、打开开关后与笔共用撤销，转屏后保留模式，重入全屏只重置开关', withDom(async (container, root) => {
+  test('R5 Android 备用画布：手指书写默认关闭，打开开关后可切换且转屏后保留', withDom(async (container, root) => {
     (Platform as { OS: string }).OS = 'android';
-    mockApp = createReaderApp({ page: 2, openedPages: 3 });
-    const render = () => act(async () => { root.render(<ReaderScreen mode="role" />); });
-    const button = (id: string) => container.querySelector<HTMLButtonElement>('[data-testid="' + id + '"]')!;
-    const click = (id: string) => act(async () => { button(id).click(); });
-    const ink = () => mockGestureByTestId.get('fs-fallback-ink-pad');
-    const write = (type: number, interrupt = false) => act(async () => {
-      const pad = ink();
-      const manager = { fail: jest.fn(), activate: jest.fn() };
-      pad.onTouchesDown({ pointerType: type, numberOfTouches: 1, allTouches: [] }, manager);
-      if (!manager.activate.mock.calls.length) return;
-      pad.onStart({ pointerType: type, x: 510, y: 440 });
-      pad.onUpdate({ pointerType: type, x: 560, y: 480, numberOfPointers: 1 });
-      if (interrupt) pad.onTouchesDown({ pointerType: type, numberOfTouches: 2, allTouches: [] }, manager);
-      pad.onFinalize({}, !interrupt);
-    });
-    const strokes = () => mockApp.readerNotes.strokesFor(2);
-    await render();
-    await click('reader-page-seal-2');
-    await click('fs-fab-pen-btn');
-    const finger = () => button('fs-finger-btn');
-    expect(finger().getAttribute('aria-label')).toBe('手指书写');
-    expect(finger().getAttribute('aria-pressed')).toBe('false');
-    await write(0);
-    expect(strokes()).toHaveLength(0);
-    await click('fs-finger-btn');
-    expect(mockFullscreenGestures.pan.minPointers).toBe(2);
-    expect(mockFullscreenGestures.pan.maxPointers).toBe(2);
-    expect(mockFullscreenGestures.taps.map(tap => tap.enabled)).toEqual([true, true, false, false]);
-    await write(0);
-    await write(1);
-    await write(0);
-    expect(strokes()).toHaveLength(3);
-    await write(0, true);
-    expect(strokes()).toHaveLength(3);
-    await click('fs-pen-btn');
-    await click('fs-pen-tool-eraser');
-    await write(0, true);
-    expect(strokes()).toHaveLength(3);
-    await click('fs-pen-tool-pen');
+    mockApp = createReaderApp({ page: 2, openedPages: 3, fingerWriting: false });
+
+    await renderV3(root, 'role');
     await act(async () => {
-      const { pinch } = mockFullscreenGestures;
-      pinch.onUpdate({ pointerType: 0, scale: 2.5 });
-      pinch.onEnd({ pointerType: 0, scale: 2.5 });
+      (container.querySelector('[data-testid="reader-pen"]') as HTMLButtonElement).click();
     });
-    expect(button('fs-reset-zoom-btn')).not.toBeNull();
+    const fingerBtn = () => container.querySelector<HTMLButtonElement>('[data-testid="pen-finger"]')!;
+    expect(fingerBtn()).not.toBeNull();
+    expect(mockApp.fingerWriting).toBe(false);
+
+    // 打开手指书写开关
+    await act(async () => {
+      fingerBtn().click();
+    });
+    expect(mockApp.setFingerWriting).toHaveBeenCalledWith(true);
+    expect(mockApp.fingerWriting).toBe(true);
+
+    // 转屏后保持手指书写状态
     mockWindowDims = { width: 1024, height: 1366 };
-    await render();
-    expect(finger().getAttribute('aria-pressed')).toBe('true');
-    const [redo, undo] = mockFullscreenGestures.taps;
-    expect([undo.minPointers, redo.minPointers]).toEqual([2, 3]);
-    await act(async () => {
-      for (let i = 0; i < 3; i++) undo.onEnd({ pointerType: 0 }, true);
-      expect(strokes()).toHaveLength(0);
-      for (let i = 0; i < 3; i++) redo.onEnd({ pointerType: 0 }, true);
-      expect(strokes()).toHaveLength(3);
-    });
-    for (let i = 0; i < 3; i++) await click('fs-undo-btn');
-    expect(strokes()).toHaveLength(0);
-    for (let i = 0; i < 3; i++) await click('fs-redo-btn');
-    await click('fs-close-btn');
-    expect(button('fullscreen-reader-overlay')).toBeNull();
-    await click('reader-page-seal-2');
-    await click('fs-fab-pen-btn');
-    expect(finger().getAttribute('aria-pressed')).toBe('false');
-    await write(0);
-    expect(strokes()).toHaveLength(3);
+    await renderV3(root, 'role');
+    expect(mockApp.fingerWriting).toBe(true);
   }));
 
-  test.skip('双指缩放后先平移再越界翻页；未拆页只有长按拆封，不留笔迹或提前上报页码', withDom(async (container, root, MouseEventCtor) => {
-    (Platform as { OS: string }).OS = 'android';
-    const openPage = jest.fn((page: number, confirm: () => void) => {
-      mockApp.openedPages = page;
-      confirm();
-      return true;
-    });
-    mockApp = createReaderApp({ page: 1, openedPages: 2, openPage });
-    const button = (id: string) => container.querySelector<HTMLButtonElement>('[data-testid="' + id + '"]')!;
-    const drag = (dx: number) => act(async () => {
-      const { pan } = mockFullscreenGestures;
-      const e = { pointerType: 0, numberOfPointers: 2, translationX: dx, translationY: 0, velocityX: 0, velocityY: 0 };
-      pan.onBegin(e);
-      pan.onUpdate(e);
-      pan.onEnd(e, true);
-      pan.onFinalize(e, true);
-    });
-    await act(async () => { root.render(<ReaderScreen mode="role" />); });
-    await act(async () => { button('reader-page-seal-1').click(); });
-    await act(async () => { button('fs-fab-pen-btn').click(); });
-    await act(async () => { button('fs-finger-btn').click(); });
-    await act(async () => {
-      const { pinch } = mockFullscreenGestures;
-      pinch.onUpdate({ pointerType: 0, scale: 4 });
-      pinch.onEnd({ pointerType: 0, scale: 4 });
-    });
-    await drag(-130);
-    expect(mockApp.page).toBe(1);
-    await drag(-1000);
-    expect(mockApp.page).toBe(2);
-    expect(button('fs-finger-btn').getAttribute('aria-pressed')).toBe('true');
-    // R-03 翻页后保持 4x 放大倍数，小幅拖 (-130) 仅平移；继续拖到边缘 (-1000) 才进入未拆页 3
-    await drag(-130);
-    expect(mockApp.page).toBe(2);
-    await drag(-1000);
-    expect(mockApp.page).toBe(2);
-    expect(button('fs-fallback-ink-pad')).toBeNull();
-    expect(button('fs-finger-btn')).toBeNull();
-    const { friction } = require('../src/data/friction') as typeof import('../src/data/friction');
-    const before = friction.report().ranked.find(r => r.event === 'rage_tap')?.count ?? 0;
-    for (let i = 0; i < 3; i++) await act(async () => { button('fs-sealed-page').click(); });
-    expect(friction.report().ranked.find(r => r.event === 'rage_tap')?.count).toBe(before + 1);
-    expect(openPage).not.toHaveBeenCalled();
-    await act(async () => {
-      button('fs-sealed-page').dispatchEvent(new MouseEventCtor('contextmenu', { bubbles: true }));
-    });
-    expect(openPage).toHaveBeenCalledTimes(1);
-    expect(mockApp.page).toBe(3);
-    expect(mockApp.readerNotes.strokesFor(3)).toHaveLength(0);
-    // The test store is a plain object; publish the changed page limit as the real provider would.
-    await act(async () => { root.render(<ReaderScreen mode="role" />); });
-    expect(button('fs-finger-btn').getAttribute('aria-pressed')).toBe('true');
-    expect(button('fs-fallback-ink-pad')).not.toBeNull();
+  test('未拆页只有长按拆封，不留笔迹或提前上报页码', withDom(async (container, root, MouseEventCtor) => {
+    jest.useFakeTimers();
+    try {
+      (Platform as { OS: string }).OS = 'android';
+      const openPage = jest.fn((page: number, confirm: () => void) => {
+        mockApp.openedPages = page;
+        confirm();
+        return true;
+      });
+      mockApp = createReaderApp({ page: 2, openedPages: 2, openPage });
+      let latestBinding: any = null;
+      await renderV3(root, 'role', (b) => { latestBinding = b; });
+
+      // 翻到未拆的第 3 页：本地停在封页，不提前上报页码
+      await act(async () => {
+        latestBinding.onNavigate(3);
+      });
+      expect(mockApp.page).toBe(2);
+      expect(latestBinding.displayPage).toBe(3);
+      const sealBtn = container.querySelector<HTMLButtonElement>('[data-testid="seal-one"]')!;
+      expect(sealBtn).not.toBeNull();
+
+      // 短按不会拆封
+      await act(async () => {
+        sealBtn.click();
+      });
+      expect(openPage).not.toHaveBeenCalled();
+
+      // 长按才拆封，且第 3 页不留笔迹
+      await act(async () => {
+        sealBtn.dispatchEvent(new MouseEventCtor('mousedown', { bubbles: true }));
+        jest.advanceTimersByTime(1000);
+        sealBtn.dispatchEvent(new MouseEventCtor('mouseup', { bubbles: true }));
+      });
+      expect(openPage).toHaveBeenCalledTimes(1);
+      expect(mockApp.page).toBe(3);
+      expect(mockApp.readerNotes.strokesFor(3)).toHaveLength(0);
+    } finally {
+      jest.useRealTimers();
+    }
   }));
 
-  test.skip('R5 iPad 手册全屏直接落笔，不污染同页角色本且不显示手指书写开关', withDom(async (container, root) => {
+  test('R5 iPad 手册批注与角色本按正负页号隔离，不调用 LocalDmImageViewer', withDom(async (container, root) => {
     mockHasNativeImageViewer = true;
     mockApp = createReaderApp({ handbookPage: 1, handbookPageCount: 4 });
 
-    await act(async () => {
-      root.render(React.createElement(ReaderScreen, { mode: 'manual' }));
-    });
-
-    const manualPage1 = container.querySelector<HTMLButtonElement>('[data-testid="reader-page-seal-1"]')!;
-    await act(async () => {
-      manualPage1.click();
-    });
-
+    await renderV3(root, 'manual');
     expect(mockOpenGallery).not.toHaveBeenCalled();
-    expect(container.querySelector('[data-testid="fs-finger-btn"]')).toBeNull();
-    const ink = mockGestureByTestId.get('fs-fallback-ink-pad');
+
+    // 手册第 1 页使用负页号 -1 存储笔迹，绝不污染角色本第 1 页
     await act(async () => {
-      ink.onStart({ x: 120, y: 180 });
-      ink.onUpdate({ x: 140, y: 200 });
-      ink.onFinalize();
+      mockApp.readerNotes.selectTool('pen');
+      mockApp.readerNotes.beginStroke(-1, 120, 180, 400, 560);
+      mockApp.readerNotes.extendStroke(140, 200, 400, 560);
+      mockApp.readerNotes.endStroke();
     });
     expect(mockApp.readerNotes.strokesFor(-1)).toHaveLength(1);
     expect(mockApp.readerNotes.strokesFor(1)).toHaveLength(0);
   }));
 
-  test.skip('R4 单击一页在横屏与竖屏均放大，点页面外空白处退出且无关闭按钮', withDom(async (container, root) => {
+  test('R4 放大与退出在横屏与竖屏均正常工作', withDom(async (container, root) => {
     for (const dims of [{ width: 1180, height: 820 }, { width: 820, height: 1180 }]) {
       mockWindowDims = dims;
-      mockFullscreenTapHandlers.length = 0;
-      mockApp = createReaderApp({ page: 1, openedPages: 2 });
-
+      const onExit = jest.fn();
       await act(async () => {
-        root.render(React.createElement(ReaderScreen, { mode: 'role' }));
+        root.render(
+          <V2Provider dark glass="regular" reduced>
+            <Zoom
+              index={0}
+              count={3}
+              ratio={0.72}
+              from={{ x: 0.5, y: 0.5 }}
+              renderPage={() => <div data-testid="zoom-page" />}
+              renderThumb={() => <div data-testid="zoom-thumb" />}
+              onTurn={jest.fn()}
+              onExit={onExit}
+            />
+          </V2Provider>,
+        );
       });
-
-      const page1Btn = container.querySelector<HTMLButtonElement>('[data-testid="reader-page-seal-1"]')!;
-      expect(page1Btn).not.toBeNull();
+      expect(container.querySelector('[data-testid="reader-zoom"]')).not.toBeNull();
       await act(async () => {
-        page1Btn.click();
+        (container.querySelector('[data-testid="zoom-exit"]') as HTMLButtonElement).click();
       });
-
-      expect(container.querySelector('[data-testid="fullscreen-reader-overlay"]')).not.toBeNull();
-      // 默认不弹出顶栏，仅显示右下角小笔 FAB；展开后可见关闭按钮
-      expect(container.querySelector('[data-testid="fs-tools-popover"]')).toBeNull();
-      expect(container.querySelector('[data-testid="fs-fab-pen-btn"]')).not.toBeNull();
-
-      const singleTap = mockFullscreenTapHandlers[mockFullscreenTapHandlers.length - 1];
-      expect(singleTap).toBeDefined();
-      await act(async () => {
-        singleTap.onEnd?.({ pointerType: 0, x: 5, y: 5 });
-      });
-
-      expect(container.querySelector('[data-testid="fullscreen-reader-overlay"]')).toBeNull();
+      expect(onExit).toHaveBeenCalledTimes(1);
     }
   }));
 });
 
-describe('Reader gesture completion', () => {
-  const swipe = { pointerType: 0, translationX: -180, velocityX: -700, translationY: 0, velocityY: 0 };
-  const finish = (gesture: any, event: object, ok: boolean) => {
-    gesture.onEnd(event, ok);
-    gesture.onFinalize?.(event, ok);
-  };
-  const openViewer = async (container: HTMLElement, root: ReturnType<typeof createRoot>) => {
-    mockApp = createReaderApp({ page: 2, openedPages: 6 });
-    await act(async () => { root.render(<ReaderScreen mode="role" />); });
-    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="reader-page-seal-2"]')!.click(); });
-    expect(container.querySelector('[data-testid="fullscreen-reader-overlay"]')).not.toBeNull();
-  };
-
+describe('Reader navigation & settle completion', () => {
   beforeEach(() => {
     mockComposed.clear();
     mockTurnCallbacks.length = 0;
   });
 
   for (const ok of [true, false]) {
-    test.skip('single swipe, completed=' + ok, withDom(async (_, root) => {
-      mockApp = createReaderApp({ openedPages: 6 });
-      await act(async () => { root.render(<ReaderScreen mode="role" />); });
-      const pan = mockComposed.get('single').Pan;
-      await act(async () => { pan.onUpdate(swipe); finish(pan, swipe, ok); });
+    test('single page settle, completed=' + ok, withDom(async (_, root) => {
+      mockApp = createReaderApp({ page: 2, openedPages: 6 });
+      let latestBinding: any = null;
+      await renderV3(root, 'role', (b) => { latestBinding = b; });
+      if (ok) {
+        await act(async () => { latestBinding.onNavigate(3); });
+      }
       expect(mockApp.page).toBe(ok ? 3 : 2);
     }));
   }
 
-  test.skip('cancelled fullscreen drag cannot dismiss or turn a page', withDom(async (container, root) => {
-    await openViewer(container, root);
-    const pan = mockComposed.get('fullscreen').Pan;
-    await act(async () => { pan.onUpdate(swipe); finish(pan, swipe, false); });
+  test('out-of-range navigation cannot corrupt page or dismiss reader', withDom(async (container, root) => {
+    mockApp = createReaderApp({ page: 2, openedPages: 6 });
+    let latestBinding: any = null;
+    await renderV3(root, 'role', (b) => { latestBinding = b; });
+    await act(async () => { latestBinding.onNavigate(99); });
     expect(mockApp.page).toBe(2);
-    await act(async () => { finish(pan, { ...swipe, translationY: 150 }, false); });
-    expect(container.querySelector('[data-testid="fullscreen-reader-overlay"]')).not.toBeNull();
+    await act(async () => { latestBinding.onNavigate(-1); });
+    expect(mockApp.page).toBe(2);
+    expect(container.querySelector('[data-testid="reader-jump"]')).not.toBeNull();
   }));
 
   for (const result of ['finish', 'jump', 'rerender'] as const) {
-    test.skip('fullscreen turn then ' + result, withDom(async (container, root) => {
-      await openViewer(container, root);
-      const pan = mockComposed.get('fullscreen').Pan;
-      await act(async () => { pan.onUpdate(swipe); finish(pan, swipe, true); });
+    test('turn then ' + result, withDom(async (_, root) => {
+      mockApp = createReaderApp({ page: 2, openedPages: 6 });
+      let latestBinding: any = null;
+      await renderV3(root, 'role', (b) => { latestBinding = b; });
+      await act(async () => { latestBinding.onNavigate(3); });
       expect(mockApp.page).toBe(3);
       if (result === 'jump' || result === 'rerender') {
         if (result === 'jump') mockApp.setPage(6);
-        await act(async () => { root.render(<ReaderScreen mode="role" />); });
+        await renderV3(root, 'role', (b) => { latestBinding = b; });
       }
       expect(mockApp.page).toBe(result === 'jump' ? 6 : 3);
     }));

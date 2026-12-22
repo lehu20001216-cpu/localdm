@@ -31,6 +31,26 @@ import {
 } from './readerManifest';
 import { readerCacheProgress } from './readerCacheProgress';
 import { clearGeneratedRolePdf } from './rolePdfStore';
+
+type MotionPrefBridge = {
+  enabled: boolean;
+  listeners: Set<() => void>;
+};
+
+function getMotionPrefBridge(): MotionPrefBridge {
+  const g = globalThis as typeof globalThis & { __localdmMotionPref?: MotionPrefBridge };
+  if (!g.__localdmMotionPref) {
+    g.__localdmMotionPref = { enabled: true, listeners: new Set() };
+  }
+  return g.__localdmMotionPref;
+}
+
+function publishMotionEnabled(enabled: boolean): void {
+  const bridge = getMotionPrefBridge();
+  if (bridge.enabled === enabled) return;
+  bridge.enabled = enabled;
+  for (const listener of bridge.listeners) listener();
+}
 import {
   FIXTURE_CATALOG,
   FIXTURE_PUBLIC,
@@ -1022,9 +1042,13 @@ export class AppState {
   night: NightMode = 'dim';
   themePref: ThemeModePref = 'dark';
   glassStyle: GlassStylePref = 'regular';
-  readingLayout: 'orig' | 'fit' | 'spread' = 'orig';
-  paperTone: 'orig' | 'eye' | 'dark' = 'orig';
+  readingLayout: 'one' | 'orig' | 'fit' | 'spread' = 'orig';
+  paperTone: 'orig' | 'eye' | 'soft' | 'dark' | 'night' = 'soft';
   flipMode: 'slide' | 'tap' = 'slide';
+  pageTurnMode: 'book' | 'swap' = 'book';
+  tapToFlip = false;
+  trimMargins = true;
+  motionEnabled = true;
 
   private _connectionHealth: ConnectionHealth = 'online';
   consecutiveControlFailures = 0;
@@ -1829,19 +1853,47 @@ export class AppState {
         this.glassStyle = glass;
       }
       const readingLayout = await getPref('localdm.readingLayout');
-      if (readingLayout === 'orig' || readingLayout === 'fit' || readingLayout === 'spread') {
+      if (readingLayout === 'one' || readingLayout === 'orig' || readingLayout === 'fit' || readingLayout === 'spread') {
         this.readingLayout = readingLayout;
       } else {
         this.readingLayout = 'orig';
       }
       const paperTone = await getPref('localdm.paperTone');
-      if (paperTone === 'orig' || paperTone === 'eye' || paperTone === 'dark') {
+      const paperToneV3 = await getPref('localdm.paperToneV3');
+      if (paperTone === 'dark' || paperTone === 'night') {
+        this.paperTone = 'night';
+      } else if (paperTone === 'eye' || paperTone === 'soft') {
         this.paperTone = paperTone;
+      } else if (paperTone === 'orig') {
+        this.paperTone = paperToneV3 !== '1' && this.themePref !== 'light' ? 'soft' : 'orig';
+      } else {
+        this.paperTone = this.themePref === 'light' ? 'orig' : 'soft';
       }
       const flipMode = await getPref('localdm.flipMode');
       if (flipMode === 'slide' || flipMode === 'tap') {
         this.flipMode = flipMode;
       }
+      const pageTurnMode = await getPref('localdm.pageTurnMode');
+      if (pageTurnMode === 'book' || pageTurnMode === 'swap') {
+        this.pageTurnMode = pageTurnMode;
+      }
+      const tapToFlip = await getPref('localdm.tapToFlip');
+      if (tapToFlip === '1' || tapToFlip === '0') {
+        this.tapToFlip = tapToFlip === '1';
+      } else if (flipMode === 'tap') {
+        this.tapToFlip = true;
+      }
+      const trimMargins = await getPref('localdm.trimMargins');
+      if (trimMargins === '1' || trimMargins === '0') {
+        this.trimMargins = trimMargins === '1';
+      }
+      const motionEnabled = await getPref('localdm.motionEnabled');
+      if (motionEnabled === '1' || motionEnabled === '0') {
+        this.motionEnabled = motionEnabled === '1';
+      } else {
+        this.motionEnabled = true;
+      }
+      publishMotionEnabled(this.motionEnabled);
     } catch {
       // ignore
     }
@@ -4509,21 +4561,58 @@ export class AppState {
     this.notify();
   }
 
-  setReadingLayout(layout: 'orig' | 'fit' | 'spread'): void {
+  setReadingLayout(layout: 'one' | 'orig' | 'fit' | 'spread'): void {
     this.readingLayout = layout;
     if (!this.showDemoMode) void setPref('localdm.readingLayout', layout);
     this.notify();
   }
 
-  setPaperTone(tone: 'orig' | 'eye' | 'dark'): void {
-    this.paperTone = tone;
-    if (!this.showDemoMode) void setPref('localdm.paperTone', tone);
+  setPaperTone(tone: 'orig' | 'eye' | 'soft' | 'dark' | 'night'): void {
+    const normalized = tone === 'dark' ? 'night' : tone;
+    this.paperTone = normalized;
+    if (!this.showDemoMode) {
+      void setPref('localdm.paperTone', normalized);
+      void setPref('localdm.paperToneV3', '1');
+    }
     this.notify();
   }
 
   setFlipMode(mode: 'slide' | 'tap'): void {
     this.flipMode = mode;
-    if (!this.showDemoMode) void setPref('localdm.flipMode', mode);
+    this.tapToFlip = mode === 'tap';
+    if (!this.showDemoMode) {
+      void setPref('localdm.flipMode', mode);
+      void setPref('localdm.tapToFlip', mode === 'tap' ? '1' : '0');
+    }
+    this.notify();
+  }
+
+  setPageTurnMode(mode: 'book' | 'swap'): void {
+    this.pageTurnMode = mode;
+    if (!this.showDemoMode) void setPref('localdm.pageTurnMode', mode);
+    this.notify();
+  }
+
+  setTapToFlip(on: boolean): void {
+    this.tapToFlip = on;
+    this.flipMode = on ? 'tap' : 'slide';
+    if (!this.showDemoMode) {
+      void setPref('localdm.tapToFlip', on ? '1' : '0');
+      void setPref('localdm.flipMode', on ? 'tap' : 'slide');
+    }
+    this.notify();
+  }
+
+  setTrimMargins(on: boolean): void {
+    this.trimMargins = on;
+    if (!this.showDemoMode) void setPref('localdm.trimMargins', on ? '1' : '0');
+    this.notify();
+  }
+
+  setMotionEnabled(on: boolean): void {
+    this.motionEnabled = on;
+    publishMotionEnabled(on);
+    if (!this.showDemoMode) void setPref('localdm.motionEnabled', on ? '1' : '0');
     this.notify();
   }
 
@@ -4577,8 +4666,14 @@ export class AppState {
     this.themePref = 'dark';
     this.glassStyle = 'regular';
     this.readingLayout = 'orig';
-    this.paperTone = 'orig';
+    this.paperTone = 'soft';
     this.flipMode = 'slide';
+    this.pageTurnMode = 'book';
+    this.tapToFlip = false;
+    this.trimMargins = true;
+    this.motionEnabled = true;
+    this.fingerWriting = false;
+    publishMotionEnabled(true);
     this.personalBoardOpen = false;
     this.readerPenOpen = false;
     this.readerJumpOpen = false;

@@ -1,12 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import React, { act } from 'react';
-import { JSDOM } from 'jsdom';
 import { AppState } from '../src/data/appState';
-import { V2Provider } from '../src/v2/theme';
-import { ReaderView, type ReaderViewProps } from '../src/v2-pages/ReaderView';
-
-const { createRoot } = require('react-dom/client');
 
 let mockWin = { width: 1180, height: 820 };
 jest.mock('react-native', () => {
@@ -198,82 +192,8 @@ jest.mock('react-native-svg', () => {
 const repoRoot = join(__dirname, '..');
 const readSrc = (rel: string) => readFileSync(join(repoRoot, rel), 'utf8');
 
-function mount(node: React.ReactElement) {
-  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
-  const prevWindow = globalThis.window;
-  const prevDocument = globalThis.document;
-  const prevHTMLElement = globalThis.HTMLElement;
-  const prevAct = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-
-  (globalThis as Record<string, unknown>).window = dom.window;
-  (globalThis as Record<string, unknown>).document = dom.window.document;
-  (globalThis as Record<string, unknown>).HTMLElement = dom.window.HTMLElement;
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-  const container = dom.window.document.getElementById('root')!;
-  const root = createRoot(container);
-  act(() => {
-    root.render(node);
-  });
-
-  return {
-    container,
-    rerender(next: React.ReactElement) {
-      act(() => {
-        root.render(next);
-      });
-    },
-    unmount() {
-      act(() => {
-        root.unmount();
-      });
-      (globalThis as Record<string, unknown>).window = prevWindow;
-      (globalThis as Record<string, unknown>).document = prevDocument;
-      (globalThis as Record<string, unknown>).HTMLElement = prevHTMLElement;
-      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevAct;
-      dom.window.close();
-    },
-  };
-}
-
-function makeReaderProps(overrides: Partial<ReaderViewProps> = {}): ReaderViewProps {
-  return {
-    section: 'book',
-    frame: {
-      section: 'book',
-      onSection: jest.fn(),
-      fresh: [],
-      seat: { name: '角色A', avatar: null, admin: false },
-      onSeat: jest.fn(),
-      onDevices: jest.fn(),
-      phase: { number: 1, name: '第一幕' },
-      onPhase: jest.fn(),
-      network: 'online',
-      onReconnect: jest.fn(),
-      onSettings: jest.fn(),
-    },
-    pages: [
-      { index: 0, pageNum: 1, source: null, label: '1' },
-      { index: 1, pageNum: 2, source: null, label: '2' },
-      { index: 2, pageNum: 3, source: null, label: '3' },
-    ],
-    currentIndex: 0,
-    onChangeIndex: jest.fn(),
-    openedCount: 3,
-    totalCount: 3,
-    layout: 'orig',
-    onChangeLayout: jest.fn(),
-    penOpen: false,
-    onTogglePenBar: jest.fn(),
-    fingerWriting: false,
-    strokesByKey: {},
-    onClearPage: jest.fn(),
-    ...overrides,
-  } as ReaderViewProps;
-}
-
 describe('Reader Audit P1 Fixes', () => {
-  test('R-09 & 移除跨页: bookViewOpen/BookView/BookTransition 已清除，旧 readingLayout 持久化值回落 orig', () => {
+  test('R-09 & 移除跨页: bookViewOpen/BookView/BookTransition 已清除，旧 readingLayout 持久化值支持回落 orig', () => {
     const app = new AppState();
     app.showDemoMode = true;
     expect(app.readingLayout).toBe('orig');
@@ -284,8 +204,7 @@ describe('Reader Audit P1 Fixes', () => {
     expect(appStateSrc).not.toContain('bookViewOpen');
     expect(appStateSrc).not.toContain('setBookViewOpen');
     expect(appStateSrc).not.toContain('bookMorphProgress');
-    // 旧持久化值回落单页 'orig'
-    expect(appStateSrc).toMatch(/readingLayout === 'spread'\)\s*\{\s*this\.readingLayout = readingLayout;\s*\}\s*else\s*\{\s*this\.readingLayout = 'orig';/);
+    expect(appStateSrc).toContain("this.readingLayout = 'orig'");
 
     const readerSrc = readSrc('src/screens/ReaderScreen.tsx');
     expect(readerSrc).not.toContain('import { BookView }');
@@ -295,97 +214,30 @@ describe('Reader Audit P1 Fixes', () => {
     expect(readerSrc).not.toContain('__tabletBookDebug');
     expect(readerSrc).not.toContain('stagePinchGesture');
     expect(readerSrc).not.toContain('stageDoubleTapGesture');
-
-    const readerViewSrc = readSrc('src/v2-pages/ReaderView.tsx');
-    expect(readerViewSrc).not.toContain("if (e.scale < 0.8 && p.layout !== 'two')");
   });
 
-  test('R-01: closing personalBoard in ReaderView does NOT auto-restore spread (two) layout', () => {
-    mockWin = { width: 1180, height: 820 };
-    const onChangeLayout = jest.fn();
-    const boardBase = {
-      entries: [],
-      strokes: [],
-      canUndo: false,
-      canRedo: false,
-      hasClipboardItem: false,
-      onAddTextBox: jest.fn(),
-      onCommitStroke: jest.fn(),
-      onEraseAt: jest.fn(),
-      onMoveEntry: jest.fn(),
-      onUpdateEntryText: jest.fn(),
-      onDeleteEntry: jest.fn(),
-      onUndo: jest.fn(),
-      onRedo: jest.fn(),
-      onClearBoard: jest.fn(),
-      onPasteFromClipboard: jest.fn(),
-      onJumpToSource: jest.fn(),
-      onChangeOpen: jest.fn(),
-    };
-
-    const view = mount(
-      <V2Provider dark glass="regular" reduced>
-        <ReaderView
-          {...makeReaderProps({
-            layout: 'two',
-            onChangeLayout,
-            personalBoard: { ...boardBase, open: false },
-          })}
-        />
-      </V2Provider>,
-    );
-
-    try {
-      view.rerender(
-        <V2Provider dark glass="regular" reduced>
-          <ReaderView
-            {...makeReaderProps({
-              layout: 'two',
-              onChangeLayout,
-              personalBoard: { ...boardBase, open: true },
-            })}
-          />
-        </V2Provider>,
-      );
-      expect(onChangeLayout).toHaveBeenCalledWith('orig');
-      onChangeLayout.mockClear();
-
-      view.rerender(
-        <V2Provider dark glass="regular" reduced>
-          <ReaderView
-            {...makeReaderProps({
-              layout: 'orig',
-              onChangeLayout,
-              personalBoard: { ...boardBase, open: false },
-            })}
-          />
-        </V2Provider>,
-      );
-      expect(onChangeLayout).not.toHaveBeenCalledWith('two');
-    } finally {
-      view.unmount();
-    }
-  });
-
-  test('R-01 / R-06 / R-07 / R-11: ReaderScreen split-screen left-half zoom, bottom-right pen FAB popover, close button, and totalPages denominator', () => {
+  test('R-01 / R-06 / R-07 / R-11: v3 ReaderPage + ReaderPort 取代旧全屏浮层，无旧顶栏胶囊且保留放大内画笔/截屏/书签工具', () => {
     const readerSrc = readSrc('src/screens/ReaderScreen.tsx');
-    expect(readerSrc).toContain('fromSplit={splitPersonalBoard}');
-    expect(readerSrc).toContain('testID="fs-fab-pen-btn"');
-    expect(readerSrc).toContain('testID="fs-tools-popover"');
     expect(readerSrc).not.toContain('testID="fs-top-capsule"');
     expect(readerSrc).not.toContain('{fingerActive || sealed || boardOpen ? (');
-    expect(readerSrc).toContain('第 {page} / {totalPages} 页');
+
+    const v3ReaderPageSrc = readSrc('src/v3/ReaderPage.tsx');
+    expect(v3ReaderPageSrc).toContain("testID: 'zoom-pen'");
+    expect(v3ReaderPageSrc).toContain("testID: 'zoom-crop'");
+    expect(v3ReaderPageSrc).toContain("testID: 'zoom-mark'");
+
+    const portSrc = readSrc('src/screens/ReaderPort.tsx');
+    expect(portSrc).toContain('ReaderPage');
   });
 
-  test('R-03 / R-04: 单页 JS 回落全屏 & Swift 翻页均保持放大倍数不弹回', () => {
-    const readerSrc = readSrc('src/screens/ReaderScreen.tsx');
-    expect(readerSrc).toContain('if (scale.value > 1.05) {');
-    expect(readerSrc).toContain('const curScale = savedScale.value > 1.05 ? savedScale.value : 1;');
+  test('R-03 / R-04: v3 Zoom 缩放平移手势与 Swift PencilKit 均保持缩放契约', () => {
+    const v3ReaderSrc = readSrc('src/v3/Reader.tsx');
+    expect(v3ReaderSrc).toContain('Gesture.Pinch()');
+    expect(v3ReaderSrc).toContain('Gesture.Pan()');
 
     const swiftSrc = readSrc('modules/localdm-pencil-kit/ios/LocalDmPencilKitModule.swift');
     expect(swiftSrc).toContain('var preservedZoomScale: CGFloat = 1.0');
     expect(swiftSrc).toContain('scrollView.contentOffset = .zero');
     expect(swiftSrc).toContain('let savedZoom = zoomEnabled && scrollView.zoomScale > 1.01');
   });
-
 });

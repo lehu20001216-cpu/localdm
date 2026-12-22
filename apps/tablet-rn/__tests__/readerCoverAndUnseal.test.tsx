@@ -1,4 +1,5 @@
 import React, { act } from 'react';
+import { ReaderPort } from '../src/screens/ReaderPort';
 import { ReaderScreen } from '../src/screens/ReaderScreen';
 import { NumeralFill } from '../src/components/unseal/NumeralFill';
 // 只为让 check.ps1 在改到这些组件时选中本文件。
@@ -7,6 +8,7 @@ import '../src/components/SegmentedControl';
 import { APP_COLORS } from '../src/theme/appColors';
 import { dur } from '../src/theme/design';
 import { clearCoverPositionsForTest } from '../src/utils/readerLayout';
+import { V2Provider } from '../src/v2/theme';
 
 const { JSDOM } = require('jsdom');
 const { createRoot } = require('react-dom/client');
@@ -16,6 +18,9 @@ const mockGestureByTestId = new Map<string, any>();
 const mockStageSwipeHandlers: Array<any> = [];
 const mockBookSwipeHandlers: Array<any> = [];
 const mockPinchHandlers: Array<any> = [];
+const mockPageImageSource = jest.fn((app: any, kind: string, p: number) =>
+  app?.api ? { kind: 'uri', uri: `http://localhost/${kind}/${p}.png` } : { kind: 'fake', fakeKey: `${kind}_${p}` },
+);
 
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
 
@@ -26,6 +31,20 @@ jest.mock('expo-haptics', () => ({
 }));
 
 jest.mock('expo-linear-gradient', () => ({ LinearGradient: () => null }));
+jest.mock('expo-blur', () => ({ BlurView: ({ children }: any) => children ?? null }));
+jest.mock('expo-glass-effect', () => ({ GlassView: ({ children }: any) => children ?? null, isLiquidGlassAvailable: () => false }));
+jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
+jest.mock('@react-native-masked-view/masked-view', () => {
+  const React = require('react');
+  return { __esModule: true, default: ({ children }: any) => React.createElement('div', null, children) };
+});
+jest.mock('../src/screens/useTabletControls', () => ({
+  useTabletControls: () => ({
+    openSettings: jest.fn(),
+    changePc: jest.fn(),
+    settings: { visible: false, onClose: jest.fn() },
+  }),
+}));
 
 jest.mock('expo-image', () => {
   const React = require('react');
@@ -86,6 +105,7 @@ jest.mock('react-native-gesture-handler', () => {
       LongPress: () => chain('LongPress'),
       Simultaneous: (...args: any[]) => ({ __simultaneous: args }),
       Exclusive: (...args: any[]) => ({ __exclusive: args }),
+      Race: (...args: any[]) => ({ __race: args }),
     },
   };
 });
@@ -116,11 +136,23 @@ jest.mock('react-native-reanimated', () => {
         return React.createElement(Comp, { ...props, ...animProps });
       },
     },
-    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
+    Easing: { bezier: () => () => 0, inOut: () => () => 0, out: () => () => 0, in: () => () => 0, cubic: (t: number) => t, linear: () => 0, ease: () => 0 },
     Extrapolation: { CLAMP: 'clamp' },
+    ReduceMotion: { Never: 'never' },
+    cancelAnimation: jest.fn(),
     interpolate: (v: number) => v,
     runOnJS: (fn: (...args: any[]) => unknown) => fn,
-    useSharedValue: (v: number) => ({ value: v }),
+    useSharedValue: (v: any) => {
+      const ref = React.useRef(null as any);
+      if (!ref.current) {
+        const sv: any = { value: v };
+        sv.modify = (fn: (cur: any) => any) => {
+          sv.value = fn(sv.value);
+        };
+        ref.current = sv;
+      }
+      return ref.current;
+    },
     useDerivedValue: (fn: () => any) => ({ value: fn() }),
     useAnimatedProps: (fn: () => any) => fn,
     useAnimatedStyle: (fn: () => any) => {
@@ -162,8 +194,9 @@ jest.mock('@shopify/react-native-skia', () => {
 jest.mock('react-native-svg', () => {
   const React = require('react');
   const shape = () => null;
+  const box = ({ children }: any) => React.createElement('div', null, children);
   const Svg = ({ children }: any) => React.createElement('svg', null, children);
-  return { __esModule: true, default: Svg, Svg, Circle: shape, Path: shape, Rect: shape, G: shape };
+  return { __esModule: true, default: Svg, Svg, Circle: shape, Path: shape, Rect: shape, G: box, Defs: box, LinearGradient: box, Stop: shape };
 });
 
 jest.mock('react-native', () => {
@@ -173,13 +206,17 @@ jest.mock('react-native', () => {
     return style && typeof style === 'object' ? (style as Record<string, unknown>) : {};
   };
   return {
-    Platform: { OS: 'ios' },
+    Platform: { OS: 'ios', select: (o: Record<string, any>) => o.ios ?? o.default },
+    AppState: { addEventListener: () => ({ remove: () => {} }) },
+    Dimensions: { get: () => ({ width: 1180, height: 820 }), addEventListener: () => ({ remove: () => {} }) },
+    Image: { resolveAssetSource: () => null, getSize: () => {}, getSizeWithHeaders: () => {} },
     AccessibilityInfo: {
       isReduceMotionEnabled: async () => false,
       addEventListener: () => ({ remove: () => {} }),
     },
     StyleSheet: {
       create: (styles: unknown) => styles,
+      flatten: (s: unknown) => flatten(s),
       absoluteFill: {},
       hairlineWidth: 1,
     },
@@ -188,6 +225,19 @@ jest.mock('react-native', () => {
     Text: ({ children, style, testID }: any) =>
       React.createElement('span', { 'data-testid': testID, 'data-style': JSON.stringify(flatten(style)) }, children),
     ScrollView: ({ children, testID }: any) => React.createElement('div', { 'data-testid': testID }, children),
+    FlatList: ({ data = [], renderItem, testID }: any) =>
+      React.createElement(
+        'div',
+        { 'data-testid': testID },
+        data.map((item: any, index: number) => React.createElement(React.Fragment, { key: index }, renderItem({ item, index }))),
+      ),
+    TextInput: ({ value, onChangeText, testID, accessibilityLabel }: any) =>
+      React.createElement('input', {
+        'data-testid': testID,
+        'aria-label': accessibilityLabel,
+        value: value ?? '',
+        onChange: (e: any) => onChangeText?.(e.target.value),
+      }),
     useWindowDimensions: () => ({ width: 1180, height: 820 }),
     Pressable: ({
       children,
@@ -206,13 +256,15 @@ jest.mock('react-native', () => {
           onClick: onPress,
           onPointerDown: onPressIn,
           onPointerUp: onPressOut,
+          onMouseDown: onPressIn,
+          onMouseUp: onPressOut,
           onContextMenu: onLongPress,
           'data-delay-long-press': delayLongPress,
           disabled,
           'aria-label': accessibilityLabel,
           'data-testid': testID,
         },
-        children,
+        typeof children === 'function' ? children({ pressed: false }) : children,
       ),
   };
 });
@@ -240,8 +292,7 @@ jest.mock('../src/components/unseal/sfx', () => ({ preloadUnsealSfx: () => {}, p
 jest.mock('../src/components/unseal/UnsealFx', () => ({ UnsealFx: () => null }));
 jest.mock('../src/data/meteorPage', () => ({ getMeteorPage: async () => null }));
 jest.mock('../src/data/pageImages', () => ({
-  pageImageSource: (app: any, kind: string, p: number) =>
-    app?.api ? { kind: 'uri', uri: `http://localhost/${kind}/${p}.png` } : { kind: 'fake', fakeKey: `${kind}_${p}` },
+  pageImageSource: (app: any, kind: string, p: number) => mockPageImageSource(app, kind, p),
   pageImageUri: (_app: unknown, kind: string, p: number) => `http://localhost/${kind}/${p}.png`,
   roleIntroImageSource: (app: any, _roleId: string, url: string) =>
     app?.api && app?.online ? { kind: 'uri', uri: `http://localhost${url}` } : { kind: 'unavailable' },
@@ -335,13 +386,23 @@ function makeApp(overrides: Record<string, unknown> = {}) {
     showDemoMode: false,
     pendingToast: null,
     readerCache: {
+      ready: true,
       fileUrl: () => null,
       dataUri: () => null,
     },
     readerNotes: {
       tool: 'off',
+      color: '#1b1a18',
+      strokeWidth: 0.45,
       clearRevision: 0,
+      entries: [],
+      bookmarks: new Set<number>(),
+      draft: '',
       strokesFor: () => [],
+      committedStrokesFor: () => [],
+      canUndo: () => false,
+      canRedo: () => false,
+      isBookmarked: () => false,
       subscribe: () => () => {},
     },
     setPage: jest.fn((p: number) => { app.page = p; }),
@@ -354,9 +415,54 @@ function makeApp(overrides: Record<string, unknown> = {}) {
     toggleImmersive: jest.fn(),
     setPencilToolPickerVisible: jest.fn(),
     openPage: jest.fn(() => true),
+    pageAvailable: jest.fn(() => true),
+    ui: { phaseIndex: 1, phaseTitle: '第一幕' },
+    connectionHealth: 'good',
+    hasNewCards: false,
+    unreadTalk: false,
+    unreadWhisper: false,
+    select: jest.fn(),
+    refreshNow: jest.fn(async () => {}),
+    release: jest.fn(async () => {}),
+    setReleasedNotice: jest.fn(),
     ...overrides,
   };
   return app;
+}
+
+function renderV3Reader(root: ReturnType<typeof createRoot>, onBinding?: (b: any) => void) {
+  return act(async () => {
+    root.render(
+      <V2Provider dark glass="regular" reduced>
+        <ReaderScreen
+          mode="role"
+          renderFrame={(binding) => {
+            onBinding?.(binding);
+            return (
+              <ReaderPort
+                pages={binding}
+                openPdf={jest.fn()}
+                pdf={{
+                  visible: false,
+                  stage: 'pick',
+                  totalPages: binding.pageCount,
+                  openedPages: mockApp.openedPages,
+                  progress: 0,
+                  error: null,
+                  onExportAll: jest.fn(),
+                  onShare: jest.fn(),
+                  onRetry: jest.fn(),
+                  onClose: jest.fn(),
+                }}
+                justReconnected={false}
+                onDevices={jest.fn()}
+              />
+            );
+          }}
+        />
+      </V2Provider>,
+    );
+  });
 }
 
 describe('角色封面独立可返回与未拆封透明度/模糊还原', () => {
@@ -366,6 +472,7 @@ describe('角色封面独立可返回与未拆封透明度/模糊还原', () => 
     mockStageSwipeHandlers.length = 0;
     mockBookSwipeHandlers.length = 0;
     mockPinchHandlers.length = 0;
+    mockPageImageSource.mockClear();
   });
 
   test('NumeralFill 还原 (0.5-0.1*progress)*(1-reveal) 蒙版，蓄力时模糊半径固定、拆开时清晰图淡入', withDom(async (container, root) => {
@@ -424,72 +531,54 @@ describe('角色封面独立可返回与未拆封透明度/模糊还原', () => 
     expect(container.textContent).not.toContain('拆');
   }));
 
-  test.skip('R6 开局先显示独立封面，轻触或左滑到第1页且不拆封，第1页可右滑返回封面', withDom(async (container, root) => {
+  test('R6 开局先显示独立封面，翻到第1页且不拆封，第1页可返回封面，且未拆页不暴露正文图', withDom(async (container, root) => {
     mockApp = makeApp({ openedPages: 0, page: 1 });
+    let latestBinding: any = null;
 
-    await act(async () => {
-      root.render(React.createElement(ReaderScreen, { mode: 'role' }));
-    });
+    await renderV3Reader(root, (b) => { latestBinding = b; });
 
-    // 先显示封面，不触发拆封
-    const coverBtn = container.querySelector('[data-testid="reader-page-cover"]') as HTMLButtonElement;
-    expect(coverBtn).not.toBeNull();
-    expect(container.querySelector('[data-testid="role-cover-face"]')).not.toBeNull();
+    // 先显示封面（displayPage === 0），不触发拆封
+    expect(latestBinding.hasCover).toBe(true);
+    expect(latestBinding.displayPage).toBe(0);
     expect(mockApp.openPage).not.toHaveBeenCalled();
+    expect(mockApp.setPage).not.toHaveBeenCalled();
 
-    // 轻触封面进入第 1 页（仍未拆封）
+    // 进入第 1 页（仍未拆封），不向电脑上报页码，显示 v3 封页按钮
     await act(async () => {
-      coverBtn.click();
+      latestBinding.onNavigate(1);
     });
     expect(mockApp.openPage).not.toHaveBeenCalled();
+    expect(mockApp.setPage).not.toHaveBeenCalled();
     expect(mockApp.openedPages).toBe(0);
-    expect(container.querySelector('[data-testid="reader-page-seal-1"]')).not.toBeNull();
-    const preview = container.querySelector('[data-testid="reader-page-seal-1"] img[data-blur="30"]');
-    expect(preview?.getAttribute('data-source')).toContain('/role/1.png');
-    expect(container.querySelector('button[aria-label="当前第 1 页，共 6 页，点击跳转页码"]')).not.toBeNull();
+    expect(latestBinding.displayPage).toBe(1);
+    expect(container.querySelector('[data-testid="seal-one"]')).not.toBeNull();
+    // 未拆封正文页绝不请求 pageImageSource
+    expect(mockPageImageSource).not.toHaveBeenCalled();
 
-    // 从第 1 页右滑返回封面
-    const stageSwipe = mockStageSwipeHandlers[mockStageSwipeHandlers.length - 1];
-    expect(stageSwipe).toBeDefined();
+    // 从第 1 页返回封面
     await act(async () => {
-      stageSwipe.onEnd({ pointerType: 0, translationX: 120, velocityX: 600 });
+      latestBinding.onNavigate(0);
     });
-    expect(container.querySelector('button[aria-label="当前在封面，共 6 页，点击跳转页码"]')).not.toBeNull();
+    expect(latestBinding.displayPage).toBe(0);
 
-    // 从封面左滑到第 1 页
+    // 再次进入第 1 页，在未拆封时尝试跳过第 1 页直接去第 2 页被拦下
     await act(async () => {
-      mockStageSwipeHandlers[mockStageSwipeHandlers.length - 1].onEnd({
-        pointerType: 0,
-        translationX: -120,
-        velocityX: -600,
-      });
+      latestBinding.onNavigate(1);
     });
-    expect(container.querySelector('button[aria-label="当前第 1 页，共 6 页，点击跳转页码"]')).not.toBeNull();
-
-    // 在第 1 页未拆封时继续左滑第 2 页被拦下，不会误开；点击第 2 页提示请先拆第 1 页
     await act(async () => {
-      mockStageSwipeHandlers[mockStageSwipeHandlers.length - 1].onEnd({
-        pointerType: 0,
-        translationX: -120,
-        velocityX: -600,
-      });
+      latestBinding.onNavigate(2);
     });
     expect(mockApp.openPage).not.toHaveBeenCalled();
     expect(mockApp.page).toBe(1);
-    const seal2 = container.querySelector('[data-testid="reader-page-seal-2"]') as HTMLButtonElement;
-    await act(async () => {
-      seal2.click();
-    });
-    expect(container.textContent).toContain('先拆第 1 页');
+    expect(latestBinding.displayPage).toBe(1);
   }));
 
-  test.skip('切换标签保留位置，重进且有阅读进度时直接停在原页，切换角色/局重置封面状态', withDom(async (container, root) => {
+  test('切换标签保留位置，重进且有阅读进度时直接停在原页，切换角色/局重置封面状态', withDom(async (_container, root) => {
+    let latestBinding: any = null;
     // 1) 重进时 page=3 直接停在第 3 页
     mockApp = makeApp({ openedPages: 3, page: 3 });
-    await act(async () => {
-      root.render(React.createElement(ReaderScreen, { mode: 'role' }));
-    });
-    expect(container.querySelector('button[aria-label="当前第 3 页，共 6 页，点击跳转页码"]')).not.toBeNull();
+    await renderV3Reader(root, (b) => { latestBinding = b; });
+    expect(latestBinding.displayPage).toBe(3);
 
     // 2) 切换到另一位无封面图的角色 -> 不显示封面，直接显示第 1 页
     mockApp = makeApp({
@@ -499,10 +588,9 @@ describe('角色封面独立可返回与未拆封透明度/模糊还原', () => 
       openedPages: 0,
       page: 1,
     });
-    await act(async () => {
-      root.render(React.createElement(ReaderScreen, { mode: 'role' }));
-    });
-    expect(container.querySelector('button[aria-label="当前第 1 页，共 6 页，点击跳转页码"]')).not.toBeNull();
+    await renderV3Reader(root, (b) => { latestBinding = b; });
+    expect(latestBinding.hasCover).toBe(false);
+    expect(latestBinding.displayPage).toBe(1);
 
     // 3) 切换到新一局有封面图且未拆封角色 -> 先显示封面
     mockApp = makeApp({
@@ -512,61 +600,65 @@ describe('角色封面独立可返回与未拆封透明度/模糊还原', () => 
       openedPages: 0,
       page: 1,
     });
-    await act(async () => {
-      root.render(React.createElement(ReaderScreen, { mode: 'role' }));
-    });
-    expect(container.querySelector('button[aria-label="当前在封面，共 6 页，点击跳转页码"]')).not.toBeNull();
+    await renderV3Reader(root, (b) => { latestBinding = b; });
+    expect(latestBinding.hasCover).toBe(true);
+    expect(latestBinding.displayPage).toBe(0);
   }));
 
-  test.skip('断网时有公开封面的角色仍优雅显示封面兜底且不崩溃', withDom(async (container, root) => {
+  test('断网时有公开封面的角色仍优雅显示封面兜底且不崩溃', withDom(async (container, root) => {
+    let latestBinding: any = null;
     mockApp = makeApp({ online: false, openedPages: 0, page: 1 });
-    await act(async () => {
-      root.render(React.createElement(ReaderScreen, { mode: 'role' }));
-    });
-    expect(container.querySelector('[data-testid="role-cover-face"]')).not.toBeNull();
-    expect(container.textContent).toContain('离线暂未缓存封面图');
+    await renderV3Reader(root, (b) => { latestBinding = b; });
+    expect(latestBinding.hasCover).toBe(true);
+    expect(latestBinding.cover).toBeNull();
+    expect(latestBinding.displayPage).toBe(0);
+    expect(container.querySelector('[data-testid="reader-jump"]')).not.toBeNull();
   }));
 
-  test.skip('R1 角色本没翻开的页是盖着的，长按才翻开，只能按顺序翻下一页', withDom(async (container, root) => {
+  test('R1 角色本没翻开的页是盖着的，长按才翻开，只能按顺序翻下一页', withDom(async (container, root) => {
     jest.useFakeTimers();
     try {
-      const openPage = jest.fn(async (p: number) => {
+      const openPage = jest.fn((p: number, ok?: () => void) => {
         if (p === mockApp.openedPages + 1) {
           mockApp.openedPages = p;
+          ok?.();
           return true;
         }
         return false;
       });
       mockApp = makeApp({ openedPages: 0, page: 1, openPage });
+      let latestBinding: any = null;
 
+      await renderV3Reader(root, (b) => { latestBinding = b; });
+
+      // 进入第 1 页（仍盖着）
       await act(async () => {
-        root.render(React.createElement(ReaderScreen, { mode: 'role' }));
+        latestBinding.onNavigate(1);
       });
+      const sealBtn = container.querySelector<HTMLButtonElement>('[data-testid="seal-one"]')!;
+      expect(sealBtn).not.toBeNull();
 
-      // 轻触封面进入第 1 页（仍盖着）
+      // 跳过第 1 页直接请求拆第 2 页：不能翻开
       await act(async () => {
-        container.querySelector<HTMLButtonElement>('[data-testid="reader-page-cover"]')!.click();
-      });
-      const seal1 = container.querySelector<HTMLButtonElement>('[data-testid="reader-page-seal-1"]')!;
-      const seal2 = container.querySelector<HTMLButtonElement>('[data-testid="reader-page-seal-2"]')!;
-      expect(seal1).not.toBeNull();
-      expect(seal1.querySelector('img[data-blur="30"]')).not.toBeNull();
-
-      const MouseEv = container.ownerDocument.defaultView!.MouseEvent;
-      // 跳过第 1 页直接长按第 2 页：不能翻开
-      await act(async () => {
-        seal2.dispatchEvent(new MouseEv('pointerdown', { bubbles: true }));
-        jest.advanceTimersByTime(2500);
-        seal2.dispatchEvent(new MouseEv('pointerup', { bubbles: true }));
+        latestBinding.onUnseal(2);
       });
       expect(openPage).not.toHaveBeenCalled();
       expect(mockApp.openedPages).toBe(0);
 
-      // 长按第 1 页：按顺序翻开第 1 页
+      // 短按第 1 页封条不会拆开
+      const MouseEv = container.ownerDocument.defaultView!.MouseEvent;
       await act(async () => {
-        seal1.dispatchEvent(new MouseEv('pointerdown', { bubbles: true }));
-        jest.advanceTimersByTime(2500);
-        seal1.dispatchEvent(new MouseEv('pointerup', { bubbles: true }));
+        sealBtn.dispatchEvent(new MouseEv('mousedown', { bubbles: true }));
+        jest.advanceTimersByTime(150);
+        sealBtn.dispatchEvent(new MouseEv('mouseup', { bubbles: true }));
+      });
+      expect(openPage).not.toHaveBeenCalled();
+
+      // 长按第 1 页封条：按顺序翻开第 1 页
+      await act(async () => {
+        sealBtn.dispatchEvent(new MouseEv('mousedown', { bubbles: true }));
+        jest.advanceTimersByTime(1000);
+        sealBtn.dispatchEvent(new MouseEv('mouseup', { bubbles: true }));
       });
       expect(openPage).toHaveBeenCalledWith(1, expect.any(Function), expect.any(Function));
       expect(mockApp.openedPages).toBe(1);
@@ -575,42 +667,43 @@ describe('角色封面独立可返回与未拆封透明度/模糊还原', () => 
     }
   }));
 
-  test.skip('停在最后翻开的一页时，后两张盖着的页都已备好模糊图；往回翻则不多取', withDom(async (container, root) => {
-    const blurred = (p: number) => container.querySelector(`[data-testid="reader-page-seal-${p}"] img[data-blur="30"]`);
+  test('停在最后翻开的一页时，只请求已拆页图片，绝不提前请求未拆封的页', withDom(async (_container, root) => {
     mockApp = makeApp({ openedPages: 2, page: 2, api: { device: 'dev', secret: 'sec' } });
-    await act(async () => { root.render(React.createElement(ReaderScreen, { mode: 'role' })); });
-    expect(blurred(3)).not.toBeNull();
-    expect(blurred(4)).not.toBeNull();
-    mockApp = makeApp({ openedPages: 2, page: 1, api: { device: 'dev', secret: 'sec' } });
-    await act(async () => { root.render(React.createElement(ReaderScreen, { mode: 'role' })); });
-    expect(blurred(3)).toBeNull();
+    await renderV3Reader(root);
+    const requested = mockPageImageSource.mock.calls.map((c) => c[2]);
+    expect(requested).toContain(1);
+    expect(requested).toContain(2);
+    expect(requested).not.toContain(3);
+    expect(requested).not.toContain(4);
   }));
 
-  test.skip('长按满了先移到正中再请求拆封，被拒后移回原页', withDom(async (container, root) => {
+  test('长按拆封被拒后提示失败且保持在原页不越权前进', withDom(async (container, root) => {
     jest.useFakeTimers();
-    const spring = jest.spyOn(jest.requireMock('react-native-reanimated') as any, 'withSpring');
     try {
       let reject: (() => void) | undefined;
       const openPage = jest.fn((_p: number, _ok: () => void, no: () => void) => { reject = no; return true; });
       mockApp = makeApp({ openedPages: 1, page: 1, openPage });
+      let latestBinding: any = null;
+      await renderV3Reader(root, (b) => { latestBinding = b; });
+
       await act(async () => {
-        root.render(React.createElement(ReaderScreen, { mode: 'role' }));
+        latestBinding.onNavigate(2);
       });
-      const seal2 = container.querySelector<HTMLButtonElement>('[data-testid="reader-page-seal-2"]')!;
+      const sealBtn = container.querySelector<HTMLButtonElement>('[data-testid="seal-one"]')!;
+      expect(sealBtn).not.toBeNull();
       const MouseEv = container.ownerDocument.defaultView!.MouseEvent;
-      spring.mockClear();
       await act(async () => {
-        seal2.dispatchEvent(new MouseEv('pointerdown', { bubbles: true }));
-        jest.advanceTimersByTime(dur('sK.holdUnseal') / 2 + 1);
+        sealBtn.dispatchEvent(new MouseEv('mousedown', { bubbles: true }));
+        jest.advanceTimersByTime(1000);
+        sealBtn.dispatchEvent(new MouseEv('mouseup', { bubbles: true }));
       });
-      expect(spring.mock.calls.map((c) => c[0])).toEqual([2]);
-      expect(openPage).not.toHaveBeenCalled();
-      await act(async () => { jest.advanceTimersByTime(1000); });
       expect(openPage).toHaveBeenCalledTimes(1);
+      expect(openPage).toHaveBeenCalledWith(2, expect.any(Function), expect.any(Function));
+
       await act(async () => { reject!(); });
-      expect(spring.mock.calls.map((c) => c[0])).toEqual([2, 1]);
+      expect(mockApp.page).toBe(1);
+      expect(container.querySelector('[data-testid="reader-tip"]')?.textContent).toContain('拆封失败');
     } finally {
-      spring.mockRestore();
       jest.useRealTimers();
     }
   }));

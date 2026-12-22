@@ -60,10 +60,23 @@ jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
 jest.mock('expo-linear-gradient', () => ({
   LinearGradient: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
-jest.mock('react-native-gesture-handler', () => ({
-  GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
-  Gesture: { Pan: () => ({ onUpdate: () => ({ onEnd: () => ({}) }) }) },
-}));
+jest.mock('react-native-gesture-handler', () => {
+  const chain = (): Record<string, unknown> => {
+    const obj: Record<string, unknown> = {};
+    for (const k of [
+      'enabled', 'minDistance', 'activeOffsetX', 'activeOffsetY', 'failOffsetX', 'failOffsetY',
+      'maxPointers', 'onTouchesDown', 'maxDuration', 'maxDistance', 'minDuration', 'numberOfTaps',
+      'onBegin', 'onStart', 'onUpdate', 'onEnd', 'onFinalize',
+    ]) {
+      obj[k] = () => obj;
+    }
+    return obj;
+  };
+  return {
+    GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
+    Gesture: { Pan: chain, Pinch: chain, Tap: chain, LongPress: chain, Simultaneous: () => ({}), Exclusive: () => ({}), Race: () => ({}) },
+  };
+});
 jest.mock('@react-native-masked-view/masked-view', () => ({
   __esModule: true,
   default: ({ children }: { children?: React.ReactNode }) => children ?? null,
@@ -73,14 +86,25 @@ jest.mock('react-native-reanimated', () => {
   const AnimatedView = ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children);
   return {
     __esModule: true,
-    default: { View: AnimatedView, createAnimatedComponent: (c: unknown) => c },
-    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
+    default: { View: AnimatedView, Text: AnimatedView, createAnimatedComponent: (c: unknown) => c },
+    Easing: { bezier: () => ({}), inOut: () => ({}), out: () => ({}), in: () => ({}), cubic: (t: number) => t, linear: () => ({}), ease: () => ({}) },
+    ReduceMotion: { Never: 'never', System: 'system', Always: 'always' },
+    Extrapolation: { CLAMP: 'clamp' },
     useSharedValue: (v: number) => ({ value: v }),
+    useDerivedValue: (fn: () => unknown) => ({ value: fn() }),
     useAnimatedStyle: () => ({}),
+    useAnimatedProps: () => ({}),
+    useAnimatedReaction: () => {},
     withTiming: (v: number) => v,
     withSpring: (v: number) => v,
+    withDelay: (_d: number, v: number) => v,
     withRepeat: (v: number) => v,
     withSequence: (v: number) => v,
+    cancelAnimation: jest.fn(),
+    interpolate: (_v: number, _i: number[], o: number[]) => o[0] ?? 0,
+    interpolateColor: () => '#ffffff',
+    runOnJS: (fn: (...a: unknown[]) => unknown) => fn,
+    runOnUI: (fn: (...a: unknown[]) => unknown) => fn,
   };
 });
 jest.mock('react-native-safe-area-context', () => ({

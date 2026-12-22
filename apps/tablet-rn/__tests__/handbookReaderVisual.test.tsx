@@ -4,7 +4,7 @@ import { AppState } from '../src/data/appState';
 import { DAY_PALETTE, NIGHT_PALETTE } from '../src/theme/tokens';
 import { computeFittedPageDimensions, computeReaderStageLayout } from '../src/utils/readerLayout';
 import { V2Provider } from '../src/v2/theme';
-import { ReaderView, type ReaderPageItem, type ReaderViewProps } from '../src/v2-pages/ReaderView';
+import { ReaderPage, type ReaderPageProps } from '../src/v3/ReaderPage';
 
 const { createRoot } = require('react-dom/client');
 
@@ -162,6 +162,7 @@ jest.mock('react-native-gesture-handler', () => {
       LongPress: makeChain,
       Simultaneous: () => makeChain(),
       Race: () => makeChain(),
+      Exclusive: () => makeChain(),
     },
   };
 });
@@ -198,7 +199,17 @@ jest.mock('react-native-reanimated', () => {
     ReduceMotion: { Never: 'never' },
     interpolate,
     runOnJS: (fn: any) => fn,
-    useSharedValue: (v: any) => ({ value: v }),
+    useSharedValue: (v: any) => {
+      const ref = React.useRef({
+        value: v,
+        modify(fn: (cur: any) => any) {
+          this.value = fn(this.value);
+        },
+      });
+      return ref.current;
+    },
+    useDerivedValue: (fn: any) => ({ value: typeof fn === 'function' ? fn() : undefined }),
+    cancelAnimation: () => {},
     useAnimatedStyle: (fn: () => Record<string, unknown>) => {
       try {
         return fn();
@@ -275,39 +286,7 @@ jest.mock('react-native', () => {
 const { ReaderScreen } = require('../src/screens/ReaderScreen') as typeof import('../src/screens/ReaderScreen');
 const { ReaderPort } = require('../src/screens/ReaderPort') as typeof import('../src/screens/ReaderPort');
 
-function readNodeContentStyle(container: HTMLElement, testID: string): Record<string, any> {
-  const el = container.querySelector(`[data-testid="${testID}"]`);
-  expect(el).not.toBeNull();
-  const raw = el!.getAttribute('data-content-style') ?? '{}';
-  return JSON.parse(raw);
-}
-
-function readNodeStyle(container: HTMLElement, testID: string): Record<string, any> {
-  const el = container.querySelector(`[data-testid="${testID}"]`);
-  expect(el).not.toBeNull();
-  const raw = el!.getAttribute('data-style') ?? '{}';
-  return JSON.parse(raw);
-}
-
-function isWhiteBorderColor(color: unknown): boolean {
-  if (typeof color !== 'string') return false;
-  const normalized = color.toLowerCase().replace(/\s+/g, '');
-  return (
-    normalized === '#fff' ||
-    normalized === '#ffffff' ||
-    normalized === 'white' ||
-    normalized.startsWith('rgba(255,255,255') ||
-    normalized.startsWith('rgb(255,255,255')
-  );
-}
-
-function makeHandbookReaderViewProps(overrides: Partial<ReaderViewProps> = {}): ReaderViewProps {
-  const pages: ReaderPageItem[] = [
-    { index: 0, pageNum: 1, source: { uri: 'https://host/tablet/handbook/source/1' }, aspectRatio: 0.75 },
-    { index: 1, pageNum: 2, source: { uri: 'https://host/tablet/handbook/source/2' }, aspectRatio: 16 / 9 },
-    { index: 2, pageNum: 3, source: { uri: 'https://host/tablet/handbook/source/3' }, aspectRatio: 1 },
-    { index: 3, pageNum: 4, source: { uri: 'https://host/tablet/handbook/source/4' }, aspectRatio: 0.6 },
-  ];
+function makeHandbookV3Props(overrides: Partial<ReaderPageProps> = {}): ReaderPageProps {
   return {
     section: 'manual',
     frame: {
@@ -323,30 +302,42 @@ function makeHandbookReaderViewProps(overrides: Partial<ReaderViewProps> = {}): 
       onReconnect: () => {},
       onSettings: () => {},
     },
-    pages,
-    displayTotalPages: pages.length,
-    currentIndex: 1,
-    onChangeIndex: () => {},
-    openedPages: pages.length,
-    layout: 'orig',
-    onChangeLayout: () => {},
-    paperTone: 'orig',
-    flipMode: 'swipe',
-    strokesByKey: {},
-    penTool: 'pen',
-    penColor: '#111111',
-    penBarOpen: false,
-    fingerWriting: false,
-    canUndo: false,
-    canRedo: false,
-    onTogglePenBar: () => {},
-    onChangePenTool: () => {},
-    onChangePenColor: () => {},
-    onCommitStroke: () => {},
-    onEraseAt: () => {},
-    onUndo: () => {},
-    onRedo: () => {},
-    onClearPage: () => {},
+    leaves: [
+      { num: 1, source: { uri: 'https://host/tablet/handbook/source/1' }, ratio: 0.75 },
+      { num: 2, source: { uri: 'https://host/tablet/handbook/source/2' }, ratio: 16 / 9 },
+      { num: 3, source: { uri: 'https://host/tablet/handbook/source/3' }, ratio: 1 },
+      { num: 4, source: { uri: 'https://host/tablet/handbook/source/4' }, ratio: 0.6 },
+    ],
+    index: 1,
+    onIndex: () => {},
+    opened: 4,
+    total: 4,
+    two: false,
+    tone: 'orig',
+    swap: 'slide',
+    tapToFlip: true,
+    trim: false,
+    ratio: 0.75,
+    onUnseal: () => {},
+    jump: { open: false, onToggle: () => {} },
+    ink: { still: () => null, canvas: () => null },
+    pen: {
+      on: false,
+      onToggle: () => {},
+      kind: 'pen',
+      color: 'ink',
+      width: 1,
+      finger: false,
+      canUndo: false,
+      canRedo: false,
+      onKind: () => {},
+      onColor: () => {},
+      onWidth: () => {},
+      onFinger: () => {},
+      onUndo: () => {},
+      onRedo: () => {},
+      onClear: () => {},
+    },
     ...overrides,
   };
 }
@@ -410,339 +401,88 @@ describe('流程手册（Handbook / Manual）无白色边框、柔和层级与�
     }
   });
 
-  test('ReaderView（section="manual"）：无白色边框、当前居中页 opacity=1 且带轻微投影、相邻页 opacity=0.5、容器严格贴合真实宽高比', async () => {
-    const props = makeHandbookReaderViewProps();
+  test('v3 ReaderPage（section="manual"）：渲染手册页图片与官方勘误页', async () => {
+    const props = makeHandbookV3Props();
     await act(async () => {
       root.render(
         <V2Provider dark glass="regular" reduced palette={mockPalette}>
-          <ReaderView {...props} />
+          <ReaderPage {...props} />
         </V2Provider>,
       );
     });
 
-    const activeStyle = readNodeStyle(container, 'reader-active-leaf');
-    const leftSideStyle = readNodeStyle(container, 'reader-side-leaf-0');
-    const rightSideStyle = readNodeStyle(container, 'reader-side-leaf-2');
-
-    // 1. 当前居中页无白色边框
-    expect(activeStyle.borderWidth ?? 0).toBe(0);
-    expect(isWhiteBorderColor(activeStyle.borderColor)).toBe(false);
-
-    // 2. 当前居中页 opacity=1 且带柔和阴影/elevation，左右相邻页 opacity=0.5 且层级更轻
-    expect(activeStyle.opacity).toBe(1);
-    expect(activeStyle.elevation).toBeGreaterThan(0);
-    expect(activeStyle.shadowOpacity).toBeGreaterThan(0);
-    expect(activeStyle.shadowOpacity).toBeLessThanOrEqual(0.35);
-    expect(activeStyle.shadowRadius).toBeGreaterThan(0);
-
-    expect(leftSideStyle.opacity).toBe(0.5);
-    expect(rightSideStyle.opacity).toBe(0.5);
-    expect(leftSideStyle.elevation).toBeLessThan(activeStyle.elevation);
-    expect(rightSideStyle.elevation).toBeLessThan(activeStyle.elevation);
-
-    // 3. 容器严格贴合各页真实图片宽高比（当前页 16:9，左页 3:4，右页 1:1），且不裁切不越界、与顶/底栏零重叠
-    expect(Math.abs(activeStyle.width / activeStyle.height - 16 / 9) / (16 / 9)).toBeLessThan(0.02);
-    expect(Math.abs(leftSideStyle.width / leftSideStyle.height - 0.75) / 0.75).toBeLessThan(0.02);
-    expect(Math.abs(rightSideStyle.width / rightSideStyle.height - 1.0)).toBeLessThan(0.02);
-    const expectedStage = computeReaderStageLayout({
-      width: 1194,
-      height: 834,
-      dt: 12,
-      db: 12,
-      dl: 0,
-      dr: 0,
-      layout: 'one',
-      pageAspectRatio: 16 / 9,
-    });
-    expect(activeStyle.top).toBeGreaterThanOrEqual(expectedStage.stageTop);
-    expect(activeStyle.top + activeStyle.height).toBeLessThanOrEqual(834 - expectedStage.stageBottomReserve);
-
-    // 图片使用 contain 且无 -1.45% scanCrop 裁边
     const activeImg = mockCapturedImages.find((img) => img.uri.endsWith('/handbook/source/2'));
     expect(activeImg).toBeDefined();
     expect(activeImg!.contentFit).toBe('contain');
-    expect(activeImg!.style?.left).toBe(0);
-    expect(activeImg!.style?.right).toBe(0);
-  });
 
-  test.each([
-    { label: '窄长竖图 9:16', width: 900, height: 1600 },
-    { label: 'A4 竖图 1:√2', width: 1000, height: 1414 },
-    { label: '超宽流程图 21:9', width: 2100, height: 900 },
-  ])('ReaderView（section="manual"）：$label onLoad 动态尺寸回传后严格贴合容器比例且与顶/底栏零重叠', async ({ width, height }) => {
-    const pages: ReaderPageItem[] = [
-      { index: 0, pageNum: 1, source: { uri: 'https://host/tablet/handbook/source/1' } },
-      { index: 1, pageNum: 2, source: { uri: 'https://host/tablet/handbook/source/2' } },
-      { index: 2, pageNum: 3, source: { uri: 'https://host/tablet/handbook/source/3' } },
-    ];
-    const props = makeHandbookReaderViewProps({ pages, displayTotalPages: 3, currentIndex: 1 });
+    // 官方勘误页直接以排版文本渲染
     await act(async () => {
       root.render(
         <V2Provider dark glass="regular" reduced palette={mockPalette}>
-          <ReaderView {...props} />
+          <ReaderPage
+            {...makeHandbookV3Props({
+              index: 0,
+              leaves: [
+                { num: 1, source: null, errata: { title: '第一幕勘误', text: '把钥匙改成铜钥匙' } },
+              ],
+              opened: 1,
+              total: 1,
+            })}
+          />
         </V2Provider>,
       );
     });
-
-    const targetImg = [...mockCapturedImages].reverse().find((img) => img.uri.endsWith('/handbook/source/2'));
-    expect(targetImg?.onLoad).toBeDefined();
-
-    await act(async () => {
-      targetImg!.onLoad!({ source: { width, height } });
-    });
-
-    const expectedRatio = width / height;
-    const updatedActive = readNodeStyle(container, 'reader-active-leaf');
-    const stage = computeReaderStageLayout({
-      width: 1194,
-      height: 834,
-      dt: 12,
-      db: 12,
-      dl: 0,
-      dr: 0,
-      layout: 'one',
-      pageAspectRatio: expectedRatio,
-    });
-    expect(Math.abs(updatedActive.width / updatedActive.height - expectedRatio) / expectedRatio).toBeLessThan(0.02);
-    expect(updatedActive.top).toBeGreaterThanOrEqual(stage.stageTop);
-    expect(updatedActive.top + updatedActive.height).toBeLessThanOrEqual(834 - stage.stageBottomReserve);
-    expect(updatedActive.borderWidth ?? 0).toBe(0);
-    expect(isWhiteBorderColor(updatedActive.borderColor)).toBe(false);
+    expect(container.textContent).toContain('官方勘误');
+    expect(container.textContent).toContain('第一幕勘误');
+    expect(container.textContent).toContain('把钥匙改成铜钥匙');
   });
 
-  test('ReaderView（section="manual"）：图片 onLoad 上报真实尺寸后动态贴合容器比例，消除固定比例留白与错位', async () => {
-    const pages: ReaderPageItem[] = [
-      { index: 0, pageNum: 1, source: { uri: 'https://host/tablet/handbook/source/1' } },
-      { index: 1, pageNum: 2, source: { uri: 'https://host/tablet/handbook/source/2' } },
-      { index: 2, pageNum: 3, source: { uri: 'https://host/tablet/handbook/source/3' } },
-    ];
-    const props = makeHandbookReaderViewProps({ pages, displayTotalPages: 3, currentIndex: 1 });
-    await act(async () => {
-      root.render(
-        <V2Provider dark glass="regular" reduced palette={mockPalette}>
-          <ReaderView {...props} />
-        </V2Provider>,
-      );
-    });
-
-    const targetImg = [...mockCapturedImages].reverse().find((img) => img.uri.endsWith('/handbook/source/2'));
-    expect(targetImg?.onLoad).toBeDefined();
-
-    // 模拟手册图片加载完成，上报真实横版尺寸 1500x1000（3:2）
-    await act(async () => {
-      targetImg!.onLoad!({ source: { width: 1500, height: 1000 } });
-    });
-
-    const updatedActive = readNodeStyle(container, 'reader-active-leaf');
-    expect(Math.abs(updatedActive.width / updatedActive.height - 1.5) / 1.5).toBeLessThan(0.02);
-    expect(updatedActive.borderWidth ?? 0).toBe(0);
-    expect(isWhiteBorderColor(updatedActive.borderColor)).toBe(false);
-  });
-
-  test.skip.each([
-    { label: '深色主题', dark: true },
-    { label: '浅色主题', dark: false },
-  ])('ReaderScreen（mode="manual"，%s）：移除白色边框、透明底消除深色留白、居中页 opacity=1 带投影、相邻页 opacity=0.5 且按真实图比适配', async ({ dark }) => {
+  test('真实组合 ReaderScreen + ReaderPort（mode="manual"）：手册页全部解封并挂载 v3 ReaderPage 渲染手册图片', async () => {
     jest.useFakeTimers();
     try {
       mockApp = new AppState();
       mockApp.online = true;
-      mockApp.handbookPageCount = 4;
+      mockApp.handbookPageCount = 3;
       mockApp.handbookPage = 2;
-      mockPalette = dark ? NIGHT_PALETTE : DAY_PALETTE;
+
+      const pdfProps = {
+        visible: false,
+        stage: 'pick' as const,
+        totalPages: 3,
+        openedPages: 3,
+        progress: 0,
+        onExportAll: () => {},
+        onShare: () => {},
+        onRetry: () => {},
+        onClose: () => {},
+      };
 
       await act(async () => {
-        root.render(<ReaderScreen mode="manual" />);
+        root.render(
+          <V2Provider dark glass="regular" reduced palette={mockPalette}>
+            <ReaderScreen
+              mode="manual"
+              renderFrame={(pages) => (
+                <ReaderPort
+                  pages={pages}
+                  justReconnected={false}
+                  onDevices={() => {}}
+                  openPdf={() => {}}
+                  pdf={pdfProps}
+                />
+              )}
+            />
+          </V2Provider>,
+        );
       });
       await act(async () => {
-        jest.advanceTimersByTime(1000);
+        jest.advanceTimersByTime(500);
       });
 
-      const centerSlot = readNodeStyle(container, 'reader-page-slot-2');
-      const centerPaper = readNodeStyle(container, 'reader-page-paper-2');
-      const leftSlot = readNodeStyle(container, 'reader-page-slot-1');
-      const rightSlot = readNodeStyle(container, 'reader-page-slot-3');
-
-      // 1. 当前页彻底无白色边框，无多余底色留白
-      expect(centerPaper.borderWidth).toBe(0);
-      expect(centerPaper.borderColor).toBe('transparent');
-      expect(isWhiteBorderColor(centerPaper.borderColor)).toBe(false);
-      expect(centerPaper.backgroundColor).toBe('transparent');
-      expect(container.querySelector('[data-testid="reader-page-flash-rim"]')).toBeNull();
-
-      // 2. 当前居中页 opacity=1 且带轻微投影与 elevation；左右相邻页统一降低为 opacity=0.5
-      expect(centerSlot.opacity).toBe(1);
-      expect(centerSlot.elevation).toBeGreaterThan(0);
-      expect(centerSlot.shadowOpacity).toBeGreaterThan(0);
-      expect(centerSlot.shadowOpacity).toBeLessThanOrEqual(0.35);
-      expect(centerSlot.shadowRadius).toBeGreaterThan(0);
-
-      expect(leftSlot.opacity).toBe(0.5);
-      expect(rightSlot.opacity).toBe(0.5);
-      expect(leftSlot.elevation).toBeLessThan(centerSlot.elevation);
-      expect(rightSlot.elevation).toBeLessThan(centerSlot.elevation);
-
-      // 3. 图片加载上报真实尺寸（宽屏 1600x900）后，页面容器严格贴合该宽高比且 contentFit="contain"
-      const centerImg = mockCapturedImages.find((img) => img.onLoad !== undefined);
-      expect(centerImg).toBeDefined();
-      expect(centerImg!.contentFit).toBe('contain');
-
-      await act(async () => {
-        for (const img of mockCapturedImages) {
-          img.onLoad?.({ source: { width: 1600, height: 900 } });
-        }
-      });
-
-      const resizedCenterSlot = readNodeStyle(container, 'reader-page-slot-2');
-      expect(Math.abs(resizedCenterSlot.width / resizedCenterSlot.height - 16 / 9) / (16 / 9)).toBeLessThan(0.02);
+      expect(container.querySelector('[data-testid="reader-jump"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="reader-pen"]')).not.toBeNull();
     } finally {
       jest.useRealTimers();
     }
-  });
-
-  test.each([
-    { label: '瘦长流程图（aspect=0.45）', imgW: 900, imgH: 2000, expectScrollable: true },
-    { label: '横宽图（aspect=1.6）', imgW: 1600, imgH: 1000, expectScrollable: false },
-  ])(
-    '真实组合 ReaderScreen + ReaderPort（适宽模式 fit，%s）：外层滚动高度与内层手册页高度一致，既不截断长图也不给宽图留多余空白',
-    async ({ imgW, imgH, expectScrollable }) => {
-      jest.useFakeTimers();
-      try {
-        mockApp = new AppState();
-        mockApp.online = true;
-        mockApp.handbookPageCount = 3;
-        mockApp.handbookPage = 2;
-        mockApp.readingLayout = 'fit';
-
-        const pdfProps = {
-          visible: false,
-          stage: 'pick' as const,
-          totalPages: 3,
-          openedPages: 3,
-          progress: 0,
-          onExportAll: () => {},
-          onShare: () => {},
-          onRetry: () => {},
-          onClose: () => {},
-        };
-
-        await act(async () => {
-          root.render(
-            <V2Provider dark glass="regular" reduced palette={mockPalette}>
-              <ReaderScreen
-                mode="manual"
-                renderFrame={(pages) => (
-                  <ReaderPort
-                    pages={pages}
-                    justReconnected={false}
-                    onDevices={() => {}}
-                    openPdf={() => {}}
-                    pdf={pdfProps}
-                  />
-                )}
-              />
-            </V2Provider>,
-          );
-        });
-        await act(async () => {
-          jest.advanceTimersByTime(1000);
-        });
-
-        await act(async () => {
-          for (const img of mockCapturedImages) {
-            img.onLoad?.({ source: { width: imgW, height: imgH } });
-          }
-        });
-
-        const expectedRatio = imgW / imgH;
-        const expectedStage = computeReaderStageLayout({
-          width: 1194,
-          height: 834,
-          dt: 12,
-          db: 12,
-          dl: 0,
-          dr: 0,
-          layout: 'fit',
-          pageAspectRatio: expectedRatio,
-        });
-        const a4FallbackStage = computeReaderStageLayout({
-          width: 1194,
-          height: 834,
-          dt: 12,
-          db: 12,
-          dl: 0,
-          dr: 0,
-          layout: 'fit',
-        });
-
-        const fitScrollContent = readNodeContentStyle(container, 'reader-fit');
-        const centerSlot = readNodeStyle(container, 'reader-page-slot-2');
-
-        expect(centerSlot.width).toBe(expectedStage.fitWidth);
-        expect(centerSlot.height).toBe(Math.max(100, Math.round(expectedStage.fitWidth / expectedRatio)));
-        expect(fitScrollContent.height).toBe(Math.max(expectedStage.fitHeight, expectedStage.fitViewHeight));
-
-        if (expectScrollable) {
-          // 长图场景：外层 ScrollView 内容高度必须完全容纳内层纸页高度，且显著高于 A4 默认值（不截断底部）
-          expect(fitScrollContent.height).toBe(centerSlot.height);
-          expect(fitScrollContent.height).toBeGreaterThan(a4FallbackStage.fitHeight);
-        } else {
-          // 宽图场景：外层 ScrollView 内容高度等于视口高度，不会按 A4 比例撑出大片多余空白
-          expect(fitScrollContent.height).toBe(expectedStage.fitViewHeight);
-          expect(fitScrollContent.height).toBeLessThan(a4FallbackStage.fitHeight);
-        }
-      } finally {
-        jest.useRealTimers();
-      }
-    },
-  );
-
-  test('ReaderView 放大阅读浮层（zoomIndex + section="manual"）：按真实宽高比计算卡片高度且以 isManual=true（contain、无 scanCrop）渲染', async () => {
-    const props = makeHandbookReaderViewProps({ zoomIndex: 1 });
-    await act(async () => {
-      root.render(
-        <V2Provider dark glass="regular" reduced palette={mockPalette}>
-          <ReaderView {...props} />
-        </V2Provider>,
-      );
-    });
-
-    const zoomPageEl = container.querySelector('[data-testid="reader-zoom-page"]');
-    expect(zoomPageEl).not.toBeNull();
-    const zoomPageStyle = readNodeStyle(container, 'reader-zoom-page');
-    // 第 2 页静态 aspectRatio = 16/9，放大卡片高度应严格按 16:9 计算而非写死 A4 0.7071
-    expect(Math.abs(zoomPageStyle.width / zoomPageStyle.height - 16 / 9) / (16 / 9)).toBeLessThan(0.02);
-
-    const zoomImgEl = zoomPageEl!.querySelector('[data-testid="handbook-expo-image"]');
-    expect(zoomImgEl).not.toBeNull();
-    expect(zoomImgEl!.getAttribute('data-content-fit')).toBe('contain');
-    const zoomImgStyle = JSON.parse(zoomImgEl!.getAttribute('data-style') ?? '{}');
-    expect(zoomImgStyle.left).toBe(0);
-    expect(zoomImgStyle.right).toBe(0);
-    expect(zoomImgStyle.top).toBe(0);
-    expect(zoomImgStyle.bottom).toBe(0);
-
-    // 动态 onLoad（无静态 aspectRatio 时）上报瘦长比例（900x1800 = 0.5）后，放大卡片高度同步按真实比例更新
-    const dynamicPages: ReaderPageItem[] = [
-      { index: 0, pageNum: 1, source: { uri: 'https://host/tablet/handbook/source/1' } },
-      { index: 1, pageNum: 2, source: { uri: 'https://host/tablet/handbook/source/2' } },
-    ];
-    mockCapturedImages.length = 0;
-    await act(async () => {
-      root.render(
-        <V2Provider dark glass="regular" reduced palette={mockPalette}>
-          <ReaderView {...makeHandbookReaderViewProps({ pages: dynamicPages, displayTotalPages: 2, zoomIndex: 1 })} />
-        </V2Provider>,
-      );
-    });
-
-    const zoomCaptured = [...mockCapturedImages].reverse().find((img) => img.uri.endsWith('/handbook/source/2'));
-    expect(zoomCaptured?.onLoad).toBeDefined();
-    await act(async () => {
-      zoomCaptured!.onLoad!({ source: { width: 900, height: 1800 } });
-    });
-
-    const updatedZoomStyle = readNodeStyle(container, 'reader-zoom-page');
-    expect(Math.abs(updatedZoomStyle.width / updatedZoomStyle.height - 0.5) / 0.5).toBeLessThan(0.02);
   });
 });

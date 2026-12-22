@@ -64,7 +64,9 @@ export interface NativePencilCanvasProps {
   secretHeader?: string | null;
   backgroundStyle?: DraftPaperStyle | null;
   nightMode: NightMode;
-  paperTone?: 'orig' | 'eye' | 'dark';
+  paperTone?: 'orig' | 'eye' | 'soft' | 'dark' | 'night';
+  /** 仅画透明笔迹层，不画底图也不显示缺图占位（第三版 ReaderPage 的 ink.still / ink.canvas 用） */
+  transparent?: boolean;
   eraseProgress?: number;
   zoomEnabled?: boolean;
   tapEnabled?: boolean;
@@ -111,6 +113,7 @@ export function NativePencilCanvas({
   backgroundStyle,
   nightMode,
   paperTone = 'orig',
+  transparent = false,
   eraseProgress = 0,
   zoomEnabled = true,
   tapEnabled = false,
@@ -206,7 +209,7 @@ export function NativePencilCanvas({
   const isFallbackSourceFailed = Boolean(fallbackSourceKey && failedSourceKey === fallbackSourceKey);
   const hasVisibleFallbackPlaceholder = Boolean(resolvedFallbackSource && !isFallbackSourceFailed);
   const fallbackPaperInk =
-    paperTone === 'dark' ? palette.ink2 : palette.paperInk;
+    paperTone === 'dark' || paperTone === 'night' ? palette.ink2 : palette.paperInk;
 
   const renderMissingPageFallback = (failed: boolean) => {
     if (!Text) return null;
@@ -235,17 +238,17 @@ export function NativePencilCanvas({
     const NativeComp = NativePencilView;
     return (
       <View style={styles.fill} pointerEvents={interactive ? 'auto' : 'none'}>
-        {!backgroundStyle && hasVisibleNativePlaceholder ? (
+        {!transparent && !backgroundStyle && hasVisibleNativePlaceholder ? (
           <NightFilterImage
             source={placeholderSource ?? null}
             nightMode={nightMode}
-            paperTone={paperTone}
+            paperTone={paperTone === 'night' ? 'dark' : paperTone === 'soft' ? 'orig' : paperTone}
             contentFit={contentFit}
             onError={() => setFailedSourceKey(nativeSourceKey || '__error__')}
             onImageSize={onImageSize}
             style={StyleSheet.absoluteFill}
           />
-        ) : !backgroundStyle && !imageUrl ? (
+        ) : !transparent && !backgroundStyle && !imageUrl ? (
           renderMissingPageFallback(isNativeSourceFailed)
         ) : null}
         <NativeComp
@@ -253,8 +256,8 @@ export function NativePencilCanvas({
           sessionKey={sessionKey}
           roleId={roleId}
           pageKey={pageKey}
-          imageUrl={imageUrl ?? ''}
-          placeholderUrl={placeholderUrl ?? ''}
+          imageUrl={transparent ? '' : (imageUrl ?? '')}
+          placeholderUrl={transparent ? '' : (placeholderUrl ?? '')}
           deviceHeader={deviceHeader ?? ''}
           secretHeader={secretHeader ?? ''}
           backgroundStyle={backgroundStyle ?? ''}
@@ -338,13 +341,13 @@ export function NativePencilCanvas({
       pointerEvents={interactive ? 'auto' : 'none'}
       onLayout={!backgroundStyle ? handleLayout : undefined}
     >
-      {backgroundStyle ? (
+      {transparent ? null : backgroundStyle ? (
         <DraftPaperPattern styleType={backgroundStyle} isDark={palette.isDark} />
       ) : hasVisibleFallbackPlaceholder ? (
         <NightFilterImage
           source={resolvedFallbackSource}
           nightMode={nightMode}
-          paperTone={paperTone}
+          paperTone={paperTone === 'night' ? 'dark' : paperTone === 'soft' ? 'orig' : paperTone}
           contentFit={contentFit}
           onError={() => setFailedSourceKey(fallbackSourceKey || '__error__')}
           onImageSize={onImageSize}

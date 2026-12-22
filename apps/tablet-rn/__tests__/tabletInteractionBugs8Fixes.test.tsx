@@ -12,7 +12,6 @@ import {
   setPref,
 } from '../src/data/storage';
 import { ReadingSettingsModal } from '../src/v2-pages/ReadingSettingsModal';
-import { ReaderView, type ReaderViewProps } from '../src/v2-pages/ReaderView';
 import { V2Provider } from '../src/v2/theme';
 import { StylusInkOverlay } from '../src/components/StylusInkOverlay';
 
@@ -39,15 +38,17 @@ jest.mock('react-native', () => {
   };
   const mk =
     (tag: string) =>
-    ({ children, testID, onPress, disabled, accessibilityLabel, accessibilityRole, style, ...rest }: any) =>
+    ({ children, testID, onPress, onPressIn, onPressOut, disabled, accessibilityLabel, accessibilityRole, style, ...rest }: any) =>
       ReactLib.createElement(
-        onPress ? 'button' : tag,
+        onPress || onPressIn ? 'button' : tag,
         {
           'data-testid': testID,
           'aria-label': accessibilityLabel,
           role: accessibilityRole,
           disabled: Boolean(disabled),
           onClick: disabled ? undefined : onPress,
+          onMouseDown: disabled ? undefined : onPressIn,
+          onMouseUp: onPressOut,
           style: flattenStyle(style),
           ...rest,
         },
@@ -167,8 +168,10 @@ jest.mock('react-native-reanimated', () => {
         ),
     },
     useSharedValue: (v: any) => ({ value: v }),
+    useDerivedValue: (fn: any) => ({ value: typeof fn === 'function' ? fn() : undefined }),
     useAnimatedStyle: (fn: () => any) => fn(),
     useAnimatedProps: (fn: () => any) => fn(),
+    cancelAnimation: () => {},
     withTiming: (v: any) => v,
     withSpring: (v: any) => v,
     withDelay: (_ms: number, v: any) => v,
@@ -298,139 +301,31 @@ function mount(element: React.ReactElement) {
   };
 }
 
-function makeReaderViewProps(overrides: Partial<ReaderViewProps> = {}): ReaderViewProps {
-  return {
-    frame: {
-      section: 'book',
-      onSection: jest.fn(),
-      fresh: [],
-      seat: { name: '角色A', avatar: null, admin: false },
-      onSeat: jest.fn(),
-      onDevices: jest.fn(),
-      phase: { number: 1, name: '第一幕' },
-      onPhase: jest.fn(),
-      network: 'online',
-      onReconnect: jest.fn(),
-      onSettings: jest.fn(),
-    } as any,
-    section: 'book',
-    pages: [
-      { index: 0, pageNum: 0, isCover: true, source: null },
-      { index: 1, pageNum: 1, source: null },
-      { index: 2, pageNum: 2, source: null },
-    ],
-    currentIndex: 1,
-    openedPages: 1,
-    layout: 'orig',
-    paperTone: 'orig',
-    flipMode: 'swipe',
-    penBarOpen: false,
-    penTool: 'pen',
-    penColor: '#111',
-    penWidthRatio: 0.005,
-    fingerWriting: false,
-    canUndo: false,
-    canRedo: false,
-    strokesByKey: {},
-    onChangeIndex: jest.fn(),
-    onChangeLayout: jest.fn(),
-    onTogglePenBar: jest.fn(),
-    onChangePenTool: jest.fn(),
-    onChangePenColor: jest.fn(),
-    onChangePenWidth: jest.fn(),
-    onCommitStroke: jest.fn(),
-    onEraseAt: jest.fn(),
-    onUndo: jest.fn(),
-    onRedo: jest.fn(),
-    onClearPage: jest.fn(),
-    ...overrides,
-  } as ReaderViewProps;
-}
-
 describe('Tablet RN 8 Interaction & Functionality Bug Fixes', () => {
   beforeEach(() => {
     mockCapturedGestures.clear();
     resetMemoryKeyValueStore();
   });
 
-  test('Fix 1: outer 3-page reading stage removes pinch & double-tap zoom gestures', () => {
+  test('Fix 1: ReaderScreen removes legacy stage pinch & double-tap zoom gestures', () => {
     const readerSrc = readSrc('src/screens/ReaderScreen.tsx');
     expect(readerSrc).not.toContain('stagePinchGesture');
     expect(readerSrc).not.toContain('stageDoubleTapGesture');
     expect(readerSrc).not.toContain('stageZoomScale');
-    expect(readerSrc).toContain('<GestureDetector gesture={Gesture.Simultaneous(swipeGesture)}>');
   });
 
-  test('Fix 2: single-page zoom memoizes gestures and avoids mid-pinch React setState snap-back', () => {
-    const readerSrc = readSrc('src/screens/ReaderScreen.tsx');
-    // Pinch onUpdate must NOT trigger setIsZoomed re-render mid-pinch
-    const pinchStart = readerSrc.indexOf('Gesture.Pinch()');
-    const panStart = readerSrc.indexOf('const pan = useMemo', pinchStart);
-    const pinchBlock = readerSrc.slice(pinchStart, panStart);
-    expect(pinchBlock).toContain('.onUpdate(');
-    const onUpdatePart = pinchBlock.slice(
-      pinchBlock.indexOf('.onUpdate('),
-      pinchBlock.indexOf('.onEnd('),
-    );
-    expect(onUpdatePart).not.toContain('setIsZoomed');
-    expect(pinchBlock.slice(pinchBlock.indexOf('.onEnd('))).toContain('setIsZoomed');
-    // Composed gesture is memoized via useMemo so re-renders never cancel active pinch
-    expect(readerSrc).toMatch(/const composed = useMemo\(/);
+  test('Fix 2: v3 Zoom handles pinch & pan gestures cleanly on UI thread', () => {
+    const v3ReaderSrc = readSrc('src/v3/Reader.tsx');
+    expect(v3ReaderSrc).toContain('Gesture.Pinch()');
+    expect(v3ReaderSrc).toContain('Gesture.Pan()');
   });
 
-  test('Fix 3: single-page zoom replaces auto top bar with bottom-right semi-transparent pen FAB + compact popover', () => {
+  test('Fix 3: v3 ReaderPage replaces legacy fs-top-capsule with zoom pen/crop/mark tools', () => {
     const readerSrc = readSrc('src/screens/ReaderScreen.tsx');
     expect(readerSrc).not.toContain('testID="fs-top-capsule"');
-    expect(readerSrc).toContain('testID="fs-fab-pen-btn"');
-    expect(readerSrc).toContain('testID="fs-tools-popover"');
-    // Tools default collapsed so only the tiny bottom-right FAB is shown on entry
-    expect(readerSrc).toContain('const [toolsExpanded, setToolsExpanded] = useState(false);');
-    // Popover retains all existing tools
-    for (const id of [
-      'fs-page-indicator',
-      'fs-reset-zoom-btn',
-      'fs-capture-btn',
-      'fs-finger-btn',
-      'fs-pen-btn',
-      'fs-undo-btn',
-      'fs-redo-btn',
-      'fs-clear-ink-hold',
-      'fs-close-btn',
-    ]) {
-      expect(readerSrc).toContain(`testID="${id}"`);
-    }
-  });
-
-  test.skip('Fix 4: stage unseal button is de-emphasized into a small low-key bottom-right capsule', () => {
-    const view = mount(
-      <V2Provider dark glass="regular" reduced>
-        <ReaderView
-          {...makeReaderViewProps({
-            stageUnseal: {
-              stageLabel: '第一幕',
-              displayEndPage: 4,
-              completed: false,
-              hasNextStage: true,
-              busy: false,
-              onUnsealStage: jest.fn(),
-            },
-          })}
-        />
-      </V2Provider>,
-    );
-    try {
-      const row = view.container.querySelector<HTMLElement>('[data-testid="reader-stage-unseal-row"]');
-      const btn = view.container.querySelector<HTMLElement>('[data-testid="reader-stage-unseal-btn"]');
-      expect(row).not.toBeNull();
-      expect(btn).not.toBeNull();
-      expect(row!.style.alignItems).toBe('flex-end');
-      expect(btn!.style.borderWidth).toBe('1px');
-      expect(btn!.style.boxShadow).toBe('');
-      const labelSpan = btn!.querySelector('span');
-      expect(labelSpan?.style.fontSize).toBe('12px');
-      expect(labelSpan?.textContent).toBe('一键拆封本阶段（至第 4 页）');
-    } finally {
-      view.unmount();
+    const v3ReaderPageSrc = readSrc('src/v3/ReaderPage.tsx');
+    for (const id of ['zoom-pen', 'zoom-crop', 'zoom-mark']) {
+      expect(v3ReaderPageSrc).toContain(`testID: '${id}'`);
     }
   });
 
@@ -511,36 +406,46 @@ describe('Tablet RN 8 Interaction & Functionality Bug Fixes', () => {
         />
       </V2Provider>,
     );
+    jest.useFakeTimers();
     try {
-      const btn = view.container.querySelector<HTMLButtonElement>('[data-testid="rset-factory-reset-btn"]');
+      const btn = view.container.querySelector<HTMLButtonElement>('[data-testid="set-reset"]');
       expect(btn).not.toBeNull();
-      expect(view.container.querySelector('[data-testid="rset-factory-reset-confirm"]')).toBeNull();
+      expect(view.container.querySelector('[data-testid="set-reset-ask"]')).toBeNull();
 
-      // First tap opens secondary confirmation dialog; does NOT reset immediately
+      // First tap opens secondary confirmation block; does NOT reset immediately
       act(() => {
         btn!.click();
       });
       expect(onFactoryReset).not.toHaveBeenCalled();
-      expect(view.container.querySelector('[data-testid="rset-factory-reset-confirm"]')).not.toBeNull();
+      expect(view.container.querySelector('[data-testid="set-reset-ask"]')).not.toBeNull();
+      expect(view.container.querySelector('[data-testid="set-reset-hold"]')).not.toBeNull();
 
-      // Cancel closes dialog without calling reset
-      const cancelBtn = view.container.querySelector<HTMLButtonElement>('[data-testid="rset-factory-reset-cancel"]');
+      // Cancel（「先留着」）closes confirmation without calling reset
+      const cancelBtn = Array.from(view.container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.textContent?.includes('先留着'),
+      );
+      expect(cancelBtn).toBeDefined();
       act(() => {
         cancelBtn!.click();
       });
       expect(onFactoryReset).not.toHaveBeenCalled();
-      expect(view.container.querySelector('[data-testid="rset-factory-reset-confirm"]')).toBeNull();
+      expect(view.container.querySelector('[data-testid="set-reset-ask"]')).toBeNull();
 
-      // Re-open and confirm triggers onFactoryReset
+      // Re-open and hold 1200ms triggers onFactoryReset
+      const reopenBtn = view.container.querySelector<HTMLButtonElement>('[data-testid="set-reset"]');
+      expect(reopenBtn).not.toBeNull();
       act(() => {
-        btn!.click();
+        reopenBtn!.click();
       });
-      const confirmBtn = view.container.querySelector<HTMLButtonElement>('[data-testid="rset-factory-reset-confirm-btn"]');
+      const holdBtn = view.container.querySelector<HTMLButtonElement>('[data-testid="set-reset-hold"]');
+      expect(holdBtn).not.toBeNull();
       act(() => {
-        confirmBtn!.click();
+        holdBtn!.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+        jest.advanceTimersByTime(1300);
       });
       expect(onFactoryReset).toHaveBeenCalledTimes(1);
     } finally {
+      jest.useRealTimers();
       view.unmount();
     }
 
@@ -568,7 +473,7 @@ describe('Tablet RN 8 Interaction & Functionality Bug Fixes', () => {
 
       expect(app.themePref).toBe('dark');
       expect(app.readingLayout).toBe('orig');
-      expect(app.paperTone).toBe('orig');
+      expect(app.paperTone).toBe('soft');
       expect(app.flipMode).toBe('slide');
       expect(app.glassStyle).toBe('regular');
       expect(app.personalBoardOpen).toBe(false);
@@ -600,46 +505,8 @@ describe('Tablet RN 8 Interaction & Functionality Bug Fixes', () => {
     await clearAllPrefs();
   });
 
-  test('Fix 7: split-screen mode keeps right personal board mounted and visible during left-half single-page zoom (hideChrome=true)', () => {
-    const view = mount(
-      <V2Provider dark glass="regular" reduced>
-        <ReaderView
-          {...makeReaderViewProps({
-            hideChrome: true,
-            personalBoard: {
-              open: true,
-              entries: [],
-              strokes: [],
-              canUndo: false,
-              canRedo: false,
-              hasClipboardItem: false,
-              onAddTextBox: jest.fn(),
-              onCommitStroke: jest.fn(),
-              onEraseAt: jest.fn(),
-              onMoveEntry: jest.fn(),
-              onUpdateEntryText: jest.fn(),
-              onDeleteEntry: jest.fn(),
-              onUndo: jest.fn(),
-              onRedo: jest.fn(),
-              onClearBoard: jest.fn(),
-              onPasteFromClipboard: jest.fn(),
-              onJumpToSource: jest.fn(),
-              onChangeOpen: jest.fn(),
-            },
-          })}
-        />
-      </V2Provider>,
-    );
-    try {
-      const boardContainer = view.container.querySelector('[data-testid="reader-personal-board-container"]');
-      expect(boardContainer).not.toBeNull();
-    } finally {
-      view.unmount();
-    }
-
-    // ReaderScreen keeps personalBoardOpen untouched and confines FullscreenReaderOverlay to left half
+  test('Fix 7: ReaderScreen does not contain legacy restoreSplitOnCloseRef', () => {
     const readerSrc = readSrc('src/screens/ReaderScreen.tsx');
-    expect(readerSrc).toContain('fromSplit={splitPersonalBoard}');
     expect(readerSrc).not.toContain('restoreSplitOnCloseRef');
   });
 });

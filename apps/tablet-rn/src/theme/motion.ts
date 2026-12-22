@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 import * as Reanimated from 'react-native-reanimated';
 import { isWebReducedMotion } from './webFonts';
@@ -8,8 +8,40 @@ const useReanimatedReducedMotion: () => boolean =
     ? Reanimated.useReducedMotion
     : () => false;
 
-/** 统一检测系统/浏览器的减弱动态效果偏好。 */
-export function useAppReducedMotion(): boolean {
+type MotionPrefBridge = {
+  enabled: boolean;
+  listeners: Set<() => void>;
+};
+
+function getMotionPrefBridge(): MotionPrefBridge {
+  const g = globalThis as typeof globalThis & { __localdmMotionPref?: MotionPrefBridge };
+  if (!g.__localdmMotionPref) {
+    g.__localdmMotionPref = { enabled: true, listeners: new Set() };
+  }
+  return g.__localdmMotionPref;
+}
+
+export function getMotionEnabledPref(): boolean {
+  return getMotionPrefBridge().enabled;
+}
+
+export function setMotionEnabledPref(enabled: boolean): void {
+  const bridge = getMotionPrefBridge();
+  if (bridge.enabled === enabled) return;
+  bridge.enabled = enabled;
+  for (const listener of bridge.listeners) listener();
+}
+
+function subscribeMotionPref(listener: () => void): () => void {
+  const bridge = getMotionPrefBridge();
+  bridge.listeners.add(listener);
+  return () => {
+    bridge.listeners.delete(listener);
+  };
+}
+
+/** 检测系统/浏览器的减弱动态效果偏好（不含应用内开关）。 */
+export function useSystemReducedMotion(): boolean {
   const reanimatedReduced = useReanimatedReducedMotion();
   const [webReduced, setWebReduced] = useState<boolean>(() => isWebReducedMotion());
 
@@ -26,6 +58,17 @@ export function useAppReducedMotion(): boolean {
   }, []);
 
   return reanimatedReduced || webReduced;
+}
+
+/** 统一检测系统/浏览器或应用内设置的减弱动态效果偏好。 */
+export function useAppReducedMotion(): boolean {
+  const systemReduced = useSystemReducedMotion();
+  const motionEnabled = useSyncExternalStore(
+    subscribeMotionPref,
+    getMotionEnabledPref,
+    getMotionEnabledPref,
+  );
+  return systemReduced || !motionEnabled;
 }
 
 /** 兼容部分 Jest mock 未实现 cancelAnimation / withSequence / withDelay 的安全封装。 */

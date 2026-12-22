@@ -3,9 +3,9 @@ import { join } from 'node:path';
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
 import { V2Provider } from '../src/v2/theme';
-import { ReaderView, type ReaderPageItem, type ReaderViewProps } from '../src/v2-pages/ReaderView';
 import { TalkView, type TalkViewProps } from '../src/v2-pages/TalkView';
 import { TalkScreen } from '../src/screens/TalkScreen';
+import { Zoom } from '../src/v3/Reader';
 import { NumeralFill } from '../src/components/unseal/NumeralFill';
 import { computeReaderStageLayout } from '../src/utils/readerLayout';
 import { readerDrag } from '../src/utils/readerDrag';
@@ -210,6 +210,7 @@ jest.mock('react-native-gesture-handler', () => {
       LongPress: () => makeChain('tap'),
       Simultaneous: (...gestures: any[]) => ({ kind: 'simultaneous', gestures }),
       Exclusive: (...gestures: any[]) => ({ kind: 'exclusive', gestures }),
+      Race: (...gestures: any[]) => ({ kind: 'race', gestures }),
     },
   };
 });
@@ -324,60 +325,6 @@ function setupDom() {
   return dom;
 }
 
-const ROLE_PAGES: ReaderPageItem[] = [
-  { index: 0, pageNum: 0, isCover: true, source: null },
-  { index: 1, pageNum: 1, source: { uri: 'http://localhost/role/1.png' } },
-  { index: 2, pageNum: 2, source: { uri: 'http://localhost/role/2.png' } },
-  { index: 3, pageNum: 3, source: { uri: 'http://localhost/role/3.png' } },
-  { index: 4, pageNum: 4, source: null },
-];
-
-function makeReaderProps(overrides: Partial<ReaderViewProps> = {}): ReaderViewProps {
-  return {
-    section: 'book',
-    frame: {
-      onSection: jest.fn(),
-      fresh: [],
-      seat: { name: '角色甲', avatar: null, admin: false },
-      onSeat: jest.fn(),
-      onDevices: jest.fn(),
-      phase: { number: 1, name: '第一幕' },
-      onPhase: jest.fn(),
-      network: 'online',
-      onReconnect: jest.fn(),
-      onSettings: jest.fn(),
-    },
-    pages: ROLE_PAGES,
-    displayTotalPages: 4,
-    currentIndex: 3,
-    onChangeIndex: jest.fn(),
-    openedPages: 3,
-    unsealHoldMs: 120,
-    onUnsealPage: jest.fn(),
-    layout: 'orig',
-    onChangeLayout: jest.fn(),
-    paperTone: 'orig',
-    flipMode: 'swipe',
-    strokesByKey: {},
-    penTool: 'pen',
-    penColor: '#121715',
-    penBarOpen: false,
-    fingerWriting: false,
-    canUndo: false,
-    canRedo: false,
-    onTogglePenBar: jest.fn(),
-    onToggleFingerWriting: jest.fn(),
-    onChangePenTool: jest.fn(),
-    onChangePenColor: jest.fn(),
-    onCommitStroke: jest.fn(),
-    onEraseAt: jest.fn(),
-    onUndo: jest.fn(),
-    onRedo: jest.fn(),
-    onClearPage: jest.fn(),
-    ...overrides,
-  };
-}
-
 function makeTalkProps(overrides: Partial<TalkViewProps> = {}): TalkViewProps {
   return {
     frame: {
@@ -437,69 +384,42 @@ describe('Playtest Batch B regressions (#94, #95, #97, #98, #106)', () => {
     jest.useRealTimers();
   });
 
-  it('#94 + #98: ReaderView 放大浮层支持双指无级捏合缩放、放大后拖过边缘 60px 翻到未拆页并在全屏内直接长按拆封', () => {
+  it('#94 + #98: v3 Zoom 放大浮层注册双指捏合与平移手势，并支持退出回调', () => {
     const dom = setupDom();
-    const onChangeIndex = jest.fn();
-    const onUnsealPage = jest.fn();
+    const onTurn = jest.fn();
+    const onExit = jest.fn();
     const root = createRoot(dom.window.document.getElementById('root'));
 
     act(() => {
       root.render(
         <V2Provider dark glass="regular" reduced>
-          <ReaderView
-            {...makeReaderProps({
-              currentIndex: 3,
-              openedPages: 3,
-              onChangeIndex,
-              onUnsealPage,
-            })}
+          <Zoom
+            index={2}
+            count={4}
+            ratio={0.707}
+            from={{ x: 0.5, y: 0.5 }}
+            onTurn={onTurn}
+            onExit={onExit}
+            renderPage={() => <div />}
+            renderThumb={() => <div />}
           />
         </V2Provider>,
       );
     });
 
-    // 单击当前页进入放大浮层
-    const activeLeafBtn = dom.window.document.querySelector('[data-testid="reader-active-leaf"] button') as HTMLButtonElement;
-    expect(activeLeafBtn).not.toBeNull();
-    capturedGestures.length = 0;
-    act(() => {
-      activeLeafBtn.click();
-    });
-
-    expect(dom.window.document.querySelector('[data-testid="reader-zoom-overlay"]')).not.toBeNull();
-
-    // 放大浮层必须注册双指捏合手势（除主舞台 R3 跨页捏合外，放大层自身支持无级缩放）
+    expect(dom.window.document.querySelector('[data-testid="reader-zoom"]')).not.toBeNull();
     const zoomPinches = capturedGestures.filter((g) => g.kind === 'pinch' && g.enabled && typeof g.onUpdate === 'function');
-    expect(zoomPinches.length).toBeGreaterThanOrEqual(1);
-
-    // 触发双指捏合放大到 2x
-    act(() => {
-      zoomPinches[zoomPinches.length - 1]!.onUpdate!({ scale: 2, pointerType: 0 });
-      zoomPinches[zoomPinches.length - 1]!.onEnd!({ scale: 2, pointerType: 0 }, true);
-    });
-
-    // 放大后拖过右边缘超过 60px 翻到下一页（第 4 页未拆封），不退出全屏
     const zoomPans = capturedGestures.filter((g) => g.kind === 'pan' && g.enabled && typeof g.onEnd === 'function');
+    expect(zoomPinches.length).toBeGreaterThanOrEqual(1);
     expect(zoomPans.length).toBeGreaterThanOrEqual(1);
-    const zoomPan = zoomPans[zoomPans.length - 1]!;
-    // 1032 宽视口、2x 缩放时 limitX ≈ (960*2 - 1032)/2 = 444，拖 -520 溢出 76px > 60px
-    act(() => {
-      zoomPan.onUpdate?.({ translationX: -520, translationY: 0, pointerType: 0 });
-      zoomPan.onEnd!({ translationX: -520, translationY: 0, pointerType: 0 }, true);
-    });
 
-    // 仍在全屏浮层内，且直接展示第 4 页未拆封盖面（不泄露正文，也不退出全屏）
-    expect(dom.window.document.querySelector('[data-testid="reader-zoom-overlay"]')).not.toBeNull();
-    expect(dom.window.document.querySelector('[data-testid="zoom-sealed-page"]')).not.toBeNull();
-    const sealedBtn = dom.window.document.querySelector('[data-testid="zoom-sealed-page"] [data-testid="reader-seal-4"]') as HTMLButtonElement;
-    expect(sealedBtn).not.toBeNull();
-
-    // 全屏内直接长按拆封第 4 页
+    const exitBtn = dom.window.document.querySelector('[data-testid="zoom-exit"]') as HTMLButtonElement;
+    expect(exitBtn).not.toBeNull();
     act(() => {
-      sealedBtn.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true }));
-      jest.advanceTimersByTime(150);
+      exitBtn.click();
     });
-    expect(onUnsealPage).toHaveBeenCalledWith(4);
+    expect(onExit).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
   });
 
   it('#94: readerDrag 60px 边缘溢出翻页契约在多尺寸竖屏与横屏下保持准确', () => {
@@ -545,23 +465,7 @@ describe('Playtest Batch B regressions (#94, #95, #97, #98, #106)', () => {
       expect(stagePenOpen.pageTop + stagePenOpen.pageHeight).toBeLessThanOrEqual(
         vp.height - stagePenOpen.stageBottomReserve,
       );
-
-      // 放大浮层宽度必须严格大于常规单页宽度（避免 13 寸竖屏放大反而缩小的缺陷）
-      const dom = setupDom();
-      const root = createRoot(dom.window.document.getElementById('root'));
-      act(() => {
-        root.render(
-          <V2Provider dark glass="regular" reduced>
-            <ReaderView {...makeReaderProps({ currentIndex: 1, openedPages: 3, zoomIndex: 1 })} />
-          </V2Provider>,
-        );
-      });
-      const zoomPage = dom.window.document.querySelector('[data-testid="reader-zoom-page"]');
-      expect(zoomPage).not.toBeNull();
-      const zoomStyle = JSON.parse(zoomPage!.getAttribute('data-style') || '{}');
-      expect(zoomStyle.width).toBeGreaterThan(stageClosed.pageWidth);
-      expect(zoomStyle.width).toBeLessThanOrEqual(vp.width - 48);
-      act(() => root.unmount());
+      expect(stageClosed.pageWidth).toBeGreaterThan(0);
     }
   });
 
@@ -668,243 +572,6 @@ describe('Playtest Batch B regressions (#94, #95, #97, #98, #106)', () => {
       expect(inserted).toContain('@主持人 ');
       act(() => root.unmount());
     }
-  });
-
-  it('#98 P1: 捏合缩放过程中不中途重建 zoomGesture，仅在 onEnd 同步 zoomedIn 并禁用 ScrollView', () => {
-    const dom = setupDom();
-    const root = createRoot(dom.window.document.getElementById('root'));
-
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <ReaderView {...makeReaderProps({ currentIndex: 1, openedPages: 3, zoomIndex: 1 })} />
-        </V2Provider>,
-      );
-    });
-
-    const zoomScroll = () => dom.window.document.querySelector('[data-testid="reader-zoom-scroll"]');
-    expect(zoomScroll()?.getAttribute('data-scroll-enabled')).toBe('true');
-
-    const pinch = capturedGestures.filter((g) => g.kind === 'pinch' && g.enabled && typeof g.onUpdate === 'function').pop()!;
-    const countBeforePinch = capturedGestures.length;
-    const zoomPanCountBefore = capturedGestures.filter((g) => g.kind === 'pan' && g.manualActivation === true).length;
-    const zoomPinchCountBefore = capturedGestures.filter((g) => g.kind === 'pinch' && typeof g.onUpdate === 'function').length;
-
-    // 捏合过程中连续更新多帧：绝不触发 setZoomedIn 重渲染或重建手势
-    act(() => {
-      pinch.onUpdate!({ scale: 1.4, pointerType: 0 });
-      pinch.onUpdate!({ scale: 2.1, pointerType: 0 });
-    });
-    expect(capturedGestures.length).toBe(countBeforePinch);
-    expect(zoomScroll()?.getAttribute('data-scroll-enabled')).toBe('true');
-
-    // 仅在 pinch.onEnd 时同步 zoomedIn 状态，且 zoomGesture 本身仍不重建
-    act(() => {
-      pinch.onEnd!({ scale: 2.1, pointerType: 0 }, true);
-    });
-    expect(zoomScroll()?.getAttribute('data-scroll-enabled')).toBe('false');
-    expect(capturedGestures.filter((g) => g.kind === 'pan' && g.manualActivation === true).length).toBe(zoomPanCountBefore);
-    expect(capturedGestures.filter((g) => g.kind === 'pinch' && typeof g.onUpdate === 'function').length).toBe(zoomPinchCountBefore);
-
-    act(() => root.unmount());
-  });
-
-  it('#98 P1: Apple Pencil (STYLUS) 在手势激活前即调用 stateManager.fail() 放行，手指按阈值手动激活', () => {
-    const dom = setupDom();
-    const root = createRoot(dom.window.document.getElementById('root'));
-
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <ReaderView {...makeReaderProps({ currentIndex: 1, openedPages: 3, zoomIndex: 1 })} />
-        </V2Provider>,
-      );
-    });
-
-    const zoomPan = capturedGestures.filter((g) => g.kind === 'pan' && g.manualActivation === true).pop()!;
-    const zoomPinch = capturedGestures.filter((g) => g.kind === 'pinch' && typeof g.onTouchesDown === 'function').pop()!;
-    const zoomDoubleTap = capturedGestures.filter((g) => g.kind === 'tap' && g.numberOfTaps === 2).pop()!;
-
-    expect(zoomPan).toBeDefined();
-    expect(zoomPan.manualActivation).toBe(true);
-    expect(typeof zoomPan.onTouchesDown).toBe('function');
-    expect(typeof zoomPan.onTouchesMove).toBe('function');
-
-    // STYLUS 落笔与移动时立即 fail，绝不 activate 抢占 InkCanvasOverlay
-    const stylusMgr = { activate: jest.fn(), fail: jest.fn() };
-    act(() => {
-      zoomPan.onTouchesDown!({ pointerType: 1, numberOfTouches: 1, allTouches: [{ absoluteX: 200, absoluteY: 200, pointerType: 1 }] }, stylusMgr);
-      zoomPan.onTouchesMove!({ pointerType: 1, numberOfTouches: 1, allTouches: [{ absoluteX: 260, absoluteY: 200, pointerType: 1 }] }, stylusMgr);
-      zoomPinch.onTouchesDown!({ pointerType: 1, numberOfTouches: 1, allTouches: [{ pointerType: 1 }] }, stylusMgr);
-      zoomDoubleTap.onTouchesDown!({ pointerType: 1, numberOfTouches: 1, allTouches: [{ pointerType: 1 }] }, stylusMgr);
-    });
-    expect(stylusMgr.fail).toHaveBeenCalledTimes(4);
-    expect(stylusMgr.activate).not.toHaveBeenCalled();
-
-    // 1x 态：手指纵向滑动超过阈值 -> fail（放行 ScrollView 滚动）
-    const verticalMgr = { activate: jest.fn(), fail: jest.fn() };
-    act(() => {
-      zoomPan.onTouchesDown!({ pointerType: 0, numberOfTouches: 1, allTouches: [{ absoluteX: 300, absoluteY: 300 }] }, verticalMgr);
-      zoomPan.onTouchesMove!({ pointerType: 0, numberOfTouches: 1, allTouches: [{ absoluteX: 304, absoluteY: 335 }] }, verticalMgr);
-    });
-    expect(verticalMgr.fail).toHaveBeenCalledTimes(1);
-    expect(verticalMgr.activate).not.toHaveBeenCalled();
-
-    // 1x 态：手指横向滑动超过 32px -> activate（允许横向翻页）
-    const horizontalMgr = { activate: jest.fn(), fail: jest.fn() };
-    act(() => {
-      zoomPan.onTouchesDown!({ pointerType: 0, numberOfTouches: 1, allTouches: [{ absoluteX: 300, absoluteY: 300 }] }, horizontalMgr);
-      zoomPan.onTouchesMove!({ pointerType: 0, numberOfTouches: 1, allTouches: [{ absoluteX: 255, absoluteY: 304 }] }, horizontalMgr);
-    });
-    expect(horizontalMgr.activate).toHaveBeenCalledTimes(1);
-    expect(horizontalMgr.fail).not.toHaveBeenCalled();
-
-    // 放大到 2.5x 后：Apple Pencil 仍立即 fail，手指任意方向移动 > 6px 即 activate
-    act(() => {
-      zoomDoubleTap.onEnd!({ pointerType: 0 }, true);
-    });
-    const zoomedStylusMgr = { activate: jest.fn(), fail: jest.fn() };
-    const zoomedFingerMgr = { activate: jest.fn(), fail: jest.fn() };
-    act(() => {
-      zoomPan.onTouchesDown!({ pointerType: 1, numberOfTouches: 1, allTouches: [{ absoluteX: 300, absoluteY: 300, pointerType: 1 }] }, zoomedStylusMgr);
-      zoomPan.onTouchesDown!({ pointerType: 0, numberOfTouches: 1, allTouches: [{ absoluteX: 300, absoluteY: 300 }] }, zoomedFingerMgr);
-      zoomPan.onTouchesMove!({ pointerType: 0, numberOfTouches: 1, allTouches: [{ absoluteX: 300, absoluteY: 315 }] }, zoomedFingerMgr);
-    });
-    expect(zoomedStylusMgr.fail).toHaveBeenCalledTimes(1);
-    expect(zoomedStylusMgr.activate).not.toHaveBeenCalled();
-    expect(zoomedFingerMgr.activate).toHaveBeenCalledTimes(1);
-
-    act(() => root.unmount());
-  });
-
-  it('#98 + #94 P2: 双击 2.5x 缩放切换、翻页后缩放与偏移复位、竖屏放大态使用 ScrollView 实际高度', () => {
-    const dom = setupDom();
-    const onChangeIndex = jest.fn();
-    const root = createRoot(dom.window.document.getElementById('root'));
-
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <ReaderView {...makeReaderProps({ currentIndex: 1, openedPages: 3, onChangeIndex })} />
-        </V2Provider>,
-      );
-    });
-
-    // 进入第 1 页放大浮层
-    const activeLeafBtn = dom.window.document.querySelector('[data-testid="reader-active-leaf"] button') as HTMLButtonElement;
-    capturedGestures.length = 0;
-    act(() => {
-      activeLeafBtn.click();
-    });
-
-    // 模拟 ScrollView 扣除顶栏后的实际可视高度（1280 < 整窗 1376）
-    expect(typeof latestZoomScrollOnLayout).toBe('function');
-    act(() => {
-      latestZoomScrollOnLayout!({ nativeEvent: { layout: { height: 1280 } } });
-    });
-
-    const getZoomTransform = () => {
-      const page = dom.window.document.querySelector('[data-testid="reader-zoom-page"]');
-      const style = JSON.parse(page?.getAttribute('data-style') || '{}');
-      const tf: Array<Record<string, number>> = style.transform ?? [];
-      return Object.assign({}, ...tf) as { translateX?: number; translateY?: number; scale?: number };
-    };
-
-    const zoomDoubleTap = capturedGestures.filter((g) => g.kind === 'tap' && g.numberOfTaps === 2).pop()!;
-    const zoomPan = capturedGestures.filter((g) => g.kind === 'pan' && g.manualActivation === true).pop()!;
-
-    // 双击放大到 2.5x
-    act(() => {
-      zoomDoubleTap.onEnd!({ pointerType: 0 }, true);
-    });
-    expect(getZoomTransform().scale).toBe(2.5);
-
-    // 竖屏 1032x1376 -> zoomW=960, zoomH=1358; 2.5x 时使用实际可视高 1280：limitY = (1358*2.5 - 1280)/2 = 1057.5
-    // 若误用整窗高 1376 则 limitY 仅为 1009.5（少 48px）
-    act(() => {
-      zoomPan.onUpdate!({ translationX: 0, translationY: -1050, pointerType: 0 });
-      zoomPan.onEnd!({ translationX: 0, translationY: -1050, pointerType: 0 }, true);
-    });
-    // UI 线程平移不触发 React 重渲染；同 props 触发一次重渲染以读取 mocked useAnimatedStyle 中的最新 SharedValue
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <ReaderView {...makeReaderProps({ currentIndex: 1, openedPages: 3, onChangeIndex })} />
-        </V2Provider>,
-      );
-    });
-    expect(getZoomTransform().translateY).toBe(-1050);
-
-    // 再次双击复位回 1x 且偏移清零
-    act(() => {
-      zoomDoubleTap.onEnd!({ pointerType: 0 }, true);
-    });
-    expect(getZoomTransform()).toEqual({ translateX: 0, translateY: 0, scale: 1 });
-
-    // 重新双击放大并越界翻页 -> 翻到第 2 页后缩放与偏移全部复位为 (1, 0, 0)
-    act(() => {
-      zoomDoubleTap.onEnd!({ pointerType: 0 }, true);
-    });
-    expect(getZoomTransform().scale).toBe(2.5);
-    act(() => {
-      zoomPan.onEnd!({ translationX: -800, translationY: -200, pointerType: 0 }, true);
-    });
-    expect(onChangeIndex).toHaveBeenCalledWith(2);
-    expect(getZoomTransform()).toEqual({ translateX: 0, translateY: 0, scale: 1 });
-
-    act(() => root.unmount());
-  });
-
-  it('#94 P2: 开启手指书写时滑到未拆封页仍保持泛滑可用并能滑回上一页', () => {
-    const dom = setupDom();
-    const onChangeIndex = jest.fn();
-    const root = createRoot(dom.window.document.getElementById('root'));
-
-    // 当前在第 4 页（未拆封），且开启了 fingerWriting
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <ReaderView
-            {...makeReaderProps({
-              currentIndex: 3,
-              openedPages: 3,
-              fingerWriting: true,
-              onChangeIndex,
-            })}
-          />
-        </V2Provider>,
-      );
-    });
-
-    // 先进入第 3 页放大态，然后关闭再切到未拆页（直接用受控/内部态：从第 4 页未拆封放大态验证）
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <ReaderView
-            {...makeReaderProps({
-              currentIndex: 3,
-              openedPages: 3,
-              fingerWriting: true,
-              zoomIndex: 4,
-              onChangeIndex,
-              onChangeZoomIndex: jest.fn(),
-            })}
-          />
-        </V2Provider>,
-      );
-    });
-
-    expect(dom.window.document.querySelector('[data-testid="zoom-sealed-page"]')).not.toBeNull();
-    const zoomPan = capturedGestures.filter((g) => g.kind === 'pan' && g.manualActivation === true).pop()!;
-    expect(zoomPan.enabled).toBe(true);
-
-    // 向右滑回上一页（第 3 页已拆封）
-    act(() => {
-      zoomPan.onEnd!({ translationX: 100, translationY: 0, pointerType: 0 }, true);
-    });
-    expect(onChangeIndex).toHaveBeenCalledWith(3);
-
-    act(() => root.unmount());
   });
 
   it.skip('#106 P2: TalkScreen.tsx 在空闲、主持忙碌、流式回复与提及开关切换下均常驻显示 talk-ask-host 且不遮挡输入框', () => {

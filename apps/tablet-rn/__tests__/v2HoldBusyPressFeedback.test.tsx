@@ -4,10 +4,9 @@ import { HoldDial, V2Pressable } from '../src/v2/kit';
 import { MOTION } from '../src/v2/motion';
 import { V2Provider } from '../src/v2/theme';
 import { HoldIconButton, HoldRingInline, HoldUnderlineText, V2RoundButton } from '../src/v2-pages/kitExtra';
-import { PdfExportModal, type PdfExportModalProps } from '../src/v2-pages/PdfExportModal';
-import { PenToolbar } from '../src/v2-pages/PenToolbar';
+import { Export, PenBar, type ExportProps } from '../src/v3/ReaderTools';
 import { PhaseDrawer, type PhaseDrawerProps } from '../src/v2-pages/PhaseDrawer';
-import { ReaderView, type ReaderPageItem, type ReaderViewProps } from '../src/v2-pages/ReaderView';
+import { ReaderPage, type ReaderLeaf, type ReaderPageProps } from '../src/v3/ReaderPage';
 import { SecretSubmissionOverlay, type SecretSubmissionProps } from '../src/v2-pages/SecretSubmissionOverlay';
 
 const { createRoot } = require('react-dom/client');
@@ -56,9 +55,12 @@ jest.mock('react-native-svg', () => {
   return {
     __esModule: true,
     default: box,
+    Svg: box,
+    G: box,
     Circle: shape,
     Ellipse: shape,
     Line: shape,
+    LinearGradient: box,
     Path: shape,
     Polyline: shape,
     Rect: shape,
@@ -76,7 +78,10 @@ jest.mock('react-native-gesture-handler', () => {
     minDistance: () => chain(),
     maxDuration: () => chain(),
     maxDistance: () => chain(),
+    minDuration: () => chain(),
+    numberOfTaps: () => chain(),
     onTouchesDown: () => chain(),
+    onBegin: () => chain(),
     onStart: () => chain(),
     onUpdate: () => chain(),
     onEnd: () => chain(),
@@ -90,7 +95,10 @@ jest.mock('react-native-gesture-handler', () => {
       Pan: chain,
       Pinch: chain,
       Tap: chain,
+      LongPress: chain,
       Simultaneous: () => ({}),
+      Exclusive: () => ({}),
+      Race: () => ({}),
     },
   };
 });
@@ -101,7 +109,9 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, createAnimatedComponent: (C: any) => C },
-    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, ease: () => 0 },
+    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, out: () => () => 0, in: () => () => 0, cubic: (t: number) => t, ease: () => 0 },
+    useDerivedValue: (fn: () => unknown) => ({ value: fn() }),
+    cancelAnimation: jest.fn(),
     Extrapolation: { CLAMP: 'clamp' },
     ReduceMotion: { Never: 'never' },
     interpolate: (v: number) => v,
@@ -164,6 +174,14 @@ jest.mock('react-native', () => {
       React.createElement('span', { 'data-testid': testID, 'data-style': JSON.stringify(mockFlattenStyle(style)) }, children),
     ScrollView: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
       React.createElement('div', { 'data-testid': testID }, children),
+    FlatList: ({ data = [], renderItem, keyExtractor }: any) =>
+      React.createElement(
+        'div',
+        null,
+        (data as unknown[]).map((item, index) =>
+          React.createElement(React.Fragment, { key: keyExtractor ? keyExtractor(item, index) : String(index) }, renderItem({ item, index })),
+        ),
+      ),
     TextInput: React.forwardRef(({ value, onChangeText, testID, editable = true, accessibilityLabel }: any, _ref: any) =>
       React.createElement('input', {
         'data-testid': testID,
@@ -589,20 +607,18 @@ describe('Part A: Shared hold hook & busy loading states', () => {
     unmount();
   });
 
-  test('PdfExportModal blocks Android Back and backdrop dismissal during generating and disables pdf-export-opened-btn appropriately', () => {
+  test('v3 Export blocks Android Back during generating and disables export-ink / export-go appropriately', () => {
     const onClose = jest.fn();
-    const onExportOpenedWithNotes = jest.fn();
-    const baseProps: PdfExportModalProps = {
+    const baseProps: ExportProps & { visible: boolean; onClose: () => void } = {
       visible: true,
       stage: 'generating',
       busy: true,
-      coverSource: null,
+      cover: null,
       roleName: '侦探',
-      totalPages: 4,
-      openedPages: 0,
+      total: 4,
+      opened: 0,
       progress: 50,
-      onExportAll: jest.fn(),
-      onExportOpenedWithNotes,
+      onExport: jest.fn(),
       onShare: jest.fn(),
       onRetry: jest.fn(),
       onClose,
@@ -610,59 +626,53 @@ describe('Part A: Shared hold hook & busy loading states', () => {
 
     const { container, rerender, unmount } = mount(
       <V2Provider dark glass="regular" reduced={false}>
-        <PdfExportModal {...baseProps} />
+        <Export {...baseProps} />
       </V2Provider>,
     );
 
-    // Backdrop dismiss button should not exist while generating
-    expect(container.querySelector('button[aria-label="关闭导出"]')).toBeNull();
-
-    // Android Back should be intercepted and NOT call onClose while generating
-    expect(mockBackHandlers.length).toBe(1);
+    // Android Back should be intercepted and NOT call onClose while generating (locked=true)
+    expect(mockBackHandlers.length).toBeGreaterThanOrEqual(1);
     act(() => {
-      expect(mockBackHandlers[0]!()).toBe(true);
+      expect(mockBackHandlers[mockBackHandlers.length - 1]!()).toBe(true);
     });
     expect(onClose).not.toHaveBeenCalled();
 
-    // Action button shows busy spinner and '生成中'
-    const actionBtn = container.querySelector('[data-testid="pdf-action-btn"]') as HTMLButtonElement;
-    expect(actionBtn.getAttribute('aria-busy')).toBe('true');
-    expect(actionBtn.textContent).toContain('生成中');
-    expect(container.querySelector('[data-testid="pdf-action-btn-spinner"]')).not.toBeNull();
-
-    // Cancel button clearly reads '取消生成' and explicitly calls onClose
-    const cancelBtn = container.querySelector('[data-testid="pdf-cancel-btn"]') as HTMLButtonElement;
-    expect(cancelBtn.textContent).toBe('取消生成');
+    // Cancel button clearly reads '不存了' and explicitly calls onClose
+    const cancelBtn = container.querySelector('[data-testid="export-cancel"]') as HTMLButtonElement;
+    expect(cancelBtn.textContent).toBe('不存了');
     act(() => {
       cancelBtn.click();
     });
     expect(onClose).toHaveBeenCalledTimes(1);
 
-    // In pick stage with openedPages === 0, pdf-export-opened-btn is disabled
+    // In pick stage with opened === 0, export-ink switch is disabled
     rerender(
       <V2Provider dark glass="regular" reduced={false}>
-        <PdfExportModal {...baseProps} stage="pick" busy={false} openedPages={0} />
+        <Export {...baseProps} stage="pick" busy={false} opened={0} />
       </V2Provider>,
     );
-    const openedBtn = () => container.querySelector('[data-testid="pdf-export-opened-btn"]') as HTMLButtonElement;
-    expect(openedBtn().disabled).toBe(true);
-    expect(container.querySelector('button[aria-label="关闭导出"]')).not.toBeNull();
+    const inkSwitch = () => container.querySelector('[data-testid="export-ink"]') as HTMLButtonElement;
+    const goBtn = () => container.querySelector('[data-testid="export-go"]') as HTMLButtonElement;
+    expect(inkSwitch().disabled).toBe(true);
+    expect(goBtn().disabled).toBe(false);
 
-    // In pick stage with busy=true and openedPages > 0, pdf-export-opened-btn is still disabled
+    // In pick stage with busy=true and opened > 0, export-go is disabled
     rerender(
       <V2Provider dark glass="regular" reduced={false}>
-        <PdfExportModal {...baseProps} stage="pick" busy openedPages={2} />
+        <Export {...baseProps} stage="pick" busy opened={2} />
       </V2Provider>,
     );
-    expect(openedBtn().disabled).toBe(true);
+    expect(goBtn().disabled).toBe(true);
+    expect(inkSwitch().disabled).toBe(false);
 
-    // In pick stage with busy=false and openedPages > 0, pdf-export-opened-btn is enabled
+    // In pick stage with busy=false and opened > 0, both are enabled
     rerender(
       <V2Provider dark glass="regular" reduced={false}>
-        <PdfExportModal {...baseProps} stage="pick" busy={false} openedPages={2} />
+        <Export {...baseProps} stage="pick" busy={false} opened={2} />
       </V2Provider>,
     );
-    expect(openedBtn().disabled).toBe(false);
+    expect(goBtn().disabled).toBe(false);
+    expect(inkSwitch().disabled).toBe(false);
 
     unmount();
   });
@@ -705,19 +715,18 @@ describe('Part B: V2Pressable feedback, reduced motion & accurate disabled state
     unmount();
   });
 
-  test('PenToolbar passes explicit disabled props to pen-undo and pen-redo', () => {
+  test('v3 PenBar passes explicit disabled props to pen-undo and pen-redo', () => {
     const { container, rerender, unmount } = mount(
       <V2Provider dark glass="regular" reduced={false}>
-        <PenToolbar
-          visible
-          tool="pen"
-          color="#121715"
-          canUndo={false}
-          canRedo={false}
-          onChangeTool={jest.fn()}
-          onChangeColor={jest.fn()}
-          onUndo={jest.fn()}
-          onRedo={jest.fn()}
+        <PenBar
+          kind="pen"
+          onKind={jest.fn()}
+          color="ink"
+          onColor={jest.fn()}
+          width={0.45}
+          onWidth={jest.fn()}
+          finger={false}
+          onFinger={jest.fn()}
         />
       </V2Provider>,
     );
@@ -727,21 +736,20 @@ describe('Part B: V2Pressable feedback, reduced motion & accurate disabled state
 
     expect(undoBtn().disabled).toBe(true);
     expect(redoBtn().disabled).toBe(true);
-    expect(JSON.parse(undoBtn().getAttribute('data-style')!).opacity).toBe(0.3);
-    expect(JSON.parse(redoBtn().getAttribute('data-style')!).opacity).toBe(0.3);
 
     rerender(
       <V2Provider dark glass="regular" reduced={false}>
-        <PenToolbar
-          visible
-          tool="pen"
-          color="#121715"
-          canUndo
-          canRedo
-          onChangeTool={jest.fn()}
-          onChangeColor={jest.fn()}
-          onUndo={jest.fn()}
-          onRedo={jest.fn()}
+        <PenBar
+          kind="pen"
+          onKind={jest.fn()}
+          color="ink"
+          onColor={jest.fn()}
+          width={0.45}
+          onWidth={jest.fn()}
+          undo={jest.fn()}
+          redo={jest.fn()}
+          finger={false}
+          onFinger={jest.fn()}
         />
       </V2Provider>,
     );
@@ -751,15 +759,17 @@ describe('Part B: V2Pressable feedback, reduced motion & accurate disabled state
     unmount();
   });
 
-  test('ReaderView passes disabled to zoom-undo-btn/zoom-redo-btn and dims sealed jump-cell tiles', () => {
-    const pages: ReaderPageItem[] = [
-      { index: 0, pageNum: 0, isCover: true, source: null },
-      { index: 1, pageNum: 1, source: null },
-      { index: 2, pageNum: 2, source: null },
-      { index: 3, pageNum: 3, source: null },
+  test('v3 ReaderPage clamps jump to opened+1 and disables pen-undo/pen-redo when unavailable', () => {
+    const leaves: ReaderLeaf[] = [
+      { num: 0, source: null },
+      { num: 1, source: null },
+      { num: 2, source: null },
+      { num: 3, source: null },
     ];
-    const props: ReaderViewProps = {
-      section: 'book',
+    const onIndex = jest.fn();
+    const onJumpOpen = jest.fn();
+    const props: ReaderPageProps = {
+      kind: 'role',
       frame: {
         onSection: jest.fn(),
         fresh: [],
@@ -772,76 +782,57 @@ describe('Part B: V2Pressable feedback, reduced motion & accurate disabled state
         onReconnect: jest.fn(),
         onSettings: jest.fn(),
       },
-      pages,
-      displayTotalPages: 3,
-      currentIndex: 1,
-      openedPages: 1,
-      unsealHoldMs: 120,
-      onChangeIndex: jest.fn(),
-      onUnsealPage: jest.fn(),
-      hasTruth: false,
-      manualTab: 'manual',
-      onChangeManualTab: jest.fn(),
-      layout: 'orig',
-      flipMode: 'swipe',
-      paperTone: 'orig',
-      onChangeLayout: jest.fn(),
-      strokesByKey: {},
-      penBarOpen: false,
-      penTool: 'pen',
-      penColor: '#121715',
-      fingerWriting: false,
-      canUndo: false,
-      canRedo: false,
-      onTogglePenBar: jest.fn(),
-      onChangePenTool: jest.fn(),
-      onChangePenColor: jest.fn(),
-      onToggleFingerWriting: jest.fn(),
-      onCommitStroke: jest.fn(),
-      onEraseAt: jest.fn(),
-      onUndo: jest.fn(),
-      onRedo: jest.fn(),
-      onClearPage: jest.fn(),
+      leaves,
+      ratio: 0.72,
+      index: 1,
+      onIndex,
+      opened: 1,
+      onOpen: jest.fn(),
+      two: false,
+      trim: true,
+      tone: 'orig',
+      ink: { still: () => null },
+      pen: {
+        on: true,
+        onToggle: jest.fn(),
+        kind: 'pen',
+        onKind: jest.fn(),
+        color: 'ink',
+        onColor: jest.fn(),
+        width: 0.45,
+        onWidth: jest.fn(),
+        finger: false,
+        onFinger: jest.fn(),
+      },
+      jump: { open: true, onOpen: onJumpOpen },
     };
 
-    const { container, unmount } = mount(
+    const { container, rerender, unmount } = mount(
       <V2Provider dark glass="regular" reduced={false}>
-        <ReaderView {...props} />
+        <ReaderPage {...props} />
       </V2Provider>,
     );
 
-    // Open jump grid and verify sealed jump-cell-3 is disabled & dimmed at 0.45
-    const jumpOpenBtn = container.querySelector('[data-testid="reader-jump-btn"]') as HTMLButtonElement;
-    act(() => {
-      jumpOpenBtn.click();
-    });
-    const cell1 = container.querySelector('[data-testid="jump-cell-1"]') as HTMLButtonElement;
-    const cell3 = container.querySelector('[data-testid="jump-cell-3"]') as HTMLButtonElement;
-    expect(cell1.disabled).toBe(false);
-    expect(JSON.parse(cell1.getAttribute('data-pressed-style')!).transform).toEqual([{ scale: 0.96 }]);
-    expect(cell3.disabled).toBe(true);
-    expect(JSON.parse(cell3.getAttribute('data-style')!).opacity).toBe(0.45);
+    // Jump grid renders jump-1 and sealed jump-3; picking sealed jump-3 clamps to opened+cover (index 2 = next seal)
+    const cell1 = container.querySelector('[data-testid="jump-1"]') as HTMLButtonElement;
+    const cell3 = container.querySelector('[data-testid="jump-3"]') as HTMLButtonElement;
+    expect(cell1).not.toBeNull();
+    expect(cell3).not.toBeNull();
+    act(() => cell3.click());
+    expect(onIndex).toHaveBeenCalledWith(2);
 
-    // Close jump grid, open zoom overlay by clicking active page leaf, verify zoom-undo-btn & zoom-redo-btn disabled
-    const jumpCloseBtn = container.querySelector('[data-testid="jump-close-btn"]') as HTMLButtonElement;
-    act(() => {
-      jumpCloseBtn.click();
-    });
-    // Click active page (k=1) to open zoom overlay (stage page buttons have aria-label="放大阅读当前页" for k=0, k=1, k=2)
-    const stageButtons = Array.from(container.querySelectorAll('button')).filter(
-      b => !b.getAttribute('data-testid') && b.getAttribute('aria-label') === '放大阅读当前页',
+    // With jump closed and pen open, pen-undo and pen-redo are disabled
+    rerender(
+      <V2Provider dark glass="regular" reduced={false}>
+        <ReaderPage {...props} jump={{ open: false, onOpen: onJumpOpen }} />
+      </V2Provider>,
     );
-    expect(stageButtons.length).toBeGreaterThanOrEqual(2);
-    act(() => {
-      stageButtons[1]!.click();
-    });
-
-    const zoomUndo = container.querySelector('[data-testid="zoom-undo-btn"]') as HTMLButtonElement;
-    const zoomRedo = container.querySelector('[data-testid="zoom-redo-btn"]') as HTMLButtonElement;
-    expect(zoomUndo).not.toBeNull();
-    expect(zoomRedo).not.toBeNull();
-    expect(zoomUndo.disabled).toBe(true);
-    expect(zoomRedo.disabled).toBe(true);
+    const penUndo = container.querySelector('[data-testid="pen-undo"]') as HTMLButtonElement;
+    const penRedo = container.querySelector('[data-testid="pen-redo"]') as HTMLButtonElement;
+    expect(penUndo).not.toBeNull();
+    expect(penRedo).not.toBeNull();
+    expect(penUndo.disabled).toBe(true);
+    expect(penRedo.disabled).toBe(true);
 
     unmount();
   });

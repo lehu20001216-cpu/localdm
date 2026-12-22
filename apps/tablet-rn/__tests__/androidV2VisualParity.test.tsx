@@ -56,10 +56,13 @@ jest.mock('react-native-svg', () => {
   return {
     __esModule: true,
     default: make('Svg'),
+    Svg: make('Svg'),
     Circle: make('Circle'),
     Defs: make('Defs'),
     Ellipse: make('Ellipse'),
+    G: make('G'),
     Line: make('Line'),
+    LinearGradient: make('LinearGradient'),
     Path: make('Path'),
     Polyline: make('Polyline'),
     RadialGradient: make('RadialGradient'),
@@ -76,7 +79,7 @@ jest.mock('react-native-gesture-handler', () => {
   const chain = (): any => new Proxy({}, { get: () => () => chain() });
   return {
     GestureDetector: ({ children }: any) => children ?? null,
-    Gesture: { Pan: chain, Pinch: chain, Tap: chain, Simultaneous: () => chain(), Exclusive: () => chain() },
+    Gesture: { Pan: chain, Pinch: chain, Tap: chain, LongPress: chain, Simultaneous: () => chain(), Exclusive: () => chain(), Race: () => chain() },
     PointerType: { TOUCH: 0, STYLUS: 1, MOUSE: 2 },
   };
 });
@@ -94,7 +97,9 @@ jest.mock('react-native-reanimated', () => {
         React.createElement('div', { 'data-testid': testID, 'data-style': JSON.stringify(flatten(style)) }, children),
       createAnimatedComponent: (Comp: any) => Comp,
     },
-    Easing: { bezier: () => ({}), inOut: () => ({}), ease: {}, linear: {} },
+    Easing: { bezier: () => ({}), inOut: () => ({}), out: () => ({}), in: () => ({}), cubic: (t: number) => t, ease: {}, linear: {} },
+    useDerivedValue: (fn: () => unknown) => ({ value: fn() }),
+    cancelAnimation: jest.fn(),
     Extrapolation: { CLAMP: 'clamp' },
     ReduceMotion: { Never: 'never' },
     interpolate: (v: number) => v,
@@ -185,8 +190,7 @@ import { V2Provider, useV2 } from '../src/v2/theme';
 import { Dialog, Icon } from '../src/v2/kit';
 import { Frame } from '../src/v2/Frame';
 import { ClueZoom } from '../src/v2/ClueZoom';
-import { PenToolbar } from '../src/v2-pages/PenToolbar';
-import { ReaderView } from '../src/v2-pages/ReaderView';
+import { ReaderPage, type ReaderPageProps } from '../src/v3/ReaderPage';
 import { ChatCore } from '../src/v2-pages/ChatCore';
 import { ExtraIcon } from '../src/v2-pages/icons';
 
@@ -243,27 +247,53 @@ describe('Android v2 Visual & System Parity', () => {
     expect(navPlugin[1]).toMatchObject({ hidden: true, style: 'auto', enforceContrast: false });
   }));
 
-  test('hardware back closes Dialog, PenToolbar, ClueZoom, and ChatCore mention/plus overlays by priority', withDom(async (container, root) => {
+  test('hardware back closes Dialog, ReaderPage pen bar, ClueZoom, and ChatCore mention/plus overlays by priority', withDom(async (container, root) => {
     const closeDialog = jest.fn();
     const closePen = jest.fn();
     const closeZoom = jest.fn();
+    const readerProps: ReaderPageProps = {
+      kind: 'role',
+      frame: {
+        onSection: jest.fn(),
+        fresh: [],
+        seat: { name: '林晚', avatar: null, admin: false },
+        onSeat: jest.fn(),
+        onDevices: jest.fn(),
+        phase: { number: 1, name: '开场' },
+        onPhase: jest.fn(),
+        network: 'online',
+        onReconnect: jest.fn(),
+        onSettings: jest.fn(),
+      },
+      leaves: [{ num: 1, source: null }],
+      ratio: 0.72,
+      index: 0,
+      onIndex: jest.fn(),
+      opened: 1,
+      two: false,
+      trim: true,
+      tone: 'orig',
+      ink: { still: () => null },
+      pen: {
+        on: true,
+        onToggle: closePen,
+        kind: 'pen',
+        onKind: jest.fn(),
+        color: 'ink',
+        onColor: jest.fn(),
+        width: 0.45,
+        onWidth: jest.fn(),
+        finger: false,
+        onFinger: jest.fn(),
+      },
+      jump: { open: false, onOpen: jest.fn() },
+    };
 
     await act(async () => {
       root.render(
         <V2Provider dark glass="regular" reduced>
           <AndroidSystemUi />
-          <PenToolbar
-            visible
-            tool="pen"
-            color="#121715"
-            canUndo={false}
-            canRedo={false}
-            onChangeTool={jest.fn()}
-            onChangeColor={jest.fn()}
-            onUndo={jest.fn()}
-            onRedo={jest.fn()}
-            onClose={closePen}
-          />
+          <ReaderPage {...readerProps} />
           <Dialog title="确认" body="正文" onClose={closeDialog}>
             <span>ok</span>
           </Dialog>
@@ -292,23 +322,12 @@ describe('Android v2 Visual & System Parity', () => {
     expect(closeZoom).toHaveBeenCalledTimes(1);
     expect(closeDialog).not.toHaveBeenCalled();
 
-    // Unmount ClueZoom -> Dialog (priority 60) intercepts before PenToolbar (priority 50)
+    // Unmount ClueZoom -> Dialog (priority 60) intercepts before ReaderPage pen bar (priority 50)
     await act(async () => {
       root.render(
         <V2Provider dark glass="regular" reduced>
           <AndroidSystemUi />
-          <PenToolbar
-            visible
-            tool="pen"
-            color="#121715"
-            canUndo={false}
-            canRedo={false}
-            onChangeTool={jest.fn()}
-            onChangeColor={jest.fn()}
-            onUndo={jest.fn()}
-            onRedo={jest.fn()}
-            onClose={closePen}
-          />
+          <ReaderPage {...readerProps} />
           <Dialog title="确认" body="正文" onClose={closeDialog}>
             <span>ok</span>
           </Dialog>
@@ -320,23 +339,12 @@ describe('Android v2 Visual & System Parity', () => {
     });
     expect(closeDialog).toHaveBeenCalledTimes(1);
 
-    // Unmount Dialog -> PenToolbar (priority 50) intercepts
+    // Unmount Dialog -> ReaderPage pen bar (priority 50) intercepts
     await act(async () => {
       root.render(
         <V2Provider dark glass="regular" reduced>
           <AndroidSystemUi />
-          <PenToolbar
-            visible
-            tool="pen"
-            color="#121715"
-            canUndo={false}
-            canRedo={false}
-            onChangeTool={jest.fn()}
-            onChangeColor={jest.fn()}
-            onUndo={jest.fn()}
-            onRedo={jest.fn()}
-            onClose={closePen}
-          />
+          <ReaderPage {...readerProps} />
         </V2Provider>,
       );
     });
@@ -424,13 +432,13 @@ describe('Android v2 Visual & System Parity', () => {
     expect(container.querySelector('[data-testid="nav-say"]')).not.toBeNull();
   }));
 
-  test('ReaderView wires PenToolbar onClose so Android hardware back closes the open pen toolbar', withDom(async (container, root) => {
+  test('v3 ReaderPage wires Android hardware back to close the open pen bar', withDom(async (container, root) => {
     const onTogglePenBar = jest.fn();
     const renderReader = (penBarOpen: boolean) => (
       <V2Provider dark glass="regular" reduced>
         <AndroidSystemUi />
-        <ReaderView
-          section="book"
+        <ReaderPage
+          kind="role"
           frame={{
             onSection: jest.fn(),
             fresh: [],
@@ -443,29 +451,28 @@ describe('Android v2 Visual & System Parity', () => {
             onReconnect: jest.fn(),
             onSettings: jest.fn(),
           }}
-          pages={[{ index: 0, pageNum: 1, source: null }]}
-          currentIndex={0}
-          onChangeIndex={jest.fn()}
-          openedPages={1}
-          layout="orig"
-          onChangeLayout={jest.fn()}
-          paperTone="orig"
-          flipMode="swipe"
-          strokesByKey={{}}
-          penTool="pen"
-          penColor="#121715"
-          penBarOpen={penBarOpen}
-          fingerWriting={false}
-          canUndo={false}
-          canRedo={false}
-          onTogglePenBar={onTogglePenBar}
-          onChangePenTool={jest.fn()}
-          onChangePenColor={jest.fn()}
-          onCommitStroke={jest.fn()}
-          onEraseAt={jest.fn()}
-          onUndo={jest.fn()}
-          onRedo={jest.fn()}
-          onClearPage={jest.fn()}
+          leaves={[{ num: 1, source: null }]}
+          ratio={0.72}
+          index={0}
+          onIndex={jest.fn()}
+          opened={1}
+          two={false}
+          trim
+          tone="orig"
+          ink={{ still: () => null }}
+          pen={{
+            on: penBarOpen,
+            onToggle: onTogglePenBar,
+            kind: 'pen',
+            onKind: jest.fn(),
+            color: 'ink',
+            onColor: jest.fn(),
+            width: 0.45,
+            onWidth: jest.fn(),
+            finger: false,
+            onFinger: jest.fn(),
+          }}
+          jump={{ open: false, onOpen: jest.fn() }}
         />
       </V2Provider>
     );
@@ -473,7 +480,7 @@ describe('Android v2 Visual & System Parity', () => {
     await act(async () => {
       root.render(renderReader(true));
     });
-    expect(container.querySelector('[data-testid="pen-toolbar"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="pen-bar"]')).not.toBeNull();
 
     await act(async () => {
       expect(triggerAndroidBack()).toBe(true);

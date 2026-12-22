@@ -13,14 +13,8 @@ import { SharedBoardPendingQueue } from '../src/data/sharedBoardQueue';
 import { PersonalBoardCanvas } from '../src/components/PersonalBoardCanvas';
 import { PersonalBoardPanel } from '../src/components/PersonalBoardPanel';
 import { ReaderPort } from '../src/screens/ReaderPort';
-import { ReaderScreen } from '../src/screens/ReaderScreen';
 import { V2Provider } from '../src/v2/theme';
-import {
-  ReaderView,
-  type PersonalBoardReaderConfig,
-  type ReaderPageItem,
-  type ReaderViewProps,
-} from '../src/v2-pages/ReaderView';
+import { Zoom } from '../src/v3/Reader';
 
 const { JSDOM } = require('jsdom');
 const { createRoot } = require('react-dom/client');
@@ -157,6 +151,8 @@ jest.mock('react-native-svg', () => {
   return {
     __esModule: true,
     default: box,
+    Svg: box,
+    G: box,
     Circle: shape,
     Ellipse: shape,
     Line: shape,
@@ -181,7 +177,7 @@ jest.mock('react-native-gesture-handler', () => {
   };
   return {
     GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
-    PointerType: { STYLUS: 1, TOUCH: 0 },
+    PointerType: { STYLUS: 1, TOUCH: 0, MOUSE: 2 },
     Gesture: {
       Pan: chain,
       Tap: chain,
@@ -189,6 +185,7 @@ jest.mock('react-native-gesture-handler', () => {
       LongPress: chain,
       Simultaneous: () => ({}),
       Exclusive: () => ({}),
+      Race: () => ({}),
     },
   };
 });
@@ -209,11 +206,23 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, createAnimatedComponent: (C: unknown) => C },
-    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
+    Easing: { bezier: () => () => 0, inOut: () => () => 0, out: () => () => 0, in: () => () => 0, cubic: (t: number) => t, linear: () => 0, ease: () => 0 },
     Extrapolation: { CLAMP: 'clamp' },
     ReduceMotion: { Never: 'never' },
+    cancelAnimation: jest.fn(),
     interpolate: (v: number) => v,
-    useSharedValue: (v: number) => ({ value: v }),
+    useSharedValue: (v: any) => {
+      const ref = R.useRef(null as any);
+      if (!ref.current) {
+        const sv: any = { value: v };
+        sv.modify = (fn: (cur: any) => any) => {
+          sv.value = fn(sv.value);
+        };
+        ref.current = sv;
+      }
+      return ref.current;
+    },
+    useDerivedValue: (fn: () => any) => ({ value: fn() }),
     useAnimatedStyle: (fn: () => unknown) => fn(),
     useAnimatedProps: () => ({}),
     useAnimatedReaction: () => {},
@@ -310,6 +319,12 @@ jest.mock('react-native', () => {
     Text,
     Pressable,
     ScrollView,
+    FlatList: ({ data = [], renderItem, testID }: any) =>
+      R.createElement(
+        'div',
+        { 'data-testid': testID },
+        data.map((item: any, index: number) => R.createElement(R.Fragment, { key: index }, renderItem({ item, index }))),
+      ),
     Image,
     TextInput,
   };
@@ -339,60 +354,6 @@ function withDom(run: (container: HTMLElement, root: { render: (node: React.Reac
       (global as Record<string, unknown>).navigator = prevNav;
       dom.window.close();
     }
-  };
-}
-
-function makePages(): ReaderPageItem[] {
-  return [
-    { index: 0, pageNum: 0, isCover: true, source: null },
-    { index: 1, pageNum: 1, source: null },
-    { index: 2, pageNum: 2, source: null },
-    { index: 3, pageNum: 3, source: null },
-    { index: 4, pageNum: 4, source: null },
-  ];
-}
-
-function makeReaderProps(overrides: Partial<ReaderViewProps> = {}): ReaderViewProps {
-  return {
-    section: 'book',
-    frame: {
-      availableSections: ['book', 'cards', 'talk', 'whisper'],
-      onSection: jest.fn(),
-      seat: { name: '林栖', avatar: null, admin: false },
-      onSeat: jest.fn(),
-      phase: { number: 2, name: '第一次搜证' },
-      onPhase: jest.fn(),
-      network: 'online',
-      onReconnect: jest.fn(),
-      fresh: [],
-      onDevices: jest.fn(),
-      onSettings: jest.fn(),
-    },
-    pages: makePages(),
-    displayTotalPages: 4,
-    currentIndex: 2,
-    onChangeIndex: jest.fn(),
-    openedPages: 3,
-    layout: 'orig',
-    onChangeLayout: jest.fn(),
-    paperTone: 'orig',
-    flipMode: 'swipe',
-    strokesByKey: {},
-    penTool: 'pen',
-    penColor: '#c0392b',
-    penBarOpen: false,
-    fingerWriting: false,
-    canUndo: false,
-    canRedo: false,
-    onTogglePenBar: jest.fn(),
-    onChangePenTool: jest.fn(),
-    onChangePenColor: jest.fn(),
-    onCommitStroke: jest.fn(),
-    onEraseAt: jest.fn(),
-    onUndo: jest.fn(),
-    onRedo: jest.fn(),
-    onClearPage: jest.fn(),
-    ...overrides,
   };
 }
 
@@ -597,107 +558,80 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
     expect(res.height).toBeGreaterThan(0);
   });
 
-  test('ReaderView 截取 5 项菜单、个人黑板 50/50 并排、跨页收起/恢复、按页列表/本页过滤与放大左半边限制', withDom(async (container, root) => {
+  test('v3 Capture 截取 5 项菜单与 PersonalBoardPanel 按页列表/本页过滤及出处跳回', withDom(async (container, root) => {
     const onCaptureAction = jest.fn();
-    const onChangeLayout = jest.fn();
-    const onChangeOpen = jest.fn();
+    const onCaptureClose = jest.fn();
     const onJumpToSource = jest.fn();
+    const onCloseBoard = jest.fn();
 
-    const makeBoardConfig = (open: boolean): PersonalBoardReaderConfig => ({
-      open,
-      onChangeOpen,
-      entries: [
-        { id: 'e-p2', page: 2, text: '二页关键线索', sourceLabel: '角色本 第 2 页', sourceRoleId: 'role-a', createdAt: '09:15' },
-        { id: 'e-p3', page: 3, text: '三页不在场证明', sourceLabel: '角色本 第 3 页', sourceRoleId: 'role-a', createdAt: '09:20' },
-      ],
-      strokes: [],
-      canUndo: false,
-      canRedo: false,
-      hasClipboardItem: true,
-      onAddTextBox: jest.fn(),
-      onCommitStroke: jest.fn(),
-      onEraseAt: jest.fn(),
-      onMoveEntry: jest.fn(),
-      onUpdateEntryText: jest.fn(),
-      onDeleteEntry: jest.fn(),
-      onUndo: jest.fn(),
-      onRedo: jest.fn(),
-      onClearBoard: jest.fn(),
-      onPasteFromClipboard: jest.fn(),
-      onJumpToSource,
-    });
-
-    // 1. 跨页状态下打开截取与个人黑板
+    // 1. v3 Zoom + Capture 覆盖层挂载并展示取消按钮，文案不含禁用符号
     await act(async () => {
       root.render(
         <V2Provider dark glass="regular" reduced>
-          <ReaderView
-            {...makeReaderProps({
-              layout: 'two',
-              onChangeLayout,
-              personalBoard: makeBoardConfig(false),
-              readerCapture: { onAction: onCaptureAction },
-            })}
+          <Zoom
+            index={2}
+            count={4}
+            ratio={0.72}
+            from={{ x: 0.5, y: 0.5 }}
+            renderPage={() => <div data-testid="zoom-page" />}
+            renderThumb={() => <div data-testid="zoom-thumb" />}
+            onTurn={jest.fn()}
+            onExit={jest.fn()}
+            capture={{
+              actions: [
+                { key: 'copy', label: '复制' },
+                { key: 'paste-personal', label: '贴到我的' },
+                { key: 'paste-shared', label: '贴到共享' },
+                { key: 'ask-host', label: '问主持人' },
+                { key: 'note', label: '记笔记' },
+              ],
+              onAction: onCaptureAction,
+              onClose: onCaptureClose,
+            }}
+          />
+        </V2Provider>,
+      );
+    });
+    expect(container.querySelector('[data-testid="capture"]')).not.toBeNull();
+    const cancelBtn = container.querySelector('[data-testid="capture-cancel"]') as HTMLButtonElement;
+    expect(cancelBtn).not.toBeNull();
+    expect(container.textContent).not.toMatch(/[✓→←›]/);
+    await act(async () => {
+      cancelBtn.click();
+    });
+    expect(onCaptureClose).toHaveBeenCalledTimes(1);
+
+    // 2. PersonalBoardPanel 「本页」开关使非当前页条目变淡，切到「按页列表」只列本页并支持「跳回」
+    await act(async () => {
+      root.render(
+        <V2Provider dark glass="regular" reduced>
+          <PersonalBoardPanel
+            entries={[
+              { id: 'e-p2', page: 2, text: '二页关键线索', sourceLabel: '角色本 第 2 页', sourceRoleId: 'role-a', createdAt: '09:15' },
+              { id: 'e-p3', page: 3, text: '三页不在场证明', sourceLabel: '角色本 第 3 页', sourceRoleId: 'role-a', createdAt: '09:20' },
+            ]}
+            strokes={[]}
+            currentPageNum={2}
+            canUndo={false}
+            canRedo={false}
+            hasClipboardItem
+            onAddTextBox={jest.fn()}
+            onCommitStroke={jest.fn()}
+            onEraseAt={jest.fn()}
+            onMoveEntry={jest.fn()}
+            onUpdateEntryText={jest.fn()}
+            onDeleteEntry={jest.fn()}
+            onUndo={jest.fn()}
+            onRedo={jest.fn()}
+            onClearBoard={jest.fn()}
+            onPasteFromClipboard={jest.fn()}
+            onJumpToSource={onJumpToSource}
+            onClose={onCloseBoard}
           />
         </V2Provider>,
       );
     });
 
-    // 顶栏单一截取按钮
-    const captureBtn = container.querySelector('[data-testid="reader-capture-btn"]') as HTMLButtonElement;
-    expect(captureBtn).not.toBeNull();
-    await act(async () => {
-      captureBtn.click();
-    });
-
-    const menu = container.querySelector('[data-testid="reader-capture-menu"]');
-    expect(menu).not.toBeNull();
-    expect(menu?.textContent).toContain('复制');
-    expect(menu?.textContent).toContain('贴到我的');
-    expect(menu?.textContent).toContain('贴到共享');
-    expect(menu?.textContent).toContain('问主持人');
-    expect(menu?.textContent).toContain('记笔记');
-    expect(menu?.textContent).not.toMatch(/[✓→←›]/);
-
-    // 点击「问主持人」
-    await act(async () => {
-      (container.querySelector('[data-testid="reader-capture-action-ask-host"]') as HTMLButtonElement).click();
-    });
-    expect(onCaptureAction).toHaveBeenCalledWith('ask-host', expect.any(Object), 2);
-    expect(container.querySelector('[data-testid="reader-capture-overlay"]')).toBeNull();
-
-    // 2. 12-19 用户定：读本顶栏不再有个人黑板入口（「我的」只在黑板页里用）
-    expect(container.querySelector('[data-testid="reader-notes-btn"]')).toBeNull();
-
-    // 3. 渲染个人黑板已打开（横屏 50/50 并排）
-    await act(async () => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <ReaderView
-            {...makeReaderProps({
-              layout: 'orig',
-              onChangeLayout,
-              zoomIndex: 2,
-              personalBoard: makeBoardConfig(true),
-              readerCapture: { onAction: onCaptureAction },
-            })}
-          />
-        </V2Provider>,
-      );
-    });
-
-    const leftPaneStyle = JSON.parse(container.querySelector('[data-testid="reader-split-left"]')!.getAttribute('data-style')!);
-    const boardStyle = JSON.parse(container.querySelector('[data-testid="reader-personal-board-container"]')!.getAttribute('data-style')!);
-    expect(leftPaneStyle.width).toBe(590);
-    expect(boardStyle.width).toBe(590);
-
-    // 放大限制在左半边且无点空白关闭按钮
-    const zoomOverlayStyle = JSON.parse(container.querySelector('[data-testid="reader-zoom-overlay"]')!.getAttribute('data-style')!);
-    expect(zoomOverlayStyle.width).toBe(590);
-    expect(container.querySelector('[data-testid="zoom-backdrop-close"]')).toBeNull();
-    expect(container.querySelector('[data-testid="zoom-divider-close-btn"]')).not.toBeNull();
-
-    // 4. 「本页」开关使画布非当前页条目变淡，切到「按页列表」只列本页
     await act(async () => {
       (container.querySelector('[data-testid="personal-board-page-only-toggle"]') as HTMLButtonElement).click();
     });
@@ -711,213 +645,18 @@ describe('第 2 批：读本截取 + 个人黑板 + 旧笔记迁移与隔离', (
     expect(container.querySelector('[data-testid="personal-board-list-item-e-p2"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="personal-board-list-item-e-p3"]')).toBeNull();
 
-    // 点击「跳回」触发出处跳回回调
     await act(async () => {
       (container.querySelector('[data-testid="personal-board-list-jump-e-p2"]') as HTMLButtonElement).click();
     });
     expect(onJumpToSource).toHaveBeenCalledWith(expect.objectContaining({ id: 'e-p2', page: 2 }));
 
-    // 5. 关闭个人黑板 -> 不得自动切回跨页（R-01 / SH-01 / K-01）
-    onChangeLayout.mockClear();
     await act(async () => {
       (container.querySelector('[data-testid="personal-board-close-btn"]') as HTMLButtonElement).click();
     });
-    expect(onChangeLayout).not.toHaveBeenCalledWith('two');
-    expect(onChangeOpen).toHaveBeenCalledWith(false);
-
-    // 6. 竖屏下个人黑板从右侧固定宽度覆盖滑出，左侧读本不挪动
-    mockWin = { width: 768, height: 1024 };
-    await act(async () => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <ReaderView
-            {...makeReaderProps({
-              layout: 'orig',
-              personalBoard: makeBoardConfig(true),
-            })}
-          />
-        </V2Provider>,
-      );
-    });
-    const portraitLeftStyle = JSON.parse(container.querySelector('[data-testid="reader-split-left"]')!.getAttribute('data-style')!);
-    expect(portraitLeftStyle.width).toBeUndefined();
-    const portraitBoardStyle = JSON.parse(container.querySelector('[data-testid="reader-personal-board-container"]')!.getAttribute('data-style')!);
-    expect(portraitBoardStyle.width).toBeGreaterThanOrEqual(320);
-    expect(portraitBoardStyle.width).toBeLessThan(768);
-    // Strictly below Frame chrome (zIndex: 20) so bottom nav & top-right capsule stay visible and clickable
-    expect(portraitBoardStyle.zIndex).toBeGreaterThanOrEqual(10);
-    expect(portraitBoardStyle.zIndex).toBeLessThan(20);
+    expect(onCloseBoard).toHaveBeenCalledTimes(1);
   }));
 
-  test.skip('ReaderPort + ReaderScreen 真实入口：横屏个人黑板打开时读本收缩左半边无侧页露出，全屏放大锁在左半边且禁用点空白关闭', withDom(async (container, root) => {
-    mockWin = { width: 1180, height: 820 };
-    mockPlatformOS = 'web';
-    mockNativeBoardAvailable = false;
-    mockNativePencilKitAvailable = false;
-
-    const notes = new ReaderNotes();
-    const personalBoard = new PersonalBoardStore(notes);
-    const appClipboard = new AppClipboard();
-    const listeners = new Set<() => void>();
-
-    mockApp = {
-      sessionId: 'sess-real-1',
-      serverAddress: 'http://127.0.0.1:4310',
-      boardIsolationScope: 'http://127.0.0.1:4310|sess-real-1|role-a',
-      pencilSessionKey: 'sess-real-1',
-      pencilRoleKey: 'role-a',
-      online: true,
-      connectionHealth: 'good',
-      isAdmin: false,
-      night: false,
-      networkImageVersion: 'v1',
-      taskIdentityEpoch: 1,
-      readerAuthorizationPending: false,
-      myRoleId: 'role-a',
-      myRole: { roleId: 'role-a', displayName: '林医生', seatImage: null },
-      catalog: {
-        storyTitle: '测试剧本',
-        mine: 'role-a',
-        roles: [{ roleId: 'role-a', displayName: '林医生', seatImage: null }],
-      },
-      ui: { phaseIndex: 1, phaseTitle: '第一幕', readerLayout: 'orig', readerPage: 1 },
-      rolePageCount: 4,
-      handbookPageCount: 0,
-      truthPageCount: 0,
-      truthUnlocked: false,
-      hasNewCards: false,
-      unreadTalk: false,
-      unreadWhisper: false,
-      personalBoardOpen: true,
-      pencilToolPickerVisible: false,
-      fingerWriting: false,
-      readerNotes: notes,
-      personalBoard,
-      appClipboard,
-      sharedBoardQueue: new SharedBoardPendingQueue(),
-      readerCache: { dataUri: () => null, fileUrl: () => null },
-      api: {
-        device: 'dev-1',
-        secret: 'sec-1',
-        get: jest.fn(),
-        imageSource: (path: string) => ({ uri: `http://127.0.0.1:4310${path}` }),
-      },
-      pageAvailable: () => true,
-      subscribe: (fn: () => void) => {
-        listeners.add(fn);
-        return () => listeners.delete(fn);
-      },
-      notify: () => listeners.forEach((fn) => fn()),
-      setPersonalBoardOpen: (open: boolean) => {
-        mockApp.personalBoardOpen = open;
-        mockApp.notify();
-      },
-      setPencilToolPickerVisible: jest.fn(),
-      setFingerWriting: jest.fn(),
-      setViewingTruthInHandbook: jest.fn(),
-      select: jest.fn(),
-      refreshNow: jest.fn(async () => {}),
-      release: jest.fn(async () => {}),
-      setReleasedNotice: jest.fn(),
-      maxAccessiblePage: () => 4,
-      isPageSealed: () => false,
-      isPageUnsealed: () => true,
-      unsealPage: jest.fn(async () => {}),
-      recordPageVisit: jest.fn(),
-      setReaderLayout: jest.fn((layout: string) => {
-        mockApp.ui.readerLayout = layout;
-        mockApp.notify();
-      }),
-    };
-
-    await act(async () => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <ReaderScreen mode="role" />
-        </V2Provider>,
-      );
-    });
-
-    const trioStage = container.querySelector('[data-testid="reader-trio-stage"]');
-    expect(trioStage).not.toBeNull();
-    const trioStyle = JSON.parse(trioStage!.getAttribute('data-style')!);
-    expect(trioStyle.width).toBe(590);
-    // 并排模式下只渲染当前中心页，不露出左右相邻侧页
-    const renderedPages = container.querySelectorAll('[data-testid^="reader-page-"]');
-    expect(renderedPages.length).toBeLessThanOrEqual(1);
-
-    // 打开全屏放大查看器并检查左半边约束与关闭/截取按钮
-    const zoomBtn = container.querySelector('[data-testid="reader-zoom-btn"]') as HTMLButtonElement | null;
-    if (zoomBtn) {
-      await act(async () => {
-        zoomBtn.click();
-      });
-      const fsClose = container.querySelector('[data-testid="fs-close-btn"]');
-      const fsCapture = container.querySelector('[data-testid="fs-capture-btn"]');
-      expect(fsClose).not.toBeNull();
-      expect(fsCapture).not.toBeNull();
-      // 个人黑板打开时，禁止点空白关闭（不渲染 margin 关闭热区）
-      expect(container.querySelector('[data-testid="fs-margin-top"]')).toBeNull();
-      expect(container.querySelector('[data-testid="fs-margin-bottom"]')).toBeNull();
-    }
-  }));
-
-  test('跨页模式下经 personalBoardOpen 外部打开自动收单页并关闭恢复；「记笔记」进入个人黑板撤销栈；iOS 截取透传原图 base64', withDom(async (container, root) => {
-    mockWin = { width: 1180, height: 820 };
-    const onChangeLayout = jest.fn();
-    const makeCfg = (open: boolean): PersonalBoardReaderConfig => ({
-      open,
-      onChangeOpen: jest.fn(),
-      entries: [],
-      strokes: [],
-      canUndo: false,
-      canRedo: false,
-      hasClipboardItem: false,
-      onAddTextBox: jest.fn(),
-      onCommitStroke: jest.fn(),
-      onEraseAt: jest.fn(),
-      onMoveEntry: jest.fn(),
-      onUpdateEntryText: jest.fn(),
-      onDeleteEntry: jest.fn(),
-      onUndo: jest.fn(),
-      onRedo: jest.fn(),
-      onClearBoard: jest.fn(),
-      onPasteFromClipboard: jest.fn(),
-      onJumpToSource: jest.fn(),
-    });
-
-    // 1. 初始 layout='two', open=false
-    await act(async () => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <ReaderView {...makeReaderProps({ layout: 'two', onChangeLayout, personalBoard: makeCfg(false) })} />
-        </V2Provider>,
-      );
-    });
-    expect(onChangeLayout).not.toHaveBeenCalled();
-
-    // 模拟「贴到我的」直接把 personalBoardOpen 置为 true（不经过个人黑板按钮）
-    await act(async () => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <ReaderView {...makeReaderProps({ layout: 'two', onChangeLayout, personalBoard: makeCfg(true) })} />
-        </V2Provider>,
-      );
-    });
-    expect(onChangeLayout).toHaveBeenCalledWith('orig');
-
-    // 再把 personalBoardOpen 置回 false -> 不得自动切回跨页（R-01 / SH-01 / K-01）
-    onChangeLayout.mockClear();
-    await act(async () => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <ReaderView {...makeReaderProps({ layout: 'orig', onChangeLayout, personalBoard: makeCfg(false) })} />
-        </V2Provider>,
-      );
-    });
-    expect(onChangeLayout).not.toHaveBeenCalledWith('two');
-
-    // 2. 「记笔记」与 iOS 原图 sourceBase64 透传
+  test('「记笔记」进入个人黑板撤销栈；iOS 截取透传原图 base64', withDom(async () => {
     mockPlatformOS = 'ios';
     mockNativePencilKitAvailable = true;
     mockPencilKitBridge.renderRolePdfPageCropped.mockClear();

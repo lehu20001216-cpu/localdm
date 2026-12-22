@@ -3,7 +3,7 @@ import { JSDOM } from 'jsdom';
 import { AppState } from '../src/data/appState';
 import { parseRoleReadingStagePlan } from '../src/data/models';
 import { V2Provider } from '../src/v2/theme';
-import { ReaderView, type ReaderPageItem, type ReaderViewProps } from '../src/v2-pages/ReaderView';
+import { Seal } from '../src/v3/Reader';
 
 const { createRoot } = require('react-dom/client');
 
@@ -106,7 +106,9 @@ jest.mock('react-native-reanimated', () => {
     __esModule: true,
     default: { View: ViewComp, createAnimatedComponent: (C: any) => C },
     useSharedValue: (v: any) => ({ value: v }),
+    useDerivedValue: (fn: any) => ({ value: typeof fn === 'function' ? fn() : undefined }),
     useAnimatedStyle: (fn: any) => (typeof fn === 'function' ? fn() : {}),
+    cancelAnimation: () => {},
     withTiming: (v: any) => v,
     withSpring: (v: any) => v,
     withRepeat: (v: any) => v,
@@ -120,7 +122,7 @@ jest.mock('react-native-reanimated', () => {
 });
 jest.mock('react-native', () => {
   const React = require('react');
-  const mk = (tag: string) => ({ children, testID, onPress, disabled, accessibilityLabel, ..._rest }: any) =>
+  const mk = (tag: string) => ({ children, testID, onPress, onPressIn, onPressOut, disabled, accessibilityLabel, ..._rest }: any) =>
     React.createElement(
       tag,
       {
@@ -128,8 +130,10 @@ jest.mock('react-native', () => {
         'aria-label': accessibilityLabel,
         disabled: Boolean(disabled),
         onClick: disabled ? undefined : onPress,
+        onMouseDown: disabled ? undefined : onPressIn,
+        onMouseUp: onPressOut,
       },
-      children,
+      typeof children === 'function' ? children({ pressed: false }) : children,
     );
   return {
     Platform: { OS: 'ios', select: (obj: any) => obj.ios ?? obj.default },
@@ -162,59 +166,7 @@ jest.mock('react-native', () => {
   };
 });
 
-function createPages(count: number): ReaderPageItem[] {
-  return Array.from({ length: count }, (_, idx) => ({
-    index: idx,
-    pageNum: idx + 1,
-    source: null,
-  }));
-}
-
-function baseReaderProps(overrides: Partial<ReaderViewProps> = {}): ReaderViewProps {
-  return {
-    section: 'book',
-    frame: {
-      fresh: [],
-      availableSections: ['book', 'cards', 'talk', 'whisper'],
-      onSection: () => {},
-      seat: { name: '侦探', avatar: null, admin: false },
-      onSeat: () => {},
-      onDevices: () => {},
-      phase: { number: 1, name: '第一幕阅读' },
-      onPhase: () => {},
-      network: 'online',
-      onReconnect: () => {},
-      onSettings: () => {},
-    },
-    pages: createPages(8),
-    displayTotalPages: 8,
-    currentIndex: 0,
-    onChangeIndex: () => {},
-    openedPages: 1,
-    layout: 'orig',
-    onChangeLayout: () => {},
-    paperTone: 'orig',
-    flipMode: 'swipe',
-    strokesByKey: {},
-    penTool: 'pen',
-    penColor: '#111111',
-    penBarOpen: false,
-    fingerWriting: false,
-    canUndo: false,
-    canRedo: false,
-    onTogglePenBar: () => {},
-    onChangePenTool: () => {},
-    onChangePenColor: () => {},
-    onCommitStroke: () => {},
-    onEraseAt: () => {},
-    onUndo: () => {},
-    onRedo: () => {},
-    onClearPage: () => {},
-    ...overrides,
-  };
-}
-
-describe('AI 停读点与一键批量拆封（AppState + ReaderView）', () => {
+describe('AI 停读点与一键批量拆封（AppState + v3 Seal）', () => {
   test('AppState 一键拆封本阶段并严守停读点反越界红线（含单页拆封）', async () => {
     const app = new AppState();
     app.rolePageCount = 8;
@@ -266,127 +218,62 @@ describe('AI 停读点与一键批量拆封（AppState + ReaderView）', () => {
     expect(app.openedPages).toBe(5);
   });
 
-  test.skip('ReaderView 阅读页与跳页总览展示一键拆封按钮，本阶段拆完后隐藏按钮并显示已拆封提示', () => {
+  test('v3 Seal 展示单页拆封与本阶段一键拆封入口，已拆完时不展示批量拆封按钮', () => {
+    jest.useFakeTimers();
     const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
     (globalThis as any).window = dom.window;
     (globalThis as any).document = dom.window.document;
     const container = dom.window.document.getElementById('root')!;
     const root = createRoot(container);
 
-    const onUnsealStage = jest.fn();
+    const onOne = jest.fn();
+    const onBatch = jest.fn();
 
-    // 1. 未拆完本阶段：显示「一键拆封本阶段（至第 4 页）」按钮并可点击
-    act(() => {
-      root.render(
-        <V2Provider dark={false} glass="solid" reduced>
-          <ReaderView
-            {...baseReaderProps({
-              openedPages: 1,
-              stageUnseal: {
-                stageLabel: '第一幕',
-                displayEndPage: 4,
-                completed: false,
-                hasNextStage: true,
-                onUnsealStage,
-              },
-            })}
-          />
-        </V2Provider>,
-      );
-    });
-
-    const btn = container.querySelector('[data-testid="reader-stage-unseal-btn"]') as HTMLButtonElement | null;
-    expect(btn).not.toBeNull();
-    expect(btn?.textContent).toContain('一键拆封本阶段（至第 4 页）');
-    expect(container.querySelector('[data-testid="reader-stage-completed-badge"]')).toBeNull();
-
-    act(() => {
-      btn!.click();
-    });
-    expect(onUnsealStage).toHaveBeenCalledTimes(1);
-
-    // 2. 跳页总览同样提供一键拆封本阶段入口
-    act(() => {
-      root.render(
-        <V2Provider dark={false} glass="solid" reduced>
-          <ReaderView
-            {...baseReaderProps({
-              openedPages: 1,
-              jumpOpen: true,
-              stageUnseal: {
-                stageLabel: '第一幕',
-                displayEndPage: 4,
-                completed: false,
-                hasNextStage: true,
-                onUnsealStage,
-              },
-            })}
-          />
-        </V2Provider>,
-      );
-    });
-
-    const jumpBtn = container.querySelector('[data-testid="jump-stage-unseal-btn"]') as HTMLButtonElement | null;
-    expect(jumpBtn).not.toBeNull();
-    expect(jumpBtn?.textContent).toContain('一键拆封本阶段（至第 4 页）');
-
-    // 3. 本阶段已全部拆封：隐藏批量拆封按钮，改为简短「本阶段已拆完」提示，并在 2 秒后淡出隐藏
-    jest.useFakeTimers();
     try {
+      // 1. 未拆完本阶段：显示单页拆封与「按住一直拆到第 4 页」按钮
       act(() => {
         root.render(
           <V2Provider dark={false} glass="solid" reduced>
-            <ReaderView
-              {...baseReaderProps({
-                openedPages: 4,
-                jumpOpen: false,
-                stageUnseal: {
-                  stageLabel: '第一幕',
-                  displayEndPage: 4,
-                  completed: true,
-                  hasNextStage: true,
-                  onUnsealStage,
-                },
-              })}
+            <Seal
+              pageNumber={2}
+              width={400}
+              height={560}
+              onOpen={onOne}
+              toStop={{ pageNumber: 4, onOpen: onBatch }}
             />
           </V2Provider>,
         );
       });
 
-      expect(container.querySelector('[data-testid="reader-stage-unseal-btn"]')).toBeNull();
-      const badge = container.querySelector('[data-testid="reader-stage-completed-badge"]');
-      expect(badge).not.toBeNull();
-      expect(badge?.textContent).toBe('本阶段已拆完');
+      const oneBtn = container.querySelector('[data-testid="seal-one"]') as HTMLButtonElement | null;
+      const allBtn = container.querySelector('[data-testid="seal-all"]') as HTMLButtonElement | null;
+      expect(oneBtn).not.toBeNull();
+      expect(allBtn).not.toBeNull();
+      expect(allBtn?.textContent).toContain('按住一直拆到第 4 页');
 
       act(() => {
-        jest.advanceTimersByTime(2050);
+        allBtn!.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true }));
+        jest.advanceTimersByTime(1300);
       });
-      expect(container.querySelector('[data-testid="reader-stage-completed-badge"]')).toBeNull();
-      expect(container.querySelector('[data-testid="reader-stage-unseal-row"]')).toBeNull();
+      expect(onBatch).toHaveBeenCalledTimes(1);
+
+      // 2. 本阶段无批量入口（toStop 为空或已拆完）时隐藏批量按钮
+      act(() => {
+        root.render(
+          <V2Provider dark={false} glass="solid" reduced>
+            <Seal pageNumber={5} width={400} height={560} onOpen={onOne} toStop={null} />
+          </V2Provider>,
+        );
+      });
+      expect(container.querySelector('[data-testid="seal-all"]')).toBeNull();
+      expect(container.querySelector('[data-testid="seal-one"]')).not.toBeNull();
     } finally {
+      act(() => {
+        root.unmount();
+      });
+      dom.window.close();
       jest.useRealTimers();
     }
-
-    // 4. stageUnseal 为 null 时不渲染提示条
-    act(() => {
-      root.render(
-        <V2Provider dark={false} glass="solid" reduced>
-          <ReaderView
-            {...baseReaderProps({
-              openedPages: 4,
-              jumpOpen: false,
-              stageUnseal: null,
-            })}
-          />
-        </V2Provider>,
-      );
-    });
-    expect(container.querySelector('[data-testid="reader-stage-unseal-row"]')).toBeNull();
-
-    act(() => {
-      root.unmount();
-    });
-    dom.window.close();
   });
 
   test('在线对局中管理员放行第 2 阶段后，poll() 在 sameLiveGame 路径实时同步 readingStages 并恢复一键拆封', async () => {

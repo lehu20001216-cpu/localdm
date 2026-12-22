@@ -5,7 +5,14 @@ import { PencilKitBridge, isNativePencilKitAvailable, type RolePageCropRect } fr
 import { pageImageSource } from './pageImages';
 import type { InkStroke, NotebookCropRect } from './readerNotes';
 import { readerInkPage } from '../utils/readerLayout';
-import type { ReaderCaptureAction } from '../components/ReaderCaptureOverlay';
+
+export type ReaderCaptureAction =
+  | 'copy'
+  | 'paste-mine'
+  | 'paste-shared'
+  | 'ask-host'
+  | 'ask-host-whisper'
+  | 'note';
 
 function arrayBufferToBase64(buffer: ArrayBufferLike): string {
   const bytes = new Uint8Array(buffer);

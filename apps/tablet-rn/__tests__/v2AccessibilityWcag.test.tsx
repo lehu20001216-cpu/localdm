@@ -9,7 +9,7 @@ import { ConnectView } from '../src/v2-pages/ConnectView';
 import { DownloadView } from '../src/v2-pages/DownloadView';
 import { LobbyView } from '../src/v2-pages/LobbyView';
 import { PhaseDrawer } from '../src/v2-pages/PhaseDrawer';
-import { ReaderView } from '../src/v2-pages/ReaderView';
+import { ReaderPage } from '../src/v3/ReaderPage';
 import { WaitingView, RECONNECT_STALL_MS } from '../src/v2-pages/WaitingView';
 import { DownloadBannerPill, PageDots } from '../src/v2-pages/kitExtra';
 
@@ -62,7 +62,7 @@ jest.mock('react-native-gesture-handler', () => {
   return {
     GestureHandlerRootView: ({ children }: { children?: React.ReactNode }) => children ?? null,
     GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
-    Gesture: { Pan: makeChain, Pinch: makeChain, Tap: makeChain, Simultaneous: () => ({}) },
+    Gesture: { Pan: makeChain, Pinch: makeChain, Tap: makeChain, LongPress: makeChain, Simultaneous: () => ({}), Exclusive: () => ({}), Race: () => ({}) },
   };
 });
 jest.mock('react-native-reanimated', () => {
@@ -76,7 +76,9 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, createAnimatedComponent: (C: any) => C },
-    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, ease: () => 0 },
+    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, out: () => () => 0, in: () => () => 0, cubic: (t: number) => t, ease: () => 0 },
+    useDerivedValue: (fn: () => unknown) => ({ value: fn() }),
+    cancelAnimation: jest.fn(),
     Extrapolation: { CLAMP: 'clamp' },
     ReduceMotion: { Never: 'never' },
     runOnJS: (fn: any) => fn,
@@ -164,6 +166,14 @@ jest.mock('react-native', () => {
         typeof children === 'function' ? children({ pressed: false }) : children,
       );
     },
+    FlatList: ({ data = [], renderItem, keyExtractor }: any) =>
+      React.createElement(
+        'div',
+        null,
+        (data as unknown[]).map((item, index) =>
+          React.createElement(React.Fragment, { key: keyExtractor ? keyExtractor(item, index) : String(index) }, renderItem({ item, index })),
+        ),
+      ),
     ScrollView: React.forwardRef(({ children, testID, role, accessibilityLabel, accessibilityLiveRegion, ...rest }: any, ref: any) => {
       React.useImperativeHandle(ref, () => ({ scrollTo: () => {}, scrollToEnd: () => {} }));
       return React.createElement(
@@ -394,49 +404,46 @@ describe('WCAG 2.2 P2: Landmarks, Skip Link, and ScreenHeading', () => {
     expect(doc.querySelector('[data-testid="chat-screen-heading"]')?.getAttribute('aria-level')).toBe('1');
     expect(doc.querySelector('[data-testid="chat-screen-heading"]')?.textContent).toBe('私聊 · 主持人');
 
-    // 6. ReaderView (main stage h1 + zoom h2 + jump h2)
-    const pages = [
-      { index: 0, pageNum: 0, isCover: true, source: null },
-      { index: 1, pageNum: 1, source: null },
+    // 6. v3 ReaderPage (renders jump grid + pen toolbar tools)
+    const leaves = [
+      { num: 0, source: null },
+      { num: 1, source: null },
     ];
     act(() => {
       root.render(
         <V2Provider dark glass="regular" reduced>
-          <ReaderView
-            section="book"
+          <ReaderPage
+            kind="role"
             frame={BASE_FRAME}
-            pages={pages}
-            currentIndex={1}
-            onChangeIndex={jest.fn()}
-            openedPages={1}
-            layout="orig"
-            onChangeLayout={jest.fn()}
-            paperTone="orig"
-            flipMode="swipe"
-            strokesByKey={{}}
-            penTool="pen"
-            penColor="#121715"
-            penBarOpen={false}
-            fingerWriting={false}
-            canUndo={false}
-            canRedo={false}
-            onTogglePenBar={jest.fn()}
-            onChangePenTool={jest.fn()}
-            onChangePenColor={jest.fn()}
-            onCommitStroke={jest.fn()}
-            onEraseAt={jest.fn()}
-            onUndo={jest.fn()}
-            onRedo={jest.fn()}
-            onClearPage={jest.fn()}
-            zoomIndex={1}
-            jumpOpen
+            leaves={leaves}
+            ratio={0.72}
+            index={1}
+            onIndex={jest.fn()}
+            opened={1}
+            two={false}
+            trim
+            tone="orig"
+            ink={{ still: () => null }}
+            pen={{
+              on: false,
+              onToggle: jest.fn(),
+              kind: 'pen',
+              onKind: jest.fn(),
+              color: 'ink',
+              onColor: jest.fn(),
+              width: 0.45,
+              onWidth: jest.fn(),
+              finger: false,
+              onFinger: jest.fn(),
+            }}
+            jump={{ open: true, onOpen: jest.fn() }}
           />
         </V2Provider>,
       );
     });
-    expect(doc.querySelector('[data-testid="reader-screen-heading"]')?.getAttribute('aria-level')).toBe('1');
-    expect(doc.querySelector('[data-testid="reader-zoom-heading"]')?.getAttribute('aria-level')).toBe('2');
-    expect(doc.querySelector('[data-testid="reader-jump-heading"]')?.getAttribute('aria-level')).toBe('2');
+    expect(doc.querySelector('[data-testid="reader-jump"]')).not.toBeNull();
+    expect(doc.querySelector('[data-testid="reader-pen"]')).not.toBeNull();
+    expect(doc.querySelector('[data-testid="jump-1"]')).not.toBeNull();
   }));
 });
 

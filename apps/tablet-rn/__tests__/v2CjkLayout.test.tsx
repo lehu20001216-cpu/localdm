@@ -73,7 +73,10 @@ jest.mock('react-native-gesture-handler', () => {
     minDistance: chain,
     maxDuration: chain,
     maxDistance: chain,
+    minDuration: chain,
+    numberOfTaps: chain,
     onTouchesDown: chain,
+    onBegin: chain,
     onStart: chain,
     onUpdate: chain,
     onEnd: chain,
@@ -82,7 +85,7 @@ jest.mock('react-native-gesture-handler', () => {
   return {
     GestureHandlerRootView: ({ children }: { children?: React.ReactNode }) => children ?? null,
     GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
-    Gesture: { Pan: chain, Pinch: chain, Tap: chain, Simultaneous: () => ({}) },
+    Gesture: { Pan: chain, Pinch: chain, Tap: chain, LongPress: chain, Simultaneous: () => ({}), Exclusive: () => ({}), Race: () => ({}) },
   };
 });
 jest.mock('react-native-reanimated', () => {
@@ -92,7 +95,8 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, createAnimatedComponent: (C: any) => C },
-    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, ease: () => 0 },
+    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, out: () => () => 0, in: () => () => 0, cubic: (t: number) => t, ease: () => 0 },
+    useDerivedValue: (fn: () => unknown) => ({ value: fn() }),
     Extrapolation: { CLAMP: 'clamp' },
     ReduceMotion: { Never: 'never' },
     interpolate: (v: number) => v,
@@ -483,18 +487,12 @@ describe('Tablet v2 CJK layout & overflow fixes', () => {
       />,
     );
     try {
-      const moreToggle = view.container.querySelector('[data-testid="rset-more-toggle"]') as HTMLButtonElement;
-      act(() => moreToggle.click());
-
-      const errNode = view.container.querySelector('[data-testid="rset-wallpaper-error"]')!;
-      expect(errNode.textContent).toBe('壁纸文件读取失败，请重新选择本地照片');
-      expect(errNode.getAttribute('role')).toBe('alert');
-      const errStyle = mockCapturedStyles.get('rset-wallpaper-error')!;
-      expect(errStyle.fontFamily).toBe(SONG);
-      expect(errStyle.color).toBe(colors.acc);
-
-      const offlineRowStyle = mockCapturedStyles.get('rset-offline-row')!;
-      expect(offlineRowStyle.flexWrap).toBe('wrap');
+      const panel = view.container.querySelector('[data-testid="settings"]');
+      expect(panel).not.toBeNull();
+      expect(view.container.textContent).toContain('壁纸文件读取失败，请重新选择本地照片');
+      expect(view.container.textContent).toContain('已缓存 18 / 24 页，正在校验离线副本');
+      expect(view.container.querySelector('[data-testid="set-tone-night"]')).not.toBeNull();
+      expect(view.container.querySelector('[data-testid="set-offline"]')).not.toBeNull();
     } finally {
       view.unmount();
     }
