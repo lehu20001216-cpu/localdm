@@ -6,7 +6,6 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -47,7 +46,6 @@ public sealed class PcWebViewWindow : Window
     private static readonly SolidColorBrush FailureFgBrush = CreateFrozenBrush(Color.FromRgb(0x17, 0x20, 0x1C));
     private static readonly SolidColorBrush FailureFg2Brush = CreateFrozenBrush(Color.FromRgb(0x4A, 0x57, 0x51));
     private static readonly SolidColorBrush FailureBtnFgBrush = CreateFrozenBrush(Color.FromRgb(0xF3, 0xF5, 0xEF));
-    private static readonly SolidColorBrush FailureBorderBrush = CreateFrozenBrush(Color.FromArgb(0x57, 0x17, 0x20, 0x1C));
     private TaskCompletionSource _ready = CreateReadySource();
     private long _readyGeneration;
     private long _activeNavigationGeneration;
@@ -954,8 +952,8 @@ public sealed class PcWebViewWindow : Window
             FontWeight = FontWeights.SemiBold,
             Foreground = FailureBtnFgBrush,
             Background = FailureFgBrush,
-            BorderThickness = new Thickness(0),
-            Padding = new Thickness(26, 12, 26, 12),
+            Padding = new Thickness(26, 14, 26, 14),
+            Style = FailureButtonStyle(),
             Margin = new Thickness(0, 0, 18, 8),
             Cursor = Cursors.Hand,
         };
@@ -980,9 +978,8 @@ public sealed class PcWebViewWindow : Window
             FontWeight = FontWeights.Medium,
             Foreground = FailureFg2Brush,
             Background = Brushes.Transparent,
-            BorderBrush = FailureBorderBrush,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(20, 11, 20, 11),
+            Padding = new Thickness(4, 12, 4, 12),
+            Style = FailureButtonStyle(),
             Margin = new Thickness(0, 0, 18, 8),
             Cursor = Cursors.Hand,
         };
@@ -1000,9 +997,8 @@ public sealed class PcWebViewWindow : Window
             FontWeight = FontWeights.Medium,
             Foreground = FailureFg2Brush,
             Background = Brushes.Transparent,
-            BorderBrush = FailureBorderBrush,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(20, 11, 20, 11),
+            Padding = new Thickness(4, 12, 4, 12),
+            Style = FailureButtonStyle(),
             Margin = new Thickness(0, 0, 0, 8),
             Cursor = Cursors.Hand,
         };
@@ -1050,6 +1046,21 @@ public sealed class PcWebViewWindow : Window
         return _failureView;
     }
 
+    /// <summary>圆角、无边框；系统默认的悬停会换成浅蓝底，把「重试」的浅色字盖掉。</summary>
+    private static Style FailureButtonStyle()
+    {
+        var face = new FrameworkElementFactory(typeof(Border));
+        face.SetValue(Border.CornerRadiusProperty, new CornerRadius(14));
+        face.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+        face.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
+        face.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
+        var style = new Style(typeof(Button));
+        style.Setters.Add(new Setter(Control.TemplateProperty, new ControlTemplate(typeof(Button)) { VisualTree = face }));
+        foreach (var (property, value, opacity) in new[] { (UIElement.IsMouseOverProperty, true, 0.8), (UIElement.IsEnabledProperty, false, 0.5) })
+            style.Triggers.Add(new Trigger { Property = property, Value = value, Setters = { new Setter(UIElement.OpacityProperty, opacity) } });
+        return style;
+    }
+
     internal bool TryCopyFailureError()
     {
         try
@@ -1084,6 +1095,8 @@ public sealed class PcWebViewWindow : Window
 
     private static string FormatFailureReason(Exception ex)
     {
+        if (ex is WebView2RuntimeNotFoundException)
+            return "这台电脑缺少 Microsoft Edge WebView2 Runtime，装好后再重试。已存进度不受影响。";
         var message = ex.Message?.Trim();
         if (string.IsNullOrWhiteSpace(message)) return DefaultFailureText;
         if (message.Contains("进度", StringComparison.Ordinal)) return message;
