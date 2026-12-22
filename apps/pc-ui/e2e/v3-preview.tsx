@@ -8,6 +8,7 @@ import '../src/styles/global-widescreen.css'
 import { HostStage, type HostStageProps } from '../src/v3/HostStage'
 import { Boot, Library, type Book } from '../src/v3/Library'
 import { CoverPage, ErrataSheet, FilesTab, FlowTab, MusicTab, Originals, OverviewTab, PagesTab, PageViewer, RoleSheet, RolesTab, type OriginalsTab, type Page, type PageKind, type RoleInfo } from '../src/v3/Originals'
+import { CutStep, FlowStep, FolderStep, GiveStep, MatchSheet, QuitSheet, ReadStep, Shelved, SortStep, type GiveCard, type Phase, type Rail, type SortGroup } from '../src/v3/Import'
 import { AnswersScene, GuidePanel, ProgressPanel, Proposal, SendCluePanel, TruthScene, WhisperScene, type Answers, type Goal, type Person, type Whisper } from '../src/v3/HostScenes'
 import { ClockStart, SmallClock, type ClockProps, type Reader } from '../src/v3/HostClock'
 import {
@@ -209,11 +210,52 @@ function Orig({ scene }: { scene: string }) {
         {view !== null && <PageViewer title={scene === 'p14one' ? '线索卡' : '组织者手册'} pages={wait ? viewed.map((page, k) => ({ ...page, image: k % 2 ? null : undefined })) : viewed} at={view} onAt={setView} pair={scene !== 'p14one'} narrow={innerWidth < 1180} onNeed={noop} onRetry={noop} onClose={() => setView(null)} />}
   </Library>
 }
+const KINDS = [['book', '手册'], ['truth', '真相'], ['role', '角色本'], ['clue', '线索卡'], ['open', '封面'], ['no', '不收']].map(([id, label]) => ({ id, label }))
+const DO = [['read', '阅本'], ['intro', '开场说明'], ['search', '搜证'], ['talk', '讨论'], ['vote', '投票'], ['reveal', '揭秘'], ['review', '复盘']].map(([id, label]) => ({ id, label }))
+function Bring({ scene }: { scene: string }) {
+  const none = scene.endsWith('none'), many = scene.endsWith('many'), bad = scene.endsWith('bad'), wait = scene.endsWith('wait')
+  const pic = (name: string) => wait ? undefined : none ? null : art(`${name}.webp`)
+  const [groups, setGroups] = useState<SortGroup[]>(() => [
+    ...(none ? [] : [['12 份 PDF', '文件名都是人名', '本0-3'], ['2.jpg 到 9.jpg', '8 张图', '雾'], ...(many ? [['一个名字特别特别长的文件夹_最终版_2_改', '31 页', '册-4'], ['杂', '2 个文件', '真-3']] : [])]).map(([name, note, image]) => ({ id: name, name, note, image: pic(image), kind: '', onOpen: noop })),
+    ...NAMES.map(name => ({ id: name, name, note: '31 页', kind: 'role' })), ...['案发现场', '校园走访'].map(name => ({ id: name, name, note: '7 页', kind: 'clue' })), { id: '手册', name: '组织者手册', note: '48 页', kind: 'book' }])
+  const [phases, setPhases] = useState<Phase[]>(() => ACTS_ALL.flatMap(act => act.phases).map((phase, k) => ({ id: String(k), title: many && k === 3 ? '第二幕下半场：谁都没有说实话的那个晚上——单独搜证' : phase.title, kind: /阅本/.test(phase.title) ? 'read' : /搜证|调查/.test(phase.title) ? 'search' : 'talk',
+    hint: '每人三次行动点，抽到的线索必须公开。', conditions: '行动点都用完', canDelete: k > 0, materials: ['案发现场', '校园走访', '初步调查'].map((label, n) => ({ label, on: n < 2 })), locked: many && k === 5,
+    doubt: !none && k === 13 ? { text: '手册写「共享线索」，流程表写「轮流公开」。按哪个走？', choices: [{ label: '按手册', onPress: noop }, { label: '按流程表', onPress: noop }] } : many && k === 5 ? { text: '这一环挂的条件被去掉了，看一眼要不要补。' } : undefined })))
+  const [at, setAt] = useState<string | null>(none ? null : '13')
+  const [cut, setCut] = useState({ rows: many ? 3 : 2, columns: many ? 5 : 3, mirrored: false, flipped: false })
+  const [off, setOff] = useState<number[]>([])
+  const [cards, setCards] = useState<GiveCard[]>(() => Array.from({ length: many ? 13 : 6 }, (_, k) => ({ id: String(k), name: `教授日记 ${k + 1}`, image: pic(`c13-${k % 6}-f`), owner: k % 6 < 5 ? NAMES[k % 6] : null })))
+  const [own, setOwn] = useState(true)
+  const [quit, setQuit] = useState(scene === 'p16quit')
+  const [sheet, setSheet] = useState(scene === 'p19bgm')
+  const folk = NAMES.map((name, k) => ({ id: name, name, face: none ? null : art(`脸-${k}.webp`) }))
+  const step = Number(scene.slice(1, 3)) - 16
+  const rail: Rail = { notes: ['151 个文件', '都归好了', '396 页', '28 个环节', '90 张'], onBack: step ? noop : undefined, error: bad ? { text: '读文字的组件中途退出了。', onRetry: noop } : undefined,
+    extras: step === 3 ? [{ label: '角色海报', note: '6 张都对上了人', onOpen: noop }, { label: '背景音乐', note: '18 首，1 首没对上文件', onOpen: () => setSheet(true) }] : undefined }
+  const page = [
+    <FolderStep key="0" rail={{ ...rail, busy: wait }} picked={many || wait ? { name: '请将我深埋', note: '151 个文件' } : undefined} onChoose={noop} onDrop={noop} onPath={noop} players={{ options: [4, 5, 6], value: 6, onPick: noop }} onNext={noop}
+      resume={many ? { title: '孽岛疑云', onPress: noop } : undefined} lacking={bad || many ? { text: '读文字的组件还没装好，现在导只能认图。', actions: [{ label: '去设置', onPress: noop }, { label: '再查一次', onPress: noop }] } : undefined} />,
+    <SortStep key="1" rail={rail} groups={groups} kinds={KINDS} onKind={(id, kind) => setGroups(groups.map(group => group.id === id ? { ...group, kind } : group))} blank={many ? { text: '3 个空白文件不收', ok: false, onToggle: noop } : undefined} onNext={noop} />,
+    <ReadStep key="2" rail={rail} done={none ? 0 : 213} total={none ? 0 : 396} pages={none || scene.endsWith('bare') ? undefined : ['本0-3', '本1-4', '册-4', '册-6', '真-3', 'c5-0-f'].map((name, k) => ({ id: name, label: `第 ${211 + k} 页`, image: pic(name), now: k === 3 }))} onBackground={noop} onStop={noop} />,
+    <FlowStep key="3" rail={rail} phases={phases} kinds={DO} at={at} onAt={setAt} onEdit={(id, field, value) => setPhases(phases.map(phase => phase.id === id ? { ...phase, [field]: value } : phase))} onMaterial={noop} onAdd={noop} onNext={noop} blocked={many ? '公开材料还没审' : undefined}
+      onMove={(id, to) => { const list = phases.filter(phase => phase.id !== id); list.splice(to, 0, phases.find(phase => phase.id === id)!); setPhases(list) }} onDelete={id => setPhases(phases.filter(phase => phase.id !== id))} source={{ image: pic('册-6'), label: '手册第 7 页', onOpen: noop, onRedraft: noop }} />,
+    <CutStep key="4" rail={rail} sheet={{ name: '案发现场', image: none ? undefined : art('册-6.webp'), ...cut, cells: Array.from({ length: 64 }, (_, k) => ({ name: `案发现场 ${k + 1}`, on: !off.includes(k) })) }} sheets={many ? ['第 1 版', '第 2 版'] : undefined} at={0} onAt={noop} note="这组 7 张。其余 18 组用同一种切法。"
+      onChange={change => setCut({ ...cut, ...change })} onCell={(k, on) => setOff(on ? off.filter(n => n !== k) : [...off, k])} onNextGroup={noop} onAll={noop} />,
+    <GiveStep key="5" rail={rail} cards={cards} people={folk} groups={many ? ['教授日记', '梦境片段', '记忆'].map(label => ({ id: label, label })) : undefined} group="教授日记" onGroup={noop} own={own} onOwn={many ? setOwn : undefined} onGive={(id, owner) => setCards(cards.map(card => card.id === id ? { ...card, owner } : card))} onNext={noop} />,
+    <Shelved key="6" book={many ? { ...BOOKS[3], title: '年轮：一个特别长的副标题写在这里' } : BOOKS[0]} note="请将我深埋，6 人，28 个环节，151 个文件都收好了。" lacks={bad ? ['还差两个角色的停读页', '有 3 张卡没认出是谁的'] : undefined} onStart={bad ? undefined : noop} onLook={noop} onShelf={noop} />,
+  ][step]
+  return <Library tone={scene.endsWith('dim') ? 'dim' : 'lit'} top={{ onPage: noop, onTablets: noop, onLight: noop, onWindow: noop }} books={BOOKS} picked="1" onPick={noop} people={6} onPeople={noop} actions={[]} all={{ open: false, onToggle: noop }} onImport={noop}
+    onBack={step < 6 ? () => setQuit(true) : undefined} backLabel="不导了" page={page}>
+    {quit && <QuitSheet note="读好的文字会留着，下次选同一个文件夹能接着来。" onStay={() => setQuit(false)} onQuit={() => setQuit(false)} />}
+    {sheet && <MatchSheet title="每首曲子是哪个文件" none="没对上" rows={SONGS.map((song, k) => ({ id: String(k), label: song.title, value: k === 3 ? '' : 'a', options: [{ id: 'a', label: `${k + 1}. ${song.title}.mp3` }] }))} texts={[{ label: '歌单上写的', value: 'Cruel night 开场说明', onSave: noop }]} onPick={noop} onClose={() => setSheet(false)} />}
+  </Library>
+}
 function Preview() {
   const scene = new URLSearchParams(location.search).get('s') ?? 'p25'
   const [value, setValue] = useState(scene === 'many' ? '我想查办公室大门，还想知道那天晚上到底是谁最后一个离开的，另外把地图也给我看一眼。'.repeat(2) : '')
   if (/^(p0[3-6]|load)/.test(scene)) return <Shelf scene={scene} />
   if (/^(p0[789]|p1[0-5])/.test(scene)) return <Orig scene={scene} />
+  if (/^p(1[6-9]|2[0-2])/.test(scene)) return <Bring scene={scene} />
   if (scene === 'p01') return <Boot progress={64} onWindow={noop} />
   if (scene === 'p01run') return <Boot tone="dim" />
   if (scene === 'p02') return <Boot error={FAIL} onWindow={noop} />

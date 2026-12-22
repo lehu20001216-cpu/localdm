@@ -77,7 +77,7 @@ export function Originals({ book, note, start, onCover, tab, onTab, onClose, bod
   </section>
 }
 
-function Shot({ image, label, onNeed, onFail }: { image: Picture; label: string; onNeed?: () => void; onFail?: () => void }) {
+export function Shot({ image, label, onNeed, onFail }: { image: Picture; label: string; onNeed?: () => void; onFail?: () => void }) {
   const box = useRef<HTMLSpanElement>(null)
   const need = useRef(onNeed)
   useEffect(() => { need.current = onNeed })
