@@ -200,7 +200,7 @@ function Piles({ clues, groups, active, image, groupName, onPick }: Pick<CluesPr
   }, [active, main.width]);
   useEffect(() => { center(!reduced); }, [center, reduced]);
   return (
-    <ScrollView ref={strip} testID="clues-piles" horizontal showsHorizontalScrollIndicator={false} style={[styles.piles, { borderColor: c.ln }]} contentContainerStyle={{ gap: 26, paddingHorizontal: 32, paddingTop: 18 }}>
+    <ScrollView ref={strip} testID="clues-piles" accessibilityRole="tablist" horizontal showsHorizontalScrollIndicator={false} style={[styles.piles, { borderColor: c.ln }]} contentContainerStyle={{ gap: 26, paddingHorizontal: 32, paddingTop: 18 }}>
       {groups.map(({ key, paused }) => {
         const inside = clues.filter(clue => clue.group === key), topCard = inside[0], on = key === active, fresh = inside.some(clue => clue.fresh);
         const off = paused || !topCard;

@@ -13,17 +13,12 @@
     "node_modules",
     "__tests__/cardActionBarAndMessageMenu.test.tsx",
     "__tests__/handbookReaderVisual.test.tsx",
-    "__tests__/perfChatIsolation.test.tsx",
     "__tests__/playtestBatchBRegressions.test.tsx",
     "__tests__/readerCaptureAndPersonalBoard.test.tsx",
     "__tests__/readerCoverAndUnseal.test.tsx",
     "__tests__/readerJump.test.tsx",
     "__tests__/richChatUi.test.tsx",
-    "__tests__/roleReaderAllModesInk.test.tsx",
     "__tests__/tabletFixRegressions.test.tsx",
-    "__tests__/talkAppleSpeechIntegration.test.tsx",
-    "__tests__/talkHintTopics.test.tsx",
-    "__tests__/talkMentionBar.test.tsx",
     "__tests__/whisperUi.test.tsx"
   ]
 }
