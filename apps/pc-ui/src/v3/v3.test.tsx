@@ -8,6 +8,7 @@ import { CoverPage, FilesTab, Originals, OverviewTab, PagesTab, PageViewer, Role
 import { FlowStep, FolderStep, GiveStep, ReadStep, SortStep, type Phase, type SortGroup } from './Import'
 import { arrange, Boot, Library, type Book, type LibraryProps } from './Library'
 import { AnswersScene, GuidePanel, ProgressPanel, Proposal, SendCluePanel, TruthScene, WhisperScene, type Answers, type Whisper } from './HostScenes'
+import { Listening, PointScene } from './HostMoments'
 import { LogPanel, MorePanel, PhaseIndex, type LogLine } from './HostPanels'
 import { clauses, HostStage, speechLayout, type HostStageProps } from './HostStage'
 
@@ -506,4 +507,38 @@ test('分给谁：能给人也能收回，没主的不拦着收入书架', () =>
   expect(give).toHaveBeenLastCalledWith('1', null)
   fireEvent.click(screen.getByText('收入书架'))
   expect(next).toHaveBeenCalledTimes(1)
+})
+
+test('p53 数完三二一才能记，能记并列', async () => {
+  vi.useFakeTimers()
+  try {
+    const record = vi.fn()
+    render(<PointScene people={[{ id: 'a', name: '甲', face: null }, { id: 'b', name: '乙', face: null }]} onRecord={record} onClose={() => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: '开始数' }))
+    screen.getByText('3')
+    expect(screen.queryByRole('group', { name: '谁被指得最多' })).toBeNull()
+    for (let k = 0; k < 3; k++) act(() => { vi.advanceTimersByTime(1000) })
+    screen.getByText('指')
+    expect((screen.getByRole('button', { name: '告诉主持人' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '乙' }))
+    fireEvent.click(screen.getByRole('button', { name: '甲' }))
+    fireEvent.click(screen.getByRole('button', { name: '告诉主持人' }))
+    expect(record).toHaveBeenCalledWith(['a', 'b'])
+  } finally { vi.useRealTimers() }
+})
+
+test('没发出去不会一直自己重发', () => {
+  vi.useFakeTimers()
+  try {
+    const send = vi.fn()
+    const props = { step: 'review' as const, text: '查大门', wait: 2, onStop() {}, onCancel() {}, onChange() {}, onSend: send }
+    const { rerender } = render(<Listening {...props} />)
+    act(() => { vi.advanceTimersByTime(2200) })
+    expect(send).toHaveBeenCalledTimes(1)
+    rerender(<Listening {...props} busy />)
+    rerender(<Listening {...props} error="没发出去，再点一次" />)
+    act(() => { vi.advanceTimersByTime(9000) })
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('alert').textContent).toContain('没发出去')
+  } finally { vi.useRealTimers() }
 })

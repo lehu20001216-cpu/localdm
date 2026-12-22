@@ -10,6 +10,7 @@ import { Boot, Library, type Book } from '../src/v3/Library'
 import { CoverPage, ErrataSheet, FilesTab, FlowTab, MusicTab, Originals, OverviewTab, PagesTab, PageViewer, RoleSheet, RolesTab, type OriginalsTab, type Page, type PageKind, type RoleInfo } from '../src/v3/Originals'
 import { CutStep, FlowStep, FolderStep, GiveStep, MatchSheet, QuitSheet, ReadStep, Shelved, SortStep, type GiveCard, type Phase, type Rail, type SortGroup } from '../src/v3/Import'
 import { AnswersScene, GuidePanel, ProgressPanel, Proposal, SendCluePanel, TruthScene, WhisperScene, type Answers, type Goal, type Person, type Whisper } from '../src/v3/HostScenes'
+import { Hush, Listening, PointScene, Trouble, type ListeningProps } from '../src/v3/HostMoments'
 import { ClockStart, SmallClock, type ClockProps, type Reader } from '../src/v3/HostClock'
 import {
   ClueWall, GrantList, KeyList, LogPanel, ModelPanel, MorePanel, MusicPanel, PauseScreen, PhaseIndex, SessionPanel, SidePanel, type IndexPhase, type LogLine,
@@ -250,6 +251,23 @@ function Bring({ scene }: { scene: string }) {
     {sheet && <MatchSheet title="每首曲子是哪个文件" none="没对上" rows={SONGS.map((song, k) => ({ id: String(k), label: song.title, value: k === 3 ? '' : 'a', options: [{ id: 'a', label: `${k + 1}. ${song.title}.mp3` }] }))} texts={[{ label: '歌单上写的', value: 'Cruel night 开场说明', onSave: noop }]} onPick={noop} onClose={() => setSheet(false)} />}
   </Library>
 }
+const HEARD = '藤原子蛟想查办公室大门，可以吗'
+function Hear({ scene }: { scene: string }) {
+  const [text, setText] = useState(scene.endsWith('long') ? `${HEARD}，另外那天晚上最后一个离开的人是谁，地图也想看一眼。`.repeat(4) : scene === 'p50quiet' ? '' : HEARD)
+  const step: ListeningProps['step'] = scene.startsWith('p50send') ? 'review' : scene === 'p50tidy' ? 'tidy' : 'hear'
+  return <Listening step={step} text={text} held={scene !== 'p50tap'} level={0.6} wait={scene === 'p50sendwait' ? undefined : 4} blocked={scene === 'p50sendwait' ? '主持人还在想上一个问题，等它说完再发' : undefined}
+    onStop={noop} onCancel={noop} onChange={setText} onSend={noop} />
+}
+const crowd = seats('小野可可 森田木果 藤原子蛟 酒井艺 高木折浩 高海敏', '脸')
+const HEARD_NOTE = ['听完了', '听完了', '还没听完', '还没听完', '正在发', '还没听完']
+Object.assign(SCENES, {
+  ...Object.fromEntries(['p50', 'p50quiet', 'p50tap', 'p50long', 'p50tidy', 'p50send', 'p50sendlong', 'p50sendwait'].map(id => [id, { scene: <Hear scene={id} /> }])),
+  p51: { proposal: <Trouble asked={HEARD} onRetry={noop} onModel={noop} onDismiss={noop} /> },
+  p51more: { proposal: <Trouble asked={`${HEARD}，另外那天晚上最后一个离开的人是谁，地图也想看一眼。`.repeat(3)} reason="模型服务没有回应，等了 60 秒。检查网络，或者换一个模型。" onRetry={noop} onModel={noop} onDismiss={noop} /> },
+  p52: { art: { src: art('画-2.webp'), strength: 1 }, proposal: <Hush onClose={noop} />, seats: crowd.map((seat, k) => ({ ...seat, active: false, note: HEARD_NOTE[k] })) },
+  p53: { art: { src: art('画-5.webp'), strength: 1 }, scene: <PointScene people={crowd} onRecord={noop} onClose={noop} /> },
+  p53err: { scene: <PointScene people={crowd} error="没告诉成主持人，再点一次" onRecord={noop} onClose={noop} /> },
+} satisfies typeof SCENES)
 function Preview() {
   const scene = new URLSearchParams(location.search).get('s') ?? 'p25'
   const [value, setValue] = useState(scene === 'many' ? '我想查办公室大门，还想知道那天晚上到底是谁最后一个离开的，另外把地图也给我看一眼。'.repeat(2) : '')

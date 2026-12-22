@@ -37,6 +37,7 @@ import {
   AnswersScene, GuidePanel, ProgressPanel, Proposal, SendCluePanel, TruthScene, WhisperScene,
   type Answers, type Goal, type Person, type Secret, type Whisper,
 } from './v3/HostScenes'
+import { Hush, Listening, PointScene, Trouble } from './v3/HostMoments'
 import type { TrackAct } from './v3/kit'
 import { ProductionWizardP2 } from './ProductionWizardP2'
 import { ProductionLibrary } from './ProductionLibraryScreen'
@@ -790,6 +791,9 @@ function ProductionHost({
   const [mentionDismissed, setMentionDismissed] = useState(false)
   const [dictationUsed, setDictationUsed] = useState('')
   const [polishedText, setPolishedText] = useState('')
+  const [sendFailed, setSendFailed] = useState(false)
+  const [seenErrorId, setSeenErrorId] = useState<string | null>(null)
+  const [pointError, setPointError] = useState('')
   const composerInputRef = useRef<HTMLTextAreaElement>(null)
   const lastAppliedDictationRef = useRef('')
   const preDictationDraftRef = useRef('')
@@ -949,6 +953,18 @@ function ProductionHost({
     return null
   }, [host.messages])
 
+  const audioCues = useMemo(() => parsePrivateAudioProgress(session.privateAudio ?? ''), [session.privateAudio])
+  const audioSent = audioCues.filter(cue => cue.delivered).length
+  const audioWaiting = audioCues.some(cue => cue.delivered && cue.played < cue.total)
+  // 新发了一段才换成「各自听」；主持人之后又说了话就让回去
+  const [hushAfter, setHushAfter] = useState<string | null>(null)
+  const audioSentRef = useRef(audioSent)
+  const narrationId = latestNarrationMsg?.id ?? ''
+  useEffect(() => {
+    if (audioSent > audioSentRef.current) setHushAfter(narrationId)
+    audioSentRef.current = audioSent
+  }, [audioSent, narrationId])
+
   const subtitleText = revealActive ? '' : (latestNarrationMsg?.text ?? '')
 
   useEffect(() => {
@@ -1018,7 +1034,7 @@ function ProductionHost({
   }, [runLocked, spaceHeldRef, pendingStopRef])
 
   useEffect(() => {
-    if (host.isListening) setPolishedText('')
+    if (host.isListening) { setPolishedText(''); setSendFailed(false) }
   }, [host.isListening])
 
   useEffect(() => {
@@ -1139,7 +1155,7 @@ function ProductionHost({
   }, [prepared, showLaunch, handleVoiceToggle, spaceHeldRef, pendingStopRef])
 
   const [emergencyDmUnlocked, setEmergencyDmUnlocked] = useState(false)
-  const [side, setSide] = useState<'指引'|'私发线索'|'推理进度'|'已公开的线索'|'私密音频'|'私密提交'|'专属卡授权'|'倒计时'|'快捷键'|null>(null)
+  const [side, setSide] = useState<'指引'|'私发线索'|'推理进度'|'已公开的线索'|'私密音频'|'私密提交'|'专属卡授权'|'倒计时'|'快捷键'|'用手指'|null>(null)
   const lockEmergencyDm = useCallback(() => {
     setEmergencyDmUnlocked(false)
     setSide(current => (current === '私发线索' || current === '推理进度' || current === '指引' ? null : current))
@@ -1557,6 +1573,7 @@ function ProductionHost({
       return
     }
     setSendBlockedTip('')
+    setSendFailed(false)
     const sent = draft
     const voiceDisplay = Boolean(dictationUsed) && sent.includes(dictationUsed)
     setSubmitting(true)
@@ -1568,7 +1585,7 @@ function ProductionHost({
         lastAppliedDictationRef.current = host.inputText
         preDictationDraftRef.current = ''
         setSentEcho({ text: sent, voiceDisplay })
-      }
+      } else setSendFailed(true)
     } finally {
       setSubmitting(false)
     }
@@ -1840,12 +1857,22 @@ function ProductionHost({
 
     const latestOverallMsg = host.messages.at(-1)
     const activeSpeakerName = latestOverallMsg && isPlayerAuthor(latestOverallMsg.author) ? latestOverallMsg.author : null
+    const audioNotes = new Map<string, string>()
+    for (const cue of audioCues) {
+      const seat = seats[privateAudioRecipient(cue.label, seats)]
+      const entry = seat && liveSeatEntries.find(item => item.seat?.roleId === seat.roleId)
+      if (!entry || !cue.delivered) continue
+      // 一个人有几段时，有一段没听完就算没听完
+      if (cue.played < cue.total) audioNotes.set(entry.key, '还没听完')
+      else if (!audioNotes.has(entry.key)) audioNotes.set(entry.key, '听完了')
+    }
     const hostSeats: HostSeat[] = liveSeatEntries.map(entry => ({
       id: entry.key,
       name: entry.name,
       face: entry.portrait ?? null,
       active: Boolean(activeSpeakerName && entry.name === activeSpeakerName),
       offline: Boolean(entry.seat && (!entry.seat.joined || !entry.seat.online)),
+      note: audioWaiting ? audioNotes.get(entry.key) : undefined,
     }))
     const handleSeatPress = (seatId: string) => {
       const entry = liveSeatEntries.find(item => item.key === seatId)
@@ -1907,7 +1934,6 @@ function ProductionHost({
     const claudeGptCandidates = modelPicker.candidates.filter(isClaudeOrGptModel)
     const contextPercent = host.contextUsage.match(/(\d{1,3})\s*%/)?.[1]
     const contextPercentValue = contextPercent === undefined ? null : Math.min(100, Number(contextPercent))
-    const dictationTag = host.dictationProcessing ? '整理中' : host.isListening ? '正在听写' : polished ? '已整理' : (host.dictationHint || '')
 
     const clockState: ClockProps['state'] = countdownSnapshot
       ? (countdownSnapshot.status === 'Expired' || countdownRemainingSeconds === 0
@@ -2003,7 +2029,7 @@ function ProductionHost({
       if (keep !== 'model') modelPicker.setMenuOpen(false)
       if (keep !== 'more') setHostMenuOpen(false)
       if (keep !== 'session') setSessionMenuOpen(false)
-      if (keep !== 'side') setSide(prev => (prev === '私密提交' || prev === '私密音频') ? prev : null)
+      if (keep !== 'side') setSide(prev => (prev === '私密提交' || prev === '私密音频' || prev === '用手指') ? prev : null)
     }
 
     const indexActs: readonly { name: string; phases: readonly IndexPhase[] }[] = (() => {
@@ -2163,6 +2189,14 @@ function ProductionHost({
         onPress: () => open('私密提交'),
       })
     }
+    if (session.state === 'Playing') {
+      moreItems.push({
+        id: 'point',
+        icon: 'point',
+        label: '一起用手指',
+        onPress: () => { setPointError(''); open('用手指') },
+      })
+    }
     if (session.privateAudio) {
       moreItems.push({
         id: 'private-audio',
@@ -2314,6 +2348,18 @@ function ProductionHost({
       { key: 'L', does: '打开或收起本局记录' },
     ] as const
 
+    const dictationClip = host.dictationClip && (
+      <AudioProgressPill
+        title="刚录好的语音"
+        url={host.dictationClip.url}
+        durationSeconds={host.dictationClip.durationSeconds}
+        presentation="waveform"
+        testId="dictation-clip"
+        ariaLabel="刚录好的语音"
+        onRemove={() => { void run({ command: 'voice.discard-clip', payload: {} }) }}
+      />
+    )
+
     const hostNotice = (
       <>
         {!hostReading && <SmallClock clock={clockProps} />}
@@ -2326,25 +2372,14 @@ function ProductionHost({
             </button>
           </div>
         )}
-        {isDictating && (
-          <div role="status" data-testid="dictation-status">
-            <span>{dictationTag}{host.dictationPartial ? `：${host.dictationPartial}` : ''}</span>
-            <button type="button" className="tx" disabled={isPending('voice.cancel')} aria-busy={isPending('voice.cancel') || undefined} onClick={() => void cancelDictation()}>
-              取消
-            </button>
-          </div>
+        {showThinking && host.isBusy && (
+          <button type="button" className="bt q stop1" disabled={isPending('host.stop')}
+            onClick={() => fireLocked('host.stop', () => run({ command: 'host.stop', payload: {} }))}>
+            先别想了
+          </button>
         )}
-        {host.dictationClip && !isDictating && (
-          <AudioProgressPill
-            title="刚录好的语音"
-            url={host.dictationClip.url}
-            durationSeconds={host.dictationClip.durationSeconds}
-            presentation="waveform"
-            testId="dictation-clip"
-            ariaLabel="刚录好的语音"
-            onRemove={() => { void run({ command: 'voice.discard-clip', payload: {} }) }}
-          />
-        )}
+        {!isDictating && host.dictationHint && <p role="status" className="t2">{host.dictationHint}</p>}
+        {!isDictating && dictationClip}
         {latestNarrationMsg?.speechState === 'Failed' && (
           <div role="status" data-testid="speech-fallback-note" className="t2">
             <span>语音暂不可用，请看字幕</span>
@@ -2420,6 +2455,30 @@ function ProductionHost({
       )
     })()
 
+    const hostTrouble = (() => {
+      const error = host.messages.at(-1)
+      if (!error?.isError || error.id === seenErrorId || host.isGenerating || host.isSpeaking) return undefined
+      const asked = latestPlayerMsg && latestPlayerIndexInAll > latestNarrationIndexInAll ? latestPlayerMsg.text.trim() : undefined
+      const retry = asked && host.canSend && model && model !== 'none'
+        ? () => { fireLocked('host.send', () => run({ command: 'host.send', payload: { text: asked, modelId: model, effort } })) }
+        : !asked && openingAction?.enabled
+          ? () => { fireLocked('host.opening', () => run({ command: 'host.opening', payload: {} })) }
+          : undefined
+      return (
+        <Trouble
+          title={/没有给出可用内容/.test(error.text) ? '主持人没答上来' : undefined}
+          asked={asked}
+          reason={error.text}
+          busy={isPending('host.send') || isPending('host.opening')}
+          onRetry={retry}
+          onModel={() => { closeOtherPanels('model'); modelPicker.setMenuOpen(true) }}
+          onDismiss={() => setSeenErrorId(error.id)}
+        />
+      )
+    })()
+    const hostHush = hushAfter !== null && hushAfter === narrationId && audioWaiting && !hostReading && !host.isSpeaking && !host.isGenerating
+      ? <Hush onClose={() => setHushAfter(null)} /> : undefined
+
     const seatByRoleId = new Map(seats.map((seat, idx) => [
       seat.roleId,
       {
@@ -2449,6 +2508,54 @@ function ProductionHost({
     }
 
     const hostScene = (() => {
+      if (isDictating) {
+        return (
+          <Listening
+            step={host.isListening ? 'hear' : host.dictationProcessing ? 'tidy' : 'review'}
+            text={polished ? draft : host.dictationPartial || (host.isListening ? '' : host.inputText)}
+            level={host.dictationLevel}
+            held={spaceHeldRef.current}
+            onStop={() => { void handleVoiceToggle(true) }}
+            onCancel={() => { void cancelDictation() }}
+            onChange={setDraft}
+            onSend={() => { void submitComposer() }}
+            wait={4}
+            blocked={host.canSend && model && model !== 'none' ? undefined
+              : !model || model === 'none' ? '还没选主持模型' : '主持人还没忙完，等它说完再发'}
+            fix={model && model !== 'none' ? undefined : { label: '去选一个', onPress: () => { setPolishedText(''); setDictationUsed(host.inputText); closeOtherPanels('model'); modelPicker.setMenuOpen(true) } }}
+            error={sendFailed ? '没发出去，再点一次' : undefined}
+            busy={submitting}
+            cancelling={isPending('voice.cancel')}
+            clip={dictationClip}
+            inputRef={composerInputRef}
+          />
+        )
+      }
+
+      if (side === '用手指') {
+        const people: Person[] = liveSeatEntries.map(entry => ({ id: entry.key, name: entry.name, face: entry.portrait ?? null }))
+        return (
+          <PointScene
+            people={people}
+            busy={isPending('host.send')}
+            error={pointError || undefined}
+            onClose={() => setSide(null)}
+            onRecord={ids => {
+              if (!host.canSend || !model || model === 'none') {
+                setPointError('主持人还没忙完，等一下再点')
+                return
+              }
+              setPointError('')
+              const names = people.filter(person => ids.includes(person.id)).map(person => person.name).join('、')
+              void runLocked('host.send', async () => {
+                if (await run({ command: 'host.send', payload: { text: `大家一起用手指投了票，被指得最多的是${names}。`, modelId: model, effort } })) setSide(null)
+                else setPointError('没告诉成主持人，再点一次')
+              })
+            }}
+          />
+        )
+      }
+
       if (side === '私密提交' && session.submissionProgress?.length) {
         const canSessionReveal = !host.isBusy && host.canSend
           && (session.state === 'Playing' || session.state === 'Paused')
@@ -2498,8 +2605,7 @@ function ProductionHost({
       }
 
       if (side === '私密音频') {
-        const cues = parsePrivateAudioProgress(session.privateAudio ?? '')
-        const rows: Whisper[] = cues.map((cue, index) => {
+        const rows: Whisper[] = audioCues.map((cue, index) => {
           const seatIndex = privateAudioRecipient(cue.label, seats)
           const seat = seatIndex >= 0 ? seats[seatIndex] : undefined
           const face = seatIndex >= 0 ? portraits[seatIndex] ?? null : null
@@ -2749,7 +2855,7 @@ function ProductionHost({
         }}
         next={hostNext}
         notice={hostNotice}
-        proposal={hostProposal}
+        proposal={hostProposal ?? hostTrouble ?? hostHush}
         scene={hostScene}
       >
         {phaseCatalogOpen && (

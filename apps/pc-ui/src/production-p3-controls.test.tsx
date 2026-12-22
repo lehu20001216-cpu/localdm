@@ -439,7 +439,7 @@ describe('生产主持台 P3', () => {
     } as unknown as WebView2Adapter
 
     render(<ProductionShell adapter={adapter} />)
-    expect(screen.getByRole('button', { name: '语音输入' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '马上好' })).toBeDisabled()
 
     snapshot = {
       ...snapshot,
@@ -447,7 +447,7 @@ describe('生产主持台 P3', () => {
     }
     listeners.forEach(fn => fn())
 
-    const textarea = await screen.findByRole('textbox', { name: '对主持人说' }) as HTMLTextAreaElement
+    const textarea = await screen.findByRole('textbox', { name: '听到的话' }) as HTMLTextAreaElement
     await waitFor(() => expect(textarea.value).toBe('请打开大厅线索。'))
 
     fireEvent.change(textarea, { target: { value: '请打开大厅线索，再发手机卡。' } })
