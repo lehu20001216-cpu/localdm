@@ -3,7 +3,7 @@ import { Face, Hold, Icon, IconButton, ModelMark, Screen, TopBar, Track, Wave, t
 import { Reading, type ReadingProps } from './HostClock'
 
 export interface HostGroup { id: string; name: string; image: string | null; landscape?: boolean }
-export interface HostSeat { id: string; name: string; face: string | null; active: boolean; offline?: boolean }
+export interface HostSeat { id: string; name: string; face: string | null; active: boolean; offline?: boolean; note?: string }
 
 /** 主持页（p25、p26、p35、p54、p55）。只管画面，数据和命令全部从外面给。 */
 export interface HostStageProps {
@@ -196,10 +196,10 @@ export function HostStage(p: HostStageProps) {
       {p.proposal ?? <Speech {...p.speech} notice={p.notice} narrow={narrow} />}
       {!p.proposal && <Groups groups={p.groups} />}
       <ul className="seats" aria-label="在座的人">{p.seats.map(seat => {
-        const body = <><Face src={seat.face} name={seat.name} /><span className="who">{seat.name}</span></>
+        const body = <><Face src={seat.face} name={seat.name} /><span className="who">{seat.name}{seat.note && <small className="t2">{seat.note}</small>}</span></>
         const name = `${seat.active ? 'on' : ''}${seat.offline ? ' off' : ''}`
         return <li key={seat.id} className={name || undefined} title={seat.name}>
-          {p.onSeat ? <button type="button" aria-label={`${seat.name}${seat.offline ? '，平板离线' : ''}`} onClick={() => p.onSeat?.(seat.id)}>{body}</button> : body}
+          {p.onSeat ? <button type="button" aria-label={`${seat.name}${seat.note ? `，${seat.note}` : ''}${seat.offline ? '，平板离线' : ''}`} onClick={() => p.onSeat?.(seat.id)}>{body}</button> : body}
         </li>
       })}</ul>
       </>}

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
 import {
   ArrowDown, ArrowUp, BookOpen, ChevronDown, ChevronLeft, ChevronRight, Clock, Download, Ellipsis, FolderOpen, GripVertical, Keyboard, KeyRound, Layers, LayoutGrid, Lightbulb, Lock, LockOpen, Mic, Minus, Music, Pause, Play,
-  Plus, RotateCcw, Route, ScrollText, Search, Send, Settings2, SkipForward, Square, SunMoon, Tablet, Trash2, Volume2, VolumeX, X, ZoomIn, ZoomOut, type LucideIcon,
+  Plus, Pointer, RotateCcw, Route, ScrollText, Search, Send, Settings2, SkipForward, Square, SunMoon, Tablet, Trash2, Volume2, VolumeX, X, ZoomIn, ZoomOut, type LucideIcon,
 } from 'lucide-react'
 import logo from '../assets/ui-app-logo.webp'
 import { CLAUDE_MARK, GPT_MARK } from './model-marks'
@@ -14,7 +14,7 @@ const ICONS = {
   search: Search, sound: Volume2, mute: VolumeX, skip: SkipForward, hint: Lightbulb, send: Send, guide: BookOpen, route: Route,
   lock: Lock, unlock: LockOpen, settings: Settings2, light: SunMoon, keys: Keyboard, grant: KeyRound, cards: Layers, clock: Clock, save: Download,
   folder: FolderOpen, grid: LayoutGrid, prev: ChevronLeft, next: ChevronRight, less: ZoomOut, bigger: ZoomIn,
-  grip: GripVertical, bin: Trash2, up: ArrowUp, fall: ArrowDown,
+  grip: GripVertical, bin: Trash2, up: ArrowUp, fall: ArrowDown, point: Pointer,
 } satisfies Record<string, LucideIcon>
 export type IconName = keyof typeof ICONS
 

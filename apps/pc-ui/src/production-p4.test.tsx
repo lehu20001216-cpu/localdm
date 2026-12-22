@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { render } from '@testing-library/react'
 import { ProductionShell } from './ProductionShell'
 import type { PcShellSnapshot } from './pc-shell-contract'
@@ -101,27 +101,68 @@ function setViewport(narrow: boolean) {
 }
 
 describe('主持台 p4 场景', () => {
-  it('p4s1 听写时同时显示实时状态与取消入口', async () => {
+  it('p50 听写时大字实时写出来，能停能取消', async () => {
     const snapshot = createSnapshot()
-    snapshot.host = { ...snapshot.host, isListening: true, dictationPartial: '先把地点甲发给三号位' }
-    renderHost(snapshot)
-
-    const status = await screen.findByTestId('dictation-status')
-    expect(status).toBeVisible()
-    expect(status).toHaveTextContent('先把地点甲发给三号位')
-    expect(screen.getByRole('button', { name: '取消' })).toBeVisible()
+    snapshot.host = { ...snapshot.host, isListening: true, dictationPartial: '先把地点甲，发给三号位' }
+    const { sent } = renderHost(snapshot)
+    const scene = await screen.findByRole('region', { name: '听你说' })
+    expect(scene).toHaveTextContent('先把地点甲，发给三号位')
+    fireEvent.click(within(scene).getByRole('button', { name: '说完点这里' }))
+    await waitFor(() => expect(sent.map(command => command.command)).toContain('voice.toggle'))
+    fireEvent.click(within(scene).getByRole('button', { name: '不发了' }))
+    await waitFor(() => expect(sent.map(command => command.command)).toContain('voice.cancel'))
   })
 
-  it('p4s1 整理中保留收到的听写碎片并暂不显示填入按钮', async () => {
-    const snapshot = createSnapshot()
-    snapshot.host = { ...snapshot.host, isListening: true, dictationPartial: '把地点甲的线索卡发给三号位' }
-    const host = renderHost(snapshot)
-    await screen.findByTestId('dictation-status')
-    host.publish({ ...snapshot, host: { ...snapshot.host, isListening: false, dictationProcessing: true, inputText: '把地点甲的线索卡发给三号位' } })
+  it('p50 写好以后倒数几秒自己发，点进字里改就不再自己发', async () => {
+    const base = createSnapshot()
+    base.host = { ...base.host, canSend: true }
+    base.setup = { ...base.setup, modelId: base.setup.models[0]?.id ?? 'model-a' }
+    const host = renderHost({ ...base, host: { ...base.host, isListening: true, dictationPartial: '查大门' } })
+    await screen.findByRole('region', { name: '听你说' })
+    act(() => host.publish({ ...base, host: { ...base.host, dictationProcessing: true, inputText: '' } }))
+    expect(await screen.findByText('正在写成字')).toBeVisible()
+    act(() => host.publish({ ...base, host: { ...base.host, inputText: '查大门' } }))
+    const words = await screen.findByRole('textbox', { name: '听到的话' })
+    expect(words).toHaveValue('查大门')
+    expect(screen.getByRole('button', { name: /秒后发/ })).toBeEnabled()
+    fireEvent.change(words, { target: { value: '查后门' } })
+    fireEvent.click(await screen.findByRole('button', { name: '发给主持人' }))
+    await waitFor(() => expect(host.sent.find(command => command.command === 'host.send')?.payload).toMatchObject({ text: '查后门' }))
+  })
 
-    const dictation = await screen.findByTestId('dictation-status')
-    expect(dictation).toHaveTextContent('整理中')
-    expect(screen.queryByRole('button', { name: '填入听写结果' })).toBeNull()
+  it('p51 模型出错时能再问一次，先不问了就收起', async () => {
+    const snapshot = createSnapshot()
+    snapshot.setup = { ...snapshot.setup, modelId: snapshot.setup.models[0]?.id ?? 'model-a' }
+    snapshot.host = { ...snapshot.host, canSend: true, messages: [
+      { id: 'ask', author: '玩家', text: '能查大门吗', speechState: 'Idle', speechNote: '', canReplay: false },
+      { id: 'bad', author: '', text: '模型服务没有回应', speechState: 'Idle', speechNote: '', canReplay: false, isError: true },
+    ] }
+    const { sent } = renderHost(snapshot)
+    expect(await screen.findByText('没连上模型')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '再问一次' }))
+    await waitFor(() => expect(sent.find(command => command.command === 'host.send')?.payload).toMatchObject({ text: '能查大门吗' }))
+    fireEvent.click(screen.getByRole('button', { name: '先不问了' }))
+    expect(screen.queryByText('没连上模型')).toBeNull()
+  })
+
+  it('p51 主持人在想的时候能叫停', async () => {
+    const snapshot = createSnapshot()
+    snapshot.host = { ...snapshot.host, isBusy: true, isGenerating: true, messages: [] }
+    const { sent } = renderHost(snapshot)
+    fireEvent.click(await screen.findByRole('button', { name: '先别想了' }))
+    await waitFor(() => expect(sent.map(command => command.command)).toContain('host.stop'))
+  })
+
+  it('p52 新发了专属音频才请大家各自听，主持人又说话就让开', async () => {
+    const snapshot = createSnapshot()
+    const at = (played: number, delivered: boolean): PcShellSnapshot => ({ ...snapshot, session: { ...snapshot.session, privateAudio: `甲：${delivered ? '已送达' : '待发送'} · 已听完 ${played}/1` } })
+    const host = renderHost(at(0, false))
+    await screen.findByTestId('v3-host')
+    expect(screen.queryByText('点开了自己那条，请先别出声')).toBeNull()
+    act(() => host.publish(at(0, true)))
+    expect(await screen.findByText('点开了自己那条，请先别出声')).toBeVisible()
+    act(() => host.publish(at(1, true)))
+    await waitFor(() => expect(screen.queryByText('点开了自己那条，请先别出声')).toBeNull())
   })
 
   it('p4s2 本局记录中的真实录音显示声纹柱并保留播放控制', async () => {

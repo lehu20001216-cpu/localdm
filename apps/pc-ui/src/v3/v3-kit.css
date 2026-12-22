@@ -887,3 +887,38 @@
 .v3.nar.low .done0>.cov{width:200px;height:294px}
 .v3.nar.low .done0 h1{font-size:40px}
 .v3.nar.low .done0 p{margin:12px 0 18px;font-size:17px}
+
+/* p50 到 p53 */
+.v3 .seats .who small{display:block;font-family:var(--hei);font-weight:400;font-size:14px;margin-top:2px}
+.v3 .scene.hear .before{font-size:24px;margin-bottom:22px;color:var(--fg3)}
+.v3 .hear .say{width:min(1200px,100%);max-height:calc(100% - 90px);overflow:auto;scrollbar-width:none;overflow-wrap:anywhere;transition:font-size .25s}
+.v3 .hear textarea.say{display:block;border:0;outline:0;padding:0;margin:0;background:none;resize:none;color:var(--fg);user-select:text;caret-color:var(--mark)}
+.v3 .ear{position:relative;overflow:hidden;flex:1;min-width:0;height:72px;display:flex;align-items:center;gap:30px;padding:0 28px;border-radius:36px;background:var(--mark);color:var(--ink)}
+.v3 .ear:disabled{opacity:.6}
+.v3 .ear>*{position:relative}
+.v3 .ear .wv{flex:1;min-width:0;height:44px;justify-content:space-between;overflow:hidden;transition:transform .12s linear}
+.v3 .ear .drain{position:absolute;inset:0;background:rgba(255,255,255,.34);transform-origin:left;animation:v3-drain linear both}
+.v3 .hear .con .bt{height:72px;border-radius:36px;padding:0 34px}
+@keyframes v3-drain{to{transform:scaleX(0)}}
+.v3 .ask1 .big1{font-size:64px;line-height:1.5}
+.v3 .ask1 .clip{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.v3 .point .say{font-size:64px}
+.v3 .point .ln{display:block}
+.v3 .point .body{margin-top:0;padding:0;-webkit-mask:none;mask:none;display:grid;align-content:center}
+.v3 .point .beat{font-size:300px;font-weight:300;line-height:1;transform-origin:left center;animation:v3-beat .9s cubic-bezier(.2,.8,.3,1) both}
+.v3 .point .beat.now{color:var(--mark);font-weight:700}
+@keyframes v3-beat{from{opacity:0;transform:scale(1.35)}}
+.v3 .point .con{align-items:center}
+.v3 .point .cnt{height:72px;border-radius:36px;padding:0 44px;font-size:20px}
+.v3 .point .tally{gap:16px;min-width:0}
+.v3 .point .tally button:not(.bt){display:grid;justify-items:center;gap:6px;opacity:.62;transition:opacity .2s}
+.v3 .point .tally button[aria-pressed=true]{opacity:1}
+.v3 .point .tally button[aria-pressed=true] .fc{outline:3px solid var(--mark);outline-offset:3px}
+.v3 .point .tally .fc{width:56px;height:56px}
+.v3 .point .tally small{max-width:5.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+.v3.nar .ask1 .big1,.v3.nar .point .say{font-size:44px}
+.v3.nar .point .tally{flex-wrap:wrap;justify-content:flex-end;order:-1;flex:1 0 100%}
+.v3.nar .point .beat{font-size:220px}
+.v3.nar.low .ask1 .big1,.v3.nar.low .point .say{font-size:32px}
+.v3.nar.low .point .beat{font-size:110px}
+@media(prefers-reduced-motion:reduce){.v3 .point .beat{animation:none}.v3 .ear .drain{display:none}}
