@@ -935,6 +935,13 @@ function ProductionHost({
     setWhisperError('')
   }, [session.privateAudio, session.sessionId])
 
+  // 电脑收下了命令但后来没办成时，快照不会变，按钮不能一直灰着
+  useEffect(() => {
+    if (!proposalBusy && whisperSendingRole === null) return
+    const timer = window.setTimeout(() => { setProposalBusy(false); setWhisperSendingRole(null) }, 10_000)
+    return () => window.clearTimeout(timer)
+  }, [proposalBusy, whisperSendingRole])
+
   const latestPlayerMsg = useMemo(() => {
     for (let i = host.messages.length - 1; i >= 0; i--) {
       if (isPlayerAuthor(host.messages[i].author)) return host.messages[i]
@@ -1445,7 +1452,6 @@ function ProductionHost({
   useEffect(() => {
     if (side && side !== '私发线索') setAdminSeatKey(null)
   }, [side])
-  const [unavailable] = useState<Set<string>>(new Set())
   useEffect(() => {
     setSide(null)
     if (narrowDrawer) setStageControlOpen(false)
@@ -1658,7 +1664,7 @@ function ProductionHost({
   const receipts = liveSeatReceipts
   const released = session.releasedMaterials
     const approved = new Map((session.releasedMaterialImages ?? [])
-      .filter(row => row.imageUrl && !unavailable.has(row.imageUrl) && /^\/public-card-image\/[a-f0-9]{64}$/.test(row.imageUrl))
+      .filter(row => row.imageUrl && /^\/public-card-image\/[a-f0-9]{64}$/.test(row.imageUrl))
       .map(row => [row.materialId, row.imageUrl]))
     const open = (target: typeof side) => {
       setSide(target)
@@ -2394,7 +2400,7 @@ function ProductionHost({
       const sentenceMatch = /^(.*?[。！？])([\s\S]*)$/.exec(cleaned)
       const text = sentenceMatch ? sentenceMatch[1].trim() : cleaned
       const note = sentenceMatch ? (sentenceMatch[2].trim() || undefined) : undefined
-      const hold = Boolean(session.checkpointGateBlocked) || /必过卡点|跳过/.test(raw)
+      const hold = Boolean(session.checkpointGateBlocked)
       const yes = confirmCorrection && isEmptyCommand(confirmCorrection.command)
         ? { label: confirmCorrection.label || '同意', hold, onDone: handleConfirmProposal }
         : undefined
@@ -2418,7 +2424,7 @@ function ProductionHost({
       seat.roleId,
       {
         seat,
-        face: portraits[idx] && !unavailable.has(portraits[idx]!) ? portraits[idx]! : null,
+        face: portraits[idx] ?? null,
       },
     ]))
 
@@ -2496,9 +2502,7 @@ function ProductionHost({
         const rows: Whisper[] = cues.map((cue, index) => {
           const seatIndex = privateAudioRecipient(cue.label, seats)
           const seat = seatIndex >= 0 ? seats[seatIndex] : undefined
-          const face = seatIndex >= 0 && portraits[seatIndex] && !unavailable.has(portraits[seatIndex]!)
-            ? portraits[seatIndex]!
-            : null
+          const face = seatIndex >= 0 ? portraits[seatIndex] ?? null : null
           const prefix = cue.label.split('（', 1)[0].trim()
           const addressed = /^只给\s*(.*?)\s*的录音$/.exec(prefix)?.[1]?.trim() ?? prefix
           const matchedRoleId = seat?.roleId ?? session.roleIds?.find(id => id === addressed)
@@ -2513,7 +2517,7 @@ function ProductionHost({
                 ? 'sending'
                 : 'wait'
           return {
-            id: matchedRoleId ?? `cue-${index}`,
+            id: `cue-${index}`,
             name,
             face,
             seconds: null,
