@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
 import {
-  BookOpen, ChevronDown, Clock, Download, Ellipsis, Keyboard, KeyRound, Layers, Lightbulb, Lock, LockOpen, Mic, Minus, Music, Pause, Play,
+  BookOpen, ChevronDown, Clock, Download, Ellipsis, FolderOpen, Keyboard, KeyRound, Layers, LayoutGrid, Lightbulb, Lock, LockOpen, Mic, Minus, Music, Pause, Play,
   Plus, RotateCcw, Route, ScrollText, Search, Send, Settings2, SkipForward, Square, SunMoon, Tablet, Volume2, VolumeX, X, type LucideIcon,
 } from 'lucide-react'
 import logo from '../assets/ui-app-logo.webp'
@@ -13,6 +13,7 @@ const ICONS = {
   replay: RotateCcw, log: ScrollText, max: Square, tablet: Tablet, x: X,
   search: Search, sound: Volume2, mute: VolumeX, skip: SkipForward, hint: Lightbulb, send: Send, guide: BookOpen, route: Route,
   lock: Lock, unlock: LockOpen, settings: Settings2, light: SunMoon, keys: Keyboard, grant: KeyRound, cards: Layers, clock: Clock, save: Download,
+  folder: FolderOpen, grid: LayoutGrid,
 } satisfies Record<string, LucideIcon>
 export type IconName = keyof typeof ICONS
 

@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { fitScreen, Hold, Pop } from './kit'
 import { ClockStart, clockText, Reading, type ClockProps } from './HostClock'
+import { arrange, Boot, Library, type Book, type LibraryProps } from './Library'
 import { LogPanel, MorePanel, PhaseIndex, type LogLine } from './HostPanels'
 import { clauses, HostStage, speechLayout, type HostStageProps } from './HostStage'
 
@@ -164,4 +166,60 @@ test('带本的人看的几项平时不在页面上，按住才打开', () => {
   fireEvent.pointerDown(hold, { button: 0 })
   act(() => { vi.advanceTimersByTime(1000) })
   expect(onOpen).toHaveBeenCalledTimes(1)
+})
+
+const SHELF: Book[] = [
+  { id: 'a', title: '甲', players: 6, cover: null }, { id: 'b', title: '乙', players: 5, cover: null },
+  { id: 'c', title: '丙', players: 6, cover: null }, { id: 'd', title: '丁', players: 4, cover: null, missing: '还差停读页' },
+]
+function Shelf(p: Partial<LibraryProps>) {
+  const [picked, setPicked] = useState('a')
+  return <Library tone="lit" top={{ onPage: noop, onTablets: noop, onLight: noop, onWindow: noop }} books={SHELF} picked={picked} onPick={setPicked}
+    people={6} onPeople={noop} actions={[]} all={{ open: false, onToggle: noop }} onImport={noop} {...p} />
+}
+const chosen = () => screen.getByRole('option', { selected: true }).getAttribute('aria-label')
+
+test('选中的书排第一，人数对的在前；向右一直按能翻到每一本', () => {
+  expect(arrange(SHELF, 'c', 6).order.map(book => book.id)).toEqual(['c', 'a', 'b', 'd'])
+  expect(arrange(SHELF, 'd', 6)).toMatchObject({ order: [{ id: 'd' }, { id: 'a' }, { id: 'c' }, { id: 'b' }], fits: 2 })
+  const open = vi.fn()
+  render(<Shelf onOpen={open} />)
+  const seen = Array.from({ length: 4 }, () => { fireEvent.keyDown(screen.getByRole('listbox'), { key: 'ArrowRight' }); return chosen()?.[0] })
+  expect(seen).toEqual(['丙', '乙', '丁', '甲'])
+  fireEvent.keyDown(screen.getByRole('listbox'), { key: 'ArrowLeft' })
+  expect(chosen()).toBe('丁，4 人，还差停读页')
+  fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Enter' })
+  expect(open).toHaveBeenCalledWith('d')
+})
+
+test('上次的人数已经没有对应的本时，跟着选中的书走', () => {
+  render(<Shelf books={[SHELF[1]]} />)
+  expect(screen.getByRole('button', { name: '5 个人', pressed: true })).toBeTruthy()
+  expect(screen.queryByText('这本要 5 个人')).toBeNull()
+})
+
+test('全部剧本：搜得到、只看能开局的、选了就收起', () => {
+  const onPick = vi.fn(), onToggle = vi.fn()
+  render(<Shelf all={{ open: true, onToggle }} onPick={onPick} />)
+  fireEvent.click(screen.getByText('能开局的'))
+  expect(screen.queryByText('丁')).toBeNull()
+  fireEvent.change(screen.getByRole('searchbox', { name: '找剧本' }), { target: { value: ' 丙' } })
+  expect(screen.getAllByRole('listitem')).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: /丙/ }))
+  expect(onPick).toHaveBeenCalledWith('c')
+  expect(onToggle).toHaveBeenCalledWith(false)
+})
+
+test('空书架：接不住拖放时不写拖进来', () => {
+  render(<Shelf books={[]} />)
+  expect(screen.getByText(/^选整个剧本文件夹就行/)).toBeTruthy()
+})
+
+test('打不开：复制成功才改字', async () => {
+  const onCopy = vi.fn().mockRejectedValueOnce(new Error('no')).mockResolvedValueOnce(undefined)
+  render(<Boot error={{ title: '主持服务没起来', text: '端口被占', onCopy }} />)
+  await act(async () => { fireEvent.click(screen.getByText('复制错误信息')) })
+  expect(screen.queryByText('复制好了')).toBeNull()
+  await act(async () => { fireEvent.click(screen.getByText('复制错误信息')) })
+  expect(screen.getByText('复制好了')).toBeTruthy()
 })

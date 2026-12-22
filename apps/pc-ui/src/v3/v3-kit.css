@@ -286,6 +286,65 @@
 .v3.rest0 p{font-size:22px;line-height:1.7}
 .v3.rest0 .bt{height:72px;padding:0 44px;border-radius:36px;font-size:20px;margin:46px 0 0 -32px}
 
+/* 书架：选中的一本最大，其余退到右边。换书只动 transform */
+.v3 .top nav{display:flex}
+.v3 .lib{position:absolute;inset:0}
+.v3 .ask{position:absolute;left:96px;top:104px;font-size:54px;display:flex;align-items:baseline;white-space:nowrap}
+.v3 .ask>span{display:flex;align-items:baseline;gap:18px;margin:0 18px}
+.v3 .ask .num{font-family:var(--song);font-weight:700;color:var(--fg3);opacity:.62;transition:opacity .16s,color .16s}
+.v3 .ask .num:hover{opacity:1}
+.v3 .ask .num[aria-pressed=true]{color:var(--fg);opacity:1}
+.v3 .sub1{position:absolute;left:96px;top:188px;font-size:19px}
+.v3 .acts{position:absolute;right:64px;top:118px;gap:26px}
+.v3 .rack{position:absolute;left:96px;right:0;bottom:0;height:640px;overflow:hidden;padding-bottom:70px;outline:0;margin-left:-40px;padding-left:40px}
+.v3 .rack .cov{position:absolute;left:40px;bottom:70px;width:356px;height:524px;transform-origin:0 100%;transition:transform .52s cubic-bezier(.22,.8,.26,1),opacity .4s}
+.v3 .rack .cov.jump{transition:none;animation:v3-veil .5s}
+.v3 .rack .cov.low{opacity:.55}
+.v3 .rack .cov.low:hover,.v3 .rack .cov.low:focus-visible{opacity:.9}
+.v3 .rack .cut{position:absolute;left:40px;bottom:70px;width:1px;height:288px;background:var(--ln2);transition:transform .52s cubic-bezier(.22,.8,.26,1)}
+.v3 .cov img{width:100%;height:100%;object-fit:cover}
+.v3 .cov .ty{width:100%;height:100%;display:flex;justify-content:flex-end;color:#f1f3ec}
+.v3 .cov .ty span{writing-mode:vertical-rl;font-family:var(--song);font-weight:700;letter-spacing:.08em;line-height:1.25;max-height:100%;overflow:hidden}
+.v3 .cov .fill{position:absolute;inset:0;background:var(--bg);opacity:.72;transform-origin:50% 0;transition:transform .6s}
+.v3 .now1{position:absolute;left:506px;bottom:70px;width:380px;animation:v3-now .5s cubic-bezier(.22,.8,.26,1) .08s backwards;z-index:21}
+@keyframes v3-now{from{opacity:0;translate:28px 0}}
+.v3 .now1 h2{font-size:46px;overflow-wrap:anywhere}
+.v3 .now1 h2.long{font-size:34px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.v3 .now1 p{font-size:18px;line-height:1.75;margin-top:14px;text-wrap:pretty}
+.v3 .now1 .ab{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+.v3 .now1 .r{gap:22px;margin-top:26px}
+.v3 .drop{position:absolute;left:96px;right:96px;top:280px;bottom:70px;border-radius:28px;box-shadow:inset 0 0 0 2px var(--ln2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;transition:box-shadow .2s,background-color .2s}
+.v3 .drop:hover{box-shadow:inset 0 0 0 2px var(--fg3)}
+.v3 .drop.over,.v3 .over1{box-shadow:inset 0 0 0 4px var(--mark);background:rgba(230,211,90,.14)}
+.v3 .over1{position:absolute;inset:76px 24px 24px;border-radius:28px;display:grid;place-items:center;font:700 44px var(--song);background:var(--bg);opacity:.94;z-index:30;pointer-events:none}
+.v3 .say1{position:absolute;left:96px;bottom:14px;font-size:15px;color:var(--fg2);display:flex;align-items:center;gap:16px;min-height:44px;z-index:22}
+.v3 .allb{position:absolute;inset:64px 0 0;padding:28px 64px 0 96px;display:flex;flex-direction:column;animation:v3-veil .24s}
+.v3 .allb .hd{gap:26px;flex:none}
+.v3 .allb .inp{width:420px;font-size:18px}
+.v3 .allb .inp:focus-within{box-shadow:inset 0 0 0 1.5px var(--fg)}
+.v3 .allb .inp input{flex:1;min-width:0;height:100%;margin-left:10px;outline:0;color:var(--fg);user-select:text}
+.v3 .allb .inp input::placeholder{color:var(--fg3);opacity:1}
+.v3 .allb .inp input::-webkit-search-cancel-button{display:none}
+.v3 .allb ul{flex:1;min-height:0;display:grid;grid-template-columns:repeat(auto-fill,180px);justify-content:space-between;align-content:start;gap:44px 26px;margin:0 -24px;padding:48px 24px 60px}
+.v3 .allb li{min-width:0}
+.v3 .allb li button{width:100%}
+.v3 .allb li .cov{width:180px;height:264px;transition:transform .2s cubic-bezier(.2,.8,.3,1)}
+.v3 .allb li button:hover .cov{transform:translateY(-6px)}
+.v3 .allb li b{display:block;font-size:20px;margin-top:16px;line-height:1.4}
+.v3 .allb .no .cov{opacity:.5}
+
+/* 启动 */
+.v3.boot0 .top .logo{visibility:hidden}
+.v3.boot0 main{position:absolute;left:96px;bottom:96px;width:760px;max-width:calc(100% - 132px)}
+.v3.boot0 h1{font-size:54px}
+.v3.boot0 img{width:96px;height:96px;border-radius:24px;margin-bottom:36px}
+.v3.boot0 p{font-size:19px;line-height:1.75;margin:20px 0 36px;overflow-wrap:anywhere;user-select:text;max-height:40vh;overflow:auto}
+.v3.boot0 .r{gap:22px}
+.v3 .line1{width:420px;max-width:100%;height:4px;border-radius:2px;background:var(--ln);margin-top:32px;overflow:hidden}
+.v3 .line1 i{display:block;width:var(--w);height:4px;border-radius:2px;background:var(--fg);transition:width .5s}
+.v3 .line1.run i{animation:v3-run 1.6s cubic-bezier(.5,0,.5,1) infinite alternate}
+@keyframes v3-run{to{transform:translateX(194%)}}
+
 /* 窄窗：弹层占满左右，停在两排按钮上面 */
 .v3.nar .read{left:36px;right:36px;top:96px;width:auto}
 .v3.nar .read .big{font-size:148px}
@@ -300,6 +359,17 @@
 .v3.nar .tunes{left:24px;bottom:196px;max-height:calc(100% - 274px)}
 .v3.nar .mdls,.v3.nar .more{right:24px;bottom:196px;max-height:calc(100% - 274px)}
 .v3.nar .side{right:24px;bottom:196px}
+.v3.nar .ask{left:36px;font-size:44px}
+.v3.nar .sub1{left:36px;top:172px}
+.v3.nar .acts{right:36px;top:112px}
+.v3.nar .rack{left:36px}
+.v3.nar .now1{left:368px;width:360px}
+.v3.nar .drop{left:36px;right:36px}
+.v3.nar .say1{left:36px}
+.v3.nar .allb{padding:28px 36px 0}
+.v3.nar .allb .hd{gap:16px;flex-wrap:wrap}
+.v3.nar .allb .inp{width:260px}
+.v3.nar.boot0 main{left:36px;bottom:60px}
 .v3.nar.rest0 main{left:36px;right:36px}
 .v3.nar.rest0 h1{font-size:92px}
 .v3.nar.rest0 .bt{margin-left:0}
