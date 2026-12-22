@@ -1510,12 +1510,20 @@ requirements:
     status: 待真机
   - id: REQ-0617
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C3，电脑看原件和封面）屏 p07「看原件 · 概览」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p07 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p07.webp 同尺寸并排看，布局、字级、颜色、构件一致：第一眼就是「可以开局」，接着是四样原件，点开就能翻。原有功能仍点得到：简介改写后要确认公开、平板是否显示配图、封面进度
+    when: 用验收方在 src/v3/Originals.tsx 写好的 p07 界面（Originals 传给 Library 的 page，正文 OverviewTab，弹窗放 Library 的 children），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p07.webp 同尺寸并排看，布局、字级、颜色、构件一致：第一眼就是「可以开局」，接着是四样原件，点开就能翻。原有功能仍点得到：简介改写后要确认公开、平板是否显示配图、封面进度。开局沿用 library.open，没备好的走 library.resume；数据没到时 intro 给 undefined，不闪「没有简介」；保存失败草稿要留着
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
+    - apps/pc-ui/src/LibraryCoverPicker.tsx
+    - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/webview2-adapter.ts
+    - src/LocalDm.App/PcUi/LibraryClueSources.cs
+    - src/LocalDm.App/PcUi/LibraryPreviewProjection.cs
+    - src/LocalDm.App/PcUi/PcLibraryEndpoint.cs
+    - src/LocalDm.App/PcUi/PcIpcGuard.cs
+    - tests/LocalDm.Tests/**
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1523,12 +1531,20 @@ requirements:
     status: 未完成
   - id: REQ-0618
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C3，电脑看原件和封面）屏 p08「看原件 · 角色」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p08 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p08.webp 同尺寸并排看，布局、字级、颜色、构件一致：六张都完整，名字挪到画下面，简介点一下就能改。原有功能仍点得到：改每个角色的停读阶段和页码、角色配图是否给平板看
+    when: 用验收方在 src/v3/Originals.tsx 写好的 p08 界面（RolesTab、RoleSheet），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p08.webp 同尺寸并排看，布局、字级、颜色、构件一致：六张都完整，名字挪到画下面，简介点一下就能改。原有功能仍点得到：改每个角色的停读阶段和页码、角色配图是否给平板看。简介走 confirmIntro，停读页走 saveStopPoints 和 reanalyzeStopPoints，换图走 replaceRoleAvatar
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
+    - apps/pc-ui/src/LibraryCoverPicker.tsx
+    - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/webview2-adapter.ts
+    - src/LocalDm.App/PcUi/LibraryClueSources.cs
+    - src/LocalDm.App/PcUi/LibraryPreviewProjection.cs
+    - src/LocalDm.App/PcUi/PcLibraryEndpoint.cs
+    - src/LocalDm.App/PcUi/PcIpcGuard.cs
+    - tests/LocalDm.Tests/**
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1536,13 +1552,20 @@ requirements:
     status: 未完成
   - id: REQ-0619
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C3，电脑看原件和封面）屏 p09「看原件 · 流程」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p09 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p09.webp 同尺寸并排看，布局、字级、颜色、构件一致：五幕摊成五列，一屏看完。点哪一环，下面写它要发什么、注意什么。
+    when: 用验收方在 src/v3/Originals.tsx 写好的 p09 界面（FlowTab），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p09.webp 同尺寸并排看，布局、字级、颜色、构件一致：五幕摊成五列，一屏看完。点哪一环，下面写它要发什么、注意什么。分幕用现成的 groupPhases；后端没给「发什么、注意什么」的环节就只写名字，不编内容
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
-    - apps/pc-ui/src/DetailSupplementalTabs.tsx
+    - apps/pc-ui/src/LibraryCoverPicker.tsx
+    - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/webview2-adapter.ts
+    - src/LocalDm.App/PcUi/LibraryClueSources.cs
+    - src/LocalDm.App/PcUi/LibraryPreviewProjection.cs
+    - src/LocalDm.App/PcUi/PcLibraryEndpoint.cs
+    - src/LocalDm.App/PcUi/PcIpcGuard.cs
+    - tests/LocalDm.Tests/**
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1550,13 +1573,20 @@ requirements:
     status: 未完成
   - id: REQ-0620
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C3，电脑看原件和封面）屏 p10「看原件 · 原件」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p10 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p10.webp 同尺寸并排看，布局、字级、颜色、构件一致：按角色本、线索卡、手册、真相分开。线索卡再按案发现场、校园走访成组。
+    when: 用验收方在 src/v3/Originals.tsx 写好的 p10 界面（PagesTab），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p10.webp 同尺寸并排看，布局、字级、颜色、构件一致：按角色本、线索卡、手册、真相分开。线索卡再按案发现场、校园走访成组。LibraryPreviewProjection 现在只列角色本、线索卡和公开资料，要补列组织者手册和真相的整本页，图片走原有的 library.preview-source，走到眼前才取；电脑端自己看，不加门槛
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
-    - apps/pc-ui/src/DetailSupplementalTabs.tsx
+    - apps/pc-ui/src/LibraryCoverPicker.tsx
+    - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/webview2-adapter.ts
+    - src/LocalDm.App/PcUi/LibraryClueSources.cs
+    - src/LocalDm.App/PcUi/LibraryPreviewProjection.cs
+    - src/LocalDm.App/PcUi/PcLibraryEndpoint.cs
+    - src/LocalDm.App/PcUi/PcIpcGuard.cs
+    - tests/LocalDm.Tests/**
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1564,13 +1594,22 @@ requirements:
     status: 未完成
   - id: REQ-0621
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C3，电脑看原件和封面）屏 p11「看原件 · 音乐」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p11 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p11.webp 同尺寸并排看，布局、字级、颜色、构件一致：每首歌写明放在哪一环，能试听。缺音频的那首可以当场补上。
+    when: 用验收方在 src/v3/Originals.tsx 写好的 p11 界面（MusicTab），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p11.webp 同尺寸并排看，布局、字级、颜色、构件一致：每首歌写明放在哪一环，能试听。缺音频的那首写明白。试听要后端给这本包里音频的只读地址，只认清单里的文件；补音频这次不做，不传对应的回调就不出按钮。没对上文件的那首写明缺音频
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
-    - apps/pc-ui/src/DetailSupplementalTabs.tsx
+    - apps/pc-ui/src/LibraryCoverPicker.tsx
+    - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/webview2-adapter.ts
+    - src/LocalDm.App/PcUi/LibraryClueSources.cs
+    - src/LocalDm.App/PcUi/LibraryPreviewProjection.cs
+    - src/LocalDm.App/PcUi/PcLibraryEndpoint.cs
+    - src/LocalDm.App/PcUi/PcIpcGuard.cs
+    - tests/LocalDm.Tests/**
+    - src/LocalDm.App/PcUi/PcAudioResource.cs
+    - src/LocalDm.App/PcUi/PcWebViewWindow.cs
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1578,13 +1617,20 @@ requirements:
     status: 未完成
   - id: REQ-0622
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C3，电脑看原件和封面）屏 p12「看原件 · 清单」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p12 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p12.webp 同尺寸并排看，布局、字级、颜色、构件一致：收了多少、剩多少等你定。同一类的合成一条，一次处理掉。
+    when: 用验收方在 src/v3/Originals.tsx 写好的 p12 界面（FilesTab），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p12.webp 同尺寸并排看，布局、字级、颜色、构件一致：收了多少、剩多少等你定。同一类的合成一条，一次处理掉。用 importInventory.entries 按 disposition 分组，同一类没定的合成一条；归类要回导入向导改，这里只给看和「接着整理」，不传批量处理的回调
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
-    - apps/pc-ui/src/DetailSupplementalTabs.tsx
+    - apps/pc-ui/src/LibraryCoverPicker.tsx
+    - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/webview2-adapter.ts
+    - src/LocalDm.App/PcUi/LibraryClueSources.cs
+    - src/LocalDm.App/PcUi/LibraryPreviewProjection.cs
+    - src/LocalDm.App/PcUi/PcLibraryEndpoint.cs
+    - src/LocalDm.App/PcUi/PcIpcGuard.cs
+    - tests/LocalDm.Tests/**
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1592,13 +1638,20 @@ requirements:
     status: 未完成
   - id: REQ-0623
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C3，电脑看原件和封面）屏 p13「看原件 · 勘误」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p13 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p13.webp 同尺寸并排看，布局、字级、颜色、构件一致：只列改动，每条带页码，能直接翻到手册那一页。
+    when: 用验收方在 src/v3/Originals.tsx 写好的 p13 界面（ErrataSheet），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p13.webp 同尺寸并排看，布局、字级、颜色、构件一致：只列改动，每条带页码，能直接翻到手册那一页。能从文字里认出「手册第 N 页」的才给翻页按钮，认不出就只列文字
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
-    - apps/pc-ui/src/DetailSupplementalTabs.tsx
+    - apps/pc-ui/src/LibraryCoverPicker.tsx
+    - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/webview2-adapter.ts
+    - src/LocalDm.App/PcUi/LibraryClueSources.cs
+    - src/LocalDm.App/PcUi/LibraryPreviewProjection.cs
+    - src/LocalDm.App/PcUi/PcLibraryEndpoint.cs
+    - src/LocalDm.App/PcUi/PcIpcGuard.cs
+    - tests/LocalDm.Tests/**
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1606,12 +1659,20 @@ requirements:
     status: 未完成
   - id: REQ-0624
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C3，电脑看原件和封面）屏 p14「原件大图」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p14 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p14.webp 同尺寸并排看，布局、字级、颜色、构件一致：手册按左右两页看，翻页在两边，页码收在角上。
+    when: 用验收方在 src/v3/Originals.tsx 写好的 p14 界面（PageViewer），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p14.webp 同尺寸并排看，布局、字级、颜色、构件一致：手册按左右两页看，翻页在两边，页码收在角上。双面卡 pageNumber 2 是背面；取不到的给重试；左右键翻页、退出键关
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
+    - apps/pc-ui/src/LibraryCoverPicker.tsx
+    - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/webview2-adapter.ts
+    - src/LocalDm.App/PcUi/LibraryClueSources.cs
+    - src/LocalDm.App/PcUi/LibraryPreviewProjection.cs
+    - src/LocalDm.App/PcUi/PcLibraryEndpoint.cs
+    - src/LocalDm.App/PcUi/PcIpcGuard.cs
+    - tests/LocalDm.Tests/**
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1619,12 +1680,20 @@ requirements:
     status: 未完成
   - id: REQ-0625
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C3，电脑看原件和封面）屏 p15「选封面」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p15 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p15.webp 同尺寸并排看，布局、字级、颜色、构件一致：候选封面排成一排，居中那张就是要用的，也能选本机图片。原有功能仍点得到：外部封面、恢复底色
+    when: 用验收方在 src/v3/Originals.tsx 写好的 p15 界面（CoverPage），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p15.webp 同尺寸并排看，布局、字级、颜色、构件一致：候选封面排成一排，居中那张就是要用的，也能选本机图片。原有功能仍点得到：外部封面、恢复底色。adapter.cover 一次只返回一张，按 onNeed 逐张取；用这张之前重新 browse 选中那张拿 ticket；本局进行中不能换的规则照旧
     allowed_paths:
+    - apps/pc-ui/src/ProductionLibraryScreen.tsx
     - apps/pc-ui/src/LibraryCoverPicker.tsx
+    - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/webview2-adapter.ts
+    - src/LocalDm.App/PcUi/LibraryClueSources.cs
+    - src/LocalDm.App/PcUi/LibraryPreviewProjection.cs
+    - src/LocalDm.App/PcUi/PcLibraryEndpoint.cs
+    - src/LocalDm.App/PcUi/PcIpcGuard.cs
+    - tests/LocalDm.Tests/**
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1632,12 +1701,21 @@ requirements:
     status: 未完成
   - id: REQ-0626
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C4，电脑导入）屏 p16「导入 · 选文件夹」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p16 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p16.webp 同尺寸并排看，布局、字级、颜色、构件一致：只做一件事：拖文件夹。人数自动认，认错了就地改。左边写着一共几步。原有功能仍点得到：粘贴路径、从上次中断处接着导
+    when: 用验收方在 src/v3/Import.tsx 写好的 p16 界面（FolderStep，不导了用 QuitSheet），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p16.webp 同尺寸并排看，布局、字级、颜色、构件一致：只做一件事：拖文件夹。人数自动认，认错了就地改。左边写着一共几步。原有功能仍点得到：粘贴路径、从上次中断处接着导。Library 的 onBack 配 backLabel「不导了」；人数后端只收 4 到 6；拖放走 wizard.drop-folder，没有宿主通道就不传 onDrop；粘贴路径没有对应命令，要补一条只收已存在目录的 wizard.edit 操作；上次没导完的走 library.resume；lacking 用 wizard.preflight
     allowed_paths:
     - apps/pc-ui/src/ProductionWizardP2.tsx
+    - apps/pc-ui/src/ProductionShell.tsx
+    - apps/pc-ui/src/ProductionLibraryScreen.tsx
+    - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/webview2-adapter.ts
+    - src/LocalDm.App/PcUi/PcShellCommandRouter.cs
+    - src/LocalDm.App/PcUi/PcIpcGuard.cs
+    - src/LocalDm.App/PcUi/PcWebViewWindow.cs
+    - src/LocalDm.App/ViewModels/ImportWizardViewModel.cs
+    - tests/LocalDm.Tests/**
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1645,12 +1723,21 @@ requirements:
     status: 未完成
   - id: REQ-0627
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C4，电脑导入）屏 p17「导入 · 归类」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p17 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p17.webp 同尺寸并排看，布局、字级、颜色、构件一致：认对的不打扰，只问没认出来的两组。原有功能仍点得到：角色海报归给谁、背景音乐识别结果、公共材料审核
+    when: 用验收方在 src/v3/Import.tsx 写好的 p17 界面（SortStep），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p17.webp 同尺寸并排看，布局、字级、颜色、构件一致：认对的不打扰，只问没认出来的两组。Unconfirmed 传空串，其余 kind 用后端 options；空白文件确认用 blank；缩略图后端没有就传 null。角色海报、背景音乐、公开材料审核后端在核对流程那一步才有数据，入口放 p19 的 extras
     allowed_paths:
     - apps/pc-ui/src/ProductionWizardP2.tsx
+    - apps/pc-ui/src/ProductionShell.tsx
+    - apps/pc-ui/src/ProductionLibraryScreen.tsx
+    - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/webview2-adapter.ts
+    - src/LocalDm.App/PcUi/PcShellCommandRouter.cs
+    - src/LocalDm.App/PcUi/PcIpcGuard.cs
+    - src/LocalDm.App/PcUi/PcWebViewWindow.cs
+    - src/LocalDm.App/ViewModels/ImportWizardViewModel.cs
+    - tests/LocalDm.Tests/**
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1658,12 +1745,21 @@ requirements:
     status: 未完成
   - id: REQ-0628
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C4，电脑导入）屏 p18「导入 · 读文字」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p18 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p18.webp 同尺寸并排看，布局、字级、颜色、构件一致：正在读的那一页会抬起来。可以放到后台，读完会响一声。原有功能仍点得到：失败重试、放到后台
+    when: 用验收方在 src/v3/Import.tsx 写好的 p18 界面（ReadStep），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p18.webp 同尺寸并排看，布局、字级、颜色、构件一致：正在读的那一页会抬起来。可以放到后台，读完会响一声。原有功能仍点得到：失败重试、放到后台。done 和 total 取 wizard.progress 的页数；页图后端没有就不传 pages；放到后台是离开向导但不取消，回书架后那本显示正在导入，读完用现成的提示音响一声；停下来走 wizard.cancel；失败给重试
     allowed_paths:
     - apps/pc-ui/src/ProductionWizardP2.tsx
+    - apps/pc-ui/src/ProductionShell.tsx
+    - apps/pc-ui/src/ProductionLibraryScreen.tsx
+    - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/webview2-adapter.ts
+    - src/LocalDm.App/PcUi/PcShellCommandRouter.cs
+    - src/LocalDm.App/PcUi/PcIpcGuard.cs
+    - src/LocalDm.App/PcUi/PcWebViewWindow.cs
+    - src/LocalDm.App/ViewModels/ImportWizardViewModel.cs
+    - tests/LocalDm.Tests/**
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1671,12 +1767,21 @@ requirements:
     status: 未完成
   - id: REQ-0629
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C4，电脑导入）屏 p19「导入 · 核对流程」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p19 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p19.webp 同尺寸并排看，布局、字级、颜色、构件一致：只摆出拿不准的那一处，旁边就是手册原页，选一个就行。原有功能仍点得到：环节增、删、上移、下移，逐条改标题和要点，对照原页
+    when: 用验收方在 src/v3/Import.tsx 写好的 p19 界面（FlowStep；角色海报、背景音乐、公开材料用 MatchSheet），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p19.webp 同尺寸并排看，布局、字级、颜色、构件一致：只摆出拿不准的那一处，旁边就是手册原页，选一个就行。原有功能仍点得到：环节增、删、上移、下移，逐条改标题和要点，对照原页。conditionsRemoved 和 editable 为假的那几环给 doubt 或 locked；上移下移和拖动都走 flow-move，跨多格就连发；依据页图要后端给地址，没有就传 null；重新认一遍走 wizard.redraft，先能选依据页（draft-page）；blocked 写清还差什么
     allowed_paths:
     - apps/pc-ui/src/ProductionWizardP2.tsx
+    - apps/pc-ui/src/ProductionShell.tsx
+    - apps/pc-ui/src/ProductionLibraryScreen.tsx
+    - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/webview2-adapter.ts
+    - src/LocalDm.App/PcUi/PcShellCommandRouter.cs
+    - src/LocalDm.App/PcUi/PcIpcGuard.cs
+    - src/LocalDm.App/PcUi/PcWebViewWindow.cs
+    - src/LocalDm.App/ViewModels/ImportWizardViewModel.cs
+    - tests/LocalDm.Tests/**
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1684,12 +1789,21 @@ requirements:
     status: 未完成
   - id: REQ-0630
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C4，电脑导入）屏 p20「导入 · 卡片裁切」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p20 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p20.webp 同尺寸并排看，布局、字级、颜色、构件一致：切线直接画在真卡上。切对一张，其余同样的一起切。原有功能仍点得到：行列数、镜像翻转、裁切线微调
+    when: 用验收方在 src/v3/Import.tsx 写好的 p20 界面（CutStep），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p20.webp 同尺寸并排看，布局、字级、颜色、构件一致：切线直接画在真卡上。切对一张，其余同样的一起切。原有功能仍点得到：行列数、镜像翻转。card-rows、card-columns、card-mirror、card-flip、card-present 逐条走 wizard.edit；「全部这样切」把这一版的行列和翻面套到其余组再进下一步，中途失败停下并说清停在哪组；整版图要后端给地址，没有就只画格子。裁切线微调旧程序就没有，不做
     allowed_paths:
     - apps/pc-ui/src/ProductionWizardP2.tsx
+    - apps/pc-ui/src/ProductionShell.tsx
+    - apps/pc-ui/src/ProductionLibraryScreen.tsx
+    - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/webview2-adapter.ts
+    - src/LocalDm.App/PcUi/PcShellCommandRouter.cs
+    - src/LocalDm.App/PcUi/PcIpcGuard.cs
+    - src/LocalDm.App/PcUi/PcWebViewWindow.cs
+    - src/LocalDm.App/ViewModels/ImportWizardViewModel.cs
+    - tests/LocalDm.Tests/**
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1697,12 +1811,21 @@ requirements:
     status: 未完成
   - id: REQ-0631
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C4，电脑导入）屏 p21「导入 · 分给谁」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p21 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p21.webp 同尺寸并排看，布局、字级、颜色、构件一致：真卡在上，人在下，一条线连着。只剩一张没主的标出来。原有功能仍点得到：按角色领取、公共卡和专属卡切换
+    when: 用验收方在 src/v3/Import.tsx 写好的 p21 界面（GiveStep），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p21.webp 同尺寸并排看，布局、字级、颜色、构件一致：真卡在上，人在下，一条线连着。只剩一张没主的标出来。原有功能仍点得到：按角色领取、公共卡和专属卡切换。选项里的「（开局时选）」对应 owner 为 null；各看各的走 card-grant；收入书架先 wizard.save-cards 再 wizard.finish，保存失败留在这一步；没有要分的卡就跳过
     allowed_paths:
     - apps/pc-ui/src/ProductionWizardP2.tsx
+    - apps/pc-ui/src/ProductionShell.tsx
+    - apps/pc-ui/src/ProductionLibraryScreen.tsx
+    - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/webview2-adapter.ts
+    - src/LocalDm.App/PcUi/PcShellCommandRouter.cs
+    - src/LocalDm.App/PcUi/PcIpcGuard.cs
+    - src/LocalDm.App/PcUi/PcWebViewWindow.cs
+    - src/LocalDm.App/ViewModels/ImportWizardViewModel.cs
+    - tests/LocalDm.Tests/**
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1710,12 +1833,21 @@ requirements:
     status: 未完成
   - id: REQ-0632
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C4，电脑导入）屏 p22「导入 · 收好了」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p22 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p22.webp 同尺寸并排看，布局、字级、颜色、构件一致：封面亮出来，写「上架了」，旁边就能开局。
+    when: 用验收方在 src/v3/Import.tsx 写好的 p22 界面（Shelved），接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p22.webp 同尺寸并排看，布局、字级、颜色、构件一致：封面亮出来，写「上架了」，旁边就能开局。能不能开局用 wizard.readiness 的真实结果，缺东西列进 lacks 并且不给现在开局；先看看原件进 p07
     allowed_paths:
     - apps/pc-ui/src/ProductionWizardP2.tsx
+    - apps/pc-ui/src/ProductionShell.tsx
+    - apps/pc-ui/src/ProductionLibraryScreen.tsx
+    - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/webview2-adapter.ts
+    - src/LocalDm.App/PcUi/PcShellCommandRouter.cs
+    - src/LocalDm.App/PcUi/PcIpcGuard.cs
+    - src/LocalDm.App/PcUi/PcWebViewWindow.cs
+    - src/LocalDm.App/ViewModels/ImportWizardViewModel.cs
+    - tests/LocalDm.Tests/**
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
