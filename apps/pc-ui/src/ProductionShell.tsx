@@ -1125,6 +1125,7 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, v3CatalogOnly
             hideOverlay
             showCloseButton={false}
             className="cat"
+            style={v3CatalogOnly ? { position: 'fixed', top: '8vh', left: '50%', transform: 'translateX(-50%)', width: 'min(760px, 92vw)', maxHeight: '76vh', overflowY: 'auto', zIndex: 60, padding: '20px 24px', borderRadius: 20, background: 'var(--panel, #1e2a25)', color: 'var(--ink, #eceee6)', boxShadow: '0 24px 60px rgba(0,0,0,.45)' } : undefined}
             aria-label="全部环节目录"
             aria-describedby={undefined}
             ref={directoryRef}
@@ -1151,8 +1152,14 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, v3CatalogOnly
             }}
           >
             <DialogTitle className="sr-only">全部环节目录</DialogTitle>
-            <button type="button" className="ib" aria-label="收起目录" onClick={() => { setIndexOpen(false); setJumpTarget(null); setHoveredTip(null); (indexTrigger.current ?? document.querySelector<HTMLButtonElement>('[data-testid="v3-host"] button.trk'))?.focus() }}>
-              <V2Icon name="x" />
+            <button
+              type="button"
+              className="ib"
+              aria-label="收起目录"
+              style={v3CatalogOnly ? { minWidth: 32, minHeight: 32, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-end' } : undefined}
+              onClick={() => { setIndexOpen(false); setJumpTarget(null); setHoveredTip(null); (indexTrigger.current ?? document.querySelector<HTMLButtonElement>('[data-testid="v3-host"] button.trk'))?.focus() }}
+            >
+              {v3CatalogOnly ? <X size={16} aria-hidden="true" /> : <V2Icon name="x" />}
             </button>
             {v3CatalogOnly && revertAction && previous && (
               <button
@@ -1176,15 +1183,16 @@ const PhaseTimeline = memo(function PhaseTimeline({ stage = false, v3CatalogOnly
                 <span>退回上一环（{phaseDisplayTitle(previous.title)}）</span>
               </button>
             )}
-            <div className="cl">
+            <div className="cl" style={v3CatalogOnly ? { display: 'flex', flexDirection: 'column', gap: 12 } : undefined}>
               {groups.map(({ label, start, end }) =>
-                <div key={start} data-group-start={start} className={currentIndex >= start && currentIndex < end ? 'now0' : ''}>
+                <div key={start} data-group-start={start} className={currentIndex >= start && currentIndex < end ? 'now0' : ''} style={v3CatalogOnly ? { display: 'flex', flexDirection: 'column', gap: 4 } : undefined}>
                   <h3>{label} {end-start}</h3>
                   {phases.slice(start,end).map(phase => {
                     const title = phaseDisplayTitle(phase.title)
                     const tip = phaseTipText(phase.number, title)
                     return <button type="button" key={phase.number}
                       className={phase.isCurrent ? 'n' : phase.isPast ? 'p' : ''}
+                      style={v3CatalogOnly ? { display: 'flex', alignItems: 'center', gap: 8, width: '100%', textAlign: 'left', padding: '6px 10px' } : undefined}
                       data-testid="phase-directory-item" aria-current={phase.isCurrent ? 'step' : undefined}
                         data-tip={tip}
                         aria-label={`第 ${phase.number} 环，${title}`}
@@ -2661,7 +2669,13 @@ const HostChatLogItem = memo(function HostChatLogItem({
       <div className={'log-who' + (player ? ' plr' : '')}>
         <span>{player ? (message.author === '主持人' ? '玩家' : message.author) : '主持'}</span>
         {!message.audio && replayHandler && (
-          <button type="button" className="tx" aria-label="重播这一段" onClick={replayHandler}>
+          <button
+            type="button"
+            className="tx inline-flex items-center justify-center px-1.5"
+            style={{ minWidth: 24, minHeight: 24 }}
+            aria-label="重播这一段"
+            onClick={replayHandler}
+          >
             重播
           </button>
         )}
@@ -2696,6 +2710,7 @@ const HostChatLogPane = memo(function HostChatLogPane({
   onReplay,
   onCloseLog,
   triggerRef,
+  inDialog = false,
 }: {
   open: boolean
   messages: PcShellSnapshot['host']['messages']
@@ -2709,6 +2724,7 @@ const HostChatLogPane = memo(function HostChatLogPane({
   onReplay: (messageId: string) => void
   onCloseLog?: () => void
   triggerRef?: RefObject<HTMLButtonElement | null>
+  inDialog?: boolean
 }) {
   const paneRef = useRef<HTMLElement>(null)
   const logScrollRef = useRef<HTMLDivElement>(null)
@@ -2870,6 +2886,7 @@ const HostChatLogPane = memo(function HostChatLogPane({
         aria-hidden={!open}
         inert={!open}
         data-testid="log-pane"
+        style={inDialog ? { position: 'static', inset: 'auto', display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, width: '100%', maxHeight: '100%', transform: 'none', opacity: 1, pointerEvents: 'auto' } : undefined}
       >
         <div className="log-hd">
           <span>本局记录</span>
@@ -2934,7 +2951,7 @@ const HostChatLogPane = memo(function HostChatLogPane({
             </div>
           </div>
         )}
-        <ScrollArea className="fy-log-scroll" viewportRef={logScrollRef} viewportTestId="history-scroll">
+        <ScrollArea className={inDialog ? 'fy-log-scroll flex-1 min-h-0' : 'fy-log-scroll'} viewportRef={logScrollRef} viewportTestId="history-scroll">
           <div>
             {hasEarlierMessages && (
               <button
@@ -4600,10 +4617,11 @@ function ProductionHost({
         {seatAdminPopover}
         {!prepared && logOpen && (
           <Dialog open onOpenChange={openState => { if (!openState) onCloseLog() }}>
-            <DialogContent aria-describedby={undefined} className="max-w-2xl" data-testid="log-dialog">
+            <DialogContent aria-describedby={undefined} className="max-w-2xl h-[80vh] flex flex-col overflow-hidden" data-testid="log-dialog">
               <DialogTitle className="sr-only">本局记录</DialogTitle>
               <HostChatLogPane
                 open
+                inDialog
                 messages={host.messages}
                 sessionLabel={session.label}
                 sessionClock={session}
@@ -4655,13 +4673,13 @@ function ProductionHost({
                   <span>思考档位</span>
                   <b className="p3-effort-value">{modelPicker.effortLabel}</b>
                 </div>
-                <div className="think-labs">
+                <div className="think-labs flex flex-wrap gap-1.5">
                   {(['default', 'low', 'medium', 'high', 'xhigh'] as const).map(value => (
                     <button
                       key={value}
                       type="button"
                       disabled={value !== 'default' && !modelPicker.supported.includes(value)}
-                      className={'press' + (modelPicker.selectedEffort === value ? ' on' : '')}
+                      className={'press whitespace-nowrap h-8 px-2.5 rounded-md text-xs' + (modelPicker.selectedEffort === value ? ' on' : '')}
                       onClick={() => modelPicker.onSelectEffort(value)}
                     >
                       {effortLabels[value]}
@@ -6430,7 +6448,12 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
           )
         })()}
         <div className={isV2PilotPage ? 'v2-pc-stage v2-live-stage' + (showPauseWorld ? ' is-dimmed' : '') : 'world-live'} inert={showPauseWorld && !isV3HostStage} aria-hidden={(showPauseWorld && !isV3HostStage) || undefined}>
-        <main id="main-content" tabIndex={-1} className={isV2PilotPage ? 'v2-pc-stage' : 'app-main'}>
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className={isV2PilotPage ? 'v2-pc-stage' : 'app-main'}
+          style={isV3HostStage && keyboardInset > 0 ? { position: 'relative', height: `calc(100dvh - ${keyboardInset}px)` } : undefined}
+        >
           {effectivePage === 'host' ? (
             <ProductionHost
               key={state.session.sessionId ?? 'empty'}

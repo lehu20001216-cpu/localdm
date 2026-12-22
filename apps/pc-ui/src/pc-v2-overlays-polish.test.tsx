@@ -242,17 +242,16 @@ describe('PC v2 overlays & chat log polish', () => {
     render(<ProductionShell adapter={adapter} />)
 
     const trigger = screen.getByRole('button', { name: '本局记录' })
-    const pane = screen.getByTestId('log-pane')
 
-    // Closed initially via class/aria-hidden rather than abrupt unmount
-    expect(pane).not.toHaveClass('is-open')
-    expect(pane).toHaveAttribute('aria-hidden', 'true')
-    expect(pane).toHaveAttribute('inert')
+    // Closed initially (mounted on demand inside Dialog so it does not intrude into HostStage grid)
+    expect(screen.queryByTestId('log-pane')).not.toBeInTheDocument()
     expect(trigger).toHaveAttribute('aria-pressed', 'false')
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
 
     // Open and verify empty state
     trigger.focus()
     fireEvent.click(trigger)
+    const pane = screen.getByTestId('log-pane')
     expect(pane).toHaveClass('is-open')
     expect(pane).toHaveAttribute('aria-hidden', 'false')
     expect(trigger).toHaveAttribute('aria-pressed', 'true')
@@ -260,21 +259,21 @@ describe('PC v2 overlays & chat log polish', () => {
 
     // Escape dismisses and returns focus to trigger
     fireEvent.keyDown(window, { key: 'Escape' })
-    expect(pane).not.toHaveClass('is-open')
+    expect(screen.queryByTestId('log-pane')).not.toBeInTheDocument()
     expect(document.activeElement).toBe(trigger)
 
     // Reopen and dismiss via backdrop click -> returns focus
     fireEvent.click(trigger)
-    expect(pane).toHaveClass('is-open')
+    expect(screen.getByTestId('log-pane')).toHaveClass('is-open')
     fireEvent.click(screen.getByTestId('log-backdrop'))
-    expect(pane).not.toHaveClass('is-open')
+    expect(screen.queryByTestId('log-pane')).not.toBeInTheDocument()
     expect(document.activeElement).toBe(trigger)
 
     // Reopen and dismiss via outside pointerdown -> returns focus
     fireEvent.click(trigger)
-    expect(pane).toHaveClass('is-open')
+    expect(screen.getByTestId('log-pane')).toHaveClass('is-open')
     fireEvent.pointerDown(document.body)
-    expect(pane).not.toHaveClass('is-open')
+    expect(screen.queryByTestId('log-pane')).not.toBeInTheDocument()
     expect(document.activeElement).toBe(trigger)
   })
 
