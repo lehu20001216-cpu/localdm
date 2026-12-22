@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
 import {
-  BookOpen, ChevronDown, Clock, Download, Ellipsis, FolderOpen, Keyboard, KeyRound, Layers, LayoutGrid, Lightbulb, Lock, LockOpen, Mic, Minus, Music, Pause, Play,
-  Plus, RotateCcw, Route, ScrollText, Search, Send, Settings2, SkipForward, Square, SunMoon, Tablet, Volume2, VolumeX, X, type LucideIcon,
+  BookOpen, ChevronDown, ChevronLeft, ChevronRight, Clock, Download, Ellipsis, FolderOpen, Keyboard, KeyRound, Layers, LayoutGrid, Lightbulb, Lock, LockOpen, Mic, Minus, Music, Pause, Play,
+  Plus, RotateCcw, Route, ScrollText, Search, Send, Settings2, SkipForward, Square, SunMoon, Tablet, Volume2, VolumeX, X, ZoomIn, ZoomOut, type LucideIcon,
 } from 'lucide-react'
 import logo from '../assets/ui-app-logo.webp'
 import { CLAUDE_MARK, GPT_MARK } from './model-marks'
@@ -13,7 +13,7 @@ const ICONS = {
   replay: RotateCcw, log: ScrollText, max: Square, tablet: Tablet, x: X,
   search: Search, sound: Volume2, mute: VolumeX, skip: SkipForward, hint: Lightbulb, send: Send, guide: BookOpen, route: Route,
   lock: Lock, unlock: LockOpen, settings: Settings2, light: SunMoon, keys: Keyboard, grant: KeyRound, cards: Layers, clock: Clock, save: Download,
-  folder: FolderOpen, grid: LayoutGrid,
+  folder: FolderOpen, grid: LayoutGrid, prev: ChevronLeft, next: ChevronRight, less: ZoomOut, bigger: ZoomIn,
 } satisfies Record<string, LucideIcon>
 export type IconName = keyof typeof ICONS
 
@@ -141,7 +141,7 @@ export function Pop({ label, className, modal, onClose, children }: {
       if (!top()) return
       if (event.key === 'Escape' && !event.isComposing) { event.preventDefault(); close.current() }
       if (event.key !== 'Tab' || !modal || !node) return
-      const stops = [...node.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),[tabindex="0"]')]
+      const stops = [...node.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),[tabindex="0"]')]
       const edge = event.shiftKey ? stops[0] : stops.at(-1)
       const at = document.activeElement
       if (edge && at !== edge && at !== node && node.contains(at)) return

@@ -188,6 +188,10 @@ export interface LibraryProps {
   error?: { text: string; onRetry?: () => void }
   /** 读不出来的剧本包有几个 */
   damaged?: number
+  /** 看原件、选封面：换掉整个书架，顶栏留着 */
+  page?: ReactNode
+  /** 顶栏左边换成返回（选封面时） */
+  onBack?: () => void
   children?: ReactNode
 }
 
@@ -204,8 +208,8 @@ export function Library(p: LibraryProps) {
     onDrop: (event: DragEvent) => { event.preventDefault(); setOver(false); p.onDrop?.(event.dataTransfer) },
   }
   return <Screen tone={p.tone} data-testid="v3-library">{narrow => <>
-    <PageTop {...p.top} page="library" />
-    <main className="lib" {...drop}>
+    <PageTop {...p.top} page="library" back={p.onBack && <button type="button" className="tx" onClick={p.onBack}><Icon name="prev" />返回</button>} />
+    {p.page ? <main className="lib">{p.page}</main> : <main className="lib" {...drop}>
       {p.all.open && p.books?.length ? <AllBooks books={p.books} picked={p.picked} onClose={() => p.all.onToggle(false)}
         onPick={id => { p.onPick(id); p.all.onToggle(false) }} />
       : !p.books ? <h1 className="ask" role="status">正在把书摆上架</h1>
@@ -237,7 +241,7 @@ export function Library(p: LibraryProps) {
       </>}
       {p.error && <p className="say1" role="alert">{p.error.text}{p.error.onRetry && <button type="button" className="tx" onClick={p.error.onRetry}>重试</button>}</p>}
       {!p.error && Boolean(p.damaged) && <p className="say1" role="status">有 {p.damaged} 本读不出来，原文件没动过</p>}
-    </main>
+    </main>}
     {p.children}
   </>}</Screen>
 }

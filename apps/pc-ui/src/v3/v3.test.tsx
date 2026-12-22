@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { fitScreen, Hold, Pop } from './kit'
 import { ClockStart, clockText, Reading, type ClockProps } from './HostClock'
+import { CoverPage, FilesTab, Originals, OverviewTab, PagesTab, PageViewer, RoleSheet, type Page } from './Originals'
 import { arrange, Boot, Library, type Book, type LibraryProps } from './Library'
 import { AnswersScene, GuidePanel, ProgressPanel, Proposal, SendCluePanel, TruthScene, WhisperScene, type Answers, type Whisper } from './HostScenes'
 import { LogPanel, MorePanel, PhaseIndex, type LogLine } from './HostPanels'
@@ -321,4 +322,109 @@ test('私发线索：专属卡只给主人，别的卡先点人', () => {
   holdOn(screen.getByRole('button', { name: '按住给甲' }))
   expect(send).toHaveBeenLastCalledWith('2', '甲')
   expect(send).toHaveBeenCalledTimes(2)
+})
+
+const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve() })
+
+test('改简介：没存上留着草稿和原因，存上才收起', async () => {
+  const onSave = vi.fn().mockRejectedValueOnce(new Error('no')).mockResolvedValueOnce(undefined)
+  render(<OverviewTab blockers={[]} kinds={[]} intro={{ text: '旧的', status: 'open', onSave }} />)
+  fireEvent.click(screen.getByText('改写'))
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '  ' } })
+  fireEvent.click(screen.getByText('存好并公开'))
+  expect(onSave).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '新的 ' } })
+  fireEvent.click(screen.getByText('存好并公开'))
+  await flush()
+  expect(onSave).toHaveBeenLastCalledWith('新的')
+  expect(screen.getByRole('alert').textContent).toMatch(/没存上/)
+  expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('新的 ')
+  fireEvent.click(screen.getByText('存好并公开'))
+  await flush()
+  expect(screen.queryByRole('textbox')).toBeNull()
+})
+
+test('停读页码要一段比一段大，不超过总页数', async () => {
+  const onSave = vi.fn()
+  render(<RoleSheet role={{ id: 'a', name: '甲', image: null, intro: { text: '', status: 'none' } }} onClose={noop} stops={{ total: 20, list: [{ label: '上篇', page: 8 }, { label: '下篇', page: 15 }], onSave }} />)
+  const last = screen.getByRole('textbox', { name: '下篇停在第几页' })
+  for (const bad of ['8', '21', '']) {
+    fireEvent.change(last, { target: { value: bad } })
+    fireEvent.click(screen.getByText('存页码'))
+    expect(screen.getByRole('alert')).toBeTruthy()
+  }
+  expect(onSave).not.toHaveBeenCalled()
+  fireEvent.change(last, { target: { value: '20页' } })
+  fireEvent.click(screen.getByText('存页码'))
+  await flush()
+  expect(onSave).toHaveBeenCalledWith([8, 20])
+})
+
+const PAGES: Page[] = ['a', 'b', 'c'].map((id, k) => ({ id, name: `第${k + 1}张`, image: k === 2 ? undefined : `${id}.webp`, twoSided: k === 0 }))
+function View({ pair, onNeed = noop, onClose = noop }: { pair?: boolean; onNeed?: (id: string, back?: boolean) => void; onClose?: () => void }) {
+  const [at, setAt] = useState(0)
+  return <PageViewer title="手册" pages={PAGES} at={at} onAt={setAt} pair={pair} onNeed={onNeed} onClose={onClose} />
+}
+test('大图：书页一次翻两页，到头翻不动；没取过的才去取；退出键关掉', () => {
+  const need = vi.fn(), close = vi.fn()
+  render(<View pair onNeed={need} onClose={close} />)
+  expect(screen.getByText(/1、2 \/ 3/)).toBeTruthy()
+  expect(need).not.toHaveBeenCalled()
+  fireEvent.keyDown(window, { key: 'ArrowRight' })
+  expect(screen.getByText(/^3 \/ 3/)).toBeTruthy()
+  expect(need).toHaveBeenCalledWith('c', false)
+  fireEvent.keyDown(window, { key: 'ArrowRight' })
+  expect(screen.getByText(/^3 \/ 3/)).toBeTruthy()
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(close).toHaveBeenCalledTimes(1)
+})
+test('大图：双面的卡翻到背面才去取背面，换一张回到正面', () => {
+  const need = vi.fn()
+  render(<View onNeed={need} />)
+  fireEvent.click(screen.getByText('看背面'))
+  expect(need).toHaveBeenLastCalledWith('a', true)
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  expect(screen.queryByText(/看正面|看背面/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '上一页' }))
+  expect(screen.getByText('看背面')).toBeTruthy()
+})
+
+test('原件只列有东西的组；清单点开能看到每个文件', () => {
+  const open = vi.fn()
+  render(<PagesTab kinds={[{ id: 'k', label: '线索卡', shape: 'card', groups: [{ name: '空的', pages: [] }, { name: '现场', pages: PAGES }] }]} kind="没有这类" onKind={noop} onNeed={noop} onOpen={open} />)
+  expect(screen.queryByText('空的')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '第2张' }))
+  expect(open).toHaveBeenCalledWith('b')
+  cleanup()
+  render(<FilesTab total={3} ask={[{ id: 'x', title: '两张图', files: [{ id: '1', name: '2.jpg' }, { id: '2', name: '3.jpg' }] }]} groups={[{ id: 'r', label: '角色本', files: [{ id: '3', name: '甲.pdf' }] }, { id: 'e', label: '已排除', files: [] }]} />)
+  expect(screen.getByText('2 个等你定')).toBeTruthy()
+  expect(screen.queryByText('甲.pdf')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /角色本/ }))
+  expect(screen.getByText('甲.pdf')).toBeTruthy()
+  expect((screen.getByRole('button', { name: /已排除/ }) as HTMLButtonElement).disabled).toBe(true)
+})
+
+test('退出键先关弹窗，再收起原件；左右键换分区', () => {
+  const close = vi.fn(), onTab = vi.fn()
+  const page = <Originals book={SHELF[0]} note="" tab="over" onTab={onTab} onClose={close} body={null} />
+  const { rerender } = render(<>{page}<Pop label="弹窗" onClose={noop}>x</Pop></>)
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(close).not.toHaveBeenCalled()
+  rerender(<>{page}</>)
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(close).toHaveBeenCalledTimes(1)
+  fireEvent.keyDown(screen.getByRole('tab', { name: '概览' }), { key: 'ArrowLeft' })
+  expect(onTab).toHaveBeenCalledWith('files')
+})
+
+test('选封面：没取到的不能用，一次只取一张，正中的先取', () => {
+  const need = vi.fn(), use = vi.fn()
+  const { rerender } = render(<CoverPage images={[undefined, undefined, 'c']} at={1} onAt={noop} onNeed={need} onUse={use} onBack={noop} />)
+  expect(need.mock.calls).toEqual([[1]])
+  fireEvent.click(screen.getByText(/用这张/))
+  expect(use).not.toHaveBeenCalled()
+  rerender(<CoverPage images={[undefined, 'b', 'c']} at={1} onAt={noop} onNeed={need} onUse={use} onBack={noop} />)
+  expect(need.mock.calls).toEqual([[1], [0]])
+  fireEvent.click(screen.getByText(/用这张/))
+  expect(use).toHaveBeenCalledTimes(1)
 })

@@ -7,6 +7,7 @@ import '../src/styles/design.generated.css'
 import '../src/styles/global-widescreen.css'
 import { HostStage, type HostStageProps } from '../src/v3/HostStage'
 import { Boot, Library, type Book } from '../src/v3/Library'
+import { CoverPage, ErrataSheet, FilesTab, FlowTab, MusicTab, Originals, OverviewTab, PagesTab, PageViewer, RoleSheet, RolesTab, type OriginalsTab, type Page, type PageKind, type RoleInfo } from '../src/v3/Originals'
 import { AnswersScene, GuidePanel, ProgressPanel, Proposal, SendCluePanel, TruthScene, WhisperScene, type Answers, type Goal, type Person, type Whisper } from '../src/v3/HostScenes'
 import { ClockStart, SmallClock, type ClockProps, type Reader } from '../src/v3/HostClock'
 import {
@@ -166,10 +167,53 @@ function Shelf({ scene }: { scene: string }) {
     damaged={scene === 'p03many' ? 2 : 0} error={scene === 'p03miss' ? { text: '简介没读出来', onRetry: noop } : undefined} />
 }
 const FAIL = { title: '主持服务没起来', text: '5188 端口被另一个 LocalDm 占着。关掉它再试，本局进度还在。', onRetry: noop, onLogs: noop, onCopy: noop }
+const pics = (name: string, from: number, count: number, title: string): Page[] => Array.from({ length: count }, (_, k) => ({ id: `${name}${k}`, name: `${title}第 ${k + 1} 页`, image: art(`${name}-${from + k}.webp`) }))
+const ACTS_ALL = ([['序章', '开场布置 开场说明 开场交流 单独搜证 搜证发卡 场景演绎 序章收尾 分支衔接'], ['上篇', '上篇阅本 自我介绍与演绎 讯问 讯问收尾'], ['下篇', '下篇阅本 第一轮搜证 补充调查 指认'], ['终局', '终局挑战 第一段提示 挑战答题与复盘 补充材料 第二段提示 第三段提示 后续还原'], ['终章', '终章前确认 终章阅本 终章共读 终章揭晓 故事复盘']] as const)
+  .map(([name, list]) => ({ name, phases: list.split(' ').map(title => title === '开场布置' ? { id: title, title, gives: '发 人物线索、校园走访、案发现场、地图', notes: '每人三次行动点，不能查自己那张人物卡，抽到的线索必须公开。', page: { label: '看手册第 15 页', onOpen: noop } } : { id: title, title }) }))
+const SONGS = ([['Cruel night', '开场说明'], ['Save Theme', '场景演绎'], ['黑色幽默 八音盒', '序章收尾'], ['笑顔', '上篇阅本'], ['淑やかに', '上篇阅本'], ['Spring Thaw', '自我介绍与演绎'], ['Free From Fear', '下篇阅本'], ['Watching With Ten Thousand Eyes', ''], ['偲芳歌', '终章阅本'], ['やさしさの選択', '终章共读']] as const)
+  .map(([title, where], k) => ({ id: title, title, where: where ? [where] : [], artist: k === 1 ? '佐藤直纪' : undefined, playing: k === 2, missing: k === 8, onPlay: noop, onFill: noop }))
+function Orig({ scene }: { scene: string }) {
+  const none = scene.endsWith('none'), many = scene.endsWith('many'), wait = scene.endsWith('wait')
+  const [tab, setTab] = useState<OriginalsTab>(scene.startsWith('p08') ? 'roles' : scene.startsWith('p09') ? 'flow' : /^p1[04]/.test(scene) ? 'pages' : scene.startsWith('p11') ? 'music' : scene.startsWith('p12') ? 'files' : 'over')
+  const [kind, setKind] = useState(scene === 'p10book' ? 'role' : 'clue')
+  const [role, setRole] = useState<string | null>(scene.startsWith('p08one') ? NAMES[0] : null)
+  const [errata, setErrata] = useState(scene === 'p13')
+  const [view, setView] = useState<number | null>(scene.startsWith('p14') ? 3 : null)
+  const [cover, setCover] = useState(scene.startsWith('p15'))
+  const [at, setAt] = useState(2)
+  const people = many ? BARE : PEOPLE
+  const roles: RoleInfo[] = people.map((person, k) => ({ id: person.id, name: person.name, image: wait ? undefined : many ? null : art(`画-${k}.webp`),
+    intro: { text: k === 4 ? '' : '午夜教学楼走廊中的六位苏醒者之一。'.repeat(many ? 6 : 1), status: k === 2 ? 'wait' : 'open', onSave: () => new Promise((ok, no) => setTimeout(scene === 'p08onebad' ? no : ok, 300)), source: k === 0 ? { label: '出自角色本第 2 页', onOpen: noop } : undefined } }))
+  const kinds: PageKind[] = [{ id: 'role', label: '角色本', shape: 'page', groups: NAMES.map((name, k) => ({ name, pages: pics(`本${k}`, 0, 5, name) })) },
+    { id: 'clue', label: '线索卡', shape: 'card', groups: none ? [] : ([['案发现场', 5, 7], ['校园走访', 4, 6], ['深入勘察', 8, 7]] as const).map(([name, set, count]) => ({ name, pages: Array.from({ length: count }, (_, k) => ({ id: `${set}${k}`, name: `${name} ${k + 1}`, image: wait ? undefined : k === 5 ? null : art(`c${set}-${k}-f.webp`), twoSided: true, back: undefined })) })) },
+    { id: 'book', label: '手册', shape: 'page', groups: [{ name: '', pages: pics('册', 0, 10, '组织者手册') }] }, { id: 'truth', label: '真相', shape: 'page', groups: [{ name: '', pages: pics('真', 0, 8, '真相') }] }]
+  const open = roles.find(item => item.id === role)
+  const viewed = scene === 'p14one' ? kinds[1].groups[0].pages : kinds[2].groups[0].pages
+  const body = {
+    over: <OverviewTab blockers={none ? ['还差两个角色的停读页', '有 3 张卡没认出是谁的'] : []} errata={none ? undefined : { onOpen: () => setErrata(true) }}
+      intro={wait ? undefined : { text: none ? '' : '3 男 3 女的新本格推理还原本。深夜零点半，六位失忆者在一片白雾笼罩的教学楼走廊中醒来，你将扮演其中一员，依次经历三幕阅读与搜证挑战。'.repeat(many ? 3 : 1), status: none ? 'none' : many ? 'wait' : 'open', onSave: noop }}
+      kinds={[['角色本', '6 本', '封-0'], ['线索卡', '90 张', 'c5-0-f'], ['组织者手册', '48 页', '册-3'], ['真相', '35 页', '真-3']].map(([label, count, image]) => ({ id: label, label, count, image: wait ? undefined : art(`${image}.webp`), onOpen: () => setTab('pages') }))} />,
+    roles: <RolesTab roles={none ? [] : roles} onOpen={setRole} />,
+    flow: <FlowTab acts={none ? [] : scene === 'p09one' ? [{ name: '', phases: ACTS_ALL.flatMap(act => act.phases).slice(0, 8) }] : ACTS_ALL} />,
+    pages: <PagesTab kinds={kinds} kind={kind} onKind={setKind} onNeed={noop} onOpen={() => setView(0)} />,
+    music: <MusicTab songs={none ? [] : SONGS} error={scene === 'p11bad' ? '这首放不出来，原文件可能挪走了' : undefined} />,
+    files: <FilesTab total={none ? null : 151} ask={[['12 份 PDF 看着像角色本', '其中 8 份和已收的一模一样', '并到角色本', 12], ['2.jpg 到 9.jpg', '没认出是什么，点开看一眼', '归类', 8]].map(([title, note, act, count]) => ({ id: String(title), title: String(title), note: String(note), files: Array.from({ length: Number(count) }, (_, k) => ({ id: String(k), name: `素材/${k + 2}.jpg` })), actions: [{ label: String(act), onPress: noop }, { label: '不收', onPress: noop }] }))}
+      groups={([['角色本', 6], ['线索卡', 93], ['手册', 1], ['音频', 18], ['封面候选', 9], ['歌单', 1], ['勘误', 1], ['参考链接', 1], ['已排除', 0]] as const).map(([label, count]) => ({ id: label, label, files: Array.from({ length: count }, (_, k) => ({ id: String(k), name: `${label}/${k + 1}.jpg`, note: k === 0 ? '另有副本' : undefined })) }))} />,
+  }[tab]
+  const book = many ? { ...BOOKS[3], title: '年轮：一个特别长的副标题写在这里' } : BOOKS[0]
+  return <Library tone={scene.endsWith('dim') ? 'dim' : 'lit'} top={{ onPage: noop, onTablets: noop, onLight: noop, onWindow: noop }} books={BOOKS} picked="1" onPick={noop} people={6} onPeople={noop} actions={[]} all={{ open: false, onToggle: noop }} onImport={noop}
+    onBack={cover ? () => setCover(false) : undefined} page={cover ? <CoverPage images={none ? [] : ['封-1', '封-3', '剧-深埋', '封-5', '封-0', '封-2', '封-4'].map((name, k) => wait && k !== 1 ? undefined : k === 5 ? null : art(`${name}.webp`))} at={at} onAt={setAt} onNeed={noop} onUse={noop} onLocal={noop} onNone={noop} onBack={() => setCover(false)} locked={scene === 'p15lock'} error={scene === 'p15wait' ? '没换成，原来的封面还在' : undefined} />
+      : <Originals book={book} note="6 人，28 个环节" start={{ label: none ? '接着整理' : '开局', onPress: noop }} onCover={() => setCover(true)} tab={tab} onTab={setTab} onClose={noop} body={body} />}>
+        {errata && <ErrataSheet docs={[{ lines: ['手册第 11 页，讯问结束漏了一段话术，已补进这一环的指引。', '手册第 16 页，发放深入勘察时，要把教授日记一起发出去。', '手册第 32、33 页，故事复盘有两处笔误。', '线索卡「实验日志（二）」，三月一日应为第三天，五月二十四日应为二十三日。'] }]} jump={{ label: '跳到手册第 12 页', onOpen: noop }} onClose={() => setErrata(false)} />}
+        {open && <RoleSheet role={open} shown onShown={noop} onPicture={() => Promise.reject(new Error('x'))} onClose={() => setRole(null)} stops={{ total: 31, list: [{ label: '上篇', page: 8, why: '页脚写着「请停止阅读」' }, { label: '下篇', page: 19, why: '你确认过' }, { label: '终章', page: 31 }], onSave: noop, onAgain: noop }} />}
+        {view !== null && <PageViewer title={scene === 'p14one' ? '线索卡' : '组织者手册'} pages={wait ? viewed.map((page, k) => ({ ...page, image: k % 2 ? null : undefined })) : viewed} at={view} onAt={setView} pair={scene !== 'p14one'} narrow={innerWidth < 1180} onNeed={noop} onRetry={noop} onClose={() => setView(null)} />}
+  </Library>
+}
 function Preview() {
   const scene = new URLSearchParams(location.search).get('s') ?? 'p25'
   const [value, setValue] = useState(scene === 'many' ? '我想查办公室大门，还想知道那天晚上到底是谁最后一个离开的，另外把地图也给我看一眼。'.repeat(2) : '')
   if (/^(p0[3-6]|load)/.test(scene)) return <Shelf scene={scene} />
+  if (/^(p0[789]|p1[0-5])/.test(scene)) return <Orig scene={scene} />
   if (scene === 'p01') return <Boot progress={64} onWindow={noop} />
   if (scene === 'p01run') return <Boot tone="dim" />
   if (scene === 'p02') return <Boot error={FAIL} onWindow={noop} />
