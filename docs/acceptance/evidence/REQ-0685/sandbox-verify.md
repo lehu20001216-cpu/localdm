@@ -7,7 +7,7 @@
 - `python3 scripts/invariants/mutate.py --check`：通过（27/27 行为不变量全部通过）
 - `node scripts/check-app-source.mjs`：通过
 - `cd apps/tablet-rn && node scripts/run-jest-ci.cjs -- --selectProjects android`：通过（167 个测试套件通过，0 失败；含新增 `v3CluesWiring.test.tsx`、放回的 `tabletAntiOverlap.test.tsx` 线索防重叠用例及改写后的 `cardsScreenRegression.test.tsx`）
-- `git diff origin/main -- apps/tablet-rn/src/v3/`：空（未改动 `src/v3/` 下任何一行）
+- `git diff origin/main -- apps/tablet-rn/src/v3/`：空（未改动 `apps/tablet-rn/src/v3/` 下任何一行）
 
 ## 2. 真机核验清单（iPad 优先，真实剧本）
 
