@@ -269,7 +269,10 @@ test('生产壳导入向导 v3 p16-p22 全流程交互、双主题切换与无�
   const captureDir = process.env.WIZARD_SCREENSHOT_DIR
 
   const snap = async (name: string) => {
-    if (captureDir) await page.screenshot({ path: `${captureDir}/${name}`, animations: 'disabled' })
+    if (captureDir) {
+      await expect(page.locator('.v3')).toBeVisible()
+      await page.screenshot({ path: `${captureDir}/${name}`, animations: 'disabled' })
+    }
   }
 
   // p16: 选文件夹 & 人数
