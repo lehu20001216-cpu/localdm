@@ -454,8 +454,8 @@ jobs:
   ios-native-build:
     needs: scope
     if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-26-intel
-    timeout-minutes: 60
+    runs-on: macos-26 # Intel 机 51 分钟还没编完
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: apps/tablet-rn
@@ -487,5 +487,5 @@ jobs:
           SCHEME=$(basename "$WS" .xcworkspace)
           xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
-            ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tail -60
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tail -60
           exit ${PIPESTATUS[0]}

@@ -340,8 +340,8 @@ function sizeTagForProject(projectName: string): string {
 }
 
 test.describe('详情页与连接平板已签字设计稿验收（请将我深埋）', () => {
-  test.beforeEach((_fixtures, testInfo) => {
-    test.skip(!TARGET_PROJECTS.has(testInfo.project.name), '仅在 desktop-1920x1032 与 desktop-1536x816 采集签字稿双尺寸对照图')
+  test.beforeEach(() => {
+    test.skip(!TARGET_PROJECTS.has(test.info().project.name), '仅在 desktop-1920x1032 与 desktop-1536x816 采集签字稿双尺寸对照图')
     fs.mkdirSync(COMPARE_OUT_DIR, { recursive: true })
   })
 
