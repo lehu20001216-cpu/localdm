@@ -1,0 +1,18 @@
+{
+  "requirement": "REQ-0647",
+  "claims": [
+    {
+      "statement": "第三版「推理进度」面板（ProgressPanel）已接入 ProductionShell，从「更多主持操作」按住打开后的「推理进度」进入；列表结合 phaseCheckpoints 与 hintTopicStates，只露已推到和当前卡住项、未推到项不剧透，标记已说出走 host.set-checkpoint，给提示走带 topic 的 host.request-hint，缺失对应动作时不显示按钮；沙盒无头浏览器截图与自动测试已核验，待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0647/b2-p37-progress.png",
+        "apps/pc-ui/src/ProductionShell.tsx",
+        "apps/pc-ui/src/production-host-hint.test.tsx",
+        "apps/pc-ui/src/production-v3-host-scenes-b2.test.tsx"
+      ],
+      "commit": "6b82aac756ee3e485fed834d96bcb79f8a40682a",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

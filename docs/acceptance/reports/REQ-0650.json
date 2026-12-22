@@ -1,0 +1,18 @@
+{
+  "requirement": "REQ-0650",
+  "claims": [
+    {
+      "statement": "第三版「终幕 · 真相」整屏场景（TruthScene）已接入 HostStage 的 scene 插槽，正文按 session.revealedText 换行分段并沿用逐段公开规则不提前剧透，支持配图、语音进度条（VoiceBar）、底部段落进度、返回主持台后停留在原段落、以及最后一段按住结束（session.complete）；沙盒无头浏览器截图与自动测试已核验，待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0650/b2-p40-truth.png",
+        "apps/pc-ui/src/ProductionShell.tsx",
+        "apps/pc-ui/src/production-truth-reveal.test.tsx",
+        "apps/pc-ui/src/production-v3-host-scenes-b2.test.tsx"
+      ],
+      "commit": "6b82aac756ee3e485fed834d96bcb79f8a40682a",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

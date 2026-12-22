@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0646",
+  "claims": [
+    {
+      "statement": "第三版「主持指引」面板（GuidePanel）已接入 ProductionShell，从「更多主持操作」按住打开后的「主持指引」进入，默认遮罩且按住才显示、松手即藏；正文取 session.guidance 分段并后接 dim 条件的 conditions，有 host.toggle-phase-audio 时提供本幕音频播放按钮，旧带本抽屉不再重复展示指引；沙盒无头浏览器截图与自动测试已核验，待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0646/b2-p36-guide.png",
+        "apps/pc-ui/src/ProductionShell.tsx",
+        "apps/pc-ui/src/production-v3-host-scenes-b2.test.tsx"
+      ],
+      "commit": "6b82aac756ee3e485fed834d96bcb79f8a40682a",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

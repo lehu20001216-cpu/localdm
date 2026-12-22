@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0642",
+  "claims": [
+    {
+      "statement": "第三版「主持人提议改流程」界面（Proposal）已接入 HostStage 的 proposal 插槽，文案取 host.pendingCorrection（去掉「DM 提议：」前缀，第一句作正文、其余作说明），涉及必过卡点或跳过提示时启用按住同意（yes.hold），提议消失后恢复平常态，命令被退回时保留提议；沙盒无头浏览器截图与自动测试已核验，待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0642/b2-p32-proposal.png",
+        "apps/pc-ui/src/ProductionShell.tsx",
+        "apps/pc-ui/src/production-v3-host-scenes-b2.test.tsx"
+      ],
+      "commit": "6b82aac756ee3e485fed834d96bcb79f8a40682a",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

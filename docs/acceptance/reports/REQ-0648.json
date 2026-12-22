@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0648",
+  "claims": [
+    {
+      "statement": "第三版「收私密答案」整屏场景（AnswersScene）已接入 HostStage 的 scene 插槽，从「更多主持操作」的「私密提交」进入并支持返回主持台；未揭晓时仅展示各席位是否交卷而不露内容，齐了按住揭晓走 session.reveal-submission，先揭已交部分带 allowPartial，揭晓后可查看投票统计、密码与文字答案；沙盒无头浏览器截图与自动测试已核验，待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0648/b2-p38-answers.png",
+        "apps/pc-ui/src/ProductionShell.tsx",
+        "apps/pc-ui/src/production-host-submissions.test.tsx"
+      ],
+      "commit": "6b82aac756ee3e485fed834d96bcb79f8a40682a",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}
