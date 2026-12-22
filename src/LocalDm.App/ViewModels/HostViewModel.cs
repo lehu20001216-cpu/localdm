@@ -3221,19 +3221,22 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// 一键把本环节所有「带 TargetRoleId」的专属音频按角色分发到各自私聊。
+    /// 把本环节「带 TargetRoleId」的专属音频按角色分发到各自私聊；
+    /// 传入 targetRoleId 时只发给该角色尚未发出的专属音频。
     ///
     /// 幂等：同一局同一环节同一段音频对同一角色只发一次，重复点不会刷屏。
     /// 返回本轮实际新发出的条数。
     /// </summary>
-    public async Task<int> DispatchPhasePrivateAudioAsync(CancellationToken cancellationToken)
+    public async Task<int> DispatchPhasePrivateAudioAsync(CancellationToken cancellationToken, string? targetRoleId = null)
     {
         var package = _session.Package;
         var session = _session.Session;
         if (package is null || session is null) return 0;
 
         var phase = package.Phases.FirstOrDefault(p => string.Equals(p.PhaseId, session.CurrentPhaseId, StringComparison.Ordinal));
-        var cues = phase?.AudioCues?.Where(cue => cue.IsPrivateCue).ToArray() ?? [];
+        var cues = phase?.AudioCues?.Where(cue => cue.IsPrivateCue
+            && (string.IsNullOrWhiteSpace(targetRoleId)
+                || string.Equals(cue.TargetRoleId, targetRoleId, StringComparison.Ordinal))).ToArray() ?? [];
         var sent = 0;
         foreach (var cue in cues)
         {
@@ -3427,6 +3430,19 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return phase?.AudioCues?.Any(cue => cue.IsPrivateCue
                 && !IsPrivateAudioDispatched(session.SessionId, phase.PhaseId, cue)) == true;
         }
+    }
+
+    /// <summary>本环节指定角色是否还有未分发的专属音频。</summary>
+    public bool HasUndispatchedPrivateAudioForRole(string roleId)
+    {
+        if (string.IsNullOrWhiteSpace(roleId)) return false;
+        var package = _session.Package;
+        var session = _session.Session;
+        if (package is null || session is null) return false;
+        var phase = package.Phases.FirstOrDefault(p => string.Equals(p.PhaseId, session.CurrentPhaseId, StringComparison.Ordinal));
+        return phase?.AudioCues?.Any(cue => cue.IsPrivateCue
+            && string.Equals(cue.TargetRoleId, roleId, StringComparison.Ordinal)
+            && !IsPrivateAudioDispatched(session.SessionId, phase.PhaseId, cue)) == true;
     }
 
     private bool IsPrivateAudioDispatched(string sessionId, string phaseId, PhaseAudioCue cue)

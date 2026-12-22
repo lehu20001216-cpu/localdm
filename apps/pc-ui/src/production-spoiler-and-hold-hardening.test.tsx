@@ -186,11 +186,12 @@ describe('PC 客厅大屏防剧透与应急主持锁', () => {
     // 打开私发线索可见私发卡片与回执
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
-    expect(screen.getByTestId('private-clue-section')).toBeInTheDocument()
-    expect(screen.getByTestId('private-clue-receipts')).toHaveTextContent('凶手密信')
+    const sendClueDialog = screen.getByRole('dialog', { name: '私下给谁一张' })
+    expect(sendClueDialog).toHaveTextContent('凶手密信')
+    expect(sendClueDialog).toHaveTextContent('沈知微有了')
 
     // 关闭私发弹窗，再点击「锁上」重新锁定后立即隐藏所有私密入口
-    fireEvent.click(screen.getByRole('button', { name: '关闭私发线索' }))
+    fireEvent.click(within(sendClueDialog).getByRole('button', { name: '收起私下给谁一张' }))
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     fireEvent.click(screen.getByRole('button', { name: '锁上' }))
     expect(screen.queryByRole('button', { name: '私发线索' })).toBeNull()

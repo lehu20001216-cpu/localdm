@@ -3,7 +3,7 @@ import type { PcPackageKey } from './webview2-adapter'
 export const emptyCommands=[
   'nav.library','nav.host','nav.settings','host.stop','host.ask-status','host.ask-rules','host.opening','host.toggle-bgm','host.toggle-bgm-play','host.toggle-phase-audio','host.replay-script','host.skip-script','host.resume-script','host.skip-one-script','host.pause-script','host.countdown-pause','host.countdown-resume','host.countdown-cancel','host.export-log','host.compact',
   'host.confirm-correction','host.dismiss-correction','host.load-earlier-messages','session.start','session.advance','session.revert','session.pause-resume',
-  'session.reveal','session.complete','session.restart','session.confirm-restart','session.cancel-restart','session.dispatch-private-audio','settings.refresh-models',
+  'session.reveal','session.complete','session.restart','session.confirm-restart','session.cancel-restart','settings.refresh-models',
   'settings.cancel-enrollment','settings.refresh-enrollment','settings.delete-enrollment','settings.toggle-feedback',
   'settings.check-voices','settings.check-updates','settings.cancel-update-check','settings.preview-voice','settings.refresh-microphones','settings.pick-mineru','settings.pick-ocr','settings.clear-mineru','settings.clear-ocr','settings.export-logs','settings.check-diagnostics','settings.check-mineru','settings.open-dictation-folder','settings.open-logs-folder','wizard.open','wizard.choose-folder','wizard.drop-folder','wizard.next','wizard.back','wizard.cancel',
   'wizard.build','wizard.finish','wizard.confirm-public','wizard.save-cards','wizard.add-step','wizard.redraft','tablet.toggle','tablet.copy','tablet.open',
@@ -31,6 +31,7 @@ export type PcActionRequest=
   |{command:'session.advance';payload:{overrideCheckpointGate?:boolean}}
   |{command:'session.reveal-submission';payload:{submissionId:string;allowPartial?:boolean}}
   |{command:'session.confirm-restart';payload:{keepSeats?:boolean}}
+  |{command:'session.dispatch-private-audio';payload:{roleId?:string}}
   |{command:'session.send-private-clue';payload:{roleId:string;cardId:string}}
   |{command:'window.zoom';payload:{zoom:number}}
   |{command:'settings.experience'|'settings.export-experience';payload:{text:string}}

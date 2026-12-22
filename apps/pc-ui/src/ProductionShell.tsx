@@ -1,5 +1,3 @@
-import { PrivateClueCards } from './components/PrivateClueCards'
-import { HostDial, Spectrum } from './components/HostDial'
 import { V2Icon } from './components/V2Icon'
 import { QrCodeSvg } from './components/QrCodeSvg'
 import { SeatArc, seatImages } from './SeatArc'
@@ -8,9 +6,9 @@ import prepChessboardUrl from './assets/prep-chessboard.webp?url'
 import { applyPack, paletteVariables, readPack } from './runtimePack'
 import { hexToRgbTuple } from './coverTheme'
 import { readPalette } from '../../../design/tokens/runtimePalette'
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import type { CSSProperties, KeyboardEvent, MouseEvent, MutableRefObject, PointerEvent, RefObject } from 'react'
+import type { CSSProperties, MouseEvent, MutableRefObject, PointerEvent, RefObject } from 'react'
 import {
   ArrowLeft, ArrowRight, Check, Copy,
   Pause, Play, RotateCcw, SkipForward, SlidersHorizontal, X
@@ -18,11 +16,9 @@ import {
 import { durationMs, ease as designEase } from './styles/designSpec.generated'
 import { Button, Choice, HoldButton, SkipLink, Status, TopNavItem, useDocumentTitle } from './components/ui'
 import { AudioProgressPill } from './AudioProgressPill'
-import { Checkbox } from './components/primitives/checkbox'
 import { Input } from './components/primitives/input'
 import { Textarea } from './components/primitives/textarea'
-import { ScrollArea } from './components/primitives/scroll-area'
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from './components/primitives/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from './components/primitives/dialog'
 import { TooltipProvider } from './components/primitives/tooltip'
 import { OverlayRootProvider } from './components/primitives/overlay-root'
 import { ProductionBoot } from './ProductionBoot'
@@ -30,13 +26,17 @@ import { P5Settings } from './P5Settings'
 import { NARRATION_SIZE_OPTIONS, useNarrationSize, type NarrationSizeKey } from './narration-size'
 import { groupPhases } from './phase-groups'
 import { displayHostModel } from './HostModelMark'
-import { BackdropControl, HostBackdrop, publicHostBackdropHash, setHostBackdropStrength, useHostBackdropStrength } from './HostBackdrop'
+import { BackdropControl, publicHostBackdropHash, setHostBackdropStrength, useHostBackdropStrength } from './HostBackdrop'
 import { HostStage, type HostGroup, type HostSeat } from './v3/HostStage'
 import { ClockStart, SmallClock, clockText, type ClockProps, type Reader, type ReadingProps } from './v3/HostClock'
 import {
   ClueWall, GrantList, KeyList, LogPanel, ModelPanel, MorePanel, MusicPanel, PauseScreen, PhaseIndex, SessionPanel, SidePanel,
   type IndexPhase, type LogLine, type MenuItem,
 } from './v3/HostPanels'
+import {
+  AnswersScene, GuidePanel, ProgressPanel, Proposal, SendCluePanel, TruthScene, WhisperScene,
+  type Answers, type Goal, type Person, type Secret, type Whisper,
+} from './v3/HostScenes'
 import type { TrackAct } from './v3/kit'
 import { ProductionWizardP2 } from './ProductionWizardP2'
 import { ProductionLibrary } from './ProductionLibraryScreen'
@@ -51,9 +51,6 @@ import './styles/live-dispatch.css'
 import './styles/live-recap.css'
 
 type Run = (request: PcActionRequest) => Promise<boolean>
-
-// 破坏性退回的按住阈值：交互参数，设计稿 spec 里没有这一项（裁决保留 900ms）。
-const REVERT_HOLD_MS = 900
 
 function useMediaQuery(query: string): boolean {
   const subscribe = useCallback((listener: () => void) => {
@@ -158,11 +155,6 @@ function isHostStatusWarning(status: string): boolean {
 function parseCountdownSeconds(status: string): number | null {
   const match = status.match(/(\d{1,3}):([0-5]\d)/)
   return match ? Number(match[1]) * 60 + Number(match[2]) : null
-}
-
-function parseCorrectionRoute(text: string): [string, string] | null {
-  const labels = [...text.matchAll(/[「“"]([^」”"]+)[」”"]/g)].map(match => match[1])
-  return labels.length >= 2 ? [labels[0], labels[1]] : null
 }
 
 function hasStageControlContent(state: PcShellSnapshot): boolean {
@@ -315,11 +307,6 @@ function computePhaseElapsedSeconds(session: SessionClockAnchor, nowMs: number):
   return Math.max(0, total - phaseBase)
 }
 
-function formatSessionClock(seconds: number): string {
-  const total = Math.max(0, Math.floor(seconds))
-  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
-}
-
 function useClockNowMs(running: boolean, activeSinceUtc?: string | null, anchorKey?: string): number {
   const [nowMs, setNowMs] = useState(() => Date.now())
   useEffect(() => {
@@ -343,24 +330,6 @@ const PhaseClockText = memo(function PhaseClockText({
   const nowMs = useClockNowMs(running, session.sessionActiveSinceUtc, anchorKey)
   const formatted = formatPhaseClock(computePhaseElapsedSeconds(session, nowMs))
   return <>{compact ? formatted.replace(/^0(\d:)/, '$1') : formatted}</>
-})
-
-const SessionClockText = memo(function SessionClockText({
-  session,
-  fallbackLabel = '',
-}: {
-  session?: SessionClockAnchor
-  fallbackLabel?: string
-}) {
-  const running = session?.sessionClockRunning === true && !!session.sessionActiveSinceUtc
-  const anchorKey = `${session?.sessionElapsedBaseSeconds ?? ''}|${session?.state ?? ''}`
-  const nowMs = useClockNowMs(running, session?.sessionActiveSinceUtc, anchorKey)
-  if (!session) return <>{fallbackLabel}</>
-  if (!session.hasSession || session.state === 'Prepared') return null
-  if (session.sessionElapsedBaseSeconds === undefined) {
-    return <>{session.label || fallbackLabel}</>
-  }
-  return <>{formatSessionClock(computeSessionElapsedSeconds(session, nowMs))}</>
 })
 
 type HostModelPickerProps = {
@@ -548,11 +517,6 @@ function submittedSeat(index: number) {
   return ['壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖', '拾'][index] ?? String(index + 1)
 }
 
-function financialSeatNumber(name: string) {
-  const numeral = name.match(/[一二三四五六]/)?.[0]
-  return ({ '一': '壹', '二': '贰', '三': '叁', '四': '肆', '五': '伍', '六': '陆' } as Record<string, string>)[numeral ?? ''] ?? '·'
-}
-
 function hasExclusiveCardsToGrant(tablet: PcShellSnapshot['tablet']): boolean {
   return (tablet?.roles ?? []).some(role => (role.cards?.length ?? 0) > 0)
 }
@@ -581,36 +545,6 @@ function ActionButton({ action, run, variant = 'outline', size = 'default', clas
     >
       {action.label}
     </Button>
-  )
-}
-
-function HoldActionButton({ action, run, variant = 'outline', size = 'default', tone = 'warning', className, testId }: {
-  action: PcAction
-  run: Run
-  variant?: 'default' | 'outline' | 'ghost' | 'secondary'
-  size?: 'default' | 'sm' | 'lg'
-  tone?: 'brass' | 'warning'
-  className?: string
-  testId?: string
-}) {
-  const { isPending, runLocked } = usePendingActions()
-  if (!isEmptyCommand(action.command)) return null
-  const cmd = action.command
-  const pending = isPending(cmd)
-  return (
-    <HoldButton
-      variant={variant}
-      size={size}
-      tone={tone}
-      durationMs={REVERT_HOLD_MS}
-      className={className}
-      data-testid={testId}
-      disabled={!action.enabled || pending}
-      aria-busy={pending || undefined}
-      onHoldComplete={() => runLocked(cmd, () => run({ command: cmd, payload: {} }))}
-    >
-      {action.label}
-    </HoldButton>
   )
 }
 
@@ -657,832 +591,6 @@ function isClaudeOrGptModel(m: PcShellSnapshot['setup']['models'][number]): bool
   return /claude|opus|sonnet|haiku|gpt/i.test(`${m.label} ${m.id} ${m.provider}`)
 }
 
-const PhaseTimeline = memo(function PhaseTimeline({ stage = false, v3CatalogOnly = false, catalogOpen, onCatalogOpenChange, stageGuidance, phases, advanceAction, revertAction, completeAction, checkpointGateBlocked = false, run, revealMode = false, revealActive = false, revealRecapVisible = false, revealNodeCount = 0, launchDraw = false }: {
-  stage?: boolean
-  v3CatalogOnly?: boolean
-  catalogOpen?: boolean
-  onCatalogOpenChange?: (open: boolean) => void
-  phases: PcShellSnapshot['session']['phases']
-  stageGuidance?: string
-  advanceAction?: PcAction
-  revertAction?: PcAction
-  completeAction?: PcAction
-  checkpointGateBlocked?: boolean
-  run: Run
-  revealMode?: boolean
-  revealActive?: boolean
-  revealRecapVisible?: boolean
-  revealNodeCount?: number
-  launchDraw?: boolean
-}) {
-  const [internalIndexOpen, setInternalIndexOpen] = useState(false)
-  const indexOpen = catalogOpen !== undefined ? catalogOpen : internalIndexOpen
-  const setIndexOpen = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
-    const resolved = typeof next === 'function' ? next(indexOpen) : next
-    if (onCatalogOpenChange) onCatalogOpenChange(resolved)
-    else setInternalIndexOpen(resolved)
-  }, [indexOpen, onCatalogOpenChange])
-  const [confirmRevertOpen, setConfirmRevertOpen] = useState(false)
-  const [confirmOverrideOpen, setConfirmOverrideOpen] = useState(false)
-  const [advancePending, setAdvancePending] = useState(false)
-  const [revertComplete, setRevertComplete] = useState(false)
-  const [revertClosing, setRevertClosing] = useState(false)
-  const revertTimer = useRef<number | null>(null)
-  // 退回是破坏性操作：入口是「在流程节点上按住 0.9 秒」，阈值是交互参数（spec 无此项）。
-  const [revertHoldProgress, setRevertHoldProgress] = useState(0)
-  const revertHoldTimer = useRef<number | null>(null)
-  const revertHoldRaf = useRef<number | null>(null)
-  const revertHoldStart = useRef(0)
-  const revertHoldFired = useRef(false)
-  const [requestedGroup, setRequestedGroup] = useState<number | null>(null)
-  const [jumpTarget, setJumpTarget] = useState<{ phase: PcShellSnapshot['session']['phases'][number]; act: string; left: number; top: number } | null>(null)
-  const [hoveredTip, setHoveredTip] = useState<{ phase: PcShellSnapshot['session']['phases'][number]; act: string; tip: string; left: number; top: number } | null>(null)
-  const directoryId = useId()
-  const directoryRef = useRef<HTMLDivElement>(null)
-  const jumpConfirmRef = useRef<HTMLDivElement>(null)
-  const jumpCancelRef = useRef<HTMLButtonElement>(null)
-  const lastJumpTriggerRef = useRef<HTMLButtonElement | null>(null)
-  const indexTrigger = useRef<HTMLButtonElement>(null)
-  const skipIndexFocusReturnRef = useRef(false)
-  const groups = useMemo(() => buildHostPhaseGroups(phases), [phases])
-  const currentIndex = phases.findIndex(phase => phase.isCurrent)
-  const current = phases[currentIndex]
-  const previous = phases[currentIndex - 1]
-  const next = current ? phases[currentIndex + 1] : undefined
-  const completed = current ? currentIndex + 1 : phases.filter(phase => phase.isPast).length
-  const advanceCommand = advanceAction?.command
-  const nextLabel = advanceAction?.label || (next ? `进入 · ${next.title}` : completed === phases.length ? '已是最后一环' : '等待推进')
-  const nodeProgressIndex = currentIndex >= 0 ? currentIndex : Math.min(completed, Math.max(0, phases.length - 1))
-
-  useEffect(() => {
-    if (indexOpen && requestedGroup !== null) {
-      directoryRef.current?.querySelector(`[data-group-start="${requestedGroup}"]`)?.scrollIntoView?.({ block: 'nearest' })
-    }
-  }, [indexOpen, requestedGroup])
-  useEffect(() => {
-    if (!indexOpen) {
-      setHoveredTip(null)
-      setJumpTarget(null)
-    }
-  }, [indexOpen])
-  useEffect(() => {
-    if (stage || !indexOpen || jumpTarget) return
-    const onPointerDown = (event: globalThis.PointerEvent) => {
-      if (confirmRevertOpen) return
-      const target = event.target as Node | null
-      if (directoryRef.current?.contains(target)) return
-      if (indexTrigger.current?.contains(target)) return
-      if (target instanceof Element && target.closest('.fy-step-index, .fy-rail-act, .dg .rail .node')) return
-      const hadFocusInside = Boolean(directoryRef.current?.contains(document.activeElement))
-      setIndexOpen(false)
-      setJumpTarget(null)
-      setHoveredTip(null)
-      if (hadFocusInside && !(target instanceof Element && target.closest('button, a, input, textarea, select, [tabindex]'))) {
-        indexTrigger.current?.focus()
-      }
-    }
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape' || confirmRevertOpen || event.defaultPrevented) return
-      event.preventDefault()
-      setIndexOpen(false)
-      setHoveredTip(null)
-      indexTrigger.current?.focus()
-    }
-    window.addEventListener('pointerdown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }, [stage, indexOpen, jumpTarget, confirmRevertOpen, setIndexOpen])
-  useEffect(() => () => {
-    if (revertTimer.current !== null) window.clearTimeout(revertTimer.current)
-    if (revertHoldTimer.current !== null) window.clearTimeout(revertHoldTimer.current)
-    if (revertHoldRaf.current !== null) window.cancelAnimationFrame(revertHoldRaf.current)
-  }, [])
-
-  const cancelRevertHold = useCallback(() => {
-    if (revertHoldTimer.current !== null) { window.clearTimeout(revertHoldTimer.current); revertHoldTimer.current = null }
-    if (revertHoldRaf.current !== null) { window.cancelAnimationFrame(revertHoldRaf.current); revertHoldRaf.current = null }
-    setRevertHoldProgress(0)
-  }, [])
-
-  const closeRevert = useCallback(() => {
-    if (revertTimer.current !== null) window.clearTimeout(revertTimer.current)
-    revertTimer.current = null
-    revertHoldFired.current = false
-    setConfirmRevertOpen(false)
-    setRevertClosing(false)
-  }, [])
-
-  useEffect(() => {
-    if ((!previous || !revertAction?.enabled) && confirmRevertOpen) {
-      closeRevert()
-    }
-    if (!previous || !revertAction?.enabled) {
-      revertHoldFired.current = false
-      cancelRevertHold()
-    }
-  }, [previous, revertAction?.enabled, confirmRevertOpen, closeRevert, cancelRevertHold])
-
-  useEffect(() => {
-    setJumpTarget(null)
-    setHoveredTip(null)
-    revertHoldFired.current = false
-  }, [currentIndex])
-
-  function beginRevertHold() {
-    if (!revertAction?.enabled || !previous || confirmRevertOpen) return
-    if (revertHoldTimer.current !== null) return
-    setRevertComplete(false)
-    setRevertClosing(false)
-    revertHoldStart.current = window.performance.now()
-    playUiSound('down')
-    const tick = () => {
-      const ratio = Math.min(1, (window.performance.now() - revertHoldStart.current) / REVERT_HOLD_MS)
-      setRevertHoldProgress(ratio)
-      if (ratio < 1) revertHoldRaf.current = window.requestAnimationFrame(tick)
-    }
-    revertHoldRaf.current = window.requestAnimationFrame(tick)
-    revertHoldTimer.current = window.setTimeout(() => {
-      revertHoldTimer.current = null
-      if (revertHoldRaf.current !== null) { window.cancelAnimationFrame(revertHoldRaf.current); revertHoldRaf.current = null }
-      revertHoldFired.current = true
-      setRevertHoldProgress(0)
-      setConfirmRevertOpen(true)
-      playUiSound('land')
-    }, REVERT_HOLD_MS)
-  }
-
-  const revertHoldKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== ' ' && event.key !== 'Enter') return
-    if (event.repeat) return
-    beginRevertHold()
-  }
-  const revertHoldKeyUp = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== ' ' && event.key !== 'Enter') return
-    if (revertHoldTimer.current !== null && !revertHoldFired.current) cancelRevertHold()
-    if (revertHoldFired.current) {
-      window.setTimeout(() => { revertHoldFired.current = false }, 0)
-    }
-  }
-
-  function phaseTipText(_phaseNumber: number, title: string) {
-    if (stage) {
-      const phase=phases.find(x=>x.number===_phaseNumber)
-      if (phase?.isCurrent && stageGuidance?.trim()) return stageGuidance
-      return phase?.status || (phase?.isPast?'已结束':phase?.isCurrent?'进行中':'未开始')
-    }
-    return `${title}阶段，所有平板同步推进`
-  }
-
-  function relativeBox(button: HTMLButtonElement) {
-    const dir = directoryRef.current
-    if (!dir) return { left: 18, top: 44, width: 1104, height: 408 }
-    const dr = dir.getBoundingClientRect()
-    const br = button.getBoundingClientRect()
-    const w = dir.offsetWidth || dr.width || 1104
-    const h = Math.max(dir.offsetHeight || dr.height || 408, dir.scrollHeight || 0)
-    return {
-      left: br.left - dr.left,
-      top: br.top - dr.top + dir.scrollTop,
-      bottom: br.bottom - dr.top + dir.scrollTop,
-      width: w,
-      height: h,
-    }
-  }
-
-  function showTip(button: HTMLButtonElement, phase: PcShellSnapshot['session']['phases'][number], act: string, tip: string) {
-    const pos = relativeBox(button)
-    const left = Math.min(pos.width - 252, Math.max(16, pos.left))
-    const top = Math.max(12, pos.top - 64)
-    setHoveredTip({ phase, act, tip, left, top })
-  }
-
-  function openJump(button: HTMLButtonElement, phase: PcShellSnapshot['session']['phases'][number], act: string) {
-    setHoveredTip(null)
-    lastJumpTriggerRef.current = button
-    const pos = relativeBox(button)
-    const left = Math.min(pos.width - 290, Math.max(18, pos.left - 12))
-    const top = Math.min(pos.height - 134, Math.max(44, (pos.bottom ?? pos.top + 28) + 6))
-    setJumpTarget({ phase, act, left, top })
-  }
-
-  const [launchDrawn, setLaunchDrawn] = useState(false)
-  const [drawnCount, setDrawnCount] = useState(0)
-  const phaseCount = phases.length
-  useEffect(() => {
-    if (!launchDraw) {
-      setLaunchDrawn(false)
-      setDrawnCount(0)
-      return
-    }
-    const raf = window.requestAnimationFrame(() => setLaunchDrawn(true))
-    const timers = Array.from({ length: phaseCount }, (_, i) => window.setTimeout(() => setDrawnCount(c => Math.max(c, i + 1)), i * 95))
-    return () => {
-      window.cancelAnimationFrame(raf)
-      timers.forEach(t => window.clearTimeout(t))
-    }
-  }, [launchDraw, phaseCount])
-
-  useEffect(() => {
-    if (!checkpointGateBlocked) {
-      setConfirmOverrideOpen(false)
-    }
-  }, [checkpointGateBlocked, currentIndex])
-
-  if (!phases.length) return null
-
-  const isCheckpointGateBlocked = checkpointGateBlocked && advanceCommand === 'session.advance' && !advanceAction?.enabled
-
-  const handleConfirmOverride = () => {
-    if (advancePending) return
-    setConfirmOverrideOpen(false)
-    setAdvancePending(true)
-    void run({ command: 'session.advance', payload: { overrideCheckpointGate: true } }).finally(() => setAdvancePending(false))
-  }
-
-  const overrideDialog = confirmOverrideOpen && isCheckpointGateBlocked ? (
-    <Dialog open onOpenChange={open => { if (!open) setConfirmOverrideOpen(false) }}>
-      <DialogContent className="fy-revert-dialog fy-override-dialog" data-testid="checkpoint-override-dialog" showCloseButton={false}>
-        <DialogTitle data-testid="checkpoint-override-title">强制推进到下一环</DialogTitle>
-        <DialogDescription className="fy-revert-description" data-testid="checkpoint-override-desc">
-          当前环节仍有必要推理节点未达标。确认后将跳过节点门禁并直接进入{next ? `「${phaseDisplayTitle(next.title)}」` : '下一环'}。
-        </DialogDescription>
-        <div className="fy-revert-acts">
-          <DialogClose asChild>
-            <Button variant="outline" size="sm" data-testid="checkpoint-override-cancel" onClick={() => setConfirmOverrideOpen(false)}>取消</Button>
-          </DialogClose>
-          <Button variant="default" size="sm" data-testid="checkpoint-override-confirm" disabled={advancePending} onClick={handleConfirmOverride}>
-            确认强行推进
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  ) : null
-
-  const handleConfirmRevert = () => {
-    setRevertComplete(true)
-    return run({ command: 'session.revert', payload: {} }).then(success => {
-      if (!success) {
-        setRevertComplete(false)
-        return false
-      }
-      revertTimer.current = window.setTimeout(() => {
-        setRevertClosing(true)
-        revertTimer.current = window.setTimeout(closeRevert, 300)
-      }, 450)
-      return true
-    }, () => {
-      setRevertComplete(false)
-      return false
-    })
-  }
-
-  const revertDialog = confirmRevertOpen && previous ? (
-    <Dialog open onOpenChange={open => { if (!open) closeRevert() }}>
-      <DialogContent className={'fy-revert-dialog' + (revertClosing ? ' is-out' : '')} showCloseButton={false}>
-        <DialogTitle data-testid="revert-title">退回上一环</DialogTitle>
-        <div className="fy-revert-route" data-testid="revert-route" role="group" aria-label="流程变化">
-          <span className="from" data-testid="revert-route-from">{current?.title}</span><i aria-hidden="true"/><span className="to" data-testid="revert-route-to">{previous.title}</span>
-        </div>
-        <DialogDescription className="fy-revert-description" data-testid="revert-hint">所有平板一起切回</DialogDescription>
-        <div className="fy-revert-acts">
-          <DialogClose asChild>
-            <Button variant="outline" size="sm" data-testid="revert-cancel" onClick={closeRevert}>取消</Button>
-          </DialogClose>
-          <HoldButton className="fy-revert-hold" data-testid="revert-hold" tone="warning" size="sm" durationMs={REVERT_HOLD_MS} onHoldComplete={handleConfirmRevert}>
-            {revertComplete ? '已退回' : '按住退回'}
-          </HoldButton>
-        </div>
-      </DialogContent>
-    </Dialog>
-  ) : null
-
-  if (stage) return (
-    <>
-      {v3CatalogOnly ? null : revealActive ? <>
-        <div className="rc0" role="group" aria-label="复盘环节" aria-hidden={!revealRecapVisible}
-          inert={!revealRecapVisible} data-testid="truth-recap">
-          {groups.map(({label,start,end}) => (
-            <button type="button" key={start}
-              className={currentIndex>=start && currentIndex<end || (currentIndex<0 && end===phases.length) ? 'on' : ''}
-              aria-label={'回顾环节 '+label+'，第 '+(start+1)+' 至 '+end+' 环'}
-              data-lit={String(start<revealNodeCount)} aria-expanded={indexOpen && requestedGroup===start}
-              aria-controls={directoryId} onClick={event=>{
-                indexTrigger.current=event.currentTarget
-                setRequestedGroup(start)
-                setIndexOpen(true)
-              }}>{label}</button>
-          ))}
-        </div>
-        {completeAction && <HoldActionButton action={{...completeAction, enabled:completeAction.enabled && revealRecapVisible}}
-          run={run} className="cta go1" testId="end-cta"/>}
-      </> : <>
-      <button className="now" type="button" data-testid="catalog-pill" aria-expanded={indexOpen}
-        aria-controls={directoryId} ref={indexTrigger}
-        onPointerDown={beginRevertHold} onPointerCancel={cancelRevertHold}
-        onPointerLeave={cancelRevertHold} onPointerUp={cancelRevertHold}
-        onKeyDown={revertHoldKeyDown} onKeyUp={revertHoldKeyUp} onBlur={cancelRevertHold}
-        onClick={() => {
-          if (revertHoldFired.current || confirmRevertOpen) return
-          setIndexOpen(open => !open)
-        }}>
-        <b>{toCnNum(current?.number ?? completed)}</b>{current ? phaseDisplayTitle(current.title) : '流程'}
-        <span className="sr-only"> · 看全部环节</span>
-      </button>
-      <div className="adv">
-          {revertAction && previous && (
-            <button
-              type="button"
-              className="ib"
-              data-testid="flow-revert-btn"
-              disabled={!revertAction.enabled}
-              aria-label={`退回上一环（${previous.title}）`}
-              title={`退回上一环：${previous.title}`}
-              onClick={() => {
-                skipIndexFocusReturnRef.current = true
-                setIndexOpen(false)
-                setJumpTarget(null)
-                setHoveredTip(null)
-                setRevertComplete(false)
-                setRevertClosing(false)
-                setConfirmRevertOpen(true)
-              }}
-            >
-              <V2Icon name="back" />
-            </button>
-          )}
-        <p>
-          {next ? phaseDisplayTitle(next.title) : nextLabel}
-          {isCheckpointGateBlocked && (
-            <span className="adv-gate-note" data-testid="checkpoint-gate-blocked-note" role="status">
-              必要节点未达标 · 点击确认强行推进
-            </span>
-          )}
-        </p>
-        <HostDial key={currentIndex} phases={phases} advanceAction={advanceAction}
-          checkpointGateBlocked={isCheckpointGateBlocked}
-          blocked={advancePending || confirmRevertOpen || confirmOverrideOpen || !advanceCommand || !isEmptyCommand(advanceCommand)}
-          onAdvance={() => {
-            if (advancePending || !advanceCommand || !isEmptyCommand(advanceCommand)) return
-            skipIndexFocusReturnRef.current = true
-            setIndexOpen(false)
-            setJumpTarget(null)
-            setHoveredTip(null)
-            if (isCheckpointGateBlocked) {
-              setConfirmOverrideOpen(true)
-              return
-            }
-            setAdvancePending(true)
-            void run({ command: advanceCommand, payload: {} }).finally(() => setAdvancePending(false))
-          }} />
-      </div>
-      </>}
-      {overrideDialog}
-      <Dialog
-        modal={false}
-        open={indexOpen}
-        onOpenChange={open => {
-          if (!open) {
-            setIndexOpen(false)
-            setJumpTarget(null)
-            setHoveredTip(null)
-            if (!skipIndexFocusReturnRef.current) {
-              ;(indexTrigger.current ?? document.querySelector<HTMLButtonElement>('[data-testid="v3-host"] button.trk'))?.focus()
-            }
-          }
-        }}
-      >
-        {indexOpen && (
-          <DialogContent
-            unstyled
-            hideOverlay
-            showCloseButton={false}
-            className="cat"
-            style={v3CatalogOnly ? { position: 'fixed', top: '8vh', left: '50%', transform: 'translateX(-50%)', width: 'min(760px, 92vw)', maxHeight: '76vh', overflowY: 'auto', zIndex: 60, padding: '20px 24px', borderRadius: 20, background: 'var(--panel, #1e2a25)', color: 'var(--ink, #eceee6)', boxShadow: '0 24px 60px rgba(0,0,0,.45)' } : undefined}
-            aria-label="全部环节目录"
-            aria-describedby={undefined}
-            ref={directoryRef}
-            id={directoryId}
-            data-testid="catalog"
-            onClick={event => {
-              if (event.target === event.currentTarget) {
-                setIndexOpen(false)
-                setJumpTarget(null)
-                setHoveredTip(null)
-                ;(indexTrigger.current ?? document.querySelector<HTMLButtonElement>('[data-testid="v3-host"] button.trk'))?.focus()
-              }
-            }}
-            onEscapeKeyDown={event => {
-              if (jumpTarget) event.preventDefault()
-            }}
-            onCloseAutoFocus={event => {
-              event.preventDefault()
-              if (skipIndexFocusReturnRef.current) {
-                skipIndexFocusReturnRef.current = false
-                return
-              }
-              ;(indexTrigger.current ?? document.querySelector<HTMLButtonElement>('[data-testid="v3-host"] button.trk'))?.focus()
-            }}
-          >
-            <DialogTitle className="sr-only">全部环节目录</DialogTitle>
-            <button
-              type="button"
-              className="ib"
-              aria-label="收起目录"
-              style={v3CatalogOnly ? { minWidth: 32, minHeight: 32, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-end' } : undefined}
-              onClick={() => { setIndexOpen(false); setJumpTarget(null); setHoveredTip(null); (indexTrigger.current ?? document.querySelector<HTMLButtonElement>('[data-testid="v3-host"] button.trk'))?.focus() }}
-            >
-              {v3CatalogOnly ? <X size={16} aria-hidden="true" /> : <V2Icon name="x" />}
-            </button>
-            {v3CatalogOnly && revertAction && previous && (
-              <button
-                type="button"
-                className="tx"
-                data-testid="flow-revert-btn"
-                disabled={!revertAction.enabled}
-                aria-label={`退回上一环（${previous.title}）`}
-                title={`退回上一环：${previous.title}`}
-                onClick={() => {
-                  skipIndexFocusReturnRef.current = true
-                  setIndexOpen(false)
-                  setJumpTarget(null)
-                  setHoveredTip(null)
-                  setRevertComplete(false)
-                  setRevertClosing(false)
-                  setConfirmRevertOpen(true)
-                }}
-              >
-                <V2Icon name="back" />
-                <span>退回上一环（{phaseDisplayTitle(previous.title)}）</span>
-              </button>
-            )}
-            <div className="cl" style={v3CatalogOnly ? { display: 'flex', flexDirection: 'column', gap: 12 } : undefined}>
-              {groups.map(({ label, start, end }) =>
-                <div key={start} data-group-start={start} className={currentIndex >= start && currentIndex < end ? 'now0' : ''} style={v3CatalogOnly ? { display: 'flex', flexDirection: 'column', gap: 4 } : undefined}>
-                  <h3>{label} {end-start}</h3>
-                  {phases.slice(start,end).map(phase => {
-                    const title = phaseDisplayTitle(phase.title)
-                    const tip = phaseTipText(phase.number, title)
-                    return <button type="button" key={phase.number}
-                      className={phase.isCurrent ? 'n' : phase.isPast ? 'p' : ''}
-                      style={v3CatalogOnly ? { display: 'flex', alignItems: 'center', gap: 8, width: '100%', textAlign: 'left', padding: '6px 10px' } : undefined}
-                      data-testid="phase-directory-item" aria-current={phase.isCurrent ? 'step' : undefined}
-                        data-tip={tip}
-                        aria-label={`第 ${phase.number} 环，${title}`}
-                        aria-haspopup="dialog"
-                        onMouseEnter={event => showTip(event.currentTarget, phase, label, tip)}
-                        onMouseLeave={() => setHoveredTip(cur => (cur?.phase.number === phase.number ? null : cur))}
-                        onFocus={event => showTip(event.currentTarget, phase, label, tip)}
-                        onBlur={() => setHoveredTip(cur => (cur?.phase.number === phase.number ? null : cur))}
-                        onClick={event => openJump(event.currentTarget, phase, label)}
-                      >
-                        <em>{toCnNum(phase.number)}</em><span>{title}</span>
-                      </button>
-                  })}
-                </div>)}
-            </div>
-            {!jumpTarget && (
-              <div className="dt0" data-testid="catalog-tip" role="status">
-                <b>{hoveredTip?.phase.title ?? current?.title}</b>{hoveredTip?.tip ?? (stageGuidance || current?.status)}
-              </div>
-            )}
-            <Dialog
-              open={Boolean(jumpTarget)}
-              onOpenChange={open => {
-                if (!open) {
-                  setJumpTarget(null)
-                  lastJumpTriggerRef.current?.focus()
-                }
-              }}
-            >
-              {jumpTarget && (
-                <DialogContent
-                  ref={jumpConfirmRef}
-                  unstyled
-                  hideOverlay
-                  showCloseButton={false}
-                  aria-modal="true"
-                  container={directoryRef.current}
-                  className="dt0"
-                  aria-label={`第 ${jumpTarget.phase.number} 环详情`}
-                  aria-describedby={undefined}
-                  data-testid="catalog-jump"
-                  onOpenAutoFocus={event => {
-                    event.preventDefault()
-                    jumpCancelRef.current?.focus()
-                  }}
-                  onCloseAutoFocus={event => {
-                    event.preventDefault()
-                    lastJumpTriggerRef.current?.focus()
-                  }}
-                >
-                  <DialogTitle asChild>
-                    <strong data-testid="catalog-jump-title">{`${jumpTarget.act ? `${jumpTarget.act} · ` : ''}第 ${String(jumpTarget.phase.number).padStart(2, '0')} 环 · ${phaseDisplayTitle(jumpTarget.phase.title)}`}</strong>
-                  </DialogTitle>
-                  <p data-testid="catalog-jump-hint">{`${phaseTipText(jumpTarget.phase.number, phaseDisplayTitle(jumpTarget.phase.title))}。按流程顺序推进，仅支持预览`}</p>
-                  <div>
-                    <button
-                      ref={jumpCancelRef}
-                      type="button"
-                      className="p3-jump-cancel"
-                      data-testid="catalog-jump-cancel"
-                      onClick={() => { setJumpTarget(null); lastJumpTriggerRef.current?.focus() }}
-                    >
-                      关闭
-                    </button>
-                  </div>
-                </DialogContent>
-              )}
-            </Dialog>
-          </DialogContent>
-        )}
-      </Dialog>
-      {revertDialog}
-    </>
-  )
-  return (
-    <>
-    <nav className={'fy-timeline flow' + (revealActive ? ' is-reveal' : '') + (!revealActive && phases.length <= 8 ? ' is-node-rail' : '') + (indexOpen ? ' is-directory-open' : '') + (launchDraw ? ' is-launch-draw' : '') + (launchDrawn ? ' is-launch-drawn' : '')} aria-label="流程章节">
-      {!revealActive && phases.length <= 8 ? (
-        <div className="rail" role="group" aria-label="本局流程" data-testid="flow-rail">
-          <div className="ln"><i style={{ '--w': `${phases.length <= 1 ? 100 : (nodeProgressIndex / (phases.length - 1)) * 100}%`, width: `${phases.length <= 1 ? 100 : (nodeProgressIndex / (phases.length - 1)) * 100}%` } as CSSProperties} /></div>
-          {phases.map((phase, index) => {
-            const group = groups.find(item => index >= item.start && index < item.end)
-            const left = phases.length <= 1 ? '6px' : `calc(6px + (100% - 12px) * ${index / (phases.length - 1)})`
-            const canHoldRevert = phase.isCurrent && !!previous && !!revertAction?.enabled
-            return (
-              <button
-                key={phase.number}
-                type="button"
-                ref={phase.isCurrent ? indexTrigger : undefined}
-                className={'node' + (phase.isPast ? ' done' : '') + (phase.isCurrent ? ' cur' : '') + (index < drawnCount ? ' drawn' : '') + (canHoldRevert && revertHoldProgress > 0 ? ' is-holding' : '')}
-                aria-current={phase.isCurrent ? 'step' : undefined}
-                data-testid={phase.isCurrent ? 'flow-node-current' : undefined}
-                aria-expanded={phase.isCurrent ? indexOpen : undefined}
-                aria-controls={indexOpen ? directoryId : undefined}
-                aria-label={canHoldRevert ? `第 ${phase.number} 环：${phase.title}（按住 0.9 秒退回上一环）` : `第 ${phase.number} 环：${phase.title}`}
-                style={{ left, '--p3-delay': `${index * 95}ms`, '--p3-hold': revertHoldProgress } as CSSProperties}
-                onPointerDown={canHoldRevert ? beginRevertHold : undefined}
-                onPointerUp={canHoldRevert ? cancelRevertHold : undefined}
-                onPointerLeave={canHoldRevert ? cancelRevertHold : undefined}
-                onPointerCancel={canHoldRevert ? cancelRevertHold : undefined}
-                onKeyDown={canHoldRevert ? revertHoldKeyDown : undefined}
-                onKeyUp={canHoldRevert ? revertHoldKeyUp : undefined}
-                onBlur={canHoldRevert ? cancelRevertHold : undefined}
-                onClick={() => {
-                  if (revertHoldFired.current) { revertHoldFired.current = false; return }
-                  setRequestedGroup(group?.start ?? 0)
-                  setIndexOpen(open => !open)
-                }}
-              >
-                <b aria-hidden="true" />
-                <span>{phase.title}</span>
-              </button>
-            )
-          })}
-        </div>
-      ) : !revealActive ? (
-        <div className="fy-phase-rail" data-testid="flow-rail">
-          {groups.map(({ label, start, end }) => {
-            const length = end - start
-            const progress = Math.max(0, Math.min(length, completed - start))
-            const active = currentIndex >= start && currentIndex < end
-            const canHoldRevert = active && !!previous && !!revertAction?.enabled
-            return (
-              <button type="button" className={'fy-rail-act' + (active ? ' is-active' : '') + (canHoldRevert && revertHoldProgress > 0 ? ' is-holding' : '')}
-                key={start} style={{ flexGrow: Math.max(length, 3), '--p3-hold': revertHoldProgress } as CSSProperties}
-                aria-controls={indexOpen ? directoryId : undefined}
-                aria-label={canHoldRevert ? `${label}（按住 0.9 秒退回上一环）` : label}
-                onPointerDown={canHoldRevert ? beginRevertHold : undefined}
-                onPointerUp={canHoldRevert ? cancelRevertHold : undefined}
-                onPointerLeave={canHoldRevert ? cancelRevertHold : undefined}
-                onPointerCancel={canHoldRevert ? cancelRevertHold : undefined}
-                onKeyDown={canHoldRevert ? revertHoldKeyDown : undefined}
-                onKeyUp={canHoldRevert ? revertHoldKeyUp : undefined}
-                onBlur={canHoldRevert ? cancelRevertHold : undefined}
-                onClick={() => {
-                  if (revertHoldFired.current) { revertHoldFired.current = false; return }
-                  setRequestedGroup(start)
-                  setIndexOpen(true)
-                }}>
-                <span className="fy-rail-label"><span>{active && <b className="fy-rail-dot" aria-hidden="true" />}{label}</span><span>{active ? `${progress}/${length}` : length}</span></span>
-                <span className="fy-rail-track" data-testid="phase-rail-segment">
-                  <span style={{ width: `${progress / length * 100}%` }} />
-                </span>
-              </button>
-            )
-          })}
-        </div>
-      ) : null}
-      {!revealActive && (
-        <div className="fy-step-bar">
-          <span className="fy-step-prev" title={previous?.title}>
-            {previous ? previous.title : current ? '已是第一环' : ''}
-          </span>
-          <button type="button" ref={phases.length > 8 ? indexTrigger : undefined} className={'fy-step-index' + (phases.length > 10 ? ' is-catalog-pill' : '')} data-testid="catalog-pill" aria-expanded={indexOpen}
-            aria-controls={indexOpen ? directoryId : undefined}
-            onClick={() => {
-              setRequestedGroup(null)
-              setIndexOpen(open => !open)
-            }}>
-            {phases.length <= 10 && current && <i aria-hidden="true" />}
-            <span className="fy-step-title" title={current?.title}>{phases.length > 10 ? `目录 · ${completed} / ${phases.length}` : (current?.title ?? '全部环节')}</span>
-            {phases.length <= 10 && <span className="fy-step-count">{completed} / {phases.length} {indexOpen ? '▴' : '▾'}</span>}
-            <span className="sr-only">{indexOpen ? ' · 关闭全剧目录' : ' · 打开全剧目录'}</span>
-          </button>
-          {revertAction && previous && (
-            <button
-              type="button"
-              className="fy-step-revert ghost press"
-              data-testid="flow-revert-btn"
-              disabled={!revertAction.enabled}
-              aria-label={`退回上一环（${previous.title}）`}
-              title={`退回上一环：${previous.title}`}
-              onClick={() => {
-                setIndexOpen(false)
-                setJumpTarget(null)
-                setHoveredTip(null)
-                setRevertComplete(false)
-                setRevertClosing(false)
-                setConfirmRevertOpen(true)
-              }}
-            >
-              退回上一环
-            </button>
-          )}
-          <button type="button" className={'fy-step-next' + (isCheckpointGateBlocked ? ' is-gate-blocked' : '')}
-            data-testid="flow-cta"
-            data-checkpoint-blocked={isCheckpointGateBlocked ? 'true' : undefined}
-            aria-label={isCheckpointGateBlocked
-              ? '必要节点未达标 · 强行推进，点击确认'
-              : (advanceAction?.label ? (advanceAction.label.includes(nextLabel) ? advanceAction.label : `${nextLabel}，${advanceAction.label}`) : nextLabel)}
-            disabled={(!isCheckpointGateBlocked && !advanceAction?.enabled) || advancePending || !advanceCommand || !isEmptyCommand(advanceCommand)}
-            title={isCheckpointGateBlocked ? '必要推理节点未达标，点击确认强行推进' : (next?.title ?? advanceAction?.label)}
-            onClick={() => {
-              setIndexOpen(false)
-              setJumpTarget(null)
-              setHoveredTip(null)
-              if (isCheckpointGateBlocked) {
-                setConfirmOverrideOpen(true)
-                return
-              }
-              if (advanceCommand && isEmptyCommand(advanceCommand)) void run({ command: advanceCommand, payload: {} })
-            }}>
-            <svg className="house-dial" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
-              <circle cx="12" cy="12" r="10" opacity=".32" />
-              <circle cx="12" cy="12" r="10" pathLength={phases.length} strokeWidth="2" strokeDasharray={`${completed} ${phases.length}`} transform="rotate(-90 12 12)" />
-              <circle cx="12" cy="12" r="2" fill="currentColor" />
-            </svg>
-            <span className="fy-step-title">{isCheckpointGateBlocked ? '必要节点未达标 · 强行推进' : nextLabel}</span>
-          </button>
-          {overrideDialog}
-        </div>
-      )}
-      <div
-        className={'fy-phase-directory catalog' + (indexOpen ? ' open' : '')}
-        role="region"
-        aria-label="全部环节目录"
-        aria-hidden={!indexOpen || undefined}
-        id={directoryId}
-        ref={directoryRef}
-        tabIndex={indexOpen ? 0 : -1}
-        data-testid="catalog"
-      >
-        <div className="p3-directory-head">
-          <span>全剧目录<b>共 {groups.length} 幕 · {phases.length} 环</b></span>
-          <span>全剧流程预览</span>
-        </div>
-        <div className="cat-cols">
-        {groups.map(({ label, start, end }) => (
-          <section className="fy-directory-act cat-col" key={start} data-group-start={start}>
-            <h3><span>{label}</span><small>{end - start}</small></h3>
-            <ol className="fy-directory-items cat-list" start={start + 1}>
-              {phases.slice(start, end).map(phase => {
-                const title = phaseDisplayTitle(phase.title)
-                const tip = phaseTipText(phase.number, title)
-                return (
-                  <li key={phase.number} data-testid="phase-directory-item" aria-current={phase.isCurrent ? 'step' : undefined}
-                    className={phase.isPast ? 'is-past' : undefined}>
-                    <button
-                      type="button"
-                      className={'p3-directory-node cat-node' + (phase.isPast ? ' done' : '') + (phase.isCurrent ? ' cur' : '')}
-                      data-tip={tip}
-                      aria-label={`第 ${phase.number} 环，${title}`}
-                      aria-haspopup="dialog"
-                      tabIndex={indexOpen ? undefined : -1}
-                      onMouseEnter={event => showTip(event.currentTarget, phase, label, tip)}
-                      onMouseLeave={() => setHoveredTip(cur => (cur?.phase.number === phase.number ? null : cur))}
-                      onFocus={event => showTip(event.currentTarget, phase, label, tip)}
-                      onBlur={() => setHoveredTip(cur => (cur?.phase.number === phase.number ? null : cur))}
-                      onClick={event => openJump(event.currentTarget, phase, label)}
-                    >
-                      <b aria-hidden="true" />
-                      <span>{String(phase.number).padStart(2, '0')}</span>
-                      <span>{title}</span>
-                    </button>
-                  </li>
-                )
-              })}
-            </ol>
-          </section>
-        ))}
-        </div>
-        <div
-          className={'p3-directory-tip' + (hoveredTip ? ' is-show' : '')}
-          data-testid="catalog-tip"
-          style={hoveredTip ? { left: `${hoveredTip.left}px`, top: `${hoveredTip.top}px` } : undefined}
-          aria-hidden={!hoveredTip}
-        >
-          <small>{hoveredTip ? `${hoveredTip.act} · 第 ${String(hoveredTip.phase.number).padStart(2, '0')} 环` : ''}</small>
-          <div>{hoveredTip?.tip ?? ''}</div>
-        </div>
-        <Dialog
-          open={Boolean(jumpTarget)}
-          onOpenChange={open => {
-            if (!open) {
-              setJumpTarget(null)
-              lastJumpTriggerRef.current?.focus()
-            }
-          }}
-        >
-          {jumpTarget && (
-            <DialogContent
-              ref={jumpConfirmRef}
-              unstyled
-              hideOverlay
-              showCloseButton={false}
-              aria-modal="true"
-              container={directoryRef.current}
-              className="p3-jump-confirm show"
-              aria-label={`第 ${jumpTarget.phase.number} 环详情`}
-              aria-describedby={undefined}
-              data-testid="catalog-jump"
-              style={{ left: `${jumpTarget.left}px`, top: `${jumpTarget.top}px` }}
-              onOpenAutoFocus={event => {
-                event.preventDefault()
-                jumpCancelRef.current?.focus()
-              }}
-              onCloseAutoFocus={event => {
-                event.preventDefault()
-                lastJumpTriggerRef.current?.focus()
-              }}
-            >
-              <DialogTitle asChild>
-                <strong data-testid="catalog-jump-title">{`${jumpTarget.act ? `${jumpTarget.act} · ` : ''}第 ${String(jumpTarget.phase.number).padStart(2, '0')} 环 · ${phaseDisplayTitle(jumpTarget.phase.title)}`}</strong>
-              </DialogTitle>
-              <p data-testid="catalog-jump-hint">{`${phaseTipText(jumpTarget.phase.number, phaseDisplayTitle(jumpTarget.phase.title))}。按流程顺序推进，仅支持预览`}</p>
-              <div>
-                <button
-                  ref={jumpCancelRef}
-                  type="button"
-                  className="p3-jump-cancel"
-                  data-testid="catalog-jump-cancel"
-                  onClick={() => { setJumpTarget(null); lastJumpTriggerRef.current?.focus() }}
-                >
-                  关闭
-                </button>
-              </div>
-            </DialogContent>
-          )}
-        </Dialog>
-      </div>
-      {revertDialog}
-    </nav>
-    {revealMode && (
-      <>
-        <div className="recap fy-reveal-recap" role="group" aria-label="复盘环节" aria-hidden={!revealRecapVisible} inert={!revealRecapVisible} data-testid="truth-recap">
-          <div className="rail fy-reveal-rail">
-            <div className="ln"><i style={{ '--w': `${phases.length <= 1 ? 100 : (Math.max(0, revealNodeCount - 1) / (phases.length - 1)) * 100}%` } as CSSProperties} /></div>
-            {phases.map((phase, index) => {
-              const group = groups.find(item => index >= item.start && index < item.end)
-              return (
-                <button
-                  key={phase.number}
-                  type="button"
-                  className={'node fy-reveal-node' + (index < revealNodeCount ? ' done' : '')}
-                  title={phase.title}
-                  aria-label={`回顾环节 ${phase.number}：${phase.title}，${groups.length > 1 && group ? group.label + '，' : ''}${index < revealNodeCount ? '已点亮' : '等待点亮'}`}
-                  onClick={() => { setRequestedGroup(group?.start ?? 0); setIndexOpen(true) }}
-                >
-                  {groups.length > 1 && group?.start === index && <strong>{group.label}</strong>}
-                  <b aria-hidden="true" />
-                  <span>{phase.title}</span>
-                </button>
-              )
-            })}
-          </div>
-        </div>
-        {completeAction && (
-          <HoldActionButton action={{ ...completeAction, enabled: completeAction.enabled && revealRecapVisible }} run={run} variant="default" size="sm" className="fy-truth-end cta press end" testId="end-cta" />
-        )}
-      </>
-    )}
-    </>
-  )
-})
-
 type PrivateAudioProgressCue = { label: string; delivered: boolean; played: number; total: number }
 
 function parsePrivateAudioProgress(text: string): PrivateAudioProgressCue[] {
@@ -1498,221 +606,6 @@ function parsePrivateAudioProgress(text: string): PrivateAudioProgressCue[] {
   }, [])
 }
 
-function PrivateSubmissionCodes({ codes, reducedMotion }: { codes: { roleIndex: number; code: string }[]; reducedMotion: boolean }) {
-  const totalDigits = codes.reduce((total, item) => total + item.code.length, 0)
-  const codeKey = codes.map(item => `${item.roleIndex}:${item.code}`).join('|')
-  const [flippedCount, setFlippedCount] = useState(0)
-  useEffect(() => {
-    if (reducedMotion) {
-      setFlippedCount(totalDigits)
-      return
-    }
-    setFlippedCount(0)
-    const timers = Array.from({ length: totalDigits }, (_, index) => window.setTimeout(
-      () => setFlippedCount(current => Math.max(current, index + 1)),
-      160 + index * 55,
-    ))
-    return () => timers.forEach(window.clearTimeout)
-  }, [codeKey, reducedMotion, totalDigits])
-
-  let flatIndex = 0
-  return (
-    <div className="code-grid" data-testid="submission-passcodes">
-      {codes.map(item => (
-        <div key={item.roleIndex} className="code-item">
-          <span className="who-s">{submittedSeat(item.roleIndex)}</span>
-          <span className="dgs">
-            {[...item.code].map((digit, index) => {
-              const flip = flatIndex < flippedCount
-              flatIndex += 1
-              return <span key={index} className={'dg' + (flip ? ' flip' : '')} data-testid="passcode-digit"><i aria-hidden="true" /><b>{digit}</b></span>
-            })}
-          </span>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-function SubmissionProgressSection({
-  submissionProgress,
-  state,
-  reducedMotion,
-  run,
-  showHeading = true,
-}: {
-  submissionProgress: NonNullable<PcShellSnapshot['session']['submissionProgress']>
-  state: PcShellSnapshot
-  reducedMotion: boolean
-  run: Run
-  showHeading?: boolean
-}) {
-  const { isPending, fireLocked } = usePendingActions()
-  const [confirmPartialId, setConfirmPartialId] = useState<string | null>(null)
-  if (submissionProgress.length === 0) return null
-  const seatNameByRoleId = new Map((state.tablet?.seats ?? []).map(seat => [seat.roleId, seat.name]))
-  const canSessionReveal = !state.host.isBusy && state.host.canSend
-    && (state.session.state === 'Playing' || state.session.state === 'Paused')
-  return (
-    <>
-      {showHeading && <h5><span>私密提交</span><span>本环 {submissionProgress.length} 项</span></h5>}
-      <div className="priv-list" data-testid="submission-progress">
-        {submissionProgress.map(item => {
-          const seatStatuses = item.seatStatuses ?? []
-          const pendingSeats = seatStatuses.filter(s => !s.submitted)
-          const pendingNames = pendingSeats.map(s => seatNameByRoleId.get(s.roleId) || s.roleId || submittedSeat(s.roleIndex))
-          const isPartialConfirmOpen = confirmPartialId === item.submissionId && !item.revealed && !item.allCollected
-          const revealPendingKey = `session.reveal-submission:${item.submissionId}`
-          const showPartialRevealBtn = !item.revealed && !item.allCollected && item.submittedCount >= 1
-          return (
-          <section
-            key={item.submissionId}
-            className={'priv-row' + (item.revealed ? ' open' : '')}
-            role="group"
-            aria-label={`${item.title}，已提交 ${item.submittedCount} / ${item.requiredCount} 人`}
-          >
-            <div className="pr-hd">
-              <span className="pr-name">{item.title}</span>
-              <span className="house-count" aria-hidden="true">
-                {item.requiredCount > 0 && item.requiredCount <= 12 && (
-                  <span className="dots">
-                    {Array.from({ length: item.requiredCount }, (_, index) => (
-                      <i key={index} data-testid="submission-dot" className={index < item.submittedCount ? 'on' : undefined} />
-                    ))}
-                  </span>
-                )}
-                <span>{item.submittedCount} / {item.requiredCount}</span>
-              </span>
-              {item.allCollected || item.revealed ? (
-                <button
-                  type="button"
-                  className="rev-btn press"
-                  disabled={item.revealed || !canSessionReveal || isPending(revealPendingKey)}
-                  aria-busy={isPending(revealPendingKey) || undefined}
-                  onClick={() => {
-                    if (!item.revealed) {
-                      setConfirmPartialId(null)
-                      fireLocked(revealPendingKey, () =>
-                        run({ command: 'session.reveal-submission', payload: { submissionId: item.submissionId } }))
-                    }
-                  }}
-                >
-                  {item.revealed ? '已揭晓' : '揭晓'}
-                </button>
-              ) : showPartialRevealBtn ? (
-                <button
-                  type="button"
-                  className="rev-btn partial press"
-                  data-testid={`partial-reveal-trigger-${item.submissionId}`}
-                  aria-expanded={isPartialConfirmOpen}
-                  disabled={!canSessionReveal || isPending(revealPendingKey)}
-                  aria-busy={isPending(revealPendingKey) || undefined}
-                  onClick={() => setConfirmPartialId(prev => prev === item.submissionId ? null : item.submissionId)}
-                >
-                  部分揭晓
-                </button>
-              ) : null}
-            </div>
-            {seatStatuses.length > 0 && (
-              <div className="pr-seats" role="group" data-testid={`submission-seats-${item.submissionId}`} aria-label="各席提交状态">
-                {seatStatuses.map(seat => {
-                  const displayName = seatNameByRoleId.get(seat.roleId) || seat.roleId || submittedSeat(seat.roleIndex)
-                  return (
-                    <span
-                      key={`${seat.roleIndex}:${seat.roleId}`}
-                      className={'pr-seat-chip' + (seat.submitted ? ' is-done' : ' is-wait')}
-                      data-testid="submission-seat-status"
-                      data-submitted={String(seat.submitted)}
-                    >
-                      <span className="pr-seat-name">{displayName}</span>
-                      <span className="pr-seat-state">{seat.submitted ? '已交' : '待交'}</span>
-                    </span>
-                  )
-                })}
-              </div>
-            )}
-            {isPartialConfirmOpen && (
-              <div
-                className="pr-partial-confirm"
-                data-testid={`partial-reveal-confirm-${item.submissionId}`}
-                role="alertdialog"
-                aria-label="确认部分揭晓"
-              >
-                <p className="pr-partial-msg">
-                  {pendingNames.length > 0
-                    ? `尚有 ${pendingNames.join('、')} 未提交，确定直接揭晓已提交的 ${item.submittedCount} 份吗？`
-                    : `尚有 ${Math.max(0, item.requiredCount - item.submittedCount)} 人未提交，确定直接揭晓已提交的 ${item.submittedCount} 份吗？`}
-                </p>
-                <div className="pr-partial-actions">
-                  <button
-                    type="button"
-                    className="rev-btn press"
-                    data-testid={`partial-reveal-confirm-btn-${item.submissionId}`}
-                    disabled={!canSessionReveal || isPending(revealPendingKey)}
-                    aria-busy={isPending(revealPendingKey) || undefined}
-                    onClick={() => {
-                      setConfirmPartialId(null)
-                      fireLocked(revealPendingKey, () =>
-                        run({ command: 'session.reveal-submission', payload: { submissionId: item.submissionId, allowPartial: true } }))
-                    }}
-                  >
-                    确认部分揭晓
-                  </button>
-                  <button
-                    type="button"
-                    className="tx"
-                    data-testid={`partial-reveal-cancel-btn-${item.submissionId}`}
-                    onClick={() => setConfirmPartialId(null)}
-                  >
-                    再等等
-                  </button>
-                </div>
-              </div>
-            )}
-            <div className="pr-body">
-              {item.revealed && item.choiceResults && item.choiceResults.length > 0 && (
-                <div className="bars-res">
-                  {item.choiceResults.map(result => (
-                    <div key={result.label} className="br">
-                      <span>{result.label}</span>
-                      <div className="tr"><i style={{ '--w': `${Math.min(100, result.count / Math.max(1, item.requiredCount) * 100)}%` } as CSSProperties} /></div>
-                      <em>{result.count}</em>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {item.revealed && item.passcodes && item.passcodes.length > 0 && (
-                <PrivateSubmissionCodes codes={item.passcodes} reducedMotion={reducedMotion} />
-              )}
-              {item.revealed && item.textAnswers && item.textAnswers.length > 0 && (
-                <div className="fy-text-answers" data-testid="submission-text-answers">
-                  {item.textAnswers.map(answer => (
-                    <div key={answer.roleIndex}>
-                      <span className="who-s">{submittedSeat(answer.roleIndex)}</span>
-                      <p>{answer.answer}</p>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {item.revealed && item.choiceResults?.length === 0 && item.passcodes?.length === 0 && !item.textAnswers?.length && (
-                <p className="fy-submission-result" role="status">内容已揭晓</p>
-              )}
-            </div>
-          </section>
-          )
-        })}
-      </div>
-    </>
-  )
-}
-
-type PrivateAudioDrawer = {
-  seats: readonly PcSeat[]
-  portraits: readonly (string | undefined)[]
-  unavailable: ReadonlySet<string>
-  onImageError: (url: string) => void
-}
-
 function privateAudioRecipient(label: string, seats: readonly PcSeat[]) {
   // 旧快照可能把身份写作「角色ID（触发备注）」或「只给 角色ID 的录音」。
   // 只用名册确认身份；不显示触发备注，也不按音频顺序猜收件人。
@@ -1722,253 +615,6 @@ function privateAudioRecipient(label: string, seats: readonly PcSeat[]) {
   if (byId >= 0) return byId
   const byName = seats.map((seat, index) => seat.name === addressed ? index : -1).filter(index => index >= 0)
   return byName.length === 1 ? byName[0] : -1
-}
-
-function PrivateAudioSection({
-  privateAudio,
-  privateAudioAction,
-  run,
-  drawer,
-}: {
-  privateAudio: string
-  privateAudioAction?: PcAction
-  run: Run
-  drawer?: PrivateAudioDrawer
-}) {
-  const [privateAudioSending, setPrivateAudioSending] = useState(false)
-  const privateAudioTimersRef = useRef<number[]>([])
-  const previousDeliveredRef = useRef<boolean[] | null>(null)
-  const previousCountsRef = useRef<{ delivered: number; played: number } | null>(null)
-  const [privateAudioFlights, setPrivateAudioFlights] = useState<ReadonlySet<number>>(() => new Set())
-  const deliveredCountRef = useRef<HTMLElement | null>(null)
-  const playedCountRef = useRef<HTMLElement | null>(null)
-  // 设计稿 `all.src.html` L9589 `pop()` 的原文做法：移除 → 强制回流 → 重加，让 `p4NumPop` 重起。
-  function popRestart(el: HTMLElement | null) {
-    if (!el) return
-    el.classList.remove('pa-pulse')
-    void el.offsetWidth
-    el.classList.add('pa-pulse')
-  }
-  const privateAudioCues = parsePrivateAudioProgress(privateAudio)
-  const privateAudioDelivered = privateAudioCues.filter(cue => cue.delivered).length
-  const privateAudioPlayed = privateAudioCues.reduce((sum, cue) => sum + cue.played, 0)
-  const privateAudioTotal = privateAudioCues.reduce((sum, cue) => sum + cue.total, 0)
-  const privateAudioSent = privateAudioCues.length > 0
-    ? privateAudioCues.every(cue => cue.delivered)
-    : !!privateAudio && !privateAudioAction
-  const extraCues = privateAudioCues.length > 3
-  const netHeight = extraCues ? 34 + privateAudioCues.length * 38 : 146
-  const hostCenterY = Math.round(netHeight / 2)
-  const nodeY = (index: number) => extraCues
-    ? 24 + index * 38
-    : [25, 73, 121][index] ?? 73
-  const pathFor = (index: number) => {
-    if (!extraCues) {
-      return [
-        'M 51 73 C 106 73, 126 25, 181 25',
-        'M 51 73 L 181 73',
-        'M 51 73 C 106 73, 126 121, 181 121',
-      ][index] ?? 'M 51 73 L 181 73'
-    }
-    const y = nodeY(index)
-    return `M 51 ${hostCenterY} C 106 ${hostCenterY}, 126 ${y}, 181 ${y}`
-  }
-
-  useEffect(() => () => {
-    privateAudioTimersRef.current.forEach(window.clearTimeout)
-    privateAudioTimersRef.current = []
-  }, [])
-
-  useEffect(() => {
-    const cues = parsePrivateAudioProgress(privateAudio)
-    const delivered = cues.map(cue => cue.delivered)
-    const previous = previousDeliveredRef.current
-    previousDeliveredRef.current = delivered
-    if (!previous) return
-    delivered.forEach((isDelivered, index) => {
-      if (isDelivered && !previous[index]) playUiSound('land')
-    })
-  }, [privateAudio])
-
-  useEffect(() => {
-    const current = { delivered: privateAudioDelivered, played: privateAudioPlayed }
-    const previous = previousCountsRef.current
-    previousCountsRef.current = current
-    if (!previous) return
-    if (previous.delivered !== current.delivered) {
-      popRestart(deliveredCountRef.current)
-    }
-    if (previous.played !== current.played) {
-      popRestart(playedCountRef.current)
-    }
-  }, [privateAudioDelivered, privateAudioPlayed])
-
-  const [privateAudioError, setPrivateAudioError] = useState('')
-
-  useEffect(() => {
-    if (privateAudioSent) {
-      setPrivateAudioSending(false)
-      setPrivateAudioError('')
-    }
-  }, [privateAudioSent])
-
-  async function dispatchPrivateAudio() {
-    if (!privateAudioAction || privateAudioSending || privateAudioSent) return
-    setPrivateAudioSending(true)
-    setPrivateAudioError('')
-    const accepted = await run({ command: 'session.dispatch-private-audio', payload: {} })
-    if (!accepted) {
-      setPrivateAudioSending(false)
-      setPrivateAudioError('私密语音派发失败，请稍后重试。')
-    } else {
-      let packetIndex = 0
-      privateAudioCues.forEach((cue, index) => {
-        if (cue.delivered) return
-        const delay = 100 + packetIndex * 220
-        packetIndex++
-        privateAudioTimersRef.current.push(window.setTimeout(() => {
-          setPrivateAudioFlights(current => new Set(current).add(index))
-          playUiSound('land')
-          privateAudioTimersRef.current.push(window.setTimeout(() => {
-            setPrivateAudioFlights(current => {
-              const next = new Set(current)
-              next.delete(index)
-              return next
-            })
-          }, 850))
-        }, delay))
-      })
-      privateAudioTimersRef.current.push(window.setTimeout(() => setPrivateAudioSending(false), 8000))
-    }
-  }
-
-  const receiptCounts = (
-    <span className="pa-count num" aria-live="polite" aria-atomic="true">
-      <span>送达 <em ref={deliveredCountRef}>{privateAudioDelivered}</em>/{privateAudioCues.length}</span>
-      <span aria-hidden="true"> · </span>
-      <span>已播放 <em ref={playedCountRef}>{privateAudioPlayed}</em>/{privateAudioTotal}</span>
-    </span>
-  )
-  const actionId = privateAudioAction ? 'ctrl-dispatch-private-audio' : 'ctrl-distributed'
-  const actionDisabled = !privateAudioAction?.enabled || privateAudioSending || privateAudioSent
-
-  if (drawer) {
-    return (
-      <section data-testid="private-audio-progress" role="group" aria-label="私密音频送达进度">
-        <div className="au0" role="list" aria-label="专属音频进度">
-          {privateAudioCues.map((cue, index) => {
-            const seatIndex = privateAudioRecipient(cue.label, drawer.seats)
-            const seat = drawer.seats[seatIndex]
-            const photo = drawer.portraits[seatIndex]
-            const rolePrefix = cue.label.split('（')[0].trim()
-            const recipient = seat?.name
-              ?? cue.label.match(/^只给\s*([一二三四五六七八九十]+号位)\s*的录音$/)?.[1]
-              ?? (rolePrefix && !rolePrefix.startsWith('只给') ? rolePrefix : `第 ${index + 1} 条音频`)
-            const played = cue.played >= cue.total
-            const status = played ? '已播放' : cue.delivered ? '等待收听' : privateAudioSending ? '发送中…' : '待发送'
-            return (
-              <div
-                key={`${cue.label}-${index}`}
-                className={'pa-row' + (cue.delivered ? ' l' : '') + (played ? ' play' : '') + (privateAudioFlights.has(index) ? ' in-flight' : '')}
-                role="listitem"
-                aria-label={`${recipient}，${status}`}
-                data-testid={`private-audio-node-${index + 1}`}
-              >
-                {photo && !drawer.unavailable.has(photo) ? (
-                  <img src={photo} alt="" draggable={false} onError={() => drawer.onImageError(photo)} />
-                ) : <span className="seat-initial" aria-hidden="true">{recipient.slice(0, 1)}</span>}
-                <span className="pa-recipient">{recipient}</span>
-                <em>{status}</em>
-              </div>
-            )
-          })}
-        </div>
-        {privateAudioCues.length === 0 && <p className="muted">暂无可显示的回执</p>}
-        {privateAudioError && <p className="muted" role="alert" data-testid="private-audio-error">{privateAudioError}</p>}
-        <div className="pa-v2-footer">
-          {privateAudioCues.length > 0 && receiptCounts}
-          <button type="button" className="cta s press" data-testid={actionId} disabled={actionDisabled}
-            aria-label={privateAudioSending ? '发送中…' : privateAudioSent || !privateAudioAction ? '已分发' : (privateAudioAction.label.includes('分发') ? privateAudioAction.label : `分发：${privateAudioAction.label}`)}
-            onClick={() => void dispatchPrivateAudio()}>
-            {privateAudioSending ? '发送中…' : privateAudioSent || !privateAudioAction ? '已分发' : '分发'}
-          </button>
-        </div>
-      </section>
-    )
-  }
-
-  return (
-    <>
-      <div className="pa-head">
-        <span>私密音频</span>
-        {receiptCounts}
-      </div>
-      {privateAudioCues.length > 0 ? (
-        <>
-          <div className="pa-net" style={extraCues ? { height: `${netHeight}px` } : undefined} data-testid="private-audio-progress" role="group" aria-label="私密音频送达进度">
-            <svg viewBox={`0 0 264 ${netHeight}`} aria-hidden="true">
-              {privateAudioCues.map((cue, index) => {
-                const path = pathFor(index)
-                return (
-                  <g key={`path-${index}`}>
-                    <path className="ln-base" d={path} fill="none" />
-                    <path className={'ln-beam b' + (index + 1) + (privateAudioFlights.has(index) || cue.delivered ? ' go' : '')} d={path} fill="none" />
-                  </g>
-                )
-              })}
-            </svg>
-            {privateAudioCues.map((_, index) => (
-              <i
-                key={`packet-${index}`}
-                className={'pkt p' + (index + 1) + (privateAudioFlights.has(index) ? ' go' : '')}
-                style={extraCues ? { offsetPath: `path("${pathFor(index)}")` } : undefined}
-                aria-hidden="true"
-              />
-            ))}
-            <div className="pa-host" style={extraCues ? { top: `${hostCenterY - 19}px` } : undefined}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M11 5 6 9H3v6h3l5 4V5z" />
-                <path d="M15.5 8.5a5 5 0 0 1 0 7" />
-              </svg>
-              <small>主持人</small>
-            </div>
-            <div role="list" aria-label="专属音频进度">
-              {privateAudioCues.map((cue, index) => {
-                const played = cue.played >= cue.total
-                const status = played ? '已播放' : cue.delivered ? '等待收听' : privateAudioSending ? '发送中…' : '待发送'
-                const recipient = cue.label.match(/[一二三四五六]号位/)?.[0] ?? cue.label.split('（')[0].trim()
-                return (
-                  <div
-                    key={`${cue.label}-${index}`}
-                    className={'pa-node n' + (index + 1) + (cue.delivered ? ' del' : '') + (played ? ' play' : '')}
-                    style={extraCues ? { top: `${nodeY(index) - 15}px` } : undefined}
-                    role="listitem"
-                    aria-label={`${recipient}，${status}`}
-                    data-testid={`private-audio-node-${index + 1}`}
-                  >
-                    <div className="nd">{financialSeatNumber(recipient)}</div>
-                    <span>{recipient}</span>
-                  </div>
-                )
-              })}
-            </div>
-            <span className="sr-only">{privateAudio}</span>
-          </div>
-          <div className="pa-legend" aria-hidden="true">
-            <span className="lg-r"><i />已送达</span>
-            <span className="lg-s"><i />已播放</span>
-          </div>
-        </>
-      ) : <p className="muted" data-testid="private-audio-progress" role="group" aria-label="私密音频送达进度">{privateAudio}</p>}
-      {privateAudioError && <p className="muted" role="alert" data-testid="private-audio-error">{privateAudioError}</p>}
-      <button type="button" className={(privateAudioSent || !privateAudioAction ? 'ghost' : 'cta') + ' press'}
-        data-testid={actionId}
-        disabled={actionDisabled}
-        onClick={() => void dispatchPrivateAudio()}>
-        {privateAudioSending ? '发送中…' : privateAudioSent || !privateAudioAction ? '已分发' : privateAudioAction.label}
-      </button>
-    </>
-  )
 }
 
 const HOST_SPEECH_SPEEDS = [0.8, 1, 1.25, 1.5] as const
@@ -2090,366 +736,8 @@ const CueControlBar = memo(function CueControlBar({
   )
 })
 
-const HostChatLogItem = memo(function HostChatLogItem({
-  message,
-  sessionLabel,
-  sessionClock,
-  lineIndex,
-  isHostSpeaking,
-  onReplay,
-}: {
-  message: PcShellSnapshot['host']['messages'][number]
-  sessionLabel: string
-  sessionClock?: SessionClockAnchor
-  lineIndex: number | undefined
-  isHostSpeaking: boolean
-  onReplay: (messageId: string) => void
-}) {
-  if (isEventAuthor(message.author)) {
-    return <div className="log-sep">{message.text}</div>
-  }
-  if (message.author === '流程已调整') {
-    const hasSessionTime = sessionClock
-      ? sessionClock.hasSession && sessionClock.state !== 'Prepared' && (sessionClock.sessionElapsedBaseSeconds !== undefined || !!sessionClock.label)
-      : !!sessionLabel
-    return (
-      <div className="log-item fy-log-m is-fresh">
-        <div className="log-who">流程已调整{hasSessionTime && <time> <SessionClockText session={sessionClock} fallbackLabel={sessionLabel} /></time>}</div>
-        <p className="log-p">{message.text}</p>
-      </div>
-    )
-  }
-  const player = isPlayerAuthor(message.author)
-  const replayHandler = message.canReplay ? () => onReplay(message.id) : undefined
-  return (
-    <div className="log-item">
-      <div className={'log-who' + (player ? ' plr' : '')}>
-        <span>{player ? (message.author === '主持人' ? '玩家' : message.author) : '主持'}</span>
-        {!message.audio && replayHandler && (
-          <button
-            type="button"
-            className="tx inline-flex items-center justify-center px-1.5"
-            style={{ minWidth: 24, minHeight: 24 }}
-            aria-label="重播这一段"
-            onClick={replayHandler}
-          >
-            重播
-          </button>
-        )}
-      </div>
-      {message.audio && (
-        <AudioProgressPill
-          testId={`log-audio-${message.id}`}
-          ariaLabel={player ? '玩家原声' : '主持语音'}
-          title={message.audio.label || (player ? '玩家原声' : '主持语音')}
-          url={message.audio.kind === 'recording' ? message.audio.url : undefined}
-          durationSeconds={message.audio.durationSeconds}
-          presentation="capsule"
-          speaking={!player && isHostSpeaking && message.speechState === 'Speaking'}
-          onReplay={replayHandler}
-        />
-      )}
-      <p className="log-p" data-testid={`log-line-${lineIndex ?? ''}`}>{message.text}</p>
-    </div>
-  )
-})
-
-const HostChatLogPane = memo(function HostChatLogPane({
-  open,
-  messages,
-  sessionLabel,
-  sessionClock,
-  hasEarlierMessages,
-  isLoadingEarlierMessages,
-  isHostSpeaking,
-  logLineIndex,
-  onLoadEarlier,
-  onReplay,
-  onCloseLog,
-  triggerRef,
-  inDialog = false,
-}: {
-  open: boolean
-  messages: PcShellSnapshot['host']['messages']
-  sessionLabel: string
-  sessionClock?: SessionClockAnchor
-  hasEarlierMessages: boolean
-  isLoadingEarlierMessages: boolean
-  isHostSpeaking: boolean
-  logLineIndex: ReadonlyMap<string, number>
-  onLoadEarlier: () => void
-  onReplay: (messageId: string) => void
-  onCloseLog?: () => void
-  triggerRef?: RefObject<HTMLButtonElement | null>
-  inDialog?: boolean
-}) {
-  const paneRef = useRef<HTMLElement>(null)
-  const logScrollRef = useRef<HTMLDivElement>(null)
-  const wasOpenRef = useRef(false)
-  const followLogRef = useRef(true)
-  const pendingPrependRef = useRef(false)
-  const prevCountRef = useRef(messages.length)
-  const prevFirstIdRef = useRef<string | undefined>(messages[0]?.id)
-  const prevLastIdRef = useRef<string | undefined>(messages[messages.length - 1]?.id)
-  const prevScrollHeightRef = useRef(0)
-  const [searchQuery, setSearchQuery] = useState('')
-  const [speakerFilter, setSpeakerFilter] = useState<string>('all')
-
-  const speakerOptions = useMemo(() => {
-    const names = new Set<string>()
-    let hasHost = false
-    for (const m of messages) {
-      if (isEventAuthor(m.author) || m.author === '流程已调整') continue
-      if (isHostAuthor(m.author)) hasHost = true
-      else {
-        const who = (m.author === '主持人' ? '玩家' : m.author).trim()
-        if (who) names.add(who)
-      }
-    }
-    const list: Array<{ key: string; label: string }> = [{ key: 'all', label: '全部' }]
-    if (hasHost) list.push({ key: 'host', label: '主持人' })
-    for (const who of names) list.push({ key: `speaker:${who}`, label: who })
-    return list
-  }, [messages])
-
-  const filteredMessages = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase()
-    if (!q && speakerFilter === 'all') return messages
-    return messages.filter(m => {
-      if (speakerFilter === 'host') {
-        if (!isHostAuthor(m.author)) return false
-      } else if (speakerFilter.startsWith('speaker:')) {
-        const target = speakerFilter.slice('speaker:'.length)
-        const who = (m.author === '主持人' ? '玩家' : m.author).trim()
-        if (isHostAuthor(m.author) || who !== target) return false
-      }
-      if (!q) return true
-      return (m.text || '').toLowerCase().includes(q)
-    })
-  }, [messages, searchQuery, speakerFilter])
-
-  const firstMessageId = messages[0]?.id
-  const lastMessageId = messages[messages.length - 1]?.id
-
-  const handleLoadEarlierClick = useCallback(() => {
-    const viewport = logScrollRef.current
-    if (viewport) {
-      prevScrollHeightRef.current = viewport.scrollHeight
-    }
-    pendingPrependRef.current = true
-    onLoadEarlier()
-  }, [onLoadEarlier])
-
-  useLayoutEffect(() => {
-    const viewport = logScrollRef.current
-    if (!viewport) return
-
-    const wasOpen = wasOpenRef.current
-    wasOpenRef.current = open
-
-    const prevCount = prevCountRef.current
-    const prevFirstId = prevFirstIdRef.current
-    const prevLastId = prevLastIdRef.current
-    const prevScrollHeight = prevScrollHeightRef.current
-
-    if (open) {
-      const isPrepend = pendingPrependRef.current
-        || (
-          wasOpen
-          && prevCount > 0
-          && messages.length > prevCount
-          && prevFirstId !== undefined
-          && firstMessageId !== prevFirstId
-          && lastMessageId === prevLastId
-        )
-
-      if (!wasOpen) {
-        followLogRef.current = true
-        viewport.scrollTop = viewport.scrollHeight
-      } else if (isPrepend && messages.length > prevCount) {
-        const delta = viewport.scrollHeight - prevScrollHeight
-        if (delta > 0) {
-          viewport.scrollTop = Math.max(0, viewport.scrollTop + delta)
-        }
-        followLogRef.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 48
-        pendingPrependRef.current = false
-      } else if (followLogRef.current && !pendingPrependRef.current) {
-        viewport.scrollTop = viewport.scrollHeight
-      }
-    } else {
-      pendingPrependRef.current = false
-    }
-
-    prevCountRef.current = messages.length
-    prevFirstIdRef.current = firstMessageId
-    prevLastIdRef.current = lastMessageId
-    prevScrollHeightRef.current = viewport.scrollHeight
-  }, [open, messages.length, firstMessageId, lastMessageId])
-
-  useEffect(() => {
-    if (!isLoadingEarlierMessages) {
-      pendingPrependRef.current = false
-    }
-  }, [isLoadingEarlierMessages])
-
-  useEffect(() => {
-    const viewport = logScrollRef.current
-    if (!viewport) return
-    const updateFollow = () => {
-      followLogRef.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 48
-      prevScrollHeightRef.current = viewport.scrollHeight
-    }
-    viewport.addEventListener('scroll', updateFollow, { passive: true })
-    updateFollow()
-    return () => viewport.removeEventListener('scroll', updateFollow)
-  }, [])
-
-  useEffect(() => {
-    if (!open || !onCloseLog) return
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      event.preventDefault()
-      event.stopPropagation()
-      onCloseLog()
-    }
-    const onPointerDown = (event: globalThis.PointerEvent) => {
-      const target = event.target as Node | null
-      if (!target) return
-      if (paneRef.current?.contains(target)) return
-      if (triggerRef?.current?.contains(target)) return
-      if (target instanceof Element && target.closest('.adv, .tools, .now, [data-testid="host-control-edge"], [data-testid="host-control-drawer"]')) return
-      onCloseLog()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    window.addEventListener('pointerdown', onPointerDown)
-    return () => {
-      window.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener('pointerdown', onPointerDown)
-    }
-  }, [open, onCloseLog, triggerRef])
-
-  return (
-    <>
-      <div
-        className={'fy-log-backdrop' + (open ? ' is-open' : '')}
-        aria-hidden="true"
-        data-testid="log-backdrop"
-        onClick={open ? onCloseLog : undefined}
-      />
-      <aside
-        ref={paneRef}
-        className={'fy-log glass log' + (open ? ' is-open' : '')}
-        aria-label="本局记录"
-        aria-hidden={!open}
-        inert={!open}
-        data-testid="log-pane"
-        style={inDialog ? { position: 'static', inset: 'auto', display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, width: '100%', maxHeight: '100%', transform: 'none', opacity: 1, pointerEvents: 'auto' } : undefined}
-      >
-        <div className="log-hd">
-          <span>本局记录</span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-            <span className="sr-only" data-testid="log-session-clock"><SessionClockText session={sessionClock} fallbackLabel={sessionLabel} /></span>
-            {sessionClock && <span className="phase-clock" title="仅当前环节计时"><PhaseClockText session={sessionClock} compact /></span>}
-            {onCloseLog && (
-              <button type="button" className="log-close press" aria-label="关闭本局记录" onClick={onCloseLog}>
-                <X size={13} aria-hidden="true" />
-              </button>
-            )}
-          </span>
-        </div>
-        {messages.length > 0 && (
-          <div
-            className="log-filter-bar"
-            data-testid="log-filter-bar"
-            style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 14px', borderBottom: '1px solid var(--hair)' }}
-          >
-            <input
-              type="search"
-              data-testid="log-search-input"
-              aria-label="搜索对话关键词"
-              placeholder="搜索对话关键词…"
-              value={searchQuery}
-              onChange={event => setSearchQuery(event.target.value)}
-              style={{
-                width: '100%',
-                minHeight: 30,
-                padding: '4px 10px',
-                borderRadius: 8,
-                border: '1px solid var(--hair)',
-                background: 'var(--soft)',
-                color: 'var(--ink)',
-                fontSize: 12,
-              }}
-            />
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} role="group" aria-label="按发言人筛选">
-              {speakerOptions.map(opt => {
-                const active = speakerFilter === opt.key
-                return (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    data-testid={`log-speaker-chip-${opt.key}`}
-                    aria-pressed={active}
-                    onClick={() => setSpeakerFilter(opt.key)}
-                    style={{
-                      padding: '2px 8px',
-                      borderRadius: 999,
-                      border: '1px solid ' + (active ? 'var(--acc)' : 'var(--hair)'),
-                      background: active ? 'var(--acc)' : 'transparent',
-                      color: active ? 'var(--bg)' : 'var(--ink2)',
-                      fontSize: 11,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {opt.label}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        )}
-        <ScrollArea className={inDialog ? 'fy-log-scroll flex-1 min-h-0' : 'fy-log-scroll'} viewportRef={logScrollRef} viewportTestId="history-scroll">
-          <div>
-            {hasEarlierMessages && (
-              <button
-                type="button"
-                className="fy-text-link fy-history-more"
-                disabled={isLoadingEarlierMessages}
-                onClick={handleLoadEarlierClick}
-              >
-                {isLoadingEarlierMessages ? '正在读取更早记录…' : '读取更早记录'}
-              </button>
-            )}
-            {messages.length === 0 ? (
-              <div className="fy-log-empty" role="status" data-testid="log-empty">
-                <p>本局还没有对话记录</p>
-              </div>
-            ) : filteredMessages.length === 0 ? (
-              <div className="fy-log-empty" role="status" data-testid="log-filter-empty">
-                <p>没有匹配的对话记录</p>
-              </div>
-            ) : (
-              filteredMessages.map(m => (
-                <HostChatLogItem
-                  key={m.id}
-                  message={m}
-                  sessionLabel={sessionLabel}
-                  sessionClock={sessionClock}
-                  lineIndex={logLineIndex.get(m.id)}
-                  isHostSpeaking={isHostSpeaking}
-                  onReplay={onReplay}
-                />
-              ))
-            )}
-          </div>
-        </ScrollArea>
-      </aside>
-    </>
-  )
-})
-
 function ProductionHost({
-  state, run, logOpen, onCloseLog, onToggleLog, logTriggerRef, narrowDrawer, stageControlOpen, setStageControlOpen,
+  state, run, logOpen, onCloseLog, onToggleLog, narrowDrawer, stageControlOpen, setStageControlOpen,
   model, effort, modelPicker, spaceHeldRef, pendingStopRef, onOpenQr, onToggleTablets, tabletDialogAvailable,
   onNavigate, onToggleTheme, effectiveLight, pauseResumeAction, shellPaused, isShellPending, fireShellLocked,
   reducedMotion, enteredFromEmpty = false, qrOpen,
@@ -2496,8 +784,6 @@ function ProductionHost({
   const [musicPopoverOpen, setMusicPopoverOpen] = useState(false)
   const [hostMenuOpen, setHostMenuOpen] = useState(false)
   const [advancePending, setAdvancePending] = useState(false)
-  const [hintTopicsOpen, setHintTopicsOpen] = useState(false)
-  const [checkpointsOpen, setCheckpointsOpen] = useState(false)
   const [draft, setDraft] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [sendBlockedTip, setSendBlockedTip] = useState('')
@@ -2530,12 +816,13 @@ function ProductionHost({
   }, [])
 
   const [sentEcho, setSentEcho] = useState<{ text: string; voiceDisplay: boolean } | null>(null)
-  const [correctionMerging, setCorrectionMerging] = useState(false)
-  const [leavingCorrection, setLeavingCorrection] = useState<string | null>(null)
+  const [proposalBusy, setProposalBusy] = useState(false)
+  const [whisperSendingRole, setWhisperSendingRole] = useState<string | null>(null)
+  const [whisperError, setWhisperError] = useState('')
+  const [sendClueBusy, setSendClueBusy] = useState(false)
+  const [sendClueError, setSendClueError] = useState('')
   const [exitingEmptyReady, setExitingEmptyReady] = useState(false)
   const prepReady = state.session.hasSession && (!enteredFromEmpty || exitingEmptyReady)
-  const previousCorrectionRef = useRef(state.host.pendingCorrection)
-  const correctionLeaveTimerRef = useRef<number | null>(null)
 
   const session = state.session
   const host = state.host
@@ -2618,35 +905,19 @@ function ProductionHost({
       void hostRunRef.current({ command: 'host.set-bgm-volume', payload: { volume: bgmVolumeDraft } })
     }
   }, [bgmVolumeDraft])
-  const [dismissedPrivateAudioKey, setDismissedPrivateAudioKey] = useState<string | null>(null)
-  const privateAudioProposalKey = session.privateAudio ? `${session.sessionId ?? ''}:${session.phaseTitle}:${session.privateAudio}` : null
   useEffect(() => {
     if (!enteredFromEmpty) return
     const raf = window.requestAnimationFrame(() => setExitingEmptyReady(true))
     return () => window.cancelAnimationFrame(raf)
   }, [enteredFromEmpty])
-  const correctionText = host.pendingCorrection ?? leavingCorrection
-  const correctionRoute = correctionText ? parseCorrectionRoute(correctionText) : null
   const revealText = session.revealedText?.trim() ? session.revealedText : null
   const revealActive = Boolean(revealText)
   const revealLines = revealText ? revealText.split(/\r?\n+/).filter(Boolean) : []
   const revealLineCount = revealLines.length
   const revealKick = currentPhase ? `终 · 第${toCnNum(currentPhase.number)}环` : '终章'
-  const revealPhaseCount = session.phases.length
-  const [revealLit, setRevealLit] = useState(false)
-  const [readAhead, setReadAhead] = useState(0)
-  const [revealTitleFormed, setRevealTitleFormed] = useState(false)
-  const [revealBeamOpen, setRevealBeamOpen] = useState(false)
-  const [revealVisibleLines, setRevealVisibleLines] = useState(0)
-  const shownLines = Math.max(readAhead, revealVisibleLines)
-  const [revealRecapVisible, setRevealRecapVisible] = useState(false)
-  const [revealNodeCount, setRevealNodeCount] = useState(0)
+  const [truthShown, setTruthShown] = useState(0)
 
   const hostMessages = useMemo(() => host.messages.filter(m => isHostAuthor(m.author)), [host.messages])
-  const logLineIndex = useMemo(() => {
-    const rows = host.messages.filter(m => !isEventAuthor(m.author) && m.author !== '流程已调整')
-    return new Map(rows.map((m, index) => [m.id, index + 1]))
-  }, [host.messages])
   const latestHostMsg = hostMessages.at(-1) ?? null
   // 刚发出去的语音指令按设计稿是独立的一行 `.plr.out-msg`，不算旁白，因此从 `.now` 里排除。
   const echoMsg = sentEcho && latestHostMsg && latestHostMsg.text === sentEcho.text ? latestHostMsg : null
@@ -2655,27 +926,15 @@ function ProductionHost({
   const replayableMessage = hostMessages.filter(message => message.canReplay).at(-1)
   const prevHostMsg = narrationMessages.length > 1 ? narrationMessages[narrationMessages.length - 2] : null
 
-  useLayoutEffect(() => {
-    if (host.pendingCorrection === previousCorrectionRef.current) return
-    const previous = previousCorrectionRef.current
-    previousCorrectionRef.current = host.pendingCorrection
-    if (correctionLeaveTimerRef.current !== null) window.clearTimeout(correctionLeaveTimerRef.current)
-    correctionLeaveTimerRef.current = null
-    if (!host.pendingCorrection && previous && correctionMerging) {
-      setLeavingCorrection(previous)
-      correctionLeaveTimerRef.current = window.setTimeout(() => {
-        setLeavingCorrection(null)
-        setCorrectionMerging(false)
-        correctionLeaveTimerRef.current = null
-      }, 600)
-      return
-    }
-    setLeavingCorrection(null)
-    setCorrectionMerging(false)
-  }, [host.pendingCorrection, correctionMerging])
-  useEffect(() => () => {
-    if (correctionLeaveTimerRef.current !== null) window.clearTimeout(correctionLeaveTimerRef.current)
-  }, [])
+  useEffect(() => {
+    setProposalBusy(false)
+  }, [host.pendingCorrection])
+
+  useEffect(() => {
+    setWhisperSendingRole(null)
+    setWhisperError('')
+  }, [session.privateAudio, session.sessionId])
+
   const latestPlayerMsg = useMemo(() => {
     for (let i = host.messages.length - 1; i >= 0; i--) {
       if (isPlayerAuthor(host.messages[i].author)) return host.messages[i]
@@ -2687,32 +946,8 @@ function ProductionHost({
 
   useEffect(() => {
     setTruthConsole(false)
-    setReadAhead(0)
-    setRevealLit(false)
-    setRevealTitleFormed(false)
-    setRevealBeamOpen(false)
-    setRevealVisibleLines(0)
-    setRevealRecapVisible(false)
-    setRevealNodeCount(revealPhaseCount)
-    if (!revealText) return
-    setRevealLit(true)
-    if (reducedMotion) {
-      setRevealTitleFormed(true)
-      setRevealBeamOpen(true)
-      setRevealVisibleLines(revealLineCount)
-      setRevealRecapVisible(true)
-      setRevealNodeCount(revealPhaseCount)
-      return
-    }
-    const timers: number[] = []
-    const at = (ms: number, fn: () => void) => timers.push(window.setTimeout(fn, ms))
-    at(800, () => setRevealTitleFormed(true))
-    at(2500, () => setRevealBeamOpen(true))
-    for (let index = 0; index < revealLineCount; index++) at(3200 + index * 1100, () => setRevealVisibleLines(index + 1))
-    at(5600, () => { setRevealRecapVisible(true); setRevealNodeCount(0) })
-    for (let index = 0; index < revealPhaseCount; index++) at(11800 + index * 160, () => setRevealNodeCount(index + 1))
-    return () => timers.forEach(window.clearTimeout)
-  }, [revealText, revealLineCount, revealPhaseCount, reducedMotion, setTruthConsole])
+    setTruthShown(revealText && revealLineCount > 0 ? 1 : 0)
+  }, [revealText, revealLineCount, setTruthConsole])
 
 
   const startAction = session.actions.find(a => a.command === 'session.start')
@@ -3193,11 +1428,6 @@ function ProductionHost({
   const hostStatusText = statusText
   const showHostStatus = Boolean(toastSourceText)
   const hostStatusWarn = isHostStatusWarning(hostStatusText)
-  const chatWidthClass = state.setup.chatWidth === 'Full'
-    ? ' is-width-full'
-    : state.setup.chatWidth === 'Wide'
-      ? ' is-width-wide'
-      : ''
 
   const handleLoadEarlierMessages = useCallback(() => {
     void run({ command: 'host.load-earlier-messages', payload: {} })
@@ -3215,12 +1445,17 @@ function ProductionHost({
   useEffect(() => {
     if (side && side !== '私发线索') setAdminSeatKey(null)
   }, [side])
-  const [unavailable, setUnavailable] = useState<Set<string>>(new Set())
-  const failed = (url:string) => setUnavailable(prior => new Set([...prior, url]))
+  const [unavailable] = useState<Set<string>>(new Set())
   useEffect(() => {
     setSide(null)
     if (narrowDrawer) setStageControlOpen(false)
   }, [session.sessionId, currentPhase?.number, narrowDrawer, setStageControlOpen])
+  useEffect(() => {
+    const hasProgress = (host.checkpointItems?.length ?? 0) > 0
+      || (host.hintTopicStates?.length ?? 0) > 0
+      || (host.hintTopics?.length ?? 0) > 0
+    if (side === '推理进度' && !hasProgress) setSide(null)
+  }, [side, host.checkpointItems, host.hintTopicStates, host.hintTopics])
   const edgeRef = useRef<HTMLButtonElement>(null)
   const drawerOpener = useRef<HTMLButtonElement | null>(null)
   const returnOnClose = useRef(false)
@@ -3251,54 +1486,25 @@ function ProductionHost({
     window.addEventListener('keydown',escape)
     return () => window.removeEventListener('keydown',escape)
   }, [side, narrowDrawer, stageControlOpen, logOpen, closeDrawer])
-  const handleConfirmCorrection = useCallback(() => {
-    setLeavingCorrection(host.pendingCorrection)
-    setCorrectionMerging(true)
+  const handleConfirmProposal = useCallback(() => {
+    if (!confirmCorrection || !confirmCorrection.enabled || proposalBusy) return
+    setProposalBusy(true)
     void run({ command: 'host.confirm-correction', payload: {} }).then(accepted => {
-      if (!accepted) {
-        setCorrectionMerging(false)
-        setLeavingCorrection(null)
-      }
+      if (!accepted) setProposalBusy(false)
+    }).catch(() => {
+      setProposalBusy(false)
     })
-  }, [host.pendingCorrection, run])
+  }, [confirmCorrection, proposalBusy, run])
 
-  const renderCorrectionBanner = (isStage: boolean) => {
-    if (!correctionText) return null
-    return (
-      <div className={(isStage ? 'cap prop' : 'fy-propose fy-glass') + (correctionMerging ? ' is-merging' : '')} role="region" aria-label="流程调整确认">
-        <p>
-          <small>主持人想调整流程</small>
-          {correctionRoute ? (
-            <span className="p3-correction-route">
-              <span className="p3-route-from">{correctionRoute[0]}</span>
-              <i className="p3-route-line" aria-hidden="true" />
-              <span className="p3-route-to">{correctionRoute[1]}</span>
-            </span>
-          ) : correctionText}
-        </p>
-        {host.pendingCorrection && dismissCorrection && isEmptyCommand(dismissCorrection.command) && (
-          <button
-            type="button"
-            className={isStage ? 'tx' : 'ghost press'}
-            disabled={!dismissCorrection.enabled || correctionMerging}
-            onClick={() => void run({ command: 'host.dismiss-correction', payload: {} })}
-          >
-            不用
-          </button>
-        )}
-        {host.pendingCorrection && confirmCorrection && isEmptyCommand(confirmCorrection.command) && (
-          <button
-            type="button"
-            className={isStage ? 'tx on' : 'cta press'}
-            disabled={!confirmCorrection.enabled || correctionMerging}
-            onClick={handleConfirmCorrection}
-          >
-            同意
-          </button>
-        )}
-      </div>
-    )
-  }
+  const handleDismissProposal = useCallback(() => {
+    if (!dismissCorrection || !dismissCorrection.enabled || proposalBusy) return
+    setProposalBusy(true)
+    void run({ command: 'host.dismiss-correction', payload: {} }).then(accepted => {
+      if (!accepted) setProposalBusy(false)
+    }).catch(() => {
+      setProposalBusy(false)
+    })
+  }, [dismissCorrection, proposalBusy, run])
 
   const effectiveHintTopics = useMemo<readonly PcHintTopicState[]>(() => {
     if (host.hintTopicStates && host.hintTopicStates.length > 0) return host.hintTopicStates
@@ -3321,18 +1527,11 @@ function ProductionHost({
   const triggerHint = () => {
     setHostMenuOpen(false)
     if (shouldOpenHintDialog) {
-      setHintTopicsOpen(true)
+      setSide('推理进度')
     } else {
       fireLocked('host.request-hint', () => run({ command: 'host.request-hint', payload: {} }))
     }
   }
-  useEffect(() => {
-    if (hintTopicsOpen && !shouldOpenHintDialog) setHintTopicsOpen(false)
-  }, [hintTopicsOpen, shouldOpenHintDialog])
-  const visibleCheckpoints = emergencyDmUnlocked ? (host.checkpointItems ?? []) : []
-  useEffect(() => {
-    if (checkpointsOpen && visibleCheckpoints.length === 0) setCheckpointsOpen(false)
-  }, [checkpointsOpen, visibleCheckpoints.length])
 
   const canSendComposer = host.canSend && Boolean(draft.trim()) && Boolean(model) && model !== 'none' && !submitting
   useEffect(() => {
@@ -3467,36 +1666,6 @@ function ProductionHost({
       if (narrowDrawer) setStageControlOpen(false)
     }
     const canGrant = tablet?.running && hasExclusiveCardsToGrant(tablet) && ((tablet.devices?.length ?? 0)>0 || (tablet.adminCount ?? 0)>0)
-    const speechButtons = (
-    <div className="cap">
-      <span className={host.isSpeaking && !host.speechPaused ? 'bars run' : 'bars'} role="status" aria-label={host.isSpeaking ? '正在朗读' : '未在朗读'}>
-        <Spectrum seed={7} n={14}/>
-      </span>
-      <button type="button" className="ib" aria-label={host.speechPaused ? '继续朗读' : '暂停朗读'}
-        disabled={(!host.isSpeaking && !host.speechPaused) || isPending('voice.pause-reading')}
-        aria-busy={isPending('voice.pause-reading') || undefined}
-        onClick={() => fireLocked('voice.pause-reading', () => run({ command:'voice.pause-reading',payload:{} }))}>
-        <V2Icon name={host.speechPaused ? 'play' : 'pause'} />
-      </button>
-      <button type="button" className="ib" data-testid={host.isSpeaking ? 'host-speech-wave' : undefined} aria-label="停止朗读"
-        disabled={(!host.isSpeaking && !host.speechPaused) || isPending('voice.stop-reading')}
-        aria-busy={isPending('voice.stop-reading') || undefined}
-        onClick={handleStopReading}><V2Icon name="stop" /></button>
-      <button type="button" className="ib" aria-label="重播这一段" title="重播这一句"
-        disabled={!replayableMessage || host.isBusy || isPending('host.replay')}
-        aria-busy={isPending('host.replay') || undefined}
-        onClick={() => replayableMessage && handleReplayMessage(replayableMessage.id)}>
-        <V2Icon name="re"/>
-      </button>
-      <button type="button" className="ib speed-btn" data-testid="host-speech-speed-btn"
-        aria-label={`朗读语速 ${formatSpeechSpeed(speechSpeedDraft)}，点击切换`}
-        title="切换主持朗读语速"
-        onClick={handleCycleSpeechSpeed}>
-        {formatSpeechSpeed(speechSpeedDraft)}
-      </button>
-    </div>
-    )
-    const showTruth = revealActive && !truthConsole
     const adminPopoverStyle: CSSProperties | undefined = adminAnchorRect ? (() => {
       const popoverWidth = 224
       const popoverHeight = 128
@@ -3592,67 +1761,6 @@ function ProductionHost({
     const sessionError = !session.statusIsSuccess ? (session.status ?? '').trim() : ''
     const tabletError = tablet?.error?.trim() ?? ''
     const stageErrors = [sessionError, tabletError].filter(Boolean)
-
-    if (showTruth) {
-      return (
-        <section className={'sc on' + chatWidthClass} data-live-scene="truth" data-testid="host-reading-column" data-size={narrationSize}>
-          <div className="bd" aria-hidden="true" />
-          <div className="tru" data-testid="truth-reveal" data-lit={String(revealLit)}
-            data-title-formed={String(revealTitleFormed)} data-beam-open={String(revealBeamOpen)}
-            role="region" aria-label="真相揭秘" tabIndex={revealLit ? 0 : -1} aria-hidden={!revealLit}>
-            <HostBackdrop state={state} stage/>
-            <h1 data-testid="phase-title" title={session.phaseTitle || revealKick}>终章揭晓</h1>
-            <div className="ln0" role="region" aria-live="polite" tabIndex={0} aria-label={session.phaseTitle || revealKick}>
-              {revealLines.map((line,index) => {
-                const visible=index < shownLines
-                return <p key={index} data-testid={'truth-line-'+(index+1)} data-page-number={index+1}
-                  className={visible ? index===shownLines-1 ? 'on nw' : 'on' : ''}
-                  aria-hidden={!visible}><span className="sr-only">第 {index + 1} 页 / 共 {revealLineCount} 页：</span>{line}</p>
-              })}
-            </div>
-            <div className="ctl">
-              {speechButtons}
-            </div>
-            {shownLines < revealLineCount && <button className="cta go1" type="button" data-testid="truth-continue"
-              title={`显示下一段（${shownLines}/${revealLineCount}）`}
-              onClick={() => {
-                const next = Math.min(revealLineCount, shownLines + 1)
-                setReadAhead(next)
-                if (next >= revealLineCount) setRevealRecapVisible(true)
-              }}>继续</button>}
-            <PhaseTimeline stage phases={session.phases} stageGuidance={session.guidance} run={run}
-              revealMode revealActive revealNodeCount={revealNodeCount}
-              revealRecapVisible={revealRecapVisible} completeAction={shownLines >= revealLineCount ? completeAction : undefined}/>
-          </div>
-          {hostToast && (
-            <div data-testid="host-toast" role={hostToast.warn ? 'alert' : 'status'} className={(hostToastFading ? 't3 is-fading' : 't2') + (hostToast.warn ? ' is-warn' : '')}>
-              <span>{hostToast.text}</span>
-            </div>
-          )}
-          {!hostToast && stageErrors.length > 0 && (
-            <div data-testid="stage-error-toast" role="alert" className="t2 is-warn">
-              <span>{stageErrors.join('；')}</span>
-            </div>
-          )}
-          {!prepared && (
-            <HostChatLogPane
-              open={logOpen}
-              messages={host.messages}
-              sessionLabel={session.label}
-              sessionClock={session}
-              hasEarlierMessages={!!host.hasEarlierMessages}
-              isLoadingEarlierMessages={!!host.isLoadingEarlierMessages}
-              isHostSpeaking={host.isSpeaking}
-              logLineIndex={logLineIndex}
-              onLoadEarlier={handleLoadEarlierMessages}
-              onReplay={handleReplayMessage}
-              onCloseLog={onCloseLog}
-              triggerRef={logTriggerRef}
-            />
-          )}
-        </section>
-      )
-    }
 
     const backdropHash = publicHostBackdropHash(state)
     const hostArt = backdropHash ? { src: `/public-cover/${backdropHash}`, strength: backdropStrength / 100 } : null
@@ -3889,7 +1997,7 @@ function ProductionHost({
       if (keep !== 'model') modelPicker.setMenuOpen(false)
       if (keep !== 'more') setHostMenuOpen(false)
       if (keep !== 'session') setSessionMenuOpen(false)
-      if (keep !== 'side') setSide(null)
+      if (keep !== 'side') setSide(prev => (prev === '私密提交' || prev === '私密音频') ? prev : null)
     }
 
     const indexActs: readonly { name: string; phases: readonly IndexPhase[] }[] = (() => {
@@ -4110,15 +2218,12 @@ function ProductionHost({
         onPress: () => open('指引'),
       },
     ]
-    if (host.checkpointItems?.length) {
+    if ((host.checkpointItems?.length ?? 0) > 0 || effectiveHintTopics.length > 0) {
       secretItems.push({
         id: 'checkpoints',
         icon: 'route',
         label: '推理进度',
-        onPress: () => {
-          setHostMenuOpen(false)
-          setCheckpointsOpen(true)
-        },
+        onPress: () => open('推理进度'),
       })
     }
     if (session.privateClueCards?.length || receipts.length) {
@@ -4205,24 +2310,7 @@ function ProductionHost({
 
     const hostNotice = (
       <>
-        {renderCorrectionBanner(true)}
         {!hostReading && <SmallClock clock={clockProps} />}
-        {privateAudioAction?.enabled && privateAudioProposalKey && dismissedPrivateAudioKey !== privateAudioProposalKey && (
-          <div className="fy-correction-banner" role="region" aria-label="专属音频分发确认" data-testid="private-audio-proposal-banner">
-            <span>主持提议：本幕有专属音频待分发至各玩家平板私聊（{session.privateAudio || privateAudioAction.label}）</span>
-            <span>
-              <button type="button" className="tx" data-testid="private-audio-proposal-dismiss"
-                onClick={() => setDismissedPrivateAudioKey(privateAudioProposalKey)}>
-                暂不分发
-              </button>
-              <button type="button" className="bt" data-testid="private-audio-proposal-confirm"
-                disabled={isPending('session.dispatch-private-audio')}
-                onClick={() => void fireLocked('session.dispatch-private-audio', () => run({ command: 'session.dispatch-private-audio', payload: {} }))}>
-                确认分发至私聊
-              </button>
-            </span>
-          </div>
-        )}
         <CueControlBar host={host} run={run} />
         {openingAction?.enabled && !subtitleText && !host.isGenerating && (
           <div role="group" aria-label="开始本环主持">
@@ -4283,6 +2371,279 @@ function ProductionHost({
       </>
     )
 
+    const hostVoice = {
+      playing: host.isSpeaking,
+      paused: Boolean(host.speechPaused),
+      speed: formatSpeechSpeed(speechSpeedDraft).replace(/x$/, '×'),
+      onPauseToggle: (host.isSpeaking || host.speechPaused) && !isPending('voice.pause-reading')
+        ? () => fireLocked('voice.pause-reading', () => run({ command: 'voice.pause-reading', payload: {} }))
+        : undefined,
+      onStop: (host.isSpeaking || host.speechPaused) && !isPending('voice.stop-reading')
+        ? handleStopReading
+        : undefined,
+      onReplay: replayableMessage && !host.isBusy && !isPending('host.replay')
+        ? () => handleReplayMessage(replayableMessage.id)
+        : undefined,
+      onSpeed: handleCycleSpeechSpeed,
+    }
+
+    const hostProposal = (() => {
+      const raw = host.pendingCorrection?.trim()
+      if (!raw) return undefined
+      const cleaned = raw.replace(/^DM\s*提议[：:]\s*/, '').trim()
+      const sentenceMatch = /^(.*?[。！？])([\s\S]*)$/.exec(cleaned)
+      const text = sentenceMatch ? sentenceMatch[1].trim() : cleaned
+      const note = sentenceMatch ? (sentenceMatch[2].trim() || undefined) : undefined
+      const hold = Boolean(session.checkpointGateBlocked) || /必过卡点|跳过/.test(raw)
+      const yes = confirmCorrection && isEmptyCommand(confirmCorrection.command)
+        ? { label: confirmCorrection.label || '同意', hold, onDone: handleConfirmProposal }
+        : undefined
+      const no = dismissCorrection && isEmptyCommand(dismissCorrection.command)
+        ? { label: dismissCorrection.label || '不改', onPress: handleDismissProposal }
+        : undefined
+      const actionsDisabled = (Boolean(yes) && !confirmCorrection?.enabled)
+        && (!no || !dismissCorrection?.enabled)
+      return (
+        <Proposal
+          text={text}
+          note={note}
+          busy={proposalBusy || actionsDisabled}
+          yes={yes}
+          no={no}
+        />
+      )
+    })()
+
+    const seatByRoleId = new Map(seats.map((seat, idx) => [
+      seat.roleId,
+      {
+        seat,
+        face: portraits[idx] && !unavailable.has(portraits[idx]!) ? portraits[idx]! : null,
+      },
+    ]))
+
+    const dispatchWhisperAudio = async (roleId?: string) => {
+      if (!privateAudioAction?.enabled || whisperSendingRole !== null) return
+      const key = roleId ?? '__all__'
+      setWhisperSendingRole(key)
+      setWhisperError('')
+      try {
+        const ok = await run({
+          command: 'session.dispatch-private-audio',
+          payload: roleId ? { roleId } : {},
+        })
+        if (!ok) {
+          setWhisperSendingRole(null)
+          setWhisperError('专属音频发送失败，请稍后重试。')
+        }
+      } catch {
+        setWhisperSendingRole(null)
+        setWhisperError('专属音频发送失败，请稍后重试。')
+      }
+    }
+
+    const hostScene = (() => {
+      if (side === '私密提交' && session.submissionProgress?.length) {
+        const canSessionReveal = !host.isBusy && host.canSend
+          && (session.state === 'Playing' || session.state === 'Paused')
+        const sheets: Answers[] = session.submissionProgress.map(item => {
+          const statuses = item.seatStatuses ?? []
+          const seatByIndex = new Map(statuses.map(s => [s.roleIndex, s]))
+          const resolveWho = (roleIndex: number) => {
+            const st = seatByIndex.get(roleIndex)
+            if (st) return seatByRoleId.get(st.roleId)?.seat.name || st.roleId || submittedSeat(roleIndex)
+            return seats[roleIndex]?.name || session.roleIds?.[roleIndex] || submittedSeat(roleIndex)
+          }
+          const people = statuses.map(s => {
+            const entry = seatByRoleId.get(s.roleId)
+            return {
+              id: s.roleId || String(s.roleIndex),
+              name: entry?.seat.name || s.roleId || submittedSeat(s.roleIndex),
+              face: entry?.face ?? null,
+              done: s.submitted,
+            }
+          })
+          const texts: { who: string; text: string }[] = [
+            ...(item.passcodes ?? []).map(p => ({ who: resolveWho(p.roleIndex), text: p.code })),
+            ...(item.textAnswers ?? []).map(a => ({ who: resolveWho(a.roleIndex), text: a.answer })),
+          ]
+          const revealKey = `session.reveal-submission:${item.submissionId}`
+          return {
+            id: item.submissionId,
+            title: item.title,
+            people,
+            got: item.submittedCount,
+            need: item.requiredCount,
+            revealed: item.revealed,
+            results: item.revealed ? {
+              choices: item.choiceResults,
+              texts: texts.length > 0 ? texts : undefined,
+            } : undefined,
+            onReveal: !item.revealed && canSessionReveal
+              ? () => { fireLocked(revealKey, () => run({ command: 'session.reveal-submission', payload: { submissionId: item.submissionId } })) }
+              : undefined,
+            onRevealSome: !item.revealed && !item.allCollected && item.submittedCount > 0 && canSessionReveal
+              ? () => { fireLocked(revealKey, () => run({ command: 'session.reveal-submission', payload: { submissionId: item.submissionId, allowPartial: true } })) }
+              : undefined,
+          }
+        })
+        const answersBusy = session.submissionProgress.some(item => isPending(`session.reveal-submission:${item.submissionId}`))
+        return <AnswersScene sheets={sheets} busy={answersBusy} onClose={() => setSide(null)} />
+      }
+
+      if (side === '私密音频') {
+        const cues = parsePrivateAudioProgress(session.privateAudio ?? '')
+        const rows: Whisper[] = cues.map((cue, index) => {
+          const seatIndex = privateAudioRecipient(cue.label, seats)
+          const seat = seatIndex >= 0 ? seats[seatIndex] : undefined
+          const face = seatIndex >= 0 && portraits[seatIndex] && !unavailable.has(portraits[seatIndex]!)
+            ? portraits[seatIndex]!
+            : null
+          const prefix = cue.label.split('（', 1)[0].trim()
+          const addressed = /^只给\s*(.*?)\s*的录音$/.exec(prefix)?.[1]?.trim() ?? prefix
+          const matchedRoleId = seat?.roleId ?? session.roleIds?.find(id => id === addressed)
+          const name = seat?.name
+            ?? cue.label.match(/^只给\s*([一二三四五六七八九十]+号位)\s*的录音$/)?.[1]
+            ?? (prefix && !prefix.startsWith('只给') ? prefix : `第 ${index + 1} 条音频`)
+          const rowState: Whisper['state'] = cue.played >= cue.total
+            ? 'heard'
+            : cue.delivered
+              ? 'sent'
+              : (whisperSendingRole === '__all__' || (matchedRoleId && whisperSendingRole === matchedRoleId))
+                ? 'sending'
+                : 'wait'
+          return {
+            id: matchedRoleId ?? `cue-${index}`,
+            name,
+            face,
+            seconds: null,
+            state: rowState,
+            onSend: rowState === 'wait' && matchedRoleId && privateAudioAction?.enabled
+              ? () => { void dispatchWhisperAudio(matchedRoleId) }
+              : undefined,
+          }
+        })
+        const hasWaiting = rows.some(row => row.state === 'wait')
+        return (
+          <WhisperScene
+            rows={rows}
+            busy={whisperSendingRole !== null}
+            error={whisperError || undefined}
+            onSendAll={hasWaiting && privateAudioAction?.enabled ? () => { void dispatchWhisperAudio() } : undefined}
+            onClose={() => { setWhisperError(''); setSide(null) }}
+          />
+        )
+      }
+
+      if (revealActive && !truthConsole) {
+        const truthNotice = hostToast ? (
+          <div data-testid="host-toast" role={hostToast.warn ? 'alert' : 'status'} className={(hostToastFading ? 't3 is-fading' : 't2') + (hostToast.warn ? ' is-warn' : '')}>
+            <span>{hostToast.text}</span>
+          </div>
+        ) : stageErrors.length > 0 ? (
+          <div data-testid="stage-error-toast" role="alert" className="t2">
+            <span>{stageErrors.join('；')}</span>
+          </div>
+        ) : undefined
+        const canCompleteNow = truthShown >= revealLineCount && completeAction && isEmptyCommand(completeAction.command)
+        return (
+          <TruthScene
+            lead={session.phaseTitle || revealKick}
+            lines={revealLines}
+            shown={truthShown}
+            voice={hostVoice}
+            picture={backdropHash ? `/public-cover/${backdropHash}` : null}
+            onBack={() => setTruthConsole(true)}
+            onNext={truthShown < revealLineCount ? () => setTruthShown(prev => Math.min(revealLineCount, prev + 1)) : undefined}
+            next={canCompleteNow ? {
+              hint: '按住结束',
+              label: completeAction.label || '结束这一局',
+              disabled: !completeAction.enabled || isPending(completeAction.command),
+              onDone: () => {
+                const cmd = completeAction.command
+                if (isEmptyCommand(cmd)) fireLocked(cmd, () => run({ command: cmd, payload: {} }))
+              },
+            } : null}
+            notice={truthNotice}
+          />
+        )
+      }
+
+      return undefined
+    })()
+
+    const guideLines = [
+      ...(session.guidance ? session.guidance.split(/\r?\n+/).map(line => line.trim()).filter(Boolean).map(text => ({ text })) : []),
+      ...session.conditions.filter(Boolean).map(text => ({ text, dim: true })),
+    ]
+
+    const progressGoals: Goal[] = (() => {
+      const goals: Goal[] = []
+      const usedHints = new Set<string>()
+      const hintByTopic = new Map(effectiveHintTopics.map(t => [t.topicLabel, t]))
+      for (const item of host.checkpointItems ?? []) {
+        const topic = hintByTopic.get(item.label)
+        if (topic) usedHints.add(topic.topicLabel)
+        goals.push({
+          id: `cp-${item.index}`,
+          name: item.label,
+          solved: item.solved,
+          onSolved: solved => {
+            fireLocked(`host.set-checkpoint:${item.index}`, () => run({
+              command: 'host.set-checkpoint',
+              payload: { index: item.index, topic: item.label, solved },
+            }))
+          },
+          hint: hintAction && topic ? {
+            given: topic.hintLevelGiven,
+            max: topic.maxHintLevel,
+            disabled: !hintAction.enabled || topic.isExhausted || topic.isSolved || isPending('host.request-hint'),
+            onAsk: () => {
+              fireLocked('host.request-hint', () => run({ command: 'host.request-hint', payload: { topic: topic.topicLabel } }))
+            },
+          } : undefined,
+        })
+      }
+      for (const topic of effectiveHintTopics) {
+        if (usedHints.has(topic.topicLabel)) continue
+        goals.push({
+          id: `hint-${topic.topicLabel}`,
+          name: topic.topicLabel,
+          solved: topic.isSolved,
+          hint: hintAction ? {
+            given: topic.hintLevelGiven,
+            max: topic.maxHintLevel,
+            disabled: !hintAction.enabled || topic.isExhausted || topic.isSolved || isPending('host.request-hint'),
+            onAsk: () => {
+              fireLocked('host.request-hint', () => run({ command: 'host.request-hint', payload: { topic: topic.topicLabel } }))
+            },
+          } : undefined,
+        })
+      }
+      return goals
+    })()
+
+    const sendClueCards: Secret[] = (session.privateClueCards ?? []).map(card => ({
+      id: card.cardId,
+      group: card.groupName,
+      name: card.label,
+      image: !card.recipientRoleId && card.imageUrl && /^\/card-image\/[a-f0-9]{64}$/.test(card.imageUrl) ? card.imageUrl : null,
+      owner: card.recipientRoleId ?? null,
+    }))
+    const sendClueRoleIds = (session.roleIds && session.roleIds.length > 0)
+      ? session.roleIds
+      : seats.map(seat => seat.roleId)
+    const sendCluePeople: Person[] = sendClueRoleIds.map(roleId => {
+      const entry = seatByRoleId.get(roleId)
+      return {
+        id: roleId,
+        name: entry?.seat.name || roleId,
+        face: entry?.face ?? null,
+      }
+    })
+    const sendClueSent = (session.privateClueReceipts ?? []).map(r => ({ card: r.cardId, to: r.roleId }))
+    const canSendPrivateClue = session.state === 'Playing' || session.state === 'Paused' || session.state === 'Revealed'
+
     return (
       <HostStage
         art={hostArt}
@@ -4324,21 +2685,7 @@ function ProductionHost({
         groups={hostGroups}
         seats={hostSeats}
         onSeat={handleSeatPress}
-        voice={{
-          playing: host.isSpeaking,
-          paused: Boolean(host.speechPaused),
-          speed: formatSpeechSpeed(speechSpeedDraft).replace(/x$/, '×'),
-          onPauseToggle: (host.isSpeaking || host.speechPaused) && !isPending('voice.pause-reading')
-            ? () => fireLocked('voice.pause-reading', () => run({ command: 'voice.pause-reading', payload: {} }))
-            : undefined,
-          onStop: (host.isSpeaking || host.speechPaused) && !isPending('voice.stop-reading')
-            ? handleStopReading
-            : undefined,
-          onReplay: replayableMessage && !host.isBusy && !isPending('host.replay')
-            ? () => handleReplayMessage(replayableMessage.id)
-            : undefined,
-          onSpeed: handleCycleSpeechSpeed,
-        }}
+        voice={hostVoice}
         music={{
           on: musicPopoverOpen,
           onPress: () => {
@@ -4398,6 +2745,8 @@ function ProductionHost({
         }}
         next={hostNext}
         notice={hostNotice}
+        proposal={hostProposal}
+        scene={hostScene}
       >
         {phaseCatalogOpen && (
           <PhaseIndex acts={indexActs} onClose={() => setPhaseCatalogOpen(false)} />
@@ -4562,96 +2911,51 @@ function ProductionHost({
             <KeyList keys={hostShortcutKeys} />
           </SidePanel>
         )}
-        {side && (side === '指引' || side === '私密提交' || side === '私密音频' || side === '推理进度') && (
-          <Dialog open onOpenChange={openState => { if (!openState) setSide(null) }}>
-            <DialogContent
-              aria-describedby={undefined}
-              data-testid="host-side-dialog"
-              onEscapeKeyDown={event => {
-                if (event.target instanceof Element && event.target.getAttribute('data-armed') === 'true') {
-                  event.preventDefault()
-                }
-              }}
-            >
-              <DialogTitle>{side}</DialogTitle>
-              {side === '指引' && <>
-                <p className="gd2">{session.guidance || '本环暂无指引'}</p>
-                {session.conditions.map((condition, k) => <p key={k} className="gd2">{condition}</p>)}
-                {phaseAudioAction && <ActionButton action={phaseAudioAction} run={run} variant="outline" testId="ctrl-phase-audio" />}
-              </>}
-              {side === '私密提交' && <SubmissionProgressSection submissionProgress={session.submissionProgress ?? []} state={state} reducedMotion={reducedMotion} run={run} />}
-              {side === '私密音频' && session.privateAudio && <PrivateAudioSection
-                privateAudio={session.privateAudio} privateAudioAction={privateAudioAction} run={run}
-                drawer={{ seats: tablet?.seats ?? [], portraits, unavailable, onImageError: failed }}
-              />}
-              {side === '推理进度' && emergencyDmUnlocked && host.checkpointItems?.map(item => (
-                <button key={item.index} className="it2 goal" role="checkbox" type="button" aria-checked={item.solved}
-                  disabled={isPending(`host.set-checkpoint:${item.index}`)}
-                  onClick={() => fireLocked(`host.set-checkpoint:${item.index}`, () => run({ command: 'host.set-checkpoint', payload: { index: item.index, topic: item.label, solved: !item.solved } }))}>
-                  <span />{item.label}
-                </button>
-              ))}
-            </DialogContent>
-          </Dialog>
+        {emergencyDmUnlocked && side === '指引' && (
+          <GuidePanel
+            lines={guideLines}
+            audio={phaseAudioAction && isEmptyCommand(phaseAudioAction.command) ? {
+              label: phaseAudioAction.label || '播放本幕音频',
+              disabled: !phaseAudioAction.enabled || isPending(phaseAudioAction.command),
+              onPress: () => {
+                const cmd = phaseAudioAction.command
+                if (isEmptyCommand(cmd)) fireLocked(cmd, () => run({ command: cmd, payload: {} }))
+              },
+            } : undefined}
+            onClose={() => setSide(null)}
+          />
         )}
-        {hintTopicsOpen && shouldOpenHintDialog && (
-          <Dialog open onOpenChange={openState => { if (!openState) setHintTopicsOpen(false) }}>
-            <DialogContent className="fy-revert-dialog fy-hint-topic-dialog" showCloseButton={false} aria-describedby={undefined}>
-              <DialogTitle>哪一项卡住了？</DialogTitle>
-              <div className="fy-hint-topic-list" role="list">
-                {effectiveHintTopics.map((topic, idx) => {
-                  const disabled = topic.isExhausted || topic.isSolved
-                  const dotCount = Math.max(1, Math.min(3, topic.maxHintLevel))
-                  const filledCount = Math.max(0, Math.min(dotCount, topic.hintLevelGiven))
-                  const statusText = topic.isSolved ? '已解' : topic.isExhausted ? '已用完' : null
-                  return (
-                    <button key={topic.topicLabel} type="button" className="fy-hint-topic-item" disabled={disabled}
-                      title={`已给 ${filledCount}/${dotCount} 档提示`}
-                      onClick={() => {
-                        if (disabled) return
-                        setHintTopicsOpen(false)
-                        void run({ command: 'host.request-hint', payload: { topic: topic.topicLabel } })
-                      }}>
-                      <span className="fy-hint-topic-label">{topic.topicLabel}</span>
-                      <span className="fy-hint-topic-meta">
-                        {statusText && <span className="fy-hint-topic-status">{statusText}</span>}
-                        <span className="fy-hint-topic-dots" data-testid={`hint-topic-dots-${idx}`} data-filled={filledCount} data-max={dotCount} aria-hidden="true">
-                          {Array.from({ length: dotCount }, (_, dotIdx) => (
-                            <span key={dotIdx} className={'fy-hint-topic-dot' + (dotIdx < filledCount ? ' is-filled' : '')} />
-                          ))}
-                        </span>
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-            </DialogContent>
-          </Dialog>
+        {emergencyDmUnlocked && side === '推理进度' && (
+          <ProgressPanel
+            goals={progressGoals}
+            onClose={() => setSide(null)}
+          />
         )}
-        {checkpointsOpen && visibleCheckpoints.length > 0 && (
-          <Dialog open onOpenChange={openState => { if (!openState) setCheckpointsOpen(false) }}>
-            <DialogContent className="fy-revert-dialog fy-hint-topic-dialog" showCloseButton={false} aria-describedby={undefined}>
-              <DialogTitle>推理进度</DialogTitle>
-              <div className="fy-hint-topic-list" role="list">
-                {visibleCheckpoints.map(item => (
-                  <label key={item.index} className="fy-hint-topic-item fy-checkpoint-item">
-                    <span className={item.solved ? 'fy-checkpoint-label is-solved' : 'fy-checkpoint-label'}>{item.label}</span>
-                    <Checkbox checked={item.solved}
-                      onCheckedChange={checked => {
-                        void run({ command: 'host.set-checkpoint', payload: { index: item.index, topic: item.label, solved: checked === true } })
-                      }} />
-                  </label>
-                ))}
-              </div>
-            </DialogContent>
-          </Dialog>
+        {emergencyDmUnlocked && side === '私发线索' && (
+          <SendCluePanel
+            cards={sendClueCards}
+            people={sendCluePeople}
+            sent={sendClueSent}
+            busy={sendClueBusy}
+            error={sendClueError || undefined}
+            onSend={canSendPrivateClue ? (cardId, roleId) => {
+              if (sendClueBusy) return
+              setSendClueBusy(true)
+              setSendClueError('')
+              void run({ command: 'session.send-private-clue', payload: { cardId, roleId } })
+                .then(ok => {
+                  if (!ok) setSendClueError('私发失败，请稍后重试。')
+                })
+                .catch(() => {
+                  setSendClueError('私发失败，请稍后重试。')
+                })
+                .finally(() => {
+                  setSendClueBusy(false)
+                })
+            } : undefined}
+            onClose={() => { setSendClueError(''); setSide(null) }}
+          />
         )}
-        {emergencyDmUnlocked && side === '私发线索' && <Dialog modal={false} open onOpenChange={value => { if (!value) setSide(null) }}>
-          <DialogContent aria-describedby={undefined} className="v2-send" hideOverlay positionerClassName="z-[16] top-[var(--v2-top-h)]" showCloseButton={false}>
-            <DialogTitle className="sr-only">私发线索卡</DialogTitle>
-            <PrivateClueCards key={session.sessionId} session={session} seats={seats} compact={narrowDrawer} run={run} onClose={() => setSide(null)} />
-          </DialogContent>
-        </Dialog>}
       </HostStage>
     )
 }
@@ -5430,8 +3734,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const launchScreen = !!state && state.session.hasSession && state.session.state !== 'Prepared'
     && state.session.phases.find(phase => phase.isCurrent)?.number === 1 && !state.session.sessionClockRunning && state.session.label === '0:00' && !state.host.countdownStatus
   const showBackdropControl = !!(state && inActiveHost && !launchScreen && publicHostBackdropHash(state))
-  const showTruthTopbarReturn = !!(state && inActiveHost && !launchScreen && state.session.revealedText?.trim() && !truthConsole && !sessionMenuOpen)
-  const isV3HostStage = Boolean(state && inActiveHost && !launchScreen && !showTruthTopbarReturn)
+  const isV3HostStage = Boolean(state && inActiveHost && !launchScreen)
   const isV3Library = Boolean(state && effectivePage === 'library')
   const isV3FullPage = isV3HostStage || isV3Library
   const hasControls = !!state && hasStageControlContent(state)
@@ -5795,18 +4098,6 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
             <div className="cap">
               {inActiveHost && !launchScreen && (
                 <>
-                  {showTruthTopbarReturn && (
-                    <button
-                      type="button"
-                      className="ib"
-                      data-testid="truth-return-host"
-                      title="返回主持场控"
-                      aria-label="返回主持场控"
-                      onClick={() => setTruthConsole(true)}
-                    >
-                      <V2Icon name="back" />
-                    </button>
-                  )}
                   {showBackdropControl && (
                     <BackdropControl key={state.session.sessionId} />
                   )}
@@ -6061,7 +4352,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               fireShellLocked={fireShellLocked}
               narrationSize={narrationSize}
               onNarrationSizeChange={setNarrationSize}
-              truthConsole={truthConsole || sessionMenuOpen}
+              truthConsole={truthConsole}
               setTruthConsole={setTruthConsole}
               sessionMenuOpen={sessionMenuOpen}
               setSessionMenuOpen={setSessionMenuOpen}

@@ -390,6 +390,43 @@ public sealed class DeterministicOrchestrationTests : IDisposable
         Assert.False(host.HasUndispatchedPrivateAudio);
     }
 
+    [Fact]
+    public async Task DispatchPhasePrivateAudioAsync_supports_single_role_dispatch_and_idempotent_remainder()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var pkg = CreateMultiRolePackage();
+        using var fixture = await CreateHostAsync(pkg, HostAutonomyMode.Assisted);
+        var host = fixture.Host;
+        var sessionId = host.Session.Session!.SessionId;
+
+        Assert.True(host.HasUndispatchedPrivateAudio);
+        Assert.True(host.HasUndispatchedPrivateAudioForRole("role-a"));
+        Assert.True(host.HasUndispatchedPrivateAudioForRole("role-b"));
+        Assert.False(host.HasUndispatchedPrivateAudioForRole("role-missing"));
+        Assert.False(host.HasUndispatchedPrivateAudioForRole(""));
+
+        // 仅发给 role-a
+        Assert.Equal(1, await host.DispatchPhasePrivateAudioAsync(ct, "role-a"));
+        Assert.False(host.HasUndispatchedPrivateAudioForRole("role-a"));
+        Assert.True(host.HasUndispatchedPrivateAudioForRole("role-b"));
+        Assert.True(host.HasUndispatchedPrivateAudio);
+
+        // 重复单发 role-a 幂等返回 0
+        Assert.Equal(0, await host.DispatchPhasePrivateAudioAsync(ct, "role-a"));
+
+        // 不带 roleId 全发只补发尚未发出的 role-b，不重复发 role-a
+        Assert.Equal(1, await host.DispatchPhasePrivateAudioAsync(ct));
+        Assert.False(host.HasUndispatchedPrivateAudio);
+        Assert.False(host.HasUndispatchedPrivateAudioForRole("role-b"));
+
+        Assert.Single(
+            await fixture.Store.ReadPrivateMessagesAsync(sessionId, "role-a", ct),
+            m => m.Blocks?.OfType<AudioClipChatBlock>().Any(b => b.CueId == "cue-a") == true);
+        Assert.Single(
+            await fixture.Store.ReadPrivateMessagesAsync(sessionId, "role-b", ct),
+            m => m.Blocks?.OfType<AudioClipChatBlock>().Any(b => b.CueId == "cue-b") == true);
+    }
+
     // ── 6. SQLite 持久化与重启恢复幂等性 ───────────────────────────────────
 
     [Fact]

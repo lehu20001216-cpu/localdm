@@ -90,7 +90,7 @@ describe('PC 卡面授权范围', () => {
     fireEvent.pointerUp(hold, { pointerId: 1 })
     vi.useRealTimers()
     fireEvent.click(screen.getByRole('button', { name: '私发线索' }))
-    const dialog = screen.getByRole('dialog', { name: '私发线索卡' })
+    const dialog = screen.getByRole('dialog', { name: '私下给谁一张' })
     const privateImage = dialog.querySelector(`img[src="/card-image/${TOKEN_B}"]`)
     expect(privateImage).not.toBeNull()
     expect(dialog.querySelector(`img[src^="/public-card-image/"]`)).toBeNull()

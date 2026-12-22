@@ -118,11 +118,11 @@ it('窄窗下主持指引与本局记录均可在菜单中打开并用 Escape �
     fireEvent.pointerUp(hold, { pointerId: 1 })
     vi.useRealTimers()
     fireEvent.click(screen.getByRole('button', { name: '主持指引' }))
-    const dialog = screen.getByRole('dialog', { name: '指引' })
+    const dialog = screen.getByRole('dialog', { name: '只给带本的人看' })
     expect(dialog).toBeVisible()
-    expect(dialog).toHaveTextContent('本环暂无指引')
+    expect(dialog).toHaveTextContent('这一环没有写指引')
     fireEvent.keyDown(window, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '指引' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '只给带本的人看' })).toBeNull())
   } finally {
     Object.defineProperty(window, 'innerWidth', { value: prevWidth, configurable: true })
   }
