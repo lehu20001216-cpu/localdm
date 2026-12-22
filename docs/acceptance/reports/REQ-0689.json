@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0689",
+  "claims": [
+    {
+      "statement": "已在 screens/utils/useClueZoomCardActions.ts 新增 useV3ClueActions（保留原 useClueZoomCardActions 供对话包使用），为第三版 ClueViewer 的「更多」菜单接通问主持人、给大家看、贴到黑板（仅黑板已绑定时显示）与放进时间线（仅时间线已建轨道和刻度时显示），不放无效空按钮；私下给一个人过滤本人并将 shareCardViaWhisper 的 message 原样返回展示。沙盒已完成 tsc、eslint 与全量 Android Jest 回归，待真机核对 t24 截图与动作反馈。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0685/sandbox-verify.md"
+      ],
+      "commit": "42046a8a0162145efc019d94732975c13a5854b9",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

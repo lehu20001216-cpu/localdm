@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0691",
+  "claims": [
+    {
+      "statement": "已通过 CardsScreen.tsx 接通第三版 ClueCompare 并排看两张能力，支持从大图进入选第二张、左右/上下铺满并排查看、各自独立翻面与缩放、点击「换一张」替换单边卡片，以及换局换角通过 key={scope} 自动重置并排状态。沙盒已完成 tsc、eslint 与全量 Android Jest 回归，待真机核对 t26 截图与手势缩放。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0685/sandbox-verify.md"
+      ],
+      "commit": "42046a8a0162145efc019d94732975c13a5854b9",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}
