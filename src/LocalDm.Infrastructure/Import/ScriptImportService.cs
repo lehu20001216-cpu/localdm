@@ -38,7 +38,7 @@ public sealed partial class ScriptImportService
     private static readonly string[] MaterialKeywords = ["线索", "卡", "搜证", "抉择", "回忆", "记忆", "地点", "证物", "道具"];
 
     /// <summary>角色本的关键词：多在父目录名里（「人物剧本/某角色」），叶子名常常就是角色名。不再使用过宽的裸“剧本”，避免把“剧本总览”误判为角色本。</summary>
-    private static readonly string[] RoleKeywords = ["人物剧本", "角色本", "角色剧本", "人物", "角色"];
+    private static readonly string[] RoleKeywords = ["人物剧本", "角色本", "角色剧本", "人物", "角色", "剧本/"];
 
     /// <summary>
     /// 扫描文件夹，找出材料分组并猜类别。不读文件内容，不跑识别。

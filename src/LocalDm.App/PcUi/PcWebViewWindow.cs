@@ -655,6 +655,7 @@ public sealed class PcWebViewWindow : Window
                             if (uri.Scheme == Uri.UriSchemeHttp && ServeBackdrop(e, environment, uri)) return;
                             if (uri.Scheme == Uri.UriSchemeHttp && ServeSeat(e, environment, uri.AbsolutePath)) return;
                             if (uri.Scheme == Uri.UriSchemeHttp && ServeCard(e, environment, uri.AbsolutePath)) return;
+                            if (uri.Scheme == Uri.UriSchemeHttp && ServeWizardImage(e, environment, uri)) return;
                             if (uri.Scheme == Uri.UriSchemeHttp && uri.AbsolutePath.StartsWith(PcAudioResource.Root, StringComparison.Ordinal))
                             {
                                 ServeAudio(e, environment, uri.AbsolutePath);
@@ -931,23 +932,34 @@ public sealed class PcWebViewWindow : Window
         }
 
         var token = uri.AbsolutePath[prefix.Length..];
-        var bytes = token.Length == 64 && token.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'))
-            ? _router?.WizardImage(token)
-            : null;
-        if (bytes is null)
+        if (_router is not { } router || token.Length != 64 || !token.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f')))
         {
-            e.Response = environment.CreateWebResourceResponse(null, 404, "Not Found",
-                "Content-Type: text/plain\r\nCache-Control: no-store");
-            return true;
+            RespondWizardImage(e, environment, null);
         }
-
-        var type = bytes.Length > 2 && bytes[0] == 0xFF && bytes[1] == 0xD8 ? "image/jpeg"
-            : bytes.Length > 8 && bytes[0] == 0x89 && bytes[1] == 0x50 ? "image/png"
-            : bytes.Length > 12 && bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[8] == 0x57 && bytes[9] == 0x45 ? "image/webp"
-            : "application/octet-stream";
-        e.Response = environment.CreateWebResourceResponse(new MemoryStream(bytes, writable: false), 200, "OK",
-            "Content-Type: " + type + "\r\nX-Content-Type-Options: nosniff\r\nCache-Control: private, max-age=300, must-revalidate");
+        else if (router.WizardImageIsSlow(token))
+        {
+            _ = ServeWizardFileAsync(e, environment, router, token);
+        }
+        else
+        {
+            RespondWizardImage(e, environment, router.WizardImage(token));
+        }
         return true;
+    }
+
+    // PDF 一页要画几百毫秒，一次来七八张，放后台画，窗口不卡。
+    private async Task ServeWizardFileAsync(CoreWebView2WebResourceRequestedEventArgs e, CoreWebView2Environment environment, PcShellCommandRouter router, string token)
+    {
+        using var deferral = e.GetDeferral();
+        RespondWizardImage(e, environment, await Task.Run(() => router.WizardImage(token)));
+    }
+
+    private static void RespondWizardImage(CoreWebView2WebResourceRequestedEventArgs e, CoreWebView2Environment environment, byte[]? bytes)
+    {
+        e.Response = bytes is null
+            ? environment.CreateWebResourceResponse(null, 404, "Not Found", "Content-Type: text/plain\r\nCache-Control: no-store")
+            : environment.CreateWebResourceResponse(new MemoryStream(bytes, writable: false), 200, "OK",
+                "Content-Type: image/jpeg\r\nX-Content-Type-Options: nosniff\r\nCache-Control: private, max-age=300, must-revalidate");
     }
 
     private void ServeAudio(CoreWebView2WebResourceRequestedEventArgs e, CoreWebView2Environment environment, string absolutePath)

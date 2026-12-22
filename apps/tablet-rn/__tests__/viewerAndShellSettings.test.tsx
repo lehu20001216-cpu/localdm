@@ -10,6 +10,7 @@ import type { ClueCard } from '../src/data/models';
 
 let mockApp: unknown;
 let mockViewport = { width: 1180, height: 820 };
+jest.mock('../src/screens/HoldToTalk', () => ({ HoldToTalkProvider: ({ children }: any) => children }));
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
 
 const gestureHandlers: Array<{ kind: string; taps?: number; onEnd?: (e: unknown, success: boolean) => void }> = [];

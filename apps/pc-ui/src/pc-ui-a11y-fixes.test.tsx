@@ -314,7 +314,7 @@ describe('PC UI 无障碍修复回归测试', () => {
     // Host 更多菜单字幕字号按钮（4 档）
     fireEvent.click(screen.getByRole('button', { name: '更多主持操作' }))
     const sizeGroup = screen.getByRole('group', { name: '字幕大小' })
-    for (const label of ['紧凑', '标准', '舒适', '剧场']) {
+    for (const label of ['小', '中', '大', '特大']) {
       const hostSizeBtn = within(sizeGroup).getByRole('button', { name: label })
       expect(hostSizeBtn).toHaveTextContent(label)
       expect(hostSizeBtn).toHaveAccessibleName(label)
@@ -338,26 +338,23 @@ describe('PC UI 无障碍修复回归测试', () => {
     )
 
     // Settings 模型选择按钮及其选项：图标为装饰性，可访问名称直接以模型名开头
-    const settingsModelTrigger = screen.getByRole('button', { name: /^GPT 6\.2 Sol.*模型选择/ })
+    const settingsModelTrigger = screen.getByRole('button', { name: /^GPT 6\.2 Sol.*换模型/ })
     expect(settingsModelTrigger).toHaveTextContent('GPT 6.2 Sol')
-    expect(settingsModelTrigger.querySelector('.host-model-mark svg')).toHaveAttribute('aria-hidden', 'true')
+    expect(settingsModelTrigger.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
     fireEvent.click(settingsModelTrigger)
     const settingsModelOption = screen.getByRole('option', { name: /^GPT 6\.2 Sol$/ })
-    expect(settingsModelOption.querySelector('.host-model-mark svg')).toHaveAttribute('aria-hidden', 'true')
+    expect(settingsModelOption.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
     fireEvent.keyDown(settingsModelOption, { key: 'Escape' })
 
     // Settings 试音按钮
-    fireEvent.click(screen.getByRole('button', { name: '语音听写' }))
+    fireEvent.click(screen.getByRole('button', { name: '听写' }))
     const micBtn = screen.getByTestId('dictation-mic-test')
-    expect(micBtn).toHaveTextContent('试音')
-    expect(micBtn).toHaveAccessibleName(/试音/)
+    expect(micBtn).toHaveAccessibleName('测试麦克风')
 
     // Settings 字幕字号按钮（4 档）
     fireEvent.click(screen.getByRole('button', { name: '外观' }))
-    for (const px of ['16', '20', '24', '30']) {
-      const sizeBtn = screen.getByTestId(`appearance-narration-${px}`)
-      expect(sizeBtn).toHaveTextContent('字')
-      expect(sizeBtn).toHaveAccessibleName(/^字/)
+    for (const label of ['小', '中', '大', '特大']) {
+      expect(within(screen.getByRole('group', { name: '主持字幕' })).getByRole('button', { name: label })).toHaveTextContent(label)
     }
   })
 

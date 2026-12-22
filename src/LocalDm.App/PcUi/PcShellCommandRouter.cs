@@ -290,6 +290,12 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         return "/wizard-image/" + token;
     }
 
+    /// <summary>直接读本机文件的图可以放到后台画，不碰界面对象。</summary>
+    private readonly Lock _sheetImageGate = new();
+
+    /// <summary>要现画的图（渲染 PDF、读整版大图、切卡），得放到后台，不然一屏卡片会把窗口卡住几秒。</summary>
+    internal bool WizardImageIsSlow(string token) => _wizardImageSources.TryGetValue(token, out var entry) && entry.Kind != "built-cover";
+
     internal byte[]? WizardImage(string token)
     {
         if (string.IsNullOrWhiteSpace(token) || shell.Import is not { } wizard) return null;
@@ -301,24 +307,18 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         {
             if (entry.Kind == "file" && !string.IsNullOrWhiteSpace(entry.FilePath) && File.Exists(entry.FilePath))
             {
-                var sourceFile = new SourceFile
-                {
-                    FileId = token,
-                    PrivatePath = entry.FilePath,
-                    PageCount = Math.Max(1, entry.PageNumber),
-                    ContentHash = token,
-                    Origin = SourceOrder.ManifestOrder,
-                    ToolIdentity = "wizard-preview",
-                    ParseState = FileParseState.Complete,
-                };
-                bytes = PublicIntroService.TryRenderSourcePageBytes(sourceFile, entry.PageNumber);
+                bytes = PublicIntroService.TryRenderPreview(entry.FilePath, entry.PageNumber);
             }
             else if (entry.Kind == "sheet"
                 && entry.GroupIndex >= 0 && entry.GroupIndex < wizard.CardGroups.Count
                 && entry.SheetIndex >= 0 && entry.SheetIndex < wizard.CardGroups[entry.GroupIndex].Sheets.Count)
             {
                 var sheetRow = wizard.CardGroups[entry.GroupIndex].Sheets[entry.SheetIndex];
-                bytes = EncodeRasterAsJpeg(sheetRow.ListedImage(), maxDimension: 1200);
+                // 只给有卡的那一块，前端画的刀缝才对得上
+                var found = sheetRow.Proposal;
+                var area = sheetRow.Group.Flipped && found.Face is not null ? found.Detected.FaceRegion : found.Detected.BackRegion;
+                var whole = new GridLayout { Rows = 1, Columns = 1, Region = area, ValidSlots = [new GridSlot(0, 0)] };
+                bytes = EncodeRasterAsJpeg(GridCardCropper.Crop(SheetImage(sheetRow), whole)[0].Image, maxDimension: 1200);
             }
             else if (entry.Kind == "cell"
                 && entry.GroupIndex >= 0 && entry.GroupIndex < wizard.CardGroups.Count
@@ -332,7 +332,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                     var flipped = sheetRow.Group.Flipped && proposal.Face is not null;
                     var region = flipped ? proposal.Detected.FaceRegion : proposal.Detected.BackRegion;
                     var layout = new GridLayout { Rows = sheetRow.Rows, Columns = sheetRow.Columns, Region = region, ValidSlots = [cellRow.Slot] };
-                    var cut = GridCardCropper.Crop(sheetRow.ListedImage(), layout)[0].Image;
+                    var cut = GridCardCropper.Crop(SheetImage(sheetRow), layout)[0].Image;
                     bytes = EncodeRasterAsJpeg(cut, maxDimension: 360);
                 }
             }
@@ -346,12 +346,15 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             bytes = null;
         }
 
-        if (_wizardImageBytes.Count < 512)
+        if (bytes is not null && _wizardImageBytes.Count < 512)
         {
             _wizardImageBytes[token] = bytes;
         }
         return bytes;
     }
+
+    // 同一版的几十格会同时来要图，大图只读一次
+    private RasterImage SheetImage(ImportCardSheetRow sheet) { lock (_sheetImageGate) return sheet.ListedImage(); }
 
     private static byte[]? EncodeRasterAsJpeg(RasterImage image, int maxDimension)
     {
@@ -688,7 +691,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 wizard.IsExtractingStep ? wizard.ExtractedPageCount : null,
                 wizard.IsExtractingStep ? wizard.TotalExtractPageCount : null,
                 wizard.IsExtractingStep && !string.IsNullOrWhiteSpace(wizard.EstimatedRemainingText) ? wizard.EstimatedRemainingText : null,
-                wizard.IsExtractingStep && !string.IsNullOrWhiteSpace(wizard.FailedPagesText) ? wizard.FailedPagesText : null,
+                wizard.IsExtractingStep && !string.IsNullOrWhiteSpace(wizard.FailedPagesText) ? wizard.FailedPagesText
+                    : wizard.IsFlowStep && wizard.FailedFilesText.Length > 0 ? wizard.FailedFilesText : null,
                 previewPages,
                 builtBook);
         }
@@ -1923,10 +1927,18 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             {
                 var page = wizard.LayeringPages[row];
                 if (!page.LayerOptions.Contains(value, StringComparer.Ordinal)) return false;
-                page.Layer = value; return true;
+                // column 为 1：整份文件一起改
+                foreach (var same in wizard.LayeringPages.Where(p => p == page || column == 1 && p.GroupName == page.GroupName && p.FileId == page.FileId && p.FileName == page.FileName).ToArray())
+                    same.Layer = value;
+                return true;
             }
             if (op == "draft-page" && IsIndex(row, wizard.FlowDraftPageOptions.Count) && Flag(value))
-            { wizard.FlowDraftPageOptions[row].IsSelected = value == "true"; return true; }
+            {
+                var page = wizard.FlowDraftPageOptions[row];
+                foreach (var same in wizard.FlowDraftPageOptions.Where(p => p == page || column == 1 && p.GroupName == page.GroupName && p.FileId == page.FileId).ToArray())
+                    same.IsSelected = value == "true";
+                return true;
+            }
             if (op == "blank-confirm" && wizard.HasBlankFiles && Flag(value))
             { wizard.BlankFilesConfirmed = value == "true"; return true; }
             if (op == "role-poster" && IsIndex(row, wizard.RolePosterEntries.Count))
@@ -1994,6 +2006,13 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         if (op == "card-flip" && Flag(value)) { cards.Flipped = value == "true"; wizard.ClearStatus(); return true; }
         if (!IsIndex(column, cards.Sheets.Count)) return false;
         var sheet = cards.Sheets[column];
+        // cell 为 1：同组的每一版都照这一版的横竖张数切
+        if (op == "card-rows" && cell == 1 && Number(value, 1, 8, out var all))
+        {
+            sheet.Rows = all;
+            foreach (var other in cards.Sheets) (other.Rows, other.Columns) = (sheet.Rows, sheet.Columns);
+            wizard.ClearStatus(); return true;
+        }
         if (op == "card-rows" && Number(value, 1, 8, out var rows)) { sheet.Rows = rows; wizard.ClearStatus(); return true; }
         if (op == "card-columns" && Number(value, 1, 8, out var columns)) { sheet.Columns = columns; wizard.ClearStatus(); return true; }
         if (op == "card-mirror" && sheet.HasFace && Flag(value)) { sheet.Mirrored = value == "true"; wizard.ClearStatus(); return true; }

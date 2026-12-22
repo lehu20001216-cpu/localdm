@@ -2,6 +2,7 @@ import React, { act } from 'react';
 import { Shell } from '../src/screens/Shell';
 
 let mockApp: unknown;
+jest.mock('../src/screens/HoldToTalk', () => ({ HoldToTalkProvider: ({ children }: any) => children }));
 jest.mock('../src/data/AppStateContext', () => ({ useAppState: () => mockApp }));
 
 jest.mock('expo-haptics', () => ({ selectionAsync: jest.fn(), notificationAsync: jest.fn() }));

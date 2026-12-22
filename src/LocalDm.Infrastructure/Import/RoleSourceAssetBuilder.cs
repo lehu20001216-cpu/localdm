@@ -297,6 +297,21 @@ public static class RoleSourceAssetBuilder
 #pragma warning restore VSTHRD002
     }
 
+    /// <summary>导入向导的预览：文件还没冻结，没有 hash 和页数可核对。</summary>
+    internal static byte[]? RenderPdfPreview(string path, int pageNumber)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763)) return null;
+#pragma warning disable VSTHRD002 // 同上：在线程池上跑
+        return Task.Run(async () =>
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var stream = file.AsRandomAccessStream();
+            var document = await PdfDocument.LoadFromStreamAsync(stream);
+            return pageNumber >= 1 && pageNumber <= document.PageCount ? await RenderPdfPageAsync(document, pageNumber - 1) : null;
+        }).GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
+    }
+
     private static async Task<IReadOnlyList<(int PageNumber, byte[] Png)>> RenderPagesAsync(
         SourceFile file,
         IEnumerable<int> pageNumbers)

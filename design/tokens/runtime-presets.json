@@ -1,6 +1,6 @@
 [
   {
-    "name": "潮汐",
+    "name": "沉浸",
     "themes": {
       "dark": {
         "bg": "#081B24",
@@ -47,7 +47,7 @@
     }
   },
   {
-    "name": "杏林",
+    "name": "热闹",
     "themes": {
       "dark": {
         "bg": "#211D15",
@@ -84,11 +84,58 @@
     },
     "personas": {
       "tone": "warm",
-      "detail": "standard",
-      "speed": 1.05
+      "detail": "brief",
+      "speed": 1.15
     },
     "soundscapes": {
-      "volume": 52,
+      "volume": 60,
+      "mentionOnly": false,
+      "feedback": true
+    }
+  },
+  {
+    "name": "新手",
+    "themes": {
+      "dark": {
+        "bg": "#211D15",
+        "deep": "#171510",
+        "panel": "#31291D",
+        "high": "#413729",
+        "ink": "#FFF5DC",
+        "ink2": "#ECDDBD",
+        "ink3": "#CEB68E",
+        "brass": "#F9C47E",
+        "onBrass": "#31230D",
+        "paper": "#F1E5CA",
+        "paperInk": "#30261D",
+        "title": "#FFE5BD",
+        "line": "#665745"
+      },
+      "light": {
+        "bg": "#F5F0E7",
+        "deep": "#F0E9DB",
+        "panel": "#FFFCF8",
+        "high": "#EFE7D1",
+        "ink": "#231E17",
+        "ink2": "#483F32",
+        "ink3": "#635638",
+        "brass": "#805019",
+        "onBrass": "#FFFFFF",
+        "paper": "#F9EDDC",
+        "paperInk": "#402B1A",
+        "title": "#774A25",
+        "line": "#CBB99A"
+      },
+      "font": "sans",
+      "motion": "normal"
+    },
+    "personas": {
+      "tone": "plain",
+      "detail": "detailed",
+      "speed": 0.95
+    },
+    "soundscapes": {
+      "volume": 35,
       "mentionOnly": true,
       "feedback": true
     }

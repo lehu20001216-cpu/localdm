@@ -477,6 +477,10 @@ public sealed class ImportWizardViewModel : ObservableObject
             PublicLayerReviewConfirmed = true;
             return Task.CompletedTask;
         }, () => !Busy);
+        foreach (var command in new[] { NextCommand, BackCommand, BuildCommand, SaveCardsCommand, RedraftSelectedPagesCommand })
+        {
+            command.Completed += (_, _) => OnPropertyChanged(nameof(CanBuild));
+        }
         Groups.CollectionChanged += (_, e) =>
         {
             PublicLayerReviewConfirmed = false;
@@ -763,6 +767,11 @@ public sealed class ImportWizardViewModel : ObservableObject
         }
     }
 
+    /// <summary>识别出错、挡住建包的文件。</summary>
+    public string FailedFilesText => _extraction?.FailedPages is { Count: > 0 } failed
+        ? $"有 {failed.Count} 个文件没读出来：{string.Join("、", failed)}。回上一步重读，或把它们移出文件夹。"
+        : string.Empty;
+
     public bool HasBlankFiles => _extraction?.BlankFiles.Count > 0;
 
     /// <summary>主持人确认这些没字的文件确实是插图或空白页；没确认前不能建包。</summary>
@@ -1048,7 +1057,7 @@ public sealed class ImportWizardViewModel : ObservableObject
                 + (DraftFailureReason is null ? string.Empty : "，起草失败"));
             Status = DraftFailureReason is null
                 ? "流程由 AI 起草，请逐条确认；带剧情的提示会显示「已隐藏」。"
-                : "AI 没能起草流程：" + DraftFailureReason + " 请自行填写环节。";
+                : "AI 没能起草流程：" + DraftFailureReason?.TrimEnd('。') + "。请自己填写环节。";
             ImportingText = string.Empty;
         }
         catch (OperationCanceledException)
@@ -1152,7 +1161,7 @@ public sealed class ImportWizardViewModel : ObservableObject
         {
             // 起草失败就给空白环节表，不套默认流程。
             DraftFailureReason = result.FailureReason;
-            Status = "AI 没能起草流程：" + result.FailureReason + " 请自行填写环节。";
+            Status = "AI 没能起草流程：" + result.FailureReason?.TrimEnd('。') + "。请自己填写环节。";
             AddBlankStep();
             UpdateLayeringPages(truthPages: [], ignoredPages: [], preservedLayers: preservedLayers);
             return;
@@ -1824,6 +1833,7 @@ public sealed class ImportWizardViewModel : ObservableObject
         }
 
         Busy = true;
+        Status = "正在装成一本，每页都要出图，要一两分钟。";
         try
         {
             var result = await _serviceFactory().BuildAsync(
@@ -1836,6 +1846,7 @@ public sealed class ImportWizardViewModel : ObservableObject
                     var introInput = PublicIntroSourceSelector.BuildInput(builtPackage);
                     if (introInput.Pages.Count > 0)
                     {
+                        Status = "装好了，正在写简介。";
                         var introResult = await _introExtractor.ExtractAsync(
                             introInput,
                             modelId,
@@ -2116,6 +2127,8 @@ public sealed class ImportWizardViewModel : ObservableObject
     /// <summary>把确认过的版式和领取者按源文件 hash 存起来，再按新版式重新准备平板材料。</summary>
     public Task SaveCardsAsync() => SaveCardsCoreAsync();
 
+    private const string CardsSaved = "线索卡已确认，平板材料已重新准备。";
+
     private async Task<bool> SaveCardsCoreAsync()
     {
         if (Busy || _built is null || _builtPath is null)
@@ -2147,7 +2160,7 @@ public sealed class ImportWizardViewModel : ObservableObject
             });
             LocalDm.Core.Diagnostics.RunLog.Write("Import", $"线索卡版式已确认：{entries.Count} 个源文件，{CardGroups.Sum(g => g.CardCount)} 张");
             UpdateReadiness(tablet);
-            Status = "线索卡已确认，平板材料已重新准备。";
+            Status = CardsSaved;
             return true;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or DomainRuleException or UnauthorizedAccessException)
@@ -2170,7 +2183,8 @@ public sealed class ImportWizardViewModel : ObservableObject
             return;
         }
 
-        if (HasCardGroups)
+        // 刚收过、之后没再改（改一下就会清掉提示），不用再等一两分钟
+        if (HasCardGroups && Status != CardsSaved)
         {
             var saved = await SaveCardsCoreAsync();
             if (!saved || !_canStartAfterBuild)

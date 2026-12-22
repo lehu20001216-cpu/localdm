@@ -34,9 +34,10 @@ const DEFAULT_FLOW_KINDS: readonly Choice[] = [
   { id: 'Talk', label: '讨论' },
   { id: 'Search', label: '搜证' },
   { id: 'Vote', label: '投票' },
-  { id: 'Reveal', label: '复盘' },
+  { id: 'Reveal', label: '揭秘' },
 ]
 const NO_BOOKS: readonly Book[] = []
+const LAYER_NAMES: Record<string, string> = { 公共流程: '大家都看', 真相: '真相', 主持人专用: '主持人用', 角色私有: '角色自己看', 不入包: '不要' }
 
 export type WizardResumeTarget = Readonly<{
   title: string
@@ -87,7 +88,7 @@ function parseExtractionProgress(wizard: PcWizardState): { done: number; total: 
 }
 
 function isErrorStatus(text: string): boolean {
-  return /(?:失败|出错|未通过|被拦|停下|找不到|无效|超过|拒绝)/.test(text)
+  return /(?:失败|没能|出错|未通过|被拦|停下|找不到|无效|超过|拒绝)/.test(text)
 }
 
 function resolveFlowKindId(rawKind: string, options?: readonly { value: string; label: string }[]): string {
@@ -128,6 +129,7 @@ function WizardV3Body({
   const [quitOpen, setQuitOpen] = useState(false)
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null)
   const [activePhaseId, setActivePhaseId] = useState<string | null>(null)
+  const [shelving, setShelving] = useState(false)
   const [doneStage, setDoneStage] = useState<DoneStage>(initialDonePane === 'assign' ? 'give' : 'cut')
   const [groupIndex, setGroupIndex] = useState(0)
   const [sheetIndex, setSheetIndex] = useState(0)
@@ -183,6 +185,7 @@ function WizardV3Body({
       const ok = await runLocked(`wizard.edit:${operation}:${row}:${column}:${cell}`, () =>
         run({ command: 'wizard.edit', payload: { operation, value, row, column, cell } }),
       ).then(res => Boolean(res), () => false)
+      if (!ok) setLocalError('刚才那一下没存上，请再试一次。')
       return ok
     },
     [run, runLocked],
@@ -219,7 +222,7 @@ function WizardV3Body({
   const addAction = action('wizard.add-step')
   const redraftAction = action('wizard.redraft')
 
-  const busy = wizard.busy || batchBusy || isPending('wizard.next') || isPending('wizard.build') || isPending('wizard.save-cards') || isPending('wizard.finish')
+  const busy = wizard.busy || batchBusy || isPending('wizard.next') || isPending('wizard.build') || isPending('wizard.save-cards') || shelving || isPending('wizard.finish')
   const v3Tone: 'lit' | 'dim' = lightTheme === undefined
     ? (state.setup.lightTheme === false ? 'dim' : 'lit')
     : (lightTheme ? 'lit' : 'dim')
@@ -331,65 +334,14 @@ function WizardV3Body({
   const si = Math.max(0, Math.min(sheetIndex, Math.max(0, (activeCardGroup?.sheets.length ?? 1) - 1)))
   const activeCardSheet = activeCardGroup?.sheets[si]
 
-  // p20: 「对，全部这样切」批量套用，中途失败立刻停止并报告停在哪一组
-  const handleApplyCutToAll = useCallback(async () => {
-    if (!activeCardGroup || !activeCardSheet) {
-      setDoneStage('give')
-      return
-    }
-    setBatchBusy(true)
-    setLocalError('')
-    try {
-      for (let gIdx = 0; gIdx < cardGroups.length; gIdx += 1) {
-        const targetGroup = cardGroups[gIdx]
-        if (gIdx !== gi && targetGroup.flipped !== activeCardGroup.flipped) {
-          const ok = await edit('card-flip', String(activeCardGroup.flipped), gIdx, 0, 0)
-          if (!ok) {
-            setLocalError(`套用到「${targetGroup.name}」翻面设置失败，已停在这一组。`)
-            setGroupIndex(gIdx)
-            setSheetIndex(0)
-            return
-          }
-        }
-        for (let sIdx = 0; sIdx < targetGroup.sheets.length; sIdx += 1) {
-          if (gIdx === gi && sIdx === si) continue
-          const targetSheet = targetGroup.sheets[sIdx]
-          if (targetSheet.rows !== activeCardSheet.rows) {
-            const ok = await edit('card-rows', String(activeCardSheet.rows), gIdx, sIdx, 0)
-            if (!ok) {
-              setLocalError(`套用到「${targetGroup.name}」第 ${sIdx + 1} 版行数失败，已停在这一组。`)
-              setGroupIndex(gIdx)
-              setSheetIndex(sIdx)
-              return
-            }
-          }
-          if (targetSheet.columns !== activeCardSheet.columns) {
-            const ok = await edit('card-columns', String(activeCardSheet.columns), gIdx, sIdx, 0)
-            if (!ok) {
-              setLocalError(`套用到「${targetGroup.name}」第 ${sIdx + 1} 版列数失败，已停在这一组。`)
-              setGroupIndex(gIdx)
-              setSheetIndex(sIdx)
-              return
-            }
-          }
-          if (targetSheet.hasFace && activeCardSheet.hasFace && targetSheet.mirrored !== activeCardSheet.mirrored) {
-            const ok = await edit('card-mirror', String(activeCardSheet.mirrored), gIdx, sIdx, 0)
-            if (!ok) {
-              setLocalError(`套用到「${targetGroup.name}」第 ${sIdx + 1} 版镜像设置失败，已停在这一组。`)
-              setGroupIndex(gIdx)
-              setSheetIndex(sIdx)
-              return
-            }
-          }
-        }
-      }
-      setDoneStage('give')
-    } finally {
-      setBatchBusy(false)
-    }
-  }, [activeCardGroup, activeCardSheet, cardGroups, edit, gi, si])
-
   // p21: 「收入书架」先保存卡片，失败则留在 p21，成功才进 p22
+  // 命令收下不等于收好了：切卡、重出平板图在后台跑，跑完才算上架
+  useEffect(() => {
+    if (!shelving || wizard.busy || !wizard.status) return
+    setShelving(false)
+    if (!isErrorStatus(wizard.status)) setDoneStage('shelved')
+  }, [shelving, wizard.busy, wizard.status])
+
   const handleSaveCardsAndShelve = useCallback(async () => {
     setLocalError('')
     if (!saveCardsAction?.enabled && !finishAction?.enabled) {
@@ -402,13 +354,11 @@ function WizardV3Body({
         setLocalError(wizard.status || '保存卡片设置失败，请重试。')
         return
       }
-      setDoneStage('shelved')
+      setShelving(true)
       return
     }
-    const ok = await command('wizard.finish')
-    if (!ok) {
-      setLocalError(wizard.status || '完成导入失败，请重试。')
-    }
+    // 只上架，不顺手开局：开局会换掉桌上那一局
+    setDoneStage('shelved')
   }, [command, finishAction?.enabled, saveCardsAction?.enabled, wizard.status])
 
   const builtBookKey: PcPackageKey | null = useMemo(() => {
@@ -451,7 +401,12 @@ function WizardV3Body({
               },
             ],
           }
-        : undefined
+        : !state.setup.modelId
+          ? {
+              text: '还没选主持模型。不选也能导，只是流程得自己填。',
+              actions: [{ label: '去选', onPress: () => { if (onOpenSettings) onOpenSettings(); else void run({ command: 'nav.settings', payload: {} }) } }],
+            }
+          : undefined
 
       return (
         <FolderStep
@@ -460,7 +415,6 @@ function WizardV3Body({
             wizard.folderSelected
               ? {
                   name: wizard.title || '已选文件夹',
-                  note: !isErrorStatus(wizard.status) && wizard.status ? wizard.status : undefined,
                 }
               : undefined
           }
@@ -510,7 +464,7 @@ function WizardV3Body({
       const groups: readonly SortGroup[] = wizard.groups.map((group, idx) => ({
         id: String(idx),
         name: group.name,
-        note: group.note ?? `${group.pageCount} 页`,
+        note: group.note?.replace(/ · [a-z]+$/i, '') ?? `${group.pageCount} 页`,
         image: group.imageUrl,
         kind: !group.kind || group.kind === 'Unconfirmed' || group.kind === 'Unknown' ? '' : group.kind,
       }))
@@ -573,9 +527,6 @@ function WizardV3Body({
         error: errText
           ? {
               text: errText,
-              onRetry: () => {
-                void command('wizard.next')
-              },
             }
           : undefined,
       }
@@ -603,14 +554,14 @@ function WizardV3Body({
         id: String(idx),
         title: f.title,
         kind: resolveFlowKindId(f.kind, f.options ?? rawFlowOptions),
-        hint: f.hint,
+        // 被藏起来的只有要点，重写一遍就解开
+        hint: f.editable ? f.hint : '',
         conditions: f.conditions ?? '',
         doubt: f.conditionsRemoved
-          ? { text: '这一环的条件曾被删掉，请补写或修改一次以确认。' }
+          ? { text: '原来的条件可能带剧情，已经删掉了。补写一条，或者改一下再清空。' }
           : !f.editable
-            ? { text: '这一环含剧透提示已被隐藏，请删掉后重新加一环。' }
+            ? { text: '原来的要点可能带剧情，先藏起来了。重写一遍就行。' }
             : undefined,
-        locked: !f.editable,
         materials: f.materials?.map(m => ({ label: m.label, on: m.checked })),
         canDelete: f.canDelete ?? true,
       }))
@@ -639,8 +590,8 @@ function WizardV3Body({
       }
       if (wizard.layers && wizard.layers.length > 0) {
         extras.push({
-          label: '公开材料审核',
-          note: wizard.publicLayerReviewConfirmed ? '已确认' : '待确认',
+          label: '每份归谁看',
+          note: wizard.publicLayerReviewConfirmed ? '看过了' : '已经分好，可以再看一眼',
           onOpen: () => {
             setSheetError('')
             setActiveSheet('layers')
@@ -649,7 +600,7 @@ function WizardV3Body({
       }
       if (wizard.hasBlankFiles) {
         extras.push({
-          label: '空白文件确认',
+          label: '空白文件',
           note: wizard.blankFilesConfirmed ? '已确认' : '待确认',
           onOpen: () => {
             setSheetError('')
@@ -664,7 +615,7 @@ function WizardV3Body({
       const source = activeFlow
         ? {
             image: activeFlow.sourceImageUrl ?? null,
-            label: activeFlow.sourceRef || '手册依据页',
+            label: activeFlow.sourceImageUrl ? activeFlow.sourceRef || '手册依据页' : '这一环没写依据哪一页',
             onRedraft: canRedraft
               ? () => {
                   setSheetError('')
@@ -675,15 +626,21 @@ function WizardV3Body({
         : undefined
 
       let blocked: string | undefined
-      if (!buildAction?.enabled) {
+      if (wizard.busy) {
+        blocked = wizard.status || '稍等一下。'
+      } else if (!buildAction?.enabled) {
         if (wizard.hasBlankFiles && !wizard.blankFilesConfirmed) {
-          blocked = '还有空白或纯插图文件未确认，请先在右侧「空白文件确认」里确认。'
-        } else if (wizard.layers && wizard.layers.length > 0 && !wizard.publicLayerReviewConfirmed) {
-          blocked = '公开材料还没确认，请先在右侧「公开材料审核」里确认。'
+          blocked = '右边「空白文件」还没确认。'
         } else if (wizard.flow.some(f => !f.editable)) {
-          blocked = '还有带剧透的隐藏环节未处理，请删掉后重新加一环。'
+          blocked = '还有要重写的要点。'
         } else if (wizard.flow.some(f => f.conditionsRemoved)) {
-          blocked = '有环节的条件曾被删掉，请补写或修改一次以确认。'
+          blocked = '还有要补写的条件。'
+        } else if (wizard.flow.some(f => !f.title.trim())) {
+          blocked = '有一环还没起名。'
+        } else if (wizard.flow.filter(f => resolveFlowKindId(f.kind, f.options) === 'Reveal').length !== 1) {
+          blocked = '要正好有一环是「揭秘」。'
+        } else if (wizard.failedPagesText) {
+          blocked = wizard.failedPagesText
         } else if (wizard.flow.some(f => f.materials && f.materials.length > 0 && resolveFlowKindId(f.kind, f.options) === 'Search' && !f.materials.some(m => m.checked))) {
           blocked = '有搜证环节还没勾上要发的线索。'
         } else if (wizard.status) {
@@ -773,7 +730,7 @@ function WizardV3Body({
           sheets={activeCardGroup.sheets.map(s => s.name)}
           at={si}
           onAt={setSheetIndex}
-          note={`本版 ${cardCount} 张卡，共 ${cardGroups.length} 组。点格子可标为空格。`}
+          note={`这一版 ${cardCount} 张。${cardGroups.length > 1 ? `其余 ${cardGroups.length - 1} 组也都认好了，点「下一组」能逐个看。` : ''}`}
           onChange={change => {
             if (typeof change.rows === 'number') void edit('card-rows', String(change.rows), gi, si, 0)
             if (typeof change.columns === 'number') void edit('card-columns', String(change.columns), gi, si, 0)
@@ -783,6 +740,13 @@ function WizardV3Body({
           onCell={(index, on) => {
             void edit('card-present', String(on), gi, si, index)
           }}
+          onSame={
+            activeCardGroup.sheets.some(s => s.rows !== cutSheet.rows || s.columns !== cutSheet.columns)
+              ? () => {
+                  void edit('card-rows', String(cutSheet.rows), gi, si, 1)
+                }
+              : undefined
+          }
           onNextGroup={
             gi < cardGroups.length - 1
               ? () => {
@@ -793,9 +757,7 @@ function WizardV3Body({
                   setDoneStage('give')
                 }
           }
-          onAll={() => {
-            void handleApplyCutToAll()
-          }}
+          onAll={() => setDoneStage('give')}
         />
       )
     }
@@ -836,6 +798,7 @@ function WizardV3Body({
           group={String(gi)}
           onGroup={id => setGroupIndex(Number(id))}
           own={activeCardGroup.requiresGrant}
+          saving={shelving}
           onOwn={next => {
             void edit('card-grant', String(next), gi)
           }}
@@ -871,8 +834,8 @@ function WizardV3Body({
       : !finishAction?.enabled && wizard.readiness
         ? [wizard.readiness]
         : []
-    const canStart = (built ? built.canStart : Boolean(finishAction?.enabled)) && lacks.length === 0
-    const note = built?.note || wizard.readiness || `${book.players} 人本，已经放进书架。`
+    const canStart = built ? built.canStart : Boolean(finishAction?.enabled)
+    const note = lacks.length === 0 ? `${book.players} 人本，随时能开局。` : canStart ? '能开局，下面几样还缺着。' : '还不能开局，先补上这几样。'
 
     return (
       <Shelved
@@ -980,28 +943,30 @@ function WizardV3Body({
     if (activeSheet === 'layers' && wizard.layers) {
       return (
         <MatchSheet
-          title="公开材料审核"
+          title="每份归谁看"
+          byFile
           busy={busy}
           error={sheetError || undefined}
           rows={wizard.layers.map((layer, idx) => ({
             id: String(idx),
             label: layer.label,
             value: layer.value,
-            options: layer.options.map(opt => ({ id: opt, label: opt })),
+            options: layer.options.map(opt => ({ id: opt, label: LAYER_NAMES[opt] ?? opt })),
           }))}
-          onPick={(id, value) => {
-            void edit('layer', value, Number(id)).then(ok => {
-              if (!ok) setSheetError('更新公开层失败，请重试。')
+          onPick={(id, value, whole) => {
+            void edit('layer', value, Number(id), whole ? 1 : 0).then(ok => {
+              if (!ok) setSheetError('没改成，请再选一次。')
               else setSheetError('')
             })
           }}
           action={{
-            label: wizard.publicLayerReviewConfirmed ? '已确认公开材料' : '确认公开材料审核',
-            disabled: Boolean(wizard.publicLayerReviewConfirmed) || !confirmAction?.enabled,
+            label: '都对',
+            disabled: !wizard.publicLayerReviewConfirmed && !confirmAction?.enabled,
             onPress: () => {
+              if (wizard.publicLayerReviewConfirmed) return setActiveSheet(null)
               void command('wizard.confirm-public').then(ok => {
                 if (ok) setActiveSheet(null)
-                else setSheetError('确认公开材料失败，请重试。')
+                else setSheetError('没存上，请再点一次。')
               })
             },
           }}
@@ -1014,7 +979,8 @@ function WizardV3Body({
       const draftPages = wizard.draftPages ?? []
       return (
         <MatchSheet
-          title="选依据页重新认流程"
+          title="照哪几页重新认"
+          byFile
           busy={busy}
           error={sheetError || undefined}
           rows={draftPages.map((page, idx) => ({
@@ -1022,18 +988,18 @@ function WizardV3Body({
             label: page.label,
             value: page.checked ? 'true' : 'false',
             options: [
-              { id: 'true', label: '纳入起草' },
-              { id: 'false', label: '不纳入' },
+              { id: 'true', label: '照着认' },
+              { id: 'false', label: '不看' },
             ],
           }))}
-          onPick={(id, value) => {
-            void edit('draft-page', value, Number(id)).then(ok => {
-              if (!ok) setSheetError('更新依据页失败，请重试。')
+          onPick={(id, value, whole) => {
+            void edit('draft-page', value, Number(id), whole ? 1 : 0).then(ok => {
+              if (!ok) setSheetError('没改成，请再选一次。')
               else setSheetError('')
             })
           }}
           action={{
-            label: '按选页重新认一遍',
+            label: '重新认一遍',
             disabled: !redraftAction?.enabled,
             onPress: () => {
               void command('wizard.redraft').then(ok => {
@@ -1100,7 +1066,9 @@ function WizardV3Body({
           note={
             isExtracting
               ? '现在停下来，已经读完的页会留在缓存里，下次接着来。'
-              : '退出后未保存的改动不会生效，原文件夹里的文件不会动。'
+              : isDone
+                ? '这本已经在书架上了，只是卡片怎么切、给谁还没存。'
+                : '这次改的不会留下，原来的文件夹不会动。'
           }
           onStay={() => setQuitOpen(false)}
           onQuit={handleConfirmQuit}

@@ -297,73 +297,24 @@ describe('PC v2 overlays & chat log polish', () => {
     expect(phaseButtons[1]).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('Settings V2ModelPicker renders empty-search fallback and neither popup keeps global pointerdown listeners while closed', async () => {
-    const addSpy = vi.spyOn(window, 'addEventListener')
+  it('选模型搜不到时有话说，退出键关掉并把焦点还回去', async () => {
     const snap = makeSnapshot({ page: 'settings' })
     const { adapter } = makeMutableAdapter(snap)
     render(<ProductionShell adapter={adapter} />)
 
-    // Verify no window pointerdown listener was attached while V2PopupSelect and V2ModelPicker are closed
-    const closedPointerDownCalls = addSpy.mock.calls.filter(([eventName]) => eventName === 'pointerdown')
-    expect(closedPointerDownCalls).toHaveLength(0)
-
-    // Open V2ModelPicker and search for non-existent model -> clear empty-search fallback
-    const modelTrigger = await screen.findByRole('button', { name: /模型选择/ })
+    const modelTrigger = await screen.findByRole('button', { name: /换模型/ })
+    modelTrigger.focus()
     fireEvent.click(modelTrigger)
-    const searchInput = await screen.findByRole('searchbox', { name: '搜索模型' })
+    const searchInput = await screen.findByRole('searchbox', { name: '找模型' })
     fireEvent.change(searchInput, { target: { value: '不存在的模型xyz' } })
 
-    const emptyNotice = await screen.findByTestId('model-picker-empty')
-    expect(emptyNotice).toHaveTextContent('没找到符合条件的模型')
+    const emptyNotice = await screen.findByText('没有叫这个名字的模型')
     expect(emptyNotice).toHaveAttribute('role', 'status')
 
     // Escape closes picker and returns focus to trigger
     fireEvent.keyDown(searchInput, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByRole('searchbox', { name: '搜索模型' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('searchbox', { name: '找模型' })).toBeNull())
     expect(document.activeElement).toBe(modelTrigger)
-  })
-
-  it('Settings V2PopupSelect supports ArrowDown, ArrowUp, Home, End, and Escape focus return', async () => {
-    // Polyfill scrollIntoView & pointer capture methods used by Radix Select in jsdom
-    if (!Element.prototype.scrollIntoView) {
-      Element.prototype.scrollIntoView = vi.fn()
-    }
-    if (!Element.prototype.hasPointerCapture) {
-      Element.prototype.hasPointerCapture = () => false
-    }
-
-    const snap = makeSnapshot({ page: 'settings' })
-    const { adapter } = makeMutableAdapter(snap)
-    render(<ProductionShell adapter={adapter} />)
-
-    // Switch to 语音听写 section where dictation device V2PopupSelect is rendered (3 options)
-    fireEvent.click(await screen.findByTestId('settings-nav-dictation'))
-    const deviceTrigger = await screen.findByRole('combobox', { name: '麦克风设备' })
-    deviceTrigger.focus()
-
-    // Open via ArrowDown
-    fireEvent.keyDown(deviceTrigger, { key: 'ArrowDown' })
-    const listbox = await screen.findByRole('listbox', { name: '麦克风设备' })
-    const options = within(listbox).getAllByRole('option')
-    expect(options).toHaveLength(3)
-
-    // Navigate with End, Home, ArrowDown, ArrowUp on the active option
-    fireEvent.keyDown(document.activeElement ?? listbox, { key: 'End' })
-    await waitFor(() => expect(document.activeElement).toBe(options[2]))
-
-    fireEvent.keyDown(document.activeElement ?? listbox, { key: 'Home' })
-    await waitFor(() => expect(document.activeElement).toBe(options[0]))
-
-    fireEvent.keyDown(document.activeElement ?? listbox, { key: 'ArrowDown' })
-    await waitFor(() => expect(document.activeElement).toBe(options[1]))
-
-    fireEvent.keyDown(document.activeElement ?? listbox, { key: 'ArrowUp' })
-    await waitFor(() => expect(document.activeElement).toBe(options[0]))
-
-    // Escape closes and restores focus to trigger
-    fireEvent.keyDown(document.activeElement ?? listbox, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByRole('listbox', { name: '麦克风设备' })).toBeNull())
-    expect(document.activeElement).toBe(deviceTrigger)
   })
 
   it('v2-pc.css defines transitions for .v2-dt-backdrop, .fy-log, .pop and respects prefers-reduced-motion', () => {

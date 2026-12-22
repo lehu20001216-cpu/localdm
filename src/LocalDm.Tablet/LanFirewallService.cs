@@ -99,7 +99,7 @@ public sealed class WindowsLanFirewallService : ILanFirewallService
                     FirewallCheckState.Error,
                     port,
                     $"未能读取 Windows 防火墙状态（端口 {port}）",
-                    "可点击「一键放行端口」或复制下方管理员命令手动放行。",
+                    "可点击「一键放行」或复制下方管理员命令手动放行。",
                     command,
                     CanConfigure: true);
             }
@@ -119,7 +119,7 @@ public sealed class WindowsLanFirewallService : ILanFirewallService
                 FirewallCheckState.BlockedOrMissing,
                 port,
                 $"未检测到端口 {port} 的防火墙放行规则",
-                "平板可能被 Windows 防火墙拦截。点击「一键放行端口」授予权限，或复制下方命令以管理员身份运行。",
+                "平板可能被 Windows 防火墙拦截。点击「一键放行」授予权限，或复制下方命令以管理员身份运行。",
                 command,
                 CanConfigure: true);
         }
@@ -143,7 +143,7 @@ public sealed class WindowsLanFirewallService : ILanFirewallService
                 FirewallCheckState.Error,
                 port,
                 $"检测防火墙规则失败（端口 {port}）",
-                "可点击「一键放行端口」或复制下方命令以管理员身份运行。",
+                "可点击「一键放行」或复制下方命令以管理员身份运行。",
                 command,
                 CanConfigure: true);
         }
@@ -195,7 +195,7 @@ public sealed class WindowsLanFirewallService : ILanFirewallService
                 FirewallCheckState.BlockedOrMissing,
                 port,
                 $"已取消管理员授权（端口 {port}）",
-                "需要管理员权限才能写入防火墙规则。可重试「一键放行端口」或复制下方命令手动执行。",
+                "需要管理员权限才能写入防火墙规则。可重试「一键放行」或复制下方命令手动执行。",
                 command,
                 CanConfigure: true);
         }

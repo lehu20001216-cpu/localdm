@@ -113,6 +113,24 @@ public sealed class TabletCardSheetTests : IDisposable
     }
 
     [Fact]
+    public void Two_columns_of_five_cards_with_a_wide_gutter_are_found()
+    {
+        var page = new RasterImage(500, 700);
+        for (var y = 0; y < page.Height; y++)
+        {
+            for (var x = 0; x < page.Width; x++)
+            {
+                var card = y % 140 is > 4 and < 136 && x is (> 5 and < 205) or (> 295 and < 495);
+                page.Set(x, y, card ? ((byte)40, (byte)90, (byte)120) : ((byte)245, (byte)245, (byte)245));
+            }
+        }
+
+        var detected = CardSheetDetector.Detect(page, page);
+
+        Assert.Equal((5, 2, 10), (detected.Rows, detected.Columns, detected.CardCount));
+    }
+
+    [Fact]
     public void A_face_side_printed_mirrored_is_flagged()
     {
         var dir = Path.Combine(FixturePath.Locate(), "card-sheets", "grid");

@@ -1,6 +1,6 @@
 // 第三版界面的样张：用设计稿里的真实素材摆出各种情况，供截图和设计稿并排比对。
 //   pnpm exec vite 后打开 /e2e/v3-preview.html?s=p25
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../src/styles.css'
 import '../src/styles/design.generated.css'
@@ -10,6 +10,12 @@ import { Boot, Library, type Book } from '../src/v3/Library'
 import { CoverPage, ErrataSheet, FilesTab, FlowTab, MusicTab, Originals, OverviewTab, PagesTab, PageViewer, RoleSheet, RolesTab, type OriginalsTab, type Page, type PageKind, type RoleInfo } from '../src/v3/Originals'
 import { CutStep, FlowStep, FolderStep, GiveStep, MatchSheet, QuitSheet, ReadStep, Shelved, SortStep, type GiveCard, type Phase, type Rail, type SortGroup } from '../src/v3/Import'
 import { AnswersScene, GuidePanel, ProgressPanel, Proposal, SendCluePanel, TruthScene, WhisperScene, type Answers, type Goal, type Person, type Whisper } from '../src/v3/HostScenes'
+import { Hush, Listening, PointScene, Trouble, type ListeningProps } from '../src/v3/HostMoments'
+import { Lobby, NoBook, PairSheet, type LobbySeat } from '../src/v3/Lobby'
+import { QrCodeSvg } from '../src/components/QrCodeSvg'
+import { ProductionSettings } from '../src/ProductionShell'
+import type { PcShellSnapshot } from '../src/pc-shell-contract'
+import presetPacks from '../../../design/tokens/runtime-presets.json'
 import { ClockStart, SmallClock, type ClockProps, type Reader } from '../src/v3/HostClock'
 import {
   ClueWall, GrantList, KeyList, LogPanel, ModelPanel, MorePanel, MusicPanel, PauseScreen, PhaseIndex, SessionPanel, SidePanel, type IndexPhase, type LogLine,
@@ -250,12 +256,88 @@ function Bring({ scene }: { scene: string }) {
     {sheet && <MatchSheet title="每首曲子是哪个文件" none="没对上" rows={SONGS.map((song, k) => ({ id: String(k), label: song.title, value: k === 3 ? '' : 'a', options: [{ id: 'a', label: `${k + 1}. ${song.title}.mp3` }] }))} texts={[{ label: '歌单上写的', value: 'Cruel night 开场说明', onSave: noop }]} onPick={noop} onClose={() => setSheet(false)} />}
   </Library>
 }
+const HEARD = '藤原子蛟想查办公室大门，可以吗'
+function Hear({ scene }: { scene: string }) {
+  const [text, setText] = useState(scene.endsWith('long') ? `${HEARD}，另外那天晚上最后一个离开的人是谁，地图也想看一眼。`.repeat(4) : scene === 'p50quiet' ? '' : HEARD)
+  const step: ListeningProps['step'] = scene.startsWith('p50send') ? 'review' : scene === 'p50tidy' ? 'tidy' : 'hear'
+  return <Listening step={step} text={text} held={scene !== 'p50tap'} level={0.6} wait={scene === 'p50sendwait' ? undefined : 4} blocked={scene === 'p50sendwait' ? '主持人还在想上一个问题，等它说完再发' : undefined}
+    onStop={noop} onCancel={noop} onChange={setText} onSend={noop} />
+}
+const crowd = seats('小野可可 森田木果 藤原子蛟 酒井艺 高木折浩 高海敏', '脸')
+const HEARD_NOTE = ['听完了', '听完了', '还没听完', '还没听完', '正在发', '还没听完']
+Object.assign(SCENES, {
+  ...Object.fromEntries(['p50', 'p50quiet', 'p50tap', 'p50long', 'p50tidy', 'p50send', 'p50sendlong', 'p50sendwait'].map(id => [id, { scene: <Hear scene={id} /> }])),
+  p51: { proposal: <Trouble asked={HEARD} onRetry={noop} onModel={noop} onDismiss={noop} /> },
+  p51more: { proposal: <Trouble asked={`${HEARD}，另外那天晚上最后一个离开的人是谁，地图也想看一眼。`.repeat(3)} reason="模型服务没有回应，等了 60 秒。检查网络，或者换一个模型。" onRetry={noop} onModel={noop} onDismiss={noop} /> },
+  p52: { art: { src: art('画-2.webp'), strength: 1 }, proposal: <Hush onClose={noop} />, seats: crowd.map((seat, k) => ({ ...seat, active: false, note: HEARD_NOTE[k] })) },
+  p53: { art: { src: art('画-5.webp'), strength: 1 }, scene: <PointScene people={crowd} onRecord={noop} onClose={noop} /> },
+  p53err: { scene: <PointScene people={crowd} error="没告诉成主持人，再点一次" onRecord={noop} onClose={noop} /> },
+} satisfies typeof SCENES)
+// 设置页直接摆真组件，数据是假的；带 more/bad/wait 后缀的是最多、出错、进行中
+const NAV: Record<string, string> = { p41: 'host', p42: 'dictation', p43: 'appearance', p44: 'preset', p45: 'tablet', p46: 'diagnostics', p47: 'prompts', p48: 'host', p49: 'host' }
+function Setup({ scene }: { scene: string }) {
+  const is = (name: string) => scene.includes(name)
+  const voices = ['安阳 · 真人男声', '安欢 · 真人女声', '呼呼 · 真人童声', '本地离线音色', ...(is('more') ? ['胡磊 · 专属男声', '年轻男口语 · 脱口秀风', '神谷浩史 · 清亮青年男', '龙悦 · 温暖磁性女', '孙燕姿 · 清亮女声'] : [])]
+  const good = (summary: string, elapsedMs: number) => ({ status: 'ok' as const, errorCode: 'OK', summary, detail: '', elapsedMs })
+  const names = '小野可可 森田木果 藤原子蛟 酒井艺 高木折浩 高海敏'.split(' ')
+  const packs = presetPacks.map(pack => JSON.stringify(pack))
+  const state = {
+    page: 'settings', wizard: null,
+    session: { hasSession: false, sessionId: null, revision: 1, state: 'None', label: '', title: '', phaseTitle: '', guidance: '', status: '', statusIsSuccess: true, phases: [], conditions: [], pendingMaterials: [], releasedMaterials: [], revealedText: null, restartWarning: null, actions: [] },
+    host: { isBusy: false, isGenerating: false, isSpeaking: false, canSend: false, dictationAvailable: true, isListening: false, dictationHint: '', inputText: '', status: '', contextUsage: '', pendingCorrection: null, messages: [], actions: [], dictationPartial: '', dictationLevel: 0, dictationProcessing: false },
+    setup: {
+      modelId: is('none') ? '' : is('gone') ? 'x' : 'claude/opus', voiceId: is('none') ? '' : 'v0', autoRead: true, lightTheme: !is('dim'), zoom: 1.25, contextTokens: 1000000, busy: is('work'), discovering: false, status: '就绪', feedback: true, speechSpeed: 1,
+      models: is('empty') ? [] : [['claude/opus', 'Claude Opus 5.5'], ['claude/sonnet', 'Claude Sonnet 5.5'], ['codex/sol', 'gpt-6.2-sol'], ['codex/luna', 'gpt-6-luna']].map(([id, label]) => ({ id, label, provider: '', availability: 'Available', supportedReasoningEfforts: ['low', 'medium', 'high'] })),
+      voices: is('empty') ? [] : voices.map((label, k) => ({ id: `v${k}`, label })), microphones: ['系统默认', '桌面阵列麦克风'], dictationDevice: '桌面阵列麦克风', dictationMode: is('hold') ? 'PushToTalk' : 'Vad', dictationVadSilenceMs: 800, dictationAvailable: !is('bad'), micTesting: is('on') || is('quiet'), micLevel: is('quiet') ? 2 : 46,
+      presets: packs, experienceJson: is('off') ? null : is('more') ? packs[1].replace('热闹', '周末下午那桌') : is('tuned') ? packs[0].replace('"brief"', '"detailed"') : packs[0],
+      hostPrompt: '你是这张桌子的主持人。\n一次只说一件事，说完就停，把话留给玩家。\n没有人问，不解释规则。\n任何时候不透露还没公开的材料。\n'.repeat(is('more') ? 9 : 1), flowPrompt: '', canExportLogs: true, updateStatus: '1.4.2 +8a782306', mineruExecutable: is('more') ? 'D:/tools/mineru/Scripts/mineru.exe' : '',
+      ownVoice: is('mine'), recordingVoice: is('rec'), voiceStep: is('rec1') ? '安静测底噪 0/15 秒　音量 -52 分贝　底噪 -54 分贝' : is('rec') ? '请朗读 9/15 秒　音量 -30 分贝　底噪 -50 分贝' : is('work') ? '百炼正在审核，第 3 次查询。' : is('fail') ? '声音太小，请靠近麦克风重录。' : is('mine') ? '复刻完成，已选中该音色。可点上方“试听”检查效果。' : '',
+      diagnostics: is('idle') ? null : { checking: is('wait'), checkedAt: '1', ocr: good('可用', 210), models: good('连得上', 820), voices: good('4 个声音', 35),
+        mineru: is('bad') ? { status: 'warn', errorCode: 'MINERU_MISSING', summary: '文档识别组件还没装好', detail: '装好以后重新检查', setupCommand: 'pip install mineru==4.0.1', elapsedMs: 9 } : good('可用', 460),
+        dictation: is('fine') ? good('可用', 45) : { status: 'warn', errorCode: 'MISSING', summary: '听写模型没放进来', detail: '不装也能打字玩', folderPath: 'C:/x', missingItems: ['model.onnx', 'tokens.txt'], elapsedMs: 4 } },
+    },
+    tablet: is('empty') ? { running: false, summary: '', status: '', error: null, localUrl: '', joinedRoles: [] } : {
+      running: true, summary: '', status: '', error: null, localUrl: '', joinedRoles: names, seats: names.map((name, k) => ({ roleId: name, name, image: art(`脸-${k}.webp`), joined: true, holding: false, device: '', deviceId: `d${k}`, admin: k === 0, online: true })),
+      devices: names.map((roleName, k) => ({ id: `d${k}`, label: k === 3 ? '小米平板 6' : `iPad ${k + 1}`, roleName, admin: k === 0 || (is('more') && k === 3), online: !(is('more') && k === 3) })),
+      roles: names.map((label, k) => ({ label, admin: k === 0, cards: is('more') ? [{ label: '手机相册', granted: k < 2 }, { label: '聊天记录', granted: false }] : [{ label: '手机', granted: false }] })),
+      takeoverPin: { activePin: '482910', countdown: '02:55', statusText: '', isActive: is('more'), isLockedOut: is('bad'), remainingAttempts: 4 },
+      firewall: is('bad') ? { state: 'BlockedOrMissing', statusText: '没找到端口 5188 的放行规则', hintText: '点一键放行，或者用管理员身份运行下面这条命令。', commandText: 'netsh advfirewall firewall add rule name="LocalDm Tablet (TCP 5188)" dir=in action=allow protocol=TCP localport=5188 profile=private,domain', isBusy: false, canConfigure: true } : { state: 'Ready', statusText: '', hintText: '', commandText: '', isBusy: false, canConfigure: false },
+    },
+  } as unknown as PcShellSnapshot
+  useEffect(() => {
+    const id = scene.slice(0, 3)
+    document.querySelector<HTMLElement>(`[data-testid=settings-nav-${NAV[id]}]`)?.click()
+    if (id === 'p48') setTimeout(() => document.getElementById('actual-model')?.click())
+    if (id === 'p49') setTimeout(() => document.querySelector<HTMLElement>('[aria-label$=自己的声音]')?.click())
+  }, [scene])
+  return <ProductionSettings state={state} run={async () => true} onOpenQr={noop} />
+}
+function Seats({ scene }: { scene: string }) {
+  const is = (name: string) => scene.endsWith(name)
+  const long = scene.startsWith('p56')
+  const names = long ? ['Annie', 'Kelvin陌西', '双眼一闭，六亲不认', '备课汉墓'] : ['小野可可', '森田木果', '藤原子蛟', '酒井艺', '高木折浩', '高海敏']
+  const seats: LobbySeat[] = names.map((name, k) => ({ id: name, name, face: is('bare') ? null : art(long ? `微人-${k}.webp` : `画-${k}.webp`),
+    state: is('none') ? 'empty' : is('full') ? 'in' : k === (long ? 3 : 4) ? is('hold') ? 'holding' : 'empty' : 'in', admin: k === 0 && !is('pick'), offline: is('off') && k === 2 }))
+  const qr = <QrCodeSvg value="http://192.168.1.20:5188" quietZone={0} />
+  const sheet = scene.startsWith('p24')
+  return <Lobby title={long ? '加个V呗' : '请将我深埋'} qr={is('shut') ? null : qr} code={is('shut') ? null : '0200'} onQr={noop} seats={seats} onAdmin={noop} needAdmin={is('pick')}
+    note={is('err') ? { text: '主持模型没连上，去设置里换一个', warn: true } : undefined}
+    start={{ label: long ? '开场说明' : '开场布置', disabled: is('err'), onDone: noop }} onShelf={noop} onSettings={noop} onWindow={noop}>
+    {sheet && <PairSheet qr={is('lost') ? null : qr} code={is('lost') ? null : '0200'} copied={is('ok')} onCopy={noop} joined={{ here: is('ok') ? 6 : 5, all: 6 }} onClose={noop} onPin={noop} onDropPin={noop}
+      firewall={is('ok') ? undefined : { text: '平板可能连不进来', onAllow: noop, onSettings: noop }} address="a" onAddress={noop}
+      addresses={[{ url: 'a', kind: 'Wi-Fi', host: '192.168.1.20:5188', recommended: true }, { url: 'b', kind: '以太网', host: '10.0.0.8:5188', note: 'Realtek PCIe GbE' }, { url: 'c', kind: '虚拟网卡', host: '172.20.0.1:5188', note: 'vEthernet (WSL)' }]}
+      pin={is('ok') ? { code: '482 910', left: '02:55' } : { code: null }} />}
+  </Lobby>
+}
 function Preview() {
   const scene = new URLSearchParams(location.search).get('s') ?? 'p25'
   const [value, setValue] = useState(scene === 'many' ? '我想查办公室大门，还想知道那天晚上到底是谁最后一个离开的，另外把地图也给我看一眼。'.repeat(2) : '')
   if (/^(p0[3-6]|load)/.test(scene)) return <Shelf scene={scene} />
   if (/^(p0[789]|p1[0-5])/.test(scene)) return <Orig scene={scene} />
   if (/^p(1[6-9]|2[0-2])/.test(scene)) return <Bring scene={scene} />
+  if (/^p4[1-9]/.test(scene)) return <Setup scene={scene} />
+  if (scene === 'p23empty') return <NoBook onShelf={noop} onSettings={noop} onWindow={noop} />
+  if (/^p(23|24|56)/.test(scene)) return <Seats scene={scene} />
   if (scene === 'p01') return <Boot progress={64} onWindow={noop} />
   if (scene === 'p01run') return <Boot tone="dim" />
   if (scene === 'p02') return <Boot error={FAIL} onWindow={noop} />
