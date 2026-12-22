@@ -178,7 +178,7 @@ internal sealed class PcDevWebSocketBridge : IAsyncDisposable
         {
             var rev = RefreshRevision();
             var ep = Guid.NewGuid();
-            var endpoint = new PcLibraryEndpoint(ep, _catalog, _router.Dispatch, _lastPlayedLookup, _bridgeOrigin);
+            var endpoint = new PcLibraryEndpoint(ep, _catalog, _router.Dispatch, _lastPlayedLookup, _bridgeOrigin, () => _shell.Library.QuarantinedPackages);
             _clients[sessionId] = new ClientSession
             {
                 Id = sessionId,
@@ -243,7 +243,7 @@ internal sealed class PcDevWebSocketBridge : IAsyncDisposable
                     {
                         var previousEpoch = client.Epoch;
                         client.Epoch = Guid.NewGuid();
-                        client.Endpoint = new PcLibraryEndpoint(client.Epoch, _catalog, _router.Dispatch, _lastPlayedLookup, _bridgeOrigin);
+                        client.Endpoint = new PcLibraryEndpoint(client.Epoch, _catalog, _router.Dispatch, _lastPlayedLookup, _bridgeOrigin, () => _shell.Library.QuarantinedPackages);
                         rotated = JsonSerializer.Serialize(new
                         {
                             kind = "context-rotated",

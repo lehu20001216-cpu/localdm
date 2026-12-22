@@ -888,8 +888,13 @@ export function ProductionLibrary({
   }, [hasSyntheticBackgroundBook, sortedRows, selectBook])
 
   const handleImport = useCallback(() => {
+    // 后台还有一本在导，点这里是回去接着导，不能另开一份把它冲掉
+    if (backgroundImport) {
+      backgroundImport.onReturn()
+      return
+    }
     fireLocked('wizard.open', () => run({ command: 'wizard.open', payload: {} }))
-  }, [fireLocked, run])
+  }, [backgroundImport, fireLocked, run])
 
   const handleDrop = useMemo(() => {
     if (typeof adapter.supportsHostDropObjects !== 'function' || !adapter.supportsHostDropObjects()) {

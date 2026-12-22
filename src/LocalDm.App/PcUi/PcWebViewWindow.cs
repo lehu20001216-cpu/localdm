@@ -26,6 +26,7 @@ public sealed class PcWebViewWindow : Window
     private readonly Func<long> _revision;
     private readonly Func<IReadOnlyList<LibraryPackageRow>> _catalog;
     private readonly Func<IReadOnlyDictionary<string, long>>? _lastPlayedLookup;
+    private Func<IReadOnlyList<QuarantinedPackageEntry>>? _quarantinedLookup;
     private readonly Func<string, PcAudioPayload?>? _audio;
     private PcLibraryEndpoint? _endpoint;
     /// <summary>第三版 p02「打不开」的 WPF 原生兜底失败页：浅色纸面、左下对齐、真实原因与三个操作按钮。</summary>
@@ -364,6 +365,7 @@ public sealed class PcWebViewWindow : Window
 
     public void AttachShell(ShellViewModel shell, Action<double>? persistZoom = null)
     {
+        _quarantinedLookup = () => shell.Library.QuarantinedPackages;
         if (_initialization is not null || _router is not null) throw new InvalidOperationException("必须在加载前接入宿主。");
         _persistZoom = persistZoom;
         _router = new PcShellCommandRouter(shell, this, HandleWindowCommand);
@@ -714,9 +716,9 @@ public sealed class PcWebViewWindow : Window
             }
             _epoch = Guid.NewGuid();
 #if DEBUG
-            _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup, _devOrigin);
+            _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup, _devOrigin, _quarantinedLookup);
 #else
-            _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup);
+            _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup, _quarantinedLookup);
 #endif
             // 开机时平板服务会连续更新地址与状态。先稳定初始版本，再允许页面发书架请求。
             if (beforeFirstSnapshot is not null) await beforeFirstSnapshot();
@@ -783,9 +785,9 @@ public sealed class PcWebViewWindow : Window
                             var previousEpoch = _epoch;
                             _epoch = Guid.NewGuid();
 #if DEBUG
-                            _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup, _devOrigin);
+                            _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup, _devOrigin, _quarantinedLookup);
 #else
-                            _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup);
+                            _endpoint = new PcLibraryEndpoint(_epoch, _catalog, _router is null ? null : _router.Dispatch, _lastPlayedLookup, _quarantinedLookup);
 #endif
                             core.PostWebMessageAsJson(JsonSerializer.Serialize(new { kind = "context-rotated", version = 1,
                                 previousEpoch, epoch = _epoch, revision = RefreshRevision() }, _wireJson));

@@ -274,7 +274,7 @@ public static class TabletMaterials
                 JsonSerializer.Serialize(stream, manifest, Options);
                 stream.Flush(flushToDisk: true);
             }
-            File.Move(temp, path, overwrite: true);
+            AtomicFile.MoveOver(temp, path);
         }
         finally
         {

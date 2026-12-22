@@ -1722,6 +1722,11 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                     ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LocalDm", "mineru-home")
                     : Path.Combine(dataRoot, "mineru-home");
                 var mineruReport = await MineruPageExtractor.CheckDiagnosticsAsync(mineruExe, appOwnedHome, ocrPython, CancellationToken.None);
+                // 开机后头一次启动 MinerU 常常过 5 秒，再查一次就好，别让人看见一条自己会消失的报错。
+                if (mineruReport.ErrorCode == "MINERU_TIMEOUT")
+                {
+                    mineruReport = await MineruPageExtractor.CheckDiagnosticsAsync(mineruExe, appOwnedHome, ocrPython, CancellationToken.None);
+                }
 
                 mineruItem = new PcDiagnosticItem(
                     Status: mineruReport.Status,

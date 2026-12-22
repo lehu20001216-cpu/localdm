@@ -99,5 +99,10 @@ describe('导入向导文本提取', () => {
     }
     await act(async () => { listeners.forEach(listener => listener()); await Promise.resolve() })
     await waitFor(() => expect(context.createOscillator).toHaveBeenCalled())
+
+    // 书架上点「导入剧本」是回到这一本接着来，不另开一份
+    fireEvent.click(screen.getByRole('button', { name: '导入剧本' }))
+    await waitFor(() => expect(screen.getByRole('region', { name: '导入剧本' })).toBeTruthy())
+    expect(commands).not.toContain('wizard.open')
   })
 })

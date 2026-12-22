@@ -177,6 +177,19 @@ public sealed class LibraryViewModel : ObservableObject
 
     public RelayCommand OpenCommand { get; }
 
+    /// <summary>剧本包旁边的附属清单，不是剧本包，不能算「读不出来」。</summary>
+    private static readonly string[] CompanionJsonSuffixes =
+    [
+        ".flow.json",
+        ".tablet.json",
+        ".tablet.private.json",
+        ".clue-groups.json",
+        ".stop-points.json",
+    ];
+
+    private static bool IsCompanionJsonFile(string path) =>
+        CompanionJsonSuffixes.Any(suffix => path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+
     public async Task LoadAsync(CancellationToken cancellationToken)
     {
         var loadGen = ++_loadGeneration;
@@ -199,7 +212,7 @@ public sealed class LibraryViewModel : ObservableObject
         try
         {
             files = Directory.GetFiles(_packagesDir, "*.json")
-                .Where(file => !file.EndsWith(".flow.json", StringComparison.OrdinalIgnoreCase))
+                .Where(file => !IsCompanionJsonFile(file))
                 .OrderBy(f => f, StringComparer.Ordinal)
                 .ToArray();
         }

@@ -1907,8 +1907,9 @@ public sealed class ImportWizardViewModel : ObservableObject
             _emptySearchSteps = [.. flow.Steps.Where(s => s.Kind == ScriptStepKind.Search && s.MaterialIds.Count == 0).Select(s => s.Title)];
             _canStartAfterBuild = result.Build.Readiness.CanStart;
             UpdateReadiness(builtPackage.Tablet ?? result.Tablet);
-            Step = ImportWizardStep.Done;
+            // 卡片认完才翻到完成页：先翻过去的话，界面以为这本没有卡，会先闪一页「上架了」。
             await LoadCardGroupsAsync();
+            Step = ImportWizardStep.Done;
             Status = "导入完成。";
             OnPropertyChanged(nameof(CanBuild));
             RaiseCommandStates();
