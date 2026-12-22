@@ -1,0 +1,18 @@
+{
+  "requirement": "REQ-0637",
+  "claims": [
+    {
+      "statement": "第三版全部环节目录（PhaseIndex）已接入 ProductionShell，支持双栏分段展示、相邻环节按住退回与底部按住推进，沙盒无头浏览器截图与自动测试已核验，待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0637/b1-phase-index.png",
+        "apps/pc-ui/src/ProductionShell.tsx",
+        "apps/pc-ui/src/production-phase-revert.test.tsx",
+        "apps/pc-ui/src/production-p3-controls.test.tsx"
+      ],
+      "commit": "6a07233334b8f20aecec50d1e5630e7853c6993c",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0641",
+  "claims": [
+    {
+      "statement": "第三版更多主持操作面板（MorePanel）与侧栏（SidePanel：倒计时、已公开的线索、专属卡授权、快捷键）已接入 ProductionShell，含防剧透按住解锁与主动说话/被@开关及字幕大小切换，沙盒无头浏览器截图与自动测试已核验，待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0641/b1-more-panel.png",
+        "apps/pc-ui/src/ProductionShell.tsx",
+        "apps/pc-ui/src/production-spoiler-and-hold-hardening.test.tsx"
+      ],
+      "commit": "6a07233334b8f20aecec50d1e5630e7853c6993c",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

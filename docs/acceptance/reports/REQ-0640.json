@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0640",
+  "claims": [
+    {
+      "statement": "第三版主持模型面板（ModelPanel）已接入 ProductionShell，支持模型切换、思考档位选择、上下文用量进度条与整理上下文，沙盒无头浏览器截图与自动测试已核验，待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0640/b1-model-panel.png",
+        "apps/pc-ui/src/ProductionShell.tsx",
+        "apps/pc-ui/src/production-p3-controls.test.tsx"
+      ],
+      "commit": "6a07233334b8f20aecec50d1e5630e7853c6993c",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}
