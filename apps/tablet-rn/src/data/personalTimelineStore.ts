@@ -438,7 +438,7 @@ export function buildTimelineRangeExport(
             ev.kind === 'card'
               ? ev.sourceLabel ||
                 (ev.cardId && resolveCardLabel ? resolveCardLabel(ev.cardId) : '线索卡')
-              : ev.place || '事件';
+              : ev.place || (ev.text ? '' : '事件');
           const detail = ev.kind === 'card' ? ev.text || '线索卡引用' : ev.text;
           const entryText = [spanLabel, heading, detail].filter(Boolean).join(' ');
           if (entryText) parts.push(entryText);

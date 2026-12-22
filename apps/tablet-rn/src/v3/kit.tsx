@@ -19,6 +19,9 @@ const OWN = {
   note: 'M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8zM15 3v4a2 2 0 0 0 2 2h4',
   line: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2M8 14h6M10 18h6',
   eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6',
+  addUser: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8M19 8v6M22 11h-6',
+  stack: 'M7 2h10M5 6h14M5 10h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2',
+  type: 'M4 7V4h16v3M9 20h6M12 4v16',
 } as const;
 const BASE = ['grid', 'x', 'more', 'set', 'dev', 'find', 'undo', 'redo', 'star', 'starFill', 'cols', 're', 'flip'] as const satisfies readonly V2Icon[];
 type Extra = Extract<ExtraIconName, 'pen' | 'share' | 'mic' | 'crop' | 'hl' | 'rub' | 'trash' | 'textBox' | 'bookmark' | 'bookmarkFill'>;

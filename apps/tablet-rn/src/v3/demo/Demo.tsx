@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { PersonalTimelineStore } from '../../data/personalTimelineStore';
 import { ensureLocalFonts } from '../../theme/loadFonts';
 import Svg, { Path } from 'react-native-svg';
 import type { FrameProps } from '../../v2/Frame';
@@ -15,6 +16,7 @@ import { Clues } from '../Clues';
 import { ReaderPage, type ReaderLeaf } from '../ReaderPage';
 import type { ExportProps, Note, PenColor, PenKind } from '../ReaderTools';
 import { Settings } from '../Settings';
+import { Timeline, type TimelineProps } from '../Timeline';
 import { useV3 } from '../theme';
 
 /**
@@ -22,6 +24,7 @@ import { useV3 } from '../theme';
  * t10 角色本、t11 没拆、t12 放大、t14 跳页、t15 拿笔写、t17 导出、t18 手册、t19 真相、t44 设置、t50 断线，
  * one 一页一页、missing 图没到、cover 封面、notes 便签、errata 勘误、none 一页都没有、big 很厚的本。
  * 线索：t20、t21、t22、t23、t24、t25、t26、t55 换一本，clue-many 一组很多，clue-none 没有卡。
+ * 时间线：t39、t40 写一格、line-none 刚开局、line-many 列多人多，打字、连格、挂线索都有。
  * 另加 &tone=night 换纸色、&stage=failed 换导出状态、&day=1 亮灯。
  */
 const base = process.env.EXPO_PUBLIC_V3_DEMO ?? '';
@@ -43,7 +46,7 @@ export default function Demo() {
   useEffect(() => { void ensureLocalFonts().finally(() => setReady(true)); }, []);
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <SafeAreaProvider>{ready && <V2Provider dark={query.get('day') !== '1'} glass="solid" reduced={query.get('still') === '1'} rail>{/^(t2[0-6]|t55|clue)/.test(state) ? <Look /> : <Read />}</V2Provider>}</SafeAreaProvider>
+      <SafeAreaProvider>{ready && <V2Provider dark={query.get('day') !== '1'} glass="solid" reduced={query.get('still') === '1'} rail>{/^(t2[0-6]|t55|clue)/.test(state) ? <Look /> : /^(t39|t40|line)/.test(state) ? <Line /> : <Read />}</V2Provider>}</SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }
@@ -144,3 +147,51 @@ function Look() {
       }} />
   );
 }
+
+// ---------- 时间线 ----------
+const NAMES6 = ['小野可可', '森田木果', '藤原子蛟', '酒井艺', '高木折浩', '高海敏'];
+const CAST = NAMES6.map((name, i) => ({ id: `r${i}`, name, face: file(`脸-${i}`) }));
+const TEXTS = [['在画室收拾画具', '', '和木果一起在走廊', '听见棋盘响'], ['', '在办公室外等人', '和可可一起在走廊', ''], ['', '说自己在宿舍', '', '第一个醒'], ['二楼实验室', '', '没人看见', ''], ['', '去还钥匙', '', '说没去过二楼'], ['', '', '走廊尽头', '']];
+/** 样张里的手写是照着字形随手画的几笔，只看粗细和位置 */
+const scribble = (seed: number, n: number) => Array.from({ length: n }, (_, k) => ({
+  color: '#f4f1e6', width: 2.6, highlighter: false,
+  points: Array.from({ length: 9 }, (_, i) => ({ x: 22 + k * 24 + i * 2, y: 32 + Math.sin(i * 1.3 + seed + k * 2) * 9 })),
+}));
+const line = new PersonalTimelineStore();
+const lineReady = (async () => {
+  await line.bind('demo', 'r0', Date.now());
+  if (state === 'line-none') return;
+  const ticks = [...['傍晚', '十点二十', '零点半', '醒来后'], ...(state === 'line-many' ? Array.from({ length: 8 }, (_, i) => `第二天 ${i + 7} 点`) : [])].map(label => line.insertTick({ label }).id);
+  CAST.slice(1).forEach(x => line.addRoleLane(x.id, x.name));
+  if (state === 'line-many') ['死者', '门卫', '送货的人'].forEach(x => line.addCustomLane(x));
+  const lanes = line.getVisibleLanes();
+  TEXTS.forEach((row, i) => row.forEach((text, j) => {
+    if (!text) return;
+    if (query.get('ink') === '1' && (i + j) % 2) scribble(i + j, 5).forEach(s => line.addCellStroke(lanes[i]!.id, ticks[j]!, s));
+    else line.addEvent({ laneIds: [lanes[i]!.id], startTickId: ticks[j]!, text });
+  }));
+  if (state === 'line-many') {
+    line.addEvent({ laneIds: [lanes[1]!.id, lanes[4]!.id], startTickId: ticks[1]!, endTickId: ticks[3]!, text: '一直在一起，中间去过一次洗手间，回来的时候灯已经关了，谁也没看见是谁关的' });
+    line.addEvent({ kind: 'card', cardId: 'c5-1', laneIds: [lanes[2]!.id], startTickId: ticks[1]!, sourceLabel: '案发现场' });
+    line.addEvent({ kind: 'card', cardId: '没了', laneIds: [lanes[5]!.id], startTickId: ticks[0]! });
+    line.extendCellSpan(lanes[3]!.id, ticks[1]!);
+    scribble(3, 14).forEach(s => line.addCellStroke(lanes[3]!.id, ticks[1]!, s));
+  }
+})();
+
+function Line() {
+  const [ready, setReady] = useState(false);
+  const [clip, setClip] = useState<TimelineProps['clip']>(null);
+  const [tip, setTip] = useState(query.get('tip'));
+  useEffect(() => { void lineReady.then(() => setReady(true)); }, []);
+  if (!ready) return null;
+  return (
+    <Timeline store={line} people={CAST} clues={CLUES} image={demoImage} groupName={demoGroup} clip={clip} tip={tip}
+      frame={{ onSection: noop, fresh: ['talk'], seat: { name: '小野', avatar: file('脸-0'), admin: false }, onSeat: noop, onDevices: noop,
+        phase: { number: 2, name: '第一轮搜证，你还能查三次' }, onPhase: noop, network: 'online', onReconnect: noop, onSettings: noop }}
+      onCopy={x => setClip({ kind: x.kind, text: x.text, cardId: x.cardId, sourceLabel: x.label, sourcePage: x.page ?? 0, sourceRoleId: x.roleId ?? null })}
+      onBoard={b => { console.log('board', b.summaryText); setTip('贴上去了'); }} onSource={noop} onPerson={noop} />
+  );
+}
+const demoImage = (id: string, side: 'front' | 'back') => file(`${id.split('x')[0]}-${side === 'back' ? 'b' : 'f'}`);
+const demoGroup = (key: string) => GROUPS.find(g => g[0] === key)?.[1] ?? key;
