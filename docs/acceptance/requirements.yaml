@@ -1406,12 +1406,14 @@ requirements:
     status: 待真机
   - id: REQ-0611
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C1，电脑启动）屏 p01「启动」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p01 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p01.webp 同尺寸并排看，布局、字级、颜色、构件一致：只说桌子快摆好了，下面一条进度线。
+    when: 用验收方在 src/v3/Library.tsx 写好的 p01 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p01.webp 同尺寸并排看，布局、字级、颜色、构件一致：只说桌子快摆好了，下面一条进度线。不知道进度就不传 progress，不编百分比。
     allowed_paths:
     - apps/pc-ui/src/ProductionBoot.tsx
+    - apps/pc-ui/src/ProductionApp.tsx
+    - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1419,13 +1421,19 @@ requirements:
     status: 未完成
   - id: REQ-0612
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C1，电脑启动）屏 p02「打不开」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p02 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p02.webp 同尺寸并排看，布局、字级、颜色、构件一致：说清被谁占了、进度还在不在，重试就在旁边。原有功能仍点得到：WPF 原生失败窗口也换成同样的说法和三个按钮
+    when: 用验收方在 src/v3/Library.tsx 写好的 p02 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p02.webp 同尺寸并排看，布局、字级、颜色、构件一致：说清被谁占了、进度还在不在，重试就在旁边。原有功能仍点得到：WPF 原生失败窗口也换成同样的说法和三个按钮。text 写真实原因，查不出是谁占了就不写是谁。打开日志文件夹只打开程序自己的日志目录，不接受网页传来的路径。复制失败不改字
     allowed_paths:
     - apps/pc-ui/src/ProductionBoot.tsx
+    - apps/pc-ui/src/ProductionApp.tsx
+    - apps/pc-ui/src/ProductionShell.tsx
+    - apps/pc-ui/src/pc-shell-contract.ts
+    - src/LocalDm.App/PcUi/PcIpcGuard.cs
+    - src/LocalDm.App/PcUi/PcShellCommandRouter.cs
     - src/LocalDm.App/PcUi/PcWebViewWindow.cs
+    - tests/LocalDm.Tests/**
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1433,12 +1441,14 @@ requirements:
     status: 未完成
   - id: REQ-0613
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C2，电脑书架）屏 p03「书架」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p03 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p03.webp 同尺寸并排看，布局、字级、颜色、构件一致：先问今晚几个人。能玩的排在前面，没玩完的直接接着玩。原有功能仍点得到：键盘左右换本、材料没准备好的本标出缺什么
+    when: 用验收方在 src/v3/Library.tsx 写好的 p03 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p03.webp 同尺寸并排看，布局、字级、颜色、构件一致：先问今晚几个人。能玩的排在前面，没玩完的直接接着玩。原有功能仍点得到：键盘左右换本、材料没准备好的本标出缺什么、滚轮换本、点封面或回车等于主按钮、读不出来的本写明有几个（damaged）。正在导入的本不给「开局」。上次选的本和人数重开程序后还在
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
+    - apps/pc-ui/src/ProductionShell.tsx
+    - apps/pc-ui/src/pc-shell-contract.ts
     - apps/pc-ui/src/shelf-layout.ts
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
@@ -1447,12 +1457,15 @@ requirements:
     status: 未完成
   - id: REQ-0614
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C2，电脑书架）屏 p04「全部剧本」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p04 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p04.webp 同尺寸并排看，布局、字级、颜色、构件一致：真封面摊开一排，按最近玩的、人数、能不能开局排。原有功能仍点得到：排序、准备未完成的本、重置（重置要按住）
+    when: 用验收方在 src/v3/Library.tsx 写好的 p04 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p04.webp 同尺寸并排看，布局、字级、颜色、构件一致：真封面摊开一排，按最近玩的、人数、能不能开局排。原有功能仍点得到：排序、准备未完成的本。原来的「重置」只是清掉搜索和筛选，清空搜索框就行，不另做按钮
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
+    - apps/pc-ui/src/ProductionShell.tsx
+    - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/shelf-layout.ts
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1460,12 +1473,15 @@ requirements:
     status: 未完成
   - id: REQ-0615
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C2，电脑书架）屏 p05「按人数筛选」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p05 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p05.webp 同尺寸并排看，布局、字级、颜色、构件一致：点上面的数字换人数。人数不对的书退到后面变淡，不会消失。
+    when: 用验收方在 src/v3/Library.tsx 写好的 p05 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p05.webp 同尺寸并排看，布局、字级、颜色、构件一致：点上面的数字换人数。人数不对的书退到后面变淡，不会消失。换人数时选中第一本人数对的。
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
+    - apps/pc-ui/src/ProductionShell.tsx
+    - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/shelf-layout.ts
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1473,12 +1489,20 @@ requirements:
     status: 未完成
   - id: REQ-0616
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 C2，电脑书架）屏 p06「空书架」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p06 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p06.webp 同尺寸并排看，布局、字级、颜色、构件一致：整块都能拖文件夹进来，并说明收哪些文件。
+    when: 用验收方在 src/v3/Library.tsx 写好的 p06 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p06.webp 同尺寸并排看，布局、字级、颜色、构件一致：整块都能拖文件夹进来，并说明收哪些文件。新加：拖文件夹进来，走和「选文件夹」同一条导入流程。路径只能由程序从 WebView2 的拖放对象里取，不接受网页传来的路径文字。真实 WebView2 里拿不到文件夹路径就不传 onDrop，并在 PR 里写明。
     allowed_paths:
     - apps/pc-ui/src/ProductionLibraryScreen.tsx
+    - apps/pc-ui/src/ProductionShell.tsx
+    - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/shelf-layout.ts
+    - apps/pc-ui/src/webview2-adapter.ts
+    - src/LocalDm.App/PcUi/PcIpcGuard.cs
+    - src/LocalDm.App/PcUi/PcShellCommandRouter.cs
+    - src/LocalDm.App/PcUi/PcWebViewWindow.cs
+    - tests/LocalDm.Tests/**
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1745,13 +1769,19 @@ requirements:
     status: 未完成
   - id: REQ-0636
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 B1，电脑主持的抽屉和计时）屏 p26「主持 · 读本计时」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p26 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p26.webp 同尺寸并排看，布局、字级、颜色、构件一致：读本时只留一个大倒计时，加六根进度条，谁还在读一眼看见。原有功能仍点得到：自定义和快速倒计时、暂停、加减时间
+    when: 用验收方在 src/v3/HostClock.tsx 写好的 p26 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p26.webp 同尺寸并排看，布局、字级、颜色、构件一致：读本时只留一个大倒计时，加六根进度条，谁还在读一眼看见。原有功能仍点得到：自定义和快速倒计时、暂停、加时间。新加：减 5 分钟（剩不到 5 分钟时不给这个按钮，停着时减了仍停着）。不是读本的环节用 SmallClock 和倒计时侧栏
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
+    - src/LocalDm.App/PcUi/PcIpcGuard.cs
+    - src/LocalDm.App/PcUi/PcShellCommandRouter.cs
+    - src/LocalDm.App/ViewModels/HostViewModel.cs
+    - tests/LocalDm.Tests/**
+    - src/LocalDm.Core/Domain/RoundCountdownState.cs
+    - tests/LocalDm.Core.Tests/**
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1759,14 +1789,14 @@ requirements:
     status: 未完成
   - id: REQ-0637
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 B1，电脑主持的抽屉和计时）屏 p27「全部环节」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p27 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p27.webp 同尺寸并排看，布局、字级、颜色、构件一致：五幕五列，现在这一环涂黄。点别的环节先看说明，按住才跳。原有功能仍点得到：退回上一环、跳到任意环（都要按住）
+    when: 用验收方在 src/v3/HostPanels.tsx 写好的 p27 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p27.webp 同尺寸并排看，布局、字级、颜色、构件一致：五幕五列，现在这一环涂黄。点别的环节先看说明，按住才跳。原有功能仍点得到：退回上一环、进入下一环（都要按住，必过卡点没达标仍按现有规则）。隔着几环的只看说明，不给跳：会漏发材料
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
-    - apps/pc-ui/src/phase-groups.ts
     - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/phase-groups.ts
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1774,14 +1804,14 @@ requirements:
     status: 未完成
   - id: REQ-0638
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 B1，电脑主持的抽屉和计时）屏 p28「曲目」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p28 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p28.webp 同尺寸并排看，布局、字级、颜色、构件一致：从音乐按钮上方打开，音量在最上面，正在放的那首涂黄。原有功能仍点得到：下一首、静音、音量、循环
+    when: 用验收方在 src/v3/HostPanels.tsx 写好的 p28 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p28.webp 同尺寸并排看，布局、字级、颜色、构件一致：从音乐按钮上方打开，音量在最上面，正在放的那首涂黄。原有功能仍点得到：下一首、静音、音量、播放和停下。程序里没有循环开关就不传 loop
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
-    - apps/pc-ui/src/AudioProgressPill.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/AudioProgressPill.tsx
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1789,13 +1819,18 @@ requirements:
     status: 未完成
   - id: REQ-0639
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 B1，电脑主持的抽屉和计时）屏 p29「本局记录」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p29 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p29.webp 同尺寸并排看，布局、字级、颜色、构件一致：记录靠右打开，口播照样看得清。可以只看一个人说过的。原有功能仍点得到：搜索、按人筛选、读更早、导出
+    when: 用验收方在 src/v3/HostPanels.tsx 写好的 p29 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p29.webp 同尺寸并排看，布局、字级、颜色、构件一致：记录靠右打开，口播照样看得清。可以只看一个人说过的。原有功能仍点得到：搜索、按人筛选、读更早、重播一句、放原声。新加：每条写明是哪一环说的（旧存档没有就不写，不猜）；导出成文本文件，由用户选存哪里
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
+    - src/LocalDm.App/PcUi/PcIpcGuard.cs
+    - src/LocalDm.App/PcUi/PcShellCommandRouter.cs
+    - src/LocalDm.App/ViewModels/HostViewModel.cs
+    - tests/LocalDm.Tests/**
+    - apps/pc-ui/src/AudioProgressPill.tsx
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1803,14 +1838,14 @@ requirements:
     status: 未完成
   - id: REQ-0640
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 B1，电脑主持的抽屉和计时）屏 p30「主持模型」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p30 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    when: 用验收方在 src/v3/HostPanels.tsx 写好的 p30 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p30.webp 同尺寸并排看，布局、字级、颜色、构件一致：菜单靠右打开，不挡口播。每个模型带自己的标志，写一句特点，下面调想多久。原有功能仍点得到：思考强度、上下文用量和整理
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
-    - apps/pc-ui/src/HostModelMark.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/HostModelMark.tsx
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1818,10 +1853,10 @@ requirements:
     status: 未完成
   - id: REQ-0641
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 B1，电脑主持的抽屉和计时）屏 p31「更多主持操作」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p31 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p31.webp 同尺寸并排看，布局、字级、颜色、构件一致：动作在上，开关在下。主持指引、推理进度、私发都从这里进。原有功能仍点得到：应急主持的解锁和锁定、私发线索、快捷键速查、主动说话或只在被叫到时回应、聊天字号、跳过直读、已公开线索、专属卡授权、倒计时
+    when: 用验收方在 src/v3/HostPanels.tsx 写好的 p31 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p31.webp 同尺寸并排看，布局、字级、颜色、构件一致：动作在上，开关在下。主持指引、推理进度、私发都从这里进。原有功能仍点得到：应急主持的解锁和锁定、私发线索、快捷键速查、主动说话或只在被叫到时回应、聊天字号、跳过直读、已公开线索、专属卡授权、倒计时。主持指引、推理进度、私发线索放进 secret，按住才打开；窄窗里本局记录和连接平板也放进这个菜单
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
@@ -1846,13 +1881,14 @@ requirements:
     status: 未完成
   - id: REQ-0643
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 B1，电脑主持的抽屉和计时）屏 p33「暂停」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p33 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    when: 用验收方在 src/v3/HostPanels.tsx 写好的 p33 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
     then: 和 后/p33.webp 同尺寸并排看，布局、字级、颜色、构件一致：写明停在哪一环、平板也停了，回来接得上。原有功能仍点得到：暂停时配乐和倒计时一起停
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/HostBackdrop.tsx
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
@@ -1860,13 +1896,14 @@ requirements:
     status: 未完成
   - id: REQ-0644
     quote: 我的意思是按照你的第三版设计稿全做
-    signed: false
+    signed: true
     given: （包 B1，电脑主持的抽屉和计时）屏 p34「这一局」仍是旧界面
-    when: 用验收方在 src/v3 写好的 p34 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
-    then: 和 后/p34.webp 同尺寸并排看，布局、字级、颜色、构件一致：重来、换本、结束收在一处，每个写明会丢什么，都要按住才生效。原有功能仍点得到：局内切日夜
+    when: 用验收方在 src/v3/HostPanels.tsx 写好的 p34 界面，接上真实数据和操作，包括正常、空、最多、出错、加载状态；界面没写好或缺状态就停下来问，不自己补样式
+    then: 和 后/p34.webp 同尺寸并排看，布局、字级、颜色、构件一致：重来、换本、结束收在一处，每个写明会丢什么，都要按住才生效。原有功能仍点得到：局内切日夜、保留座位重开、清空座位重开。没有「重来这一环」：收不回已经给人看过的卡
     allowed_paths:
     - apps/pc-ui/src/ProductionShell.tsx
     - apps/pc-ui/src/pc-shell-contract.ts
+    - apps/pc-ui/src/HostBackdrop.tsx
     - apps/pc-ui/src/**/*.test.ts
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**

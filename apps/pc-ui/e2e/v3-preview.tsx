@@ -6,6 +6,11 @@ import '../src/styles.css'
 import '../src/styles/design.generated.css'
 import '../src/styles/global-widescreen.css'
 import { HostStage, type HostStageProps } from '../src/v3/HostStage'
+import { Boot, Library, type Book } from '../src/v3/Library'
+import { ClockStart, SmallClock, type ClockProps, type Reader } from '../src/v3/HostClock'
+import {
+  ClueWall, GrantList, KeyList, LogPanel, ModelPanel, MorePanel, MusicPanel, PauseScreen, PhaseIndex, SessionPanel, SidePanel, type IndexPhase, type LogLine,
+} from '../src/v3/HostPanels'
 
 const art = (name: string) => new URL(`../../../.local/design/第三版/图/${name}`, import.meta.url).href
 const noop = () => {}
@@ -49,9 +54,101 @@ const SCENES: Record<string, Partial<HostStageProps>> = {
     seats: seats('双眼一闭，六亲不认 备课汉墓 Kelvin陌西 Annie 高木折浩 高海敏 酒井艺', ''),
   },
 }
+const NAMES = '小野可可 森田木果 藤原子蛟 酒井艺 高木折浩 高海敏'.split(' ')
+const clock = (over: Partial<ClockProps> = {}): ClockProps => ({ state: 'running', seconds: 1420, presets: [5, 10, 15], onStart: noop, onAdd: noop, onLess: noop, onPauseToggle: noop, onCancel: noop, ...over })
+const readers = (pages: (number | null)[], names = NAMES): Reader[] => names.map((name, k) => ({ id: name + k, name, face: names === NAMES ? art(`脸-${k}.webp`) : null, page: pages[k] ?? null, total: 42, done: pages[k] === 42, offline: pages[k] === undefined }))
+const reading = (over: Partial<ClockProps> = {}, pages: (number | null)[] = [38, 27, 42, 20, 30, 35], names = NAMES) => ({
+  art: { src: art('画-1.webp'), strength: 1 }, reading: { title: '安静读完下篇，读到写着停下的那一页', clock: clock(over), readers: readers(pages, names) },
+  acts: [{ name: '上篇', phases: past('上篇阅本', 'past') }, { name: '下篇', phases: [...past('下篇阅本', 'now'), ...past('第一轮搜证 补充调查', 'next')] }, { name: '终局', phases: past('终局挑战', 'next') }],
+  next: { label: '第一轮搜证', onDone: noop },
+})
+const FLOW: [string, string][] = [
+  ['序章', '开场布置 开场说明 开场交流 单独搜证 搜证发卡 场景演绎 序章收尾 分支衔接'], ['上篇', '上篇阅本 自我介绍与演绎 讯问 讯问收尾'], ['下篇', '下篇阅本 第一轮搜证 补充调查 指认'],
+  ['终局', '终局挑战 第一段提示 挑战答题与复盘 补充材料 第二段提示 第三段提示 后续还原'], ['终章', '终章前确认 终章阅本 终章共读 终章揭晓 故事复盘'],
+]
+const index = (flow: [string, string][], now: number) => {
+  let n = -1
+  return flow.map(([name, phases]) => ({ name, phases: phases.split(' ').map((title): IndexPhase => {
+    n += 1
+    const far = Math.abs(n - now)
+    return { id: String(n), name: title, state: n < now ? 'past' : n === now ? 'now' : 'next',
+      note: n === now ? '现在就在这一环' : far === 1 ? n > now ? '桌上的卡都看过了，就从这里接着走。' : '退回去以后，这一环发过的卡还留在平板上。' : `中间还隔着 ${far - 1} 环，要一环一环走`,
+      go: far === 1 ? { hint: n > now ? '按住进入' : '按住退回', onDone: noop } : undefined }
+  }) }))
+}
+const LINES: LogLine[] = [
+  { id: '1', who: '主持人', kind: 'host', text: '翻开下篇，读完再说话。', section: '下篇阅本', onReplay: noop },
+  { id: '2', who: '系统', kind: 'event', text: '已发放：案发现场、校园走访、初步调查', section: '第一轮搜证' },
+  { id: '3', who: '主持人', kind: 'host', text: '第一轮搜证开始，每人三次行动点，抽到的线索必须公开。', section: '第一轮搜证', onReplay: noop },
+  { id: '4', who: '藤原子蛟', kind: 'player', text: '我想查办公室大门。', section: '第一轮搜证' },
+  { id: '5', who: '主持人', kind: 'host', text: '卡已经放到桌上了，请念给大家听。', section: '第一轮搜证', onReplay: noop },
+]
+const FACES = Object.fromEntries(NAMES.map((name, k) => [name, art(`脸-${k}.webp`)]))
+const TUNES = ['Cruel night', 'Save Theme', '黑色幽默 八音盒', '笑顔', '淑やかに', 'Spring Thaw', 'Free From Fear', 'Watching With Ten Thousand Eyes'].map((name, k) => ({ id: String(k), name }))
+const MODELS = [['Claude Opus 5.5', '主持最稳'], ['Claude Sonnet 5.5', '回得快'], ['GPT 6.2 Sol', '语气活'], ['GPT 6 Luna', '']].map(([name, hint]) => ({ id: name, name, hint }))
+const EFFORT = (labels: string) => labels.split(' ').map(label => ({ id: label, label }))
+const on = { on: true, onPress: noop }
+const CLUES = [5, 4, 7, 0, 1, 2, 3].map(k => ({ id: String(k), name: '案发现场 警方卷宗 第二幕人物 有毒物质 校园走访 办公室大门 电脑深入 初步调查'.split(' ')[k], image: k === 3 ? null : art(`c${k}-0-f.webp`) }))
+const menu = (open: boolean) => <MorePanel onClose={noop} items={[
+  { id: 'a', icon: 'hint', label: '要一条提示', onPress: noop, note: '给过 1 条' }, { id: 'b', icon: 'replay', label: '重播这一环的话', onPress: noop }, { id: 'c', icon: 'skip', label: '跳过朗读', onPress: noop, disabled: true },
+  { id: 'd', icon: 'send', label: '发专属音频', onPress: noop }, { id: 'e', icon: 'clock', label: '倒计时', onPress: noop }, { id: 'f', icon: 'cards', label: '已公开的线索', onPress: noop, note: '7' }, { id: 'g', icon: 'grant', label: '专属卡授权', onPress: noop }, { id: 'h', icon: 'keys', label: '快捷键', onPress: noop }]}
+  secret={{ open, onOpen: noop, onLock: noop, items: [{ id: 'i', icon: 'guide', label: '主持指引', onPress: noop }, { id: 'j', icon: 'route', label: '推理进度', onPress: noop }, { id: 'k', icon: 'send', label: '私发线索', onPress: noop }] }}
+  toggles={[{ id: 'x', label: '冷场时主动说话', on: true, onToggle: noop }, { id: 'y', label: '被叫到才回答', on: false, onToggle: noop }]} size={{ options: EFFORT('小 中 大'), value: '大', onPick: noop }} />
+const session = (over = {}) => <SessionPanel onClose={noop} onSettings={noop} light={{ on: false, onToggle: noop }} art={{ value: 55, onChange: noop }} rows={[
+  { id: 'a', title: '从头再来', note: '角色不变，六台平板回到开场布置。这局的记录先存好', hold: '按住重开', onDone: noop }, { id: 'b', title: '清空座位再来', note: '每个人重新选角色，已拆的页全部封回去', hold: '按住清空', onDone: noop },
+  { id: 'c', title: '换一本剧本', note: '这局先存着，下次接着玩', hold: '按住换本', onDone: noop }, { id: 'd', title: '结束这一局', note: '存档，平板回到选本', hold: '按住结束', onDone: noop }]} {...over} />
+const tool = (name: 'log' | 'more') => ({ tools: { ...base('', noop).tools, [name]: on } })
+Object.assign(SCENES, {
+  p26: reading(), p26wide: reading({ seconds: 6600 }), p26idle: reading({ state: 'idle' }, [1, null, null, null, 2, null]), p26pause: reading({ state: 'paused' }), p26last: reading({ seconds: 42 }), p26end: reading({ state: 'ended', seconds: 0 }, [42, 42, 42, 42, 42, 41]),
+  p26many: reading({}, [38, 27, 42, 20, 30, 35, null, 12, 42], '双眼一闭六亲不认 备课汉墓 Kelvin陌西 Annie 高木折浩 高海敏 酒井艺 小野可可 森田木果 藤原子蛟'.split(' ')),
+  clock: { notice: <SmallClock clock={clock({ seconds: 272 })} /> },
+  p27: { children: <PhaseIndex acts={index(FLOW, 13)} onClose={noop} /> },
+  p27one: { children: <PhaseIndex acts={index([['', '开场 上半场阅读 上半场交流 下半场：谁是真凶——调查 私下交流与讨论 投票 揭晓']], 3)} onClose={noop} /> },
+  p28: { music: on, children: <MusicPanel tracks={TUNES} current="7" paused={false} muted={false} volume={62} duck onPick={noop} onPauseToggle={noop} onNext={noop} onMute={noop} onVolume={noop} onClose={noop} /> },
+  p28none: { music: on, children: <MusicPanel tracks={[]} current={null} paused muted volume={62} onPick={noop} onMute={noop} onVolume={noop} onClose={noop} error="声卡没有响应，换一个输出设备试试" /> },
+  p28many: { music: on, children: <MusicPanel tracks={Array.from({ length: 24 }, (_, k) => ({ id: String(k), name: `${TUNES[k % 8].name} ${k % 3 ? '' : '这一首的名字写得特别特别特别特别长'}` }))} current="15" paused muted={false} volume={100} duck onPick={noop} onPauseToggle={noop} onNext={noop} onMute={noop} onVolume={noop} loop={{ on: true, onToggle: noop }} onClose={noop} /> },
+  p29: { ...tool('log'), children: <LogPanel lines={LINES} faces={FACES} onExport={noop} onClose={noop} /> },
+  p29many: { ...tool('log'), children: <LogPanel lines={Array.from({ length: 60 }, (_, k) => ({ ...LINES[k % 5], id: String(k), who: k % 5 === 3 ? NAMES[k % 6] : LINES[k % 5].who, section: `第 ${Math.floor(k / 9) + 1} 环` }))} faces={{}} earlier={{ loading: false, onLoad: noop }} onClose={noop} /> },
+  p29none: { ...tool('log'), children: <LogPanel lines={[]} faces={{}} onClose={noop} /> },
+  p30: { model: { name: 'Claude Opus 5.5', open: true, onPress: noop }, children: <ModelPanel models={MODELS} current="Claude Opus 5.5" onPick={noop} effort={{ options: EFFORT('快 适中 慢想'), value: '适中', onPick: noop }} context={{ percent: 34, text: '', onCompact: noop }} onClose={noop} /> },
+  p30full: { model: { name: 'GPT 6.2 Sol', open: true, onPress: noop }, children: <ModelPanel models={MODELS} current="GPT 6.2 Sol" onPick={noop} effort={{ options: EFFORT('自动 快 适中 慢想 很慢').map((o, k) => ({ ...o, disabled: k === 4 })), value: '自动', note: '下一句话开始生效', onPick: noop }} context={{ percent: 91, text: '', warn: '快记不下了，整理一下再接着玩', onCompact: noop }} onClose={noop} /> },
+  p30none: { children: <ModelPanel models={[]} current="" onPick={noop} effort={{ options: EFFORT('快 适中 慢想'), value: '适中', onPick: noop }} error="没登录，去设置里连一下" onClose={noop} /> },
+  p31: { menu: { open: true, onPress: noop }, children: menu(false) }, p31open: { menu: { open: true, onPress: noop }, children: menu(true) },
+  p34: { ...tool('more'), children: session() }, p34err: { ...tool('more'), children: session({ error: '存档没写进去，这局先不能重开' }) },
+  s1: { children: <SidePanel title="已公开的线索" onClose={noop}><ClueWall clues={CLUES} /></SidePanel> },
+  s2: { children: <SidePanel title="倒计时" onClose={noop}><ClockStart clock={clock({ state: 'idle' })} /></SidePanel> },
+  s3: { children: <SidePanel title="专属卡授权" note="开了以后，这个人就能在平板上看自己的专属卡。" onClose={noop}><GrantList rows={NAMES.map((role, k) => ({ id: role, device: `平板 ${k + 1}`, role: k === 5 ? null : role, admin: k < 2, on: k < 3, onToggle: k === 5 ? undefined : noop }))} revoke={{ label: '按住撤掉两位管理员', onDone: noop }} /></SidePanel> },
+  s4: { children: <SidePanel title="快捷键" onClose={noop}><KeyList keys={[{ key: '空格', does: '按住说话' }, { key: 'M', does: '静音或取消静音' }, { key: 'P', does: '音乐播放或停下' }, { key: 'S', does: '停止朗读' }, { key: 'T', does: '马上计时五分钟' }, { key: 'L', does: '打开或收起本局记录' }]} /></SidePanel> },
+} satisfies typeof SCENES)
+const BOOKS: Book[] = [
+  { id: '1', title: '请将我深埋', players: 6, cover: art('剧-深埋.webp'), about: '深夜零点半，六位失忆者在一片白雾笼罩的教学楼走廊中醒来。', stopped: '第一轮搜证' },
+  { id: '2', title: '血色唐人街', players: 6, cover: art('剧-唐人街.webp'), about: '六个人，七个环节。材料齐全，可以直接开。' }, { id: '3', title: '瑾园孤花', players: 6, cover: art('剧-瑾园.webp'), about: '六个人，八个环节。' },
+  { id: '4', title: '年轮', players: 5, cover: null, tone: '#6e2c1c', about: '五个人，十一个环节。材料齐全，可以直接开。' }, { id: '5', title: '孽岛疑云', players: 5, cover: null, tone: '#3f3a68' }, { id: '6', title: '加个V呗', players: 4, cover: null, tone: '#7c2f58' },
+  { id: '7', title: '星火号', players: 5, cover: null, tone: '#2c4258', missing: '还差两个角色的停读页' },
+]
+function Shelf({ scene }: { scene: string }) {
+  const [books] = useState<Book[] | null>(() => scene === 'p06' || scene === 'p06drop' ? [] : scene === 'load' ? null
+    : scene === 'p03one' ? [{ ...BOOKS[6], progress: 40, about: undefined }]
+    : scene === 'p03many' ? Array.from({ length: 24 }, (_, k) => ({ ...BOOKS[k % 7], id: String(k + 1), title: k % 5 === 3 ? `${BOOKS[k % 7].title}：一个特别长的副标题写在这里` : BOOKS[k % 7].title })) : BOOKS)
+  const [people, setPeople] = useState(scene === 'p05' ? 5 : 6)
+  const [picked, setPicked] = useState(scene === 'p05' ? '4' : scene === 'p03miss' ? '7' : scene === 'p03many' ? '4' : '1')
+  const [all, setAll] = useState(scene.startsWith('p04'))
+  const [dim, setDim] = useState(scene === 'p03dim' || scene === 'p04dim')
+  const book = books?.find(item => item.id === picked) ?? books?.[0]
+  return <Library tone={dim ? 'dim' : 'lit'} top={{ onPage: noop, onTablets: noop, onLight: () => setDim(!dim), onWindow: noop }} books={books} picked={picked} onPick={setPicked} people={people}
+    onPeople={n => { setPeople(n); setPicked(books?.find(item => item.players === n)?.id ?? picked) }} onOpen={noop} all={{ open: all, onToggle: setAll }} onImport={noop} onDrop={scene === 'p06nodrop' ? undefined : noop}
+    actions={(book?.progress !== undefined ? ['看原件'] : book?.missing ? ['接着整理', '看原件'] : book?.stopped ? ['接着玩', '重新开局', '看原件'] : ['开局', '看原件']).map(label => ({ label, onPress: noop }))}
+    damaged={scene === 'p03many' ? 2 : 0} error={scene === 'p03miss' ? { text: '简介没读出来', onRetry: noop } : undefined} />
+}
+const FAIL = { title: '主持服务没起来', text: '5188 端口被另一个 LocalDm 占着。关掉它再试，本局进度还在。', onRetry: noop, onLogs: noop, onCopy: noop }
 function Preview() {
   const scene = new URLSearchParams(location.search).get('s') ?? 'p25'
   const [value, setValue] = useState(scene === 'many' ? '我想查办公室大门，还想知道那天晚上到底是谁最后一个离开的，另外把地图也给我看一眼。'.repeat(2) : '')
+  if (/^(p0[3-6]|load)/.test(scene)) return <Shelf scene={scene} />
+  if (scene === 'p01') return <Boot progress={64} onWindow={noop} />
+  if (scene === 'p01run') return <Boot tone="dim" />
+  if (scene === 'p02') return <Boot error={FAIL} onWindow={noop} />
+  if (scene.startsWith('p33')) return <PauseScreen art={scene === 'p33none' ? null : art('画-3.webp')} where="停在第一轮搜证，平板也都停了" clock={scene === 'p33' ? undefined : '23:40'} onResume={noop} onWindow={noop} />
   return <HostStage {...base(value, setValue)} {...SCENES[scene]} />
 }
 createRoot(document.getElementById('root')!).render(<Preview />)
