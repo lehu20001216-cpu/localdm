@@ -1,0 +1,18 @@
+{
+  "requirement": "REQ-0719",
+  "claims": [
+    {
+      "statement": "竖屏时间线（t39v）由第三版 Timeline 统一渲染并接通真实数据与全部原有交互（增删改事件、移动泳道与时间列、末尾空列自动延续、跨列拉长与挂同行人、框选贴共享黑板、手写笔迹保留与擦除、人物笔记与设置/座位弹窗），src/v3/ 零改动；全量 Android Jest 与竖屏（768x1024）及分屏（600x820）Web E2E 通过，待真机实拍核对。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/screens/TimelineScreen.tsx",
+        "apps/tablet-rn/src/components/TimelineStrokeSurface.tsx",
+        "apps/tablet-rn/__tests__/personalTimeline.test.tsx",
+        "apps/tablet-rn/e2e/tablet-web.spec.ts"
+      ],
+      "commit": "a484b9f047a5d1ff60f5a8e3b1ba61da6624b813",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}
