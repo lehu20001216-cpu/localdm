@@ -5695,8 +5695,11 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const [bootError,setBootError]=useState('')
   const connectShell=useCallback(()=>{
     setBootError('')
-    void adapter.readShellState().catch(()=>{
-      if(!adapter.getShellState())setBootError('未连接真实 Windows 宿主。')
+    void adapter.readShellState().catch((err: unknown)=>{
+      if(!adapter.getShellState()){
+        const detail = err instanceof Error ? err.message.trim() : typeof err === 'string' ? err.trim() : ''
+        setBootError(detail ? `未连上主持服务（${detail}）。` : '未连上主持服务，请重试。')
+      }
     })
   },[adapter])
   useEffect(()=>{

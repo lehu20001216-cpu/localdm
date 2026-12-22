@@ -19,7 +19,8 @@ public enum PcCommand
     SettingsRecordVoice, SettingsCancelVoice, SettingsFindVoice, SettingsDeleteVoice, SettingsFeedback, SettingsExperience, SettingsExportExperience, LibraryCover,
     SettingsCheckDiagnostics, SettingsOpenDictationFolder, LibraryResume,
     HostCountdownStart, HostCountdownPause, HostCountdownResume, HostCountdownExtend, HostCountdownCancel, HostSetSpeechSpeed,
-    LibrarySaveStopPoints, LibraryReanalyzeStopPoints, LibraryReplaceRoleAvatar
+    LibrarySaveStopPoints, LibraryReanalyzeStopPoints, LibraryReplaceRoleAvatar,
+    SettingsOpenLogsFolder
 }
 public sealed record PcPackageKey(string PackageId, string PackageVersion, string Identity);
 public sealed record PcSourcePreviewInput(PcPackageKey Package, string FileId, int PageNumber);
@@ -86,6 +87,7 @@ public sealed class PcIpcGuard
         ["settings.export-logs"] = PcCommand.SettingsExportLogs,
         ["settings.check-diagnostics"] = PcCommand.SettingsCheckDiagnostics,
         ["settings.open-dictation-folder"] = PcCommand.SettingsOpenDictationFolder,
+        ["settings.open-logs-folder"] = PcCommand.SettingsOpenLogsFolder,
         ["wizard.open"] = PcCommand.WizardOpen, ["wizard.choose-folder"] = PcCommand.WizardChooseFolder, ["wizard.drop-folder"] = PcCommand.WizardDropFolder,
         ["wizard.next"] = PcCommand.WizardNext, ["wizard.back"] = PcCommand.WizardBack,
         ["wizard.cancel"] = PcCommand.WizardCancel, ["wizard.build"] = PcCommand.WizardBuild,

@@ -1,0 +1,19 @@
+{
+  "requirement": "REQ-0612",
+  "claims": [
+    {
+      "statement": "已将网页打不开页（ProductionBoot/ProductionShell/ProductionApp）切换至第三版 Boot 浅色失败态，透出真实失败原因并说明已存进度不受影响，接入重试、打开日志文件夹与复制错误信息三个按钮（剪贴板失败不改字、重试后复位）；新增零参数 settings.open-logs-folder 安全 IPC 指令（拒绝任何带参负载，仅打开程序固定日志目录 RunLog.Folder 或数据目录下 logs）；同步将 PcWebViewWindow 原生兜底失败窗口翻新为第三版浅色左下排版与三按钮。沙盒已完成前端单测/构建/无头渲染检查，后端 C# 单测与 WPF 原生窗口待 Windows CI 与真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0612/sandbox-verify.md"
+      ],
+      "commit": "b7213e527863e005d120eaa60e8ae2ac23434099",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ],
+  "open_risks": [
+    "Linux 沙盒无真实 Windows 桌面及 .NET 10 Windows SDK，WPF 原生失败窗口样式、三个按钮实机交互及与 .local/design/第三版/后/p02.webp 并排截图复核需在真机完成。",
+    "旧桌面 UI 测试 tests/LocalDm.UiTests/PcFailureViewLayoutTests.cs 不在 REQ-0612 允许改动清单（allowed_paths）内，本 PR 未修改该文件；其仍断言旧版「无法启动 PC 界面」「--legacy-wpf」「重试启动」，需维护者在放行或后续单独同步。"
+  ]
+}
