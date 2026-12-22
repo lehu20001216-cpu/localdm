@@ -209,19 +209,45 @@ test.describe('Tablet Expo Web Layout & Interaction Gate', () => {
     page.on('pageerror', (err) => errors.push(err.message));
 
     await page.goto('/?demo=1&stage=inGame&section=timeline', { waitUntil: 'domcontentloaded' });
-    const stage = page.getByTestId('timeline-stage');
-    await expect(stage).toBeVisible({ timeout: 20_000 });
-    await assertWithinViewport(page, stage);
+    const rows = page.getByTestId('line-rows');
+    await expect(rows).toBeVisible({ timeout: 20_000 });
+    await assertWithinViewport(page, rows);
 
-    const namesColumn = page.getByTestId('timeline-names-column');
-    await expect(namesColumn).toBeVisible({ timeout: 15_000 });
-    await assertWithinViewport(page, namesColumn);
+    const selfLane = page.getByTestId('line-name-lane-me');
+    await expect(selfLane).toBeVisible({ timeout: 15_000 });
+    await assertWithinViewport(page, selfLane);
+
+    const cells = page.getByTestId('line-cells');
+    await expect(cells).toBeVisible({ timeout: 15_000 });
+    await assertWithinViewport(page, cells);
     await assertNoHorizontalOverflow(page);
 
     await page.screenshot({
       path: `/tmp/tablet-timeline-${testInfo.project.name}.png`,
       fullPage: false,
     });
+
+    const firstCell = page.getByTestId('line-cell-lane-me-0');
+    await expect(firstCell).toBeVisible({ timeout: 10_000 });
+    await firstCell.click();
+    const cellCard = page.getByTestId('line-card');
+    await expect(cellCard).toBeVisible({ timeout: 10_000 });
+    await assertWithinViewport(page, cellCard);
+    await page.screenshot({
+      path: `/tmp/tablet-timeline-card-${testInfo.project.name}.png`,
+      fullPage: false,
+    });
+
+    const backdrop = page.getByTestId('line-card-out');
+    const backdropBox = await backdrop.boundingBox();
+    expect(backdropBox).not.toBeNull();
+    await backdrop.click({
+      position: {
+        x: Math.max(8, Math.floor(backdropBox!.width - 16)),
+        y: Math.max(8, Math.floor(backdropBox!.height - 16)),
+      },
+    });
+    await expect(cellCard).toBeHidden({ timeout: 10_000 });
     expect(errors).toEqual([]);
   });
 
