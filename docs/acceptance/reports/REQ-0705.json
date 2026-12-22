@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0705",
+  "claims": [
+    {
+      "statement": "写一格放大面板（t40）接入第三版 Timeline 真实数据：实时订阅 AppClipboard 传入当前隔离域 clip（无内容时不启用贴进来），复制事件写入剪贴板并给出提示；完整保留 onSource 出处回跳守卫（收回线索提示「该线索卡已被收回」、单面未翻提示「该线索卡尚未翻开，请前往线索页翻开后查看」、文字出处先走 validateSourceJumpBack 拦截未拆页、合法出处跳回线索页或角色本对应页），src/v3/ 零改动；单测与 Web E2E 验证点击格子放大与点外关闭通过，待真机实拍核对。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/screens/TimelineScreen.tsx",
+        "apps/tablet-rn/__tests__/personalTimeline.test.tsx",
+        "apps/tablet-rn/e2e/tablet-web.spec.ts"
+      ],
+      "commit": "a484b9f047a5d1ff60f5a8e3b1ba61da6624b813",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

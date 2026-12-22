@@ -1,0 +1,18 @@
+{
+  "requirement": "REQ-0704",
+  "claims": [
+    {
+      "statement": "TimelineScreen 改写为第三版 Timeline 薄壳接线，接入已绑定 personalTimelineStore（未绑定时自动调用 bindReaderNotes 保留历史笔迹、时间与事件）、按自己排第一组装本局角色与座位头像、复用线索页同套排序/组名/比例与单面未翻空图规则、对接剪贴板复制粘贴与框选贴共享黑板、挂载人物笔记/座位图/阅读设置弹窗并保留键盘撤销重做；清理旧版界面与 TimelineStrokeSurface 旧画布导出，src/v3/ 零改动；全量 Android Jest、typecheck、eslint 与横屏 Web E2E 通过，待真机实拍核对。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/screens/TimelineScreen.tsx",
+        "apps/tablet-rn/src/components/TimelineStrokeSurface.tsx",
+        "apps/tablet-rn/__tests__/personalTimeline.test.tsx",
+        "apps/tablet-rn/e2e/tablet-web.spec.ts"
+      ],
+      "commit": "a484b9f047a5d1ff60f5a8e3b1ba61da6624b813",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}
