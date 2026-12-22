@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Face, Hold, Icon, IconButton, ModelMark, Screen, TopBar, Track, Wave, type TrackAct } from './kit'
 import { Reading, type ReadingProps } from './HostClock'
 
@@ -89,14 +89,15 @@ function Speech({ before, sentences, current, reading, notice, narrow }: HostSta
     box.current.scrollTo?.({ top: Math.max(0, now.current.offsetTop - 90), behavior: smooth ? 'smooth' : 'auto' })
   }, [current, layout.long, sentences])
   if (layout.long) {
-    return <div className="stage long" ref={box} tabIndex={0} role="region" aria-label="主持人的话">
+    return <><div className="stage long" ref={box} tabIndex={0} role="region" aria-label="主持人的话">
       {current > 0 && <p className="s rest">{sentences.slice(0, current).join('')}</p>}
       <p className="say" ref={now} aria-current={reading || undefined}>
         {clauses(sentences[current] ?? '').map((line, n) => <span key={n} className="ln">{line}</span>)}
       </p>
       {current < sentences.length - 1 && <p className="s rest">{sentences.slice(current + 1).join('')}</p>}
-      {notice}
     </div>
+    {/* 放在滚动区外面，话再长也看得到 */}
+    <div className="note">{notice}</div></>
   }
   return <div className="stage" style={{ ['--say' as string]: `${narrow ? Math.round(layout.size * 0.69) : layout.size}px` }}>
     {before && <p className="s before">{before}</p>}
@@ -105,7 +106,7 @@ function Speech({ before, sentences, current, reading, notice, narrow }: HostSta
         {clauses(sentence).map((line, n) => <span key={n} className="ln">{line}</span>)}
       </span>)}
     </p>
-    {notice}
+    <div className="note">{notice}</div>
   </div>
 }
 
@@ -116,7 +117,7 @@ function Groups({ groups }: { groups: readonly HostGroup[] }) {
     <p>这一环看这几组，都在平板的「查」里</p>
     <ul>{groups.map(group => <li key={group.id}>
       <span className="stack"><span className="bk" /><span className="bk" />
-        {group.image ? <img className="cd" src={group.image} alt="" draggable={false} onError={event => { event.currentTarget.hidden = true }} /> : <span className="bk" />}
+        {group.image ? <img key={group.image} className="cd" src={group.image} alt="" draggable={false} onError={event => { event.currentTarget.hidden = true }} /> : <span className="bk" />}
       </span>
       <b>{group.name.replace(/[（(]\d+\s*[份张][）)]$/, '')}</b>
     </li>)}</ul>
@@ -153,11 +154,19 @@ function Composer({ composer, model, mic, menu }: Pick<HostStageProps, 'composer
   </form>
 }
 
+/** 竖版海报铺满横屏会把上面的字放得很大，和主持人的话叠在一起，所以只留颜色和明暗；横版画照原样。 */
+function Art({ src, strength }: { src: string; strength: number }) {
+  const [poster, setPoster] = useState(false)
+  return <div className={`art${poster ? ' poster' : ''}`} style={{ backgroundImage: `url("${src}")`, backgroundPosition: '60% 40%', opacity: strength }}>
+    <img hidden src={src} alt="" onLoad={event => setPoster(event.currentTarget.naturalHeight > event.currentTarget.naturalWidth)} />
+  </div>
+}
+
 export function HostStage(p: HostStageProps) {
   const { voice, next, tools } = p
   return <Screen tone="dim" data-testid="v3-host">{narrow => <>
     {p.art && p.art.strength > 0 &&
-      <div className="art" style={{ backgroundImage: `url("${p.art.src}")`, backgroundPosition: '60% 40%', opacity: p.art.strength }} />}
+      <Art key={p.art.src} {...p.art} />}
     <TopBar onWindow={p.onWindow} tools={<>
       {!narrow && <IconButton icon="log" label="本局记录" on={tools.log.on} aria-expanded={tools.log.on} onClick={tools.log.onPress} />}
       {!narrow && <IconButton icon="tablet" label="连接平板" on={tools.tablets.on} onClick={tools.tablets.onPress} />}

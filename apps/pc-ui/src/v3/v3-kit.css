@@ -50,12 +50,21 @@
 
 /* 主持页：画面淡入，左侧压暗保证字读得清 */
 .v3 .art{transition:opacity .5s}
+.v3 .art.poster{filter:blur(18px);transform:scale(1.08)}
 .v3 .art:after{background:linear-gradient(90deg,var(--bg) 20%,rgba(26,36,32,.8) 52%,rgba(26,36,32,.34)),linear-gradient(0deg,var(--bg) 8%,transparent 42%,transparent 78%,rgba(26,36,32,.78))}
 .v3 .stage{position:absolute;left:64px;top:158px;width:min(900px,56%)}
 .v3 .stage .say{font-size:var(--say,64px);text-wrap:pretty;overflow-wrap:anywhere}
 .v3 .stage .say span{transition:opacity .45s}
 .v3 .stage .say .ln{display:block}
 .v3 .stage.long .say .ln{display:inline-block}
+.v3 .note{display:flex;flex-direction:column;align-items:flex-start;gap:14px;margin-top:34px;font-size:19px;line-height:1.6;color:var(--fg)}
+.v3 .note>div{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;max-width:100%}
+.v3 .note .tx{font-size:17px}
+.v3 .note .prop small{display:block;font-size:16px;color:var(--fg2)}
+.v3 .note .tx.on{padding:0 22px;border-radius:14px;background:var(--btn);color:var(--btnf);font-weight:600}
+.v3 .stage.long+.note{position:absolute;z-index:5;left:52px;bottom:200px;max-width:min(880px,55%);margin:0;padding:12px 20px;border-radius:18px;background:var(--sf);box-shadow:var(--sh)}
+.v3.nar .stage.long+.note{left:24px;right:24px;bottom:auto;top:92px;max-width:none}
+.v3 .stage.long+.note:not(:has(>:not(.sr-only))){background:none;box-shadow:none}
 .v3 .stage .before{font-size:24px;margin-bottom:22px;color:var(--fg3)}
 .v3 .stage.long{top:112px;bottom:206px;width:min(880px,55%);overflow:auto;scrollbar-width:none;padding:44px 0 60px;-webkit-mask:linear-gradient(180deg,transparent,#000 12%,#000 82%,transparent);mask:linear-gradient(180deg,transparent,#000 12%,#000 82%,transparent)}
 .v3 .stage.long p{transition:font-size .4s cubic-bezier(.2,.8,.3,1),opacity .4s}
