@@ -10,14 +10,13 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAndroidBack } from '../../../components/androidSystemUi';
 import { WebDialogContainer } from '../../../components/WebDialogContainer';
-import { IconButton } from '../../../v2/primitives';
 import { LiveStatusRegion } from '../../../v2/liveRegion';
 import { V2_LAYERS } from '../../../v2/layers';
-import { SONG, useV2 } from '../../../v2/theme';
+import { useV3, V3Provider } from '../../../v3/theme';
 import { MiniGameLobby } from '../lobby/MiniGameLobby';
 import { getGameById } from '../registry';
-import { MinigameElapsedContext, type MinigameElapsedStore } from '../shared/GameShellHeader';
-import { getMinigamePalette } from '../shared/palette';
+import { MinigameElapsedContext, type MinigameElapsedStore } from '../shared/GameFrame';
+import { PALETTE as p } from '../shared/palette';
 import type { GameId, HostEvent, NavTarget } from '../types';
 import {
   createAlertQueueState,
@@ -50,7 +49,7 @@ export function MiniGameHost() {
   } = useMiniGames();
 
   const insets = useSafeAreaInsets();
-  const { c: v2c } = useV2();
+  const { reduced } = useV3();
   const [alertState, setAlertState] = useState<AlertQueueState>(() => createAlertQueueState());
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [loadedSave, setLoadedSave] = useState<{
@@ -290,7 +289,6 @@ export function MiniGameHost() {
   // 覆层关闭时不渲染任何游戏组件或常驻视图
   if (!isOpen) return null;
 
-  const p = getMinigamePalette(bridge.theme);
   const activeReg = activeGameId ? getGameById(activeGameId) : null;
   const persistentAlert = getActivePersistentAlert(alertState);
   hasCountdownAlertRef.current = persistentAlert?.type === 'ballotOpened';
@@ -323,9 +321,8 @@ export function MiniGameHost() {
     await minigameStorage.writeRawForTest(bridge.roomId, activeGameId, '{corrupted-json');
   };
 
-  const topPad = Math.max(insets.top, 12);
-
   return (
+    <V3Provider dim reduced={reduced}>
     <WebDialogContainer
       visible={isOpen}
       onClose={handleClose}
@@ -345,55 +342,12 @@ export function MiniGameHost() {
         },
       ]}
     >
-      {/* 顶部栏（仅列表页显示，进入游戏后由 GameShellHeader 承担顶栏，避免双顶栏） */}
-      {!activeReg ? (
-        <View
-          testID="minigame-return-bar"
-          style={[
-            styles.returnBar,
-            {
-              paddingTop: topPad,
-              backgroundColor: v2c.bg,
-              borderBottomColor: v2c.hair,
-            },
-          ]}
-        >
-          <View style={styles.returnLeft}>
-            <Text style={[styles.brandText, { color: v2c.ink, fontFamily: SONG }]}>小游戏</Text>
-          </View>
-
-          <View style={styles.returnRight}>
-            {bridge.unreadTalk > 0 ? (
-              <View
-                testID="minigame-unread-talk-badge"
-                style={[styles.unreadBadge, { backgroundColor: v2c.acc }]}
-              >
-                <Text style={[styles.unreadBadgeText, { color: v2c.on }]}>
-                  {bridge.unreadTalk > 99 ? '99+' : String(bridge.unreadTalk)}
-                </Text>
-              </View>
-            ) : null}
-            <IconButton
-              testID="minigame-return-main-btn"
-              icon="x"
-              label={
-                bridge.unreadTalk > 0
-                  ? `关闭，有 ${bridge.unreadTalk} 条未读公聊`
-                  : '关闭'
-              }
-              size={22}
-              onPress={handleClose}
-            />
-          </View>
-        </View>
-      ) : null}
-
       {/* 顶部提醒横幅层（zIndex = 59，高于宿主内容，低于主局弹窗 62/64） */}
       {persistentAlert || banner ? (
         <View
           testID="minigame-banner-layer"
           pointerEvents="box-none"
-          style={[styles.bannerStack, { zIndex: V2_LAYERS.minigameBanner }]}
+          style={[styles.bannerStack, { paddingTop: insets.top + 10, zIndex: V2_LAYERS.minigameBanner }]}
         >
           {persistentAlert ? (
             <LiveStatusRegion
@@ -521,14 +475,12 @@ export function MiniGameHost() {
       <View style={styles.body}>
         <MiniGameErrorBoundary
           level="host"
-          theme={bridge.theme}
           onReturnToMain={handleClose}
         >
           {activeReg && activeGameId ? (
             <MiniGameErrorBoundary
               key={`${activeGameId}:${gameInstanceKey}`}
               level="game"
-              theme={bridge.theme}
               gameId={activeGameId}
               breaker={breaker}
               externalError={externalGameError}
@@ -545,7 +497,6 @@ export function MiniGameHost() {
               loadedSave.roomId === bridge.roomId ? (
                 <MinigameElapsedContext.Provider value={elapsedStoreRef.current}>
                   <activeReg.Component
-                    theme={bridge.theme}
                     roomId={bridge.roomId}
                     paused={appPaused}
                     elapsedMs={elapsedMsRef.current}
@@ -573,7 +524,9 @@ export function MiniGameHost() {
             </MiniGameErrorBoundary>
           ) : (
             <MiniGameLobby
-              theme={bridge.theme}
+              roomId={bridge.roomId}
+              inGame={bridge.isInGame}
+              unreadTalk={bridge.unreadTalk}
               isGameTripped={isGameTripped}
               onSelectGame={(id) => {
                 setExternalGameError(null);
@@ -585,65 +538,13 @@ export function MiniGameHost() {
         </MiniGameErrorBoundary>
       </View>
     </WebDialogContainer>
+    </V3Provider>
   );
 }
 
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-  },
-  returnBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingBottom: 10,
-    borderBottomWidth: 1,
-    gap: 12,
-  },
-  returnLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flexShrink: 1,
-  },
-  returnRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  brandText: {
-    fontSize: 22,
-    fontWeight: '600',
-  },
-  brandMeta: {
-    fontSize: 12,
-  },
-  returnBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    minHeight: 38,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 999,
-  },
-  returnBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  unreadBadge: {
-    minWidth: 20,
-    height: 20,
-    borderRadius: 10,
-    paddingHorizontal: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  unreadBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '700',
   },
   bannerStack: {
     paddingHorizontal: 16,

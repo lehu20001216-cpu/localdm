@@ -16,6 +16,8 @@ import {
   minesweeperReducer,
 } from '../../src/features/minigames/games/minesweeper/core/minesweeperCore';
 
+jest.mock('../../src/v3/kit', () => require('../helpers/v3KitMock'));
+
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
@@ -268,7 +270,6 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
           <MainAppSibling />
           <MiniGameErrorBoundary
             level="game"
-            theme="dark"
             gameId="devDummy"
             breaker={breaker}
             onResetGame={onReset}
@@ -611,7 +612,7 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
 
     const rnAppState = require('react-native').AppState as any;
     const readElapsed = () =>
-      container.querySelector('[data-testid="minesweeper-elapsed-time"]')?.textContent ?? '';
+      container.querySelector('[data-testid="minigame-header-timer"]')?.textContent ?? '';
 
     // 1) 首击前（ready 态）：切后台再回前台，计时器必须保持暂停，用时不增长
     await act(async () => {
@@ -622,12 +623,12 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
       await Promise.resolve();
     });
     expect(container.querySelector('[data-testid="minesweeper-game"]')).not.toBeNull();
-    expect(readElapsed()).toBe('00:00');
+    expect(readElapsed()).toBe('0:00');
 
     await act(async () => {
       jest.advanceTimersByTime(3000);
     });
-    expect(readElapsed()).toBe('00:00');
+    expect(readElapsed()).toBe('0:00');
 
     await act(async () => {
       rnAppState.__emitChange('background');
@@ -641,7 +642,7 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
     await act(async () => {
       jest.advanceTimersByTime(5000);
     });
-    expect(readElapsed()).toBe('00:00');
+    expect(readElapsed()).toBe('0:00');
 
     // 2) 进行中（playing 态）：正常计时，切后台暂停，回前台恢复
     const firstCell = container.querySelector('[data-testid="minesweeper-cell-4-4"]') as HTMLButtonElement | null;
@@ -652,7 +653,7 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
     await act(async () => {
       jest.advanceTimersByTime(3000);
     });
-    expect(readElapsed()).toBe('00:03');
+    expect(readElapsed()).toBe('0:03');
 
     await act(async () => {
       rnAppState.__emitChange('background');
@@ -666,7 +667,7 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
     await act(async () => {
       jest.advanceTimersByTime(2000);
     });
-    expect(readElapsed()).toBe('00:05');
+    expect(readElapsed()).toBe('0:05');
 
     // 3) 手动暂停态：切后台再回前台，计时器必须继续保持暂停，用时不增长
     const moreBtn = container.querySelector('[data-testid="minigame-header-more-btn"]') as HTMLButtonElement | null;
@@ -693,7 +694,7 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
     await act(async () => {
       jest.advanceTimersByTime(5000);
     });
-    expect(readElapsed()).toBe('00:05');
+    expect(readElapsed()).toBe('0:05');
 
     // 4) 胜负终局态（won）：加载终局存档后切后台再回前台，计时器必须保持暂停，用时不增长
     await act(async () => {
@@ -723,7 +724,7 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
       await Promise.resolve();
     });
     expect(container.querySelector('[data-testid="minesweeper-banner-won"]')).not.toBeNull();
-    expect(readElapsed()).toBe('00:12');
+    expect(readElapsed()).toBe('0:12');
 
     await act(async () => {
       rnAppState.__emitChange('background');
@@ -737,7 +738,7 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
     await act(async () => {
       jest.advanceTimersByTime(5000);
     });
-    expect(readElapsed()).toBe('00:12');
+    expect(readElapsed()).toBe('0:12');
 
     await minigameStorage.deleteGameSave(roomId, 'minesweeper');
   });
@@ -784,8 +785,8 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
       });
 
       const readElapsed = () =>
-        container.querySelector('[data-testid="minesweeper-elapsed-time"]')?.textContent ?? '';
-      expect(readElapsed()).toBe('00:00');
+        container.querySelector('[data-testid="minigame-header-timer"]')?.textContent ?? '';
+      expect(readElapsed()).toBe('0:00');
 
       // 首击前（gamePaused=true）触发 web visibilitychange hidden -> visible，不得偷跑计时
       visibility = 'hidden';
@@ -802,7 +803,7 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
       await act(async () => {
         jest.advanceTimersByTime(4000);
       });
-      expect(readElapsed()).toBe('00:00');
+      expect(readElapsed()).toBe('0:00');
     } finally {
       (Platform as any).OS = origOs;
       if (origVisDesc) {
@@ -852,7 +853,7 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
     await act(async () => {
       jest.advanceTimersByTime(3000);
     });
-    expect(readTimer()).toBe('00:03');
+    expect(readTimer()).toBe('0:03');
 
     let resolveDelete!: () => void;
     const deleteSpy = jest.spyOn(minigameStorage, 'deleteGameSave').mockImplementation(
@@ -881,7 +882,7 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
     });
 
     expect(deleteSpy).toHaveBeenCalledWith(roomId, 'devDummy');
-    expect(readTimer()).toBe('00:00');
+    expect(readTimer()).toBe('0:00');
 
     // deleteGameSave 异步 resolve 后，推进时钟，计时器必须继续正常递增而非卡死在 00:00
     await act(async () => {
@@ -892,7 +893,7 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
     await act(async () => {
       jest.advanceTimersByTime(3000);
     });
-    expect(readTimer()).toBe('00:03');
+    expect(readTimer()).toBe('0:03');
 
     deleteSpy.mockRestore();
     await minigameStorage.deleteGameSave(roomId, 'devDummy');
@@ -930,7 +931,7 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
     });
 
     const readElapsed = () =>
-      container.querySelector('[data-testid="minesweeper-elapsed-time"]')?.textContent ?? '';
+      container.querySelector('[data-testid="minigame-header-timer"]')?.textContent ?? '';
 
     // 首击开局并推进 4 秒
     const initialCell = container.querySelector('[data-testid="minesweeper-cell-4-4"]') as HTMLButtonElement | null;
@@ -941,7 +942,7 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
     await act(async () => {
       jest.advanceTimersByTime(4000);
     });
-    expect(readElapsed()).toBe('00:04');
+    expect(readElapsed()).toBe('0:04');
 
     // Mock 延迟 resolve 的 deleteGameSave
     let resolveDelete!: () => void;
@@ -972,13 +973,13 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
     });
 
     expect(deleteSpy).toHaveBeenCalledWith(roomId, 'minesweeper');
-    expect(readElapsed()).toBe('00:00');
+    expect(readElapsed()).toBe('0:00');
 
     // 1) 未首击时推进时钟，计时器必须归零且暂停在 00:00
     await act(async () => {
       jest.advanceTimersByTime(3000);
     });
-    expect(readElapsed()).toBe('00:00');
+    expect(readElapsed()).toBe('0:00');
 
     // 2) 在 deleteGameSave resolve 之前快速首击新盘面，计时器立即开始递增
     const newFirstCell = container.querySelector('[data-testid="minesweeper-cell-4-4"]') as HTMLButtonElement | null;
@@ -989,7 +990,7 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
     await act(async () => {
       jest.advanceTimersByTime(2000);
     });
-    expect(readElapsed()).toBe('00:02');
+    expect(readElapsed()).toBe('0:02');
 
     // 3) 后到的 deleteGameSave resolve 后，不得清零或停死计时器，继续推进应持续递增
     await act(async () => {
@@ -997,12 +998,12 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(readElapsed()).toBe('00:02');
+    expect(readElapsed()).toBe('0:02');
 
     await act(async () => {
       jest.advanceTimersByTime(3000);
     });
-    expect(readElapsed()).toBe('00:05');
+    expect(readElapsed()).toBe('0:05');
 
     deleteSpy.mockRestore();
     await minigameStorage.deleteGameSave(roomId, 'minesweeper');

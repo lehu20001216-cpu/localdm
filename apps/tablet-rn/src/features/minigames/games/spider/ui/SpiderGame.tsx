@@ -6,20 +6,17 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
   type ViewStyle,
 } from 'react-native';
 import { safeDispatch, safeTimeout } from '../../../host/safeDispatch';
 import { safeHaptics } from '../../../host/safeHaptics';
 import { formatElapsedTime } from '../../../host/timer';
-import { GameShellHeader } from '../../../shared/GameShellHeader';
-import {
-  MinigameHelpModal,
-  MinigamePauseOverlay,
-  useMinigameOverlays,
-} from '../../../shared/MinigameOverlays';
-import { getMinigamePalette } from '../../../shared/palette';
+import { IconButton, Seg, T, Tap } from '../../../../../v3/kit';
+import { SONG } from '../../../../../v3/theme';
+import { GameFrame, MenuConfirm, MenuItem, useGameViewport } from '../../../shared/GameFrame';
+import { PALETTE } from '../../../shared/palette';
+import { useMinigameOverlays } from '../../../shared/useMinigameOverlays';
 import type { GameProps } from '../../../types';
 import {
   canDeal,
@@ -44,12 +41,6 @@ import {
 } from '../core';
 import { computeSpiderLayout } from './layout';
 import { SUIT_LABELS, SuitSvg } from './SuitSvg';
-
-const SUIT_MODES: readonly { mode: SuitMode; label: string }[] = [
-  { mode: 1, label: '1 花色' },
-  { mode: 2, label: '2 花色' },
-  { mode: 4, label: '4 花色' },
-];
 
 function rankLabel(rank: Rank): string {
   switch (rank) {
@@ -80,13 +71,9 @@ interface DragSession {
   hoverTargetCol: number | null;
 }
 
-type ConfirmAction =
-  | { kind: 'suitMode'; mode: SuitMode }
-  | { kind: 'replay' }
-  | { kind: 'newGame' };
+type ConfirmAction = { kind: 'suitMode'; mode: SuitMode } | { kind: 'replay' };
 
 export function SpiderGame({
-  theme,
   paused,
   elapsedMs,
   initialState,
@@ -98,8 +85,7 @@ export function SpiderGame({
   onReturnToMain,
   onReportFatalError,
 }: GameProps<SerializedSpiderState>) {
-  const palette = getMinigamePalette(theme);
-  const { width: viewportWidth, height: viewportHeight } = useWindowDimensions();
+  const { viewportWidth, viewportHeight } = useGameViewport();
 
   const [state, setState] = useState<SpiderState>(() => {
     const restored = initialState ? deserializeSpiderState(initialState) : null;
@@ -115,19 +101,12 @@ export function SpiderGame({
 
   const isPlaying = state.status === 'playing';
   const isWon = state.status === 'won';
-  const {
-    manualPaused,
-    setManualPaused,
-    isEffectivePaused,
-    helpOpen,
-    handleTogglePause,
-    openHelp,
-    closeHelp,
-  } = useMinigameOverlays({
+  const overlays = useMinigameOverlays({
     paused,
     canPause: isPlaying,
     onSetTimerPaused,
   });
+  const { setManualPaused, isEffectivePaused, setMenuOpen } = overlays;
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -162,7 +141,6 @@ export function SpiderGame({
     [clearNoticeTimer, onReportFatalError],
   );
 
-  const dealCheck = useMemo(() => canDeal(state), [state]);
   const remainingDeals = Math.floor(state.stock.length / DEAL_SIZE);
 
   const layout = useMemo(
@@ -235,8 +213,9 @@ export function SpiderGame({
       setDragSession(null);
       setConfirmAction(null);
       setManualPaused(false);
+      setMenuOpen(false);
       clearNoticeTimer();
-      setNotice(action.type === 'REPLAY' ? '已重置为本局初始牌序' : null);
+      setNotice(action.type === 'REPLAY' ? '同一副牌，从头来' : null);
 
       onSetTimerPaused?.(false);
       onResetTimer();
@@ -249,7 +228,7 @@ export function SpiderGame({
         .catch(() => {});
       safeHaptics('selection');
     },
-    [clearNoticeTimer, onReportFatalError, onResetSavedState, onResetTimer, onSaveState, onSetTimerPaused, setManualPaused],
+    [clearNoticeTimer, onReportFatalError, onResetSavedState, onResetTimer, onSaveState, onSetTimerPaused, setManualPaused, setMenuOpen],
   );
 
   const handleDeal = useCallback(() => {
@@ -380,14 +359,6 @@ export function SpiderGame({
     }
   }, [startFreshOrReplay]);
 
-  const handleRequestNewGame = useCallback(() => {
-    if (stateRef.current.status === 'playing' && stateRef.current.moves > 0) {
-      setConfirmAction({ kind: 'newGame' });
-    } else {
-      startFreshOrReplay({ type: 'NEW_GAME', suitMode: stateRef.current.suitMode });
-    }
-  }, [startFreshOrReplay]);
-
   const findNearestLegalDropCol = useCallback((fromCol: number, cardIndex: number, dx: number): number | null => {
     const step = layoutRef.current.cardWidth + layoutRef.current.columnGap;
     if (step <= 0) return null;
@@ -479,271 +450,50 @@ export function SpiderGame({
       : null;
 
   return (
-    <View testID="spider-game" style={[styles.root, { backgroundColor: palette.bg }]}>
-      <GameShellHeader
-        title={`蜘蛛纸牌 · ${state.suitMode}花色`}
-        theme={theme}
-        elapsedMs={elapsedMs}
-        paused={isEffectivePaused}
-        requireResetConfirm={isPlaying && state.moves > 0}
-        canPause={isPlaying}
-        onTogglePause={handleTogglePause}
-        onOpenHelp={openHelp}
-        onExitToLobby={onExitToLobby}
-        onResetGame={() => startFreshOrReplay({ type: 'NEW_GAME', suitMode: stateRef.current.suitMode })}
-        onReturnToMain={onReturnToMain}
-      />
-
-      {/* 顶部工具条：花色档位、收组进度、步数、发牌堆、撤销、提示、重玩/新局 */}
-      <View
-        style={[
-          styles.toolbar,
-          { backgroundColor: palette.surface, borderBottomColor: palette.cardBorder },
-        ]}
-      >
-        <View
-          style={styles.toolbarGroup}
-          accessibilityRole="tablist"
-          accessibilityLabel="花色档位"
-        >
-          {SUIT_MODES.map((item) => {
-            const active = state.suitMode === item.mode;
-            return (
-              <Pressable
-                key={item.mode}
-                testID={`spider-suit-mode-${item.mode}`}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                onPress={() => handleRequestSuitMode(item.mode)}
-                style={[
-                  styles.chipBtn,
-                  {
-                    backgroundColor: active ? palette.accent : palette.surfaceElevated,
-                    borderColor: active ? palette.accent : palette.cardBorder,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.chipText,
-                    { color: active ? palette.onAccent : palette.ink },
-                  ]}
-                >
-                  {item.label}
-                </Text>
-              </Pressable>
-            );
-          })}
+    <GameFrame
+      id="spider"
+      title="蜘蛛纸牌"
+      placement="bottom"
+      pad={Math.max(18, (viewportWidth - layout.totalBoardWidth) / 2)}
+      overlays={overlays}
+      elapsedMs={elapsedMs}
+      status={<T testID="spider-moves-count" dim={2}>{`${state.suitMode} 种花色，走了 ${state.moves} 步`}</T>}
+      notice={notice}
+      noticeTestID="spider-notice-bar"
+      requireResetConfirm={isPlaying && state.moves > 0}
+      onExitToLobby={onExitToLobby}
+      onResetGame={() => startFreshOrReplay({ type: 'NEW_GAME', suitMode: stateRef.current.suitMode })}
+      onReturnToMain={onReturnToMain}
+      help={HELP}
+      result={isWon ? {
+        testID: 'spider-banner-won',
+        title: '八组全收了',
+        detail: `用时 ${formatElapsedTime(elapsedMs)}，走了 ${state.moves} 步`,
+        action: '再来一局',
+        actionTestID: 'spider-play-again-btn',
+        onAction: () => startFreshOrReplay({ type: 'NEW_GAME', suitMode: stateRef.current.suitMode }),
+      } : null}
+      menu={
+        <View style={styles.menu}>
+          <Seg
+            testID="spider-suit-mode"
+            label="花色"
+            value={String(state.suitMode)}
+            onChange={(mode) => handleRequestSuitMode(Number(mode) as SuitMode)}
+            items={[['1', '1 色'], ['2', '2 色'], ['4', '4 色']]}
+          />
+          {confirmAction ? (
+            <MenuConfirm
+              testID="spider-confirm"
+              ask={confirmAction.kind === 'suitMode' ? `换成 ${confirmAction.mode} 种花色，这一局就不留了` : '同一副牌从头再来？'}
+              yes={confirmAction.kind === 'suitMode' ? '换' : '从头来'}
+              onYes={() => startFreshOrReplay(confirmAction.kind === 'suitMode' ? { type: 'NEW_GAME', suitMode: confirmAction.mode } : { type: 'REPLAY' })}
+              onNo={() => setConfirmAction(null)}
+            />
+          ) : <MenuItem testID="spider-replay-btn" label="这副牌重玩" onPress={handleRequestReplay} />}
         </View>
-
-        <View style={styles.toolbarGroup}>
-          <View style={[styles.statPill, { backgroundColor: palette.badgeBg }]}>
-            <Text testID="spider-completed-count" style={[styles.statText, { color: palette.badgeInk }]}>
-              已收组 {state.completed.length}/{COMPLETED_RUNS_TO_WIN}
-            </Text>
-          </View>
-          <View style={[styles.statPill, { backgroundColor: palette.badgeBg }]}>
-            <Text testID="spider-moves-count" style={[styles.statText, { color: palette.badgeInk }]}>
-              步数 {state.moves}
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.toolbarGroup}>
-          <Pressable
-            testID="spider-deal-btn"
-            accessibilityRole="button"
-            accessibilityLabel={`发牌，剩余 ${remainingDeals} 次`}
-            accessibilityState={{ disabled: isEffectivePaused || remainingDeals === 0 || isWon }}
-            disabled={isEffectivePaused || remainingDeals === 0 || isWon}
-            onPress={handleDeal}
-            style={[
-              styles.actionBtn,
-              {
-                backgroundColor:
-                  activeHint?.kind === 'deal'
-                    ? palette.spiderHintBg
-                    : dealCheck.ok
-                      ? palette.accent
-                      : palette.surfaceElevated,
-                borderColor:
-                  activeHint?.kind === 'deal'
-                    ? palette.spiderHintBorder
-                    : dealCheck.ok
-                      ? palette.accent
-                      : palette.cardBorder,
-                borderWidth: activeHint?.kind === 'deal' ? 2 : 1,
-                opacity: isEffectivePaused || remainingDeals === 0 || isWon ? 0.5 : 1,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.actionText,
-                {
-                  color:
-                    activeHint?.kind === 'deal'
-                      ? palette.warningInk
-                      : dealCheck.ok
-                        ? palette.onAccent
-                        : palette.inkMuted,
-                },
-              ]}
-            >
-              发牌 ({remainingDeals})
-            </Text>
-          </Pressable>
-
-          <Pressable
-            testID="spider-undo-btn"
-            accessibilityRole="button"
-            accessibilityState={{ disabled: isEffectivePaused || !canUndo(state) }}
-            disabled={isEffectivePaused || !canUndo(state)}
-            onPress={handleUndo}
-            style={[
-              styles.actionBtn,
-              {
-                backgroundColor: palette.surfaceElevated,
-                borderColor: palette.cardBorder,
-                opacity: !isEffectivePaused && canUndo(state) ? 1 : 0.45,
-              },
-            ]}
-          >
-            <Text style={[styles.actionText, { color: palette.ink }]}>
-              撤销 ({state.undoStack.length})
-            </Text>
-          </Pressable>
-
-          <Pressable
-            testID="spider-hint-btn"
-            accessibilityRole="button"
-            accessibilityState={{ disabled: isEffectivePaused || !isPlaying }}
-            disabled={isEffectivePaused || !isPlaying}
-            onPress={handleHint}
-            style={[
-              styles.actionBtn,
-              {
-                backgroundColor: palette.surfaceElevated,
-                borderColor: palette.cardBorder,
-                opacity: !isEffectivePaused && isPlaying ? 1 : 0.45,
-              },
-            ]}
-          >
-            <Text style={[styles.actionText, { color: palette.ink }]}>提示</Text>
-          </Pressable>
-
-          <Pressable
-            testID="spider-replay-btn"
-            accessibilityRole="button"
-            onPress={handleRequestReplay}
-            style={[
-              styles.actionBtn,
-              { backgroundColor: palette.surfaceElevated, borderColor: palette.cardBorder },
-            ]}
-          >
-            <Text style={[styles.actionText, { color: palette.ink }]}>重玩本局</Text>
-          </Pressable>
-
-          <Pressable
-            testID="spider-newgame-btn"
-            accessibilityRole="button"
-            onPress={handleRequestNewGame}
-            style={[
-              styles.actionBtn,
-              { backgroundColor: palette.surfaceElevated, borderColor: palette.cardBorder },
-            ]}
-          >
-            <Text style={[styles.actionText, { color: palette.ink }]}>新开一局</Text>
-          </Pressable>
-        </View>
-      </View>
-
-      {/* 二次确认条 */}
-      {confirmAction ? (
-        <View
-          testID="spider-confirm-box"
-          style={[
-            styles.confirmBar,
-            { backgroundColor: palette.warningBg, borderBottomColor: palette.warning },
-          ]}
-        >
-          <Text style={[styles.confirmText, { color: palette.warningInk }]}>
-            {confirmAction.kind === 'suitMode'
-              ? `切换至「${confirmAction.mode} 花色」将新开一局，确认吗？`
-              : confirmAction.kind === 'replay'
-                ? '确认重玩本局（恢复同一副牌序初始局面）吗？'
-                : '确认放弃当前进度并新开一局吗？'}
-          </Text>
-          <View style={styles.confirmActions}>
-            <Pressable
-              testID="spider-confirm-yes"
-              accessibilityRole="button"
-              onPress={() => {
-                if (confirmAction.kind === 'suitMode') {
-                  startFreshOrReplay({ type: 'NEW_GAME', suitMode: confirmAction.mode });
-                } else if (confirmAction.kind === 'replay') {
-                  startFreshOrReplay({ type: 'REPLAY' });
-                } else {
-                  startFreshOrReplay({ type: 'NEW_GAME', suitMode: stateRef.current.suitMode });
-                }
-              }}
-              style={[styles.smallBtn, { backgroundColor: palette.danger }]}
-            >
-              <Text style={[styles.smallBtnText, { color: palette.onDanger }]}>确认</Text>
-            </Pressable>
-            <Pressable
-              testID="spider-confirm-no"
-              accessibilityRole="button"
-              onPress={() => setConfirmAction(null)}
-              style={[
-                styles.smallBtn,
-                { backgroundColor: palette.surfaceElevated, borderColor: palette.cardBorder, borderWidth: 1 },
-              ]}
-            >
-              <Text style={[styles.smallBtnText, { color: palette.ink }]}>取消</Text>
-            </Pressable>
-          </View>
-        </View>
-      ) : null}
-
-      {/* 胜利横幅 */}
-      {isWon ? (
-        <View
-          testID="spider-banner-won"
-          style={[
-            styles.resultBanner,
-            { backgroundColor: palette.successBg, borderBottomColor: palette.success },
-          ]}
-        >
-          <Text style={[styles.resultTitle, { color: palette.success }]}>
-            收满 8 组获胜！用时 {formatElapsedTime(elapsedMs)} · 共 {state.moves} 步
-          </Text>
-          <Pressable
-            testID="spider-play-again-btn"
-            accessibilityRole="button"
-            onPress={() => startFreshOrReplay({ type: 'NEW_GAME', suitMode: stateRef.current.suitMode })}
-            style={[styles.smallBtn, { backgroundColor: palette.success }]}
-          >
-            <Text style={[styles.smallBtnText, { color: palette.onSuccess }]}>再来一局</Text>
-          </Pressable>
-        </View>
-      ) : null}
-
-      {/* 状态提示条 */}
-      {notice && !isWon ? (
-        <View
-          testID="spider-notice-bar"
-          style={[
-            styles.noticeBar,
-            { backgroundColor: palette.infoBg, borderBottomColor: palette.infoBorder },
-          ]}
-        >
-          <Text style={[styles.noticeText, { color: palette.ink }]}>{notice}</Text>
-        </View>
-      ) : null}
-
-      {/* 10 列牌桌区域（支持点空白取消选中、长列压缩、纵向滚动与窄屏横向滚动兜底） */}
-      <View style={[styles.tableArea, { backgroundColor: palette.spiderFeltBg }]}>
+      }
+      board={
         <ScrollView
           testID="spider-table-scroll"
           nestedScrollEnabled
@@ -822,17 +572,13 @@ export function SpiderGame({
                         width: layout.cardWidth,
                         height: layout.cardHeight,
                         backgroundColor:
-                          isSelectionTarget || isDragHoverTarget
-                            ? palette.spiderTargetBg
-                            : isHintTarget
-                              ? palette.spiderHintBg
-                              : palette.spiderColumnSlotBg,
+                          isSelectionTarget || isDragHoverTarget || isHintTarget
+                            ? PALETTE.spiderTargetBg
+                            : PALETTE.spiderColumnSlotBg,
                         borderColor:
-                          isSelectionTarget || isDragHoverTarget
-                            ? palette.spiderTargetBorder
-                            : isHintTarget
-                              ? palette.spiderHintBorder
-                              : palette.cardBorder,
+                          isSelectionTarget || isDragHoverTarget || isHintTarget
+                            ? PALETTE.spiderTargetBorder
+                            : PALETTE.cardBorder,
                         borderWidth: isSelectionTarget || isHintTarget || isDragHoverTarget ? 2 : 1,
                       },
                     ]}
@@ -844,7 +590,7 @@ export function SpiderGame({
                     const faceUp = Boolean(state.faceUp[cardId]);
                     const top = cardTops[cardIndex] ?? 0;
                     const isRed = card.suit === 'hearts' || card.suit === 'diamonds';
-                    const suitColor = isRed ? palette.spiderRedSuit : palette.spiderBlackSuit;
+                    const suitColor = isRed ? PALETTE.spiderRedSuit : PALETTE.spiderBlackSuit;
                     const isSelectedCard =
                       selection !== null &&
                       selection.fromCol === colIdx &&
@@ -862,14 +608,12 @@ export function SpiderGame({
                       (isSelectionTarget || isHintTarget || isDragHoverTarget);
 
                     const borderColor = isSelectedCard
-                      ? palette.spiderSelectedBorder
-                      : isHintSource || (isTopOfTargetCol && isHintTarget)
-                        ? palette.spiderHintBorder
-                        : isTopOfTargetCol && (isSelectionTarget || isDragHoverTarget)
-                          ? palette.spiderTargetBorder
-                          : faceUp
-                            ? palette.spiderCardFaceBorder
-                            : palette.spiderCardBackPattern;
+                      ? PALETTE.spiderSelectedBorder
+                      : isHintSource || isTopOfTargetCol
+                        ? PALETTE.spiderTargetBorder
+                        : faceUp
+                          ? PALETTE.spiderCardFaceBorder
+                          : PALETTE.spiderCardBackPattern;
 
                     const borderWidth =
                       isSelectedCard || isHintSource || isTopOfTargetCol ? 2.5 : 1;
@@ -902,7 +646,7 @@ export function SpiderGame({
                             top,
                             width: layout.cardWidth,
                             height: layout.cardHeight,
-                            backgroundColor: faceUp ? palette.spiderCardFaceBg : palette.spiderCardBackBg,
+                            backgroundColor: faceUp ? PALETTE.spiderCardFaceBg : PALETTE.spiderCardBackBg,
                             borderColor,
                             borderWidth,
                             zIndex: isDraggingCard ? 50 + cardIndex : cardIndex + 1,
@@ -947,7 +691,7 @@ export function SpiderGame({
                           <View
                             style={[
                               styles.cardBackInner,
-                              { borderColor: palette.spiderCardBackPattern },
+                              { borderColor: PALETTE.spiderCardBackPattern },
                             ]}
                           />
                         )}
@@ -960,190 +704,62 @@ export function SpiderGame({
           </View>
           </ScrollView>
         </ScrollView>
-
-        <MinigamePauseOverlay
-          visible={isEffectivePaused && isPlaying}
-          manualPaused={manualPaused}
-          palette={palette}
-          testIDPrefix="spider"
-          body="计时已暂停，牌桌已遮挡。随时点击继续返回本局。"
-          onResume={handleTogglePause}
-        />
+      }
+    >
+      <View style={styles.dock}>
+        <View testID="spider-completed-count" accessible accessibilityLabel={`收好了 ${state.completed.length} 组，一共 ${COMPLETED_RUNS_TO_WIN} 组`} style={styles.runs}>
+          {Array.from({ length: COMPLETED_RUNS_TO_WIN }, (_, i) => {
+            const run = state.completed[i];
+            return (
+              <View key={i} style={[styles.run, run ? { backgroundColor: PALETTE.spiderCardFaceBg } : { borderColor: PALETTE.infoBorder, borderWidth: 1 }]}>
+                {run ? <SuitSvg suit={run.suit} size={15} color={run.suit === 'hearts' || run.suit === 'diamonds' ? PALETTE.spiderRedSuit : PALETTE.spiderBlackSuit} /> : null}
+              </View>
+            );
+          })}
+        </View>
+        <View style={{ flex: 1 }} />
+        <IconButton testID="spider-undo-btn" icon="undo" label="撤销" disabled={isEffectivePaused || !canUndo(state)} onPress={handleUndo} />
+        <IconButton testID="spider-hint-btn" icon="hint" label="提示" disabled={isEffectivePaused || !isPlaying} onPress={handleHint} />
+        <Tap
+          testID="spider-deal-btn"
+          accessibilityLabel={`发牌，还能发 ${remainingDeals} 次`}
+          disabled={isEffectivePaused || remainingDeals === 0 || isWon}
+          onPress={handleDeal}
+          style={[styles.stock, { width: 50 + 11 * 4 }]}
+        >
+          {remainingDeals === 0
+            ? <View style={[styles.stockCard, { right: 0, borderColor: PALETTE.infoBorder }]} />
+            : Array.from({ length: remainingDeals }, (_, i) => (
+              <View key={i} style={[styles.stockCard, { right: (remainingDeals - 1 - i) * 11, backgroundColor: PALETTE.spiderCardBackBg, borderColor: activeHint?.kind === 'deal' ? PALETTE.accent : PALETTE.bg }]} />
+            ))}
+        </Tap>
       </View>
-
-      <MinigameHelpModal
-        visible={helpOpen}
-        palette={palette}
-        testIDPrefix="spider"
-        title="蜘蛛纸牌玩法说明"
-        body={
-          '• 移动规则：仅同花色且点数连续递减的一组明牌可整体移动；可落在大 1 点的任意花色牌上，或移入空列。\n' +
-          '• 自动收组：同一列底部拼成同花色 K 到 A 的完整 13 张序列将自动收走并翻开下方暗牌，收满 8 组即获胜。\n' +
-          '• 发牌限制：每次发牌向 10 列各发 1 张（共 5 次）；存在空列时不能发牌，需先填满空列。\n' +
-          '• 智能点选与拖拽：点选合法牌组时，若只有 1 个落点会直接移动；若有多个落点会高亮所有候选列供选择，点空白处取消。也可拖动牌组落入目标列（牌列较长开启滚动时，长按 0.2 秒即可起手拖拽）。\n' +
-          '• 撤销与重玩：支持最多 80 步撤销（含发牌、收组与翻牌还原），并可「重玩本局」复现同一副牌序。'
-        }
-        onClose={closeHelp}
-      />
-    </View>
+    </GameFrame>
   );
 }
 
+const HELP = [
+  '把牌按从大到小接起来，花色不同也能接。同一花色连着的几张可以一起搬。',
+  '同一花色从 K 到 A 接满十三张，会自己收走。收满八组就赢了。',
+  '点一张牌，只有一个地方能放就直接过去；有好几个地方能放会亮起来让你选，点空白处算了。也可以直接拖。',
+  '走不动了点右下角的牌堆，每列发一张，一共能发五次。有空列时要先填上才能发。',
+].join('\n');
+
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
-  toolbar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    gap: 8,
-    flexWrap: 'wrap',
-  },
-  toolbarGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flexWrap: 'wrap',
-  },
-  chipBtn: {
-    minHeight: 32,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  chipText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  statPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-  },
-  statText: {
-    fontSize: 12,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  actionBtn: {
-    minHeight: 34,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  actionText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  confirmBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    gap: 10,
-    flexWrap: 'wrap',
-  },
-  confirmText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  confirmActions: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  resultBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    gap: 12,
-    flexWrap: 'wrap',
-  },
-  resultTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  noticeBar: {
-    paddingHorizontal: 16,
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-  },
-  noticeText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  smallBtn: {
-    minHeight: 30,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  smallBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  tableArea: {
-    flex: 1,
-    position: 'relative',
-  },
-  tableScrollContent: {
-    flexGrow: 1,
-  },
-  tableHorizontalContent: {
-    flexGrow: 1,
-    justifyContent: 'center',
-  },
-  columnsRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'center',
-  },
-  column: {
-    position: 'relative',
-  },
-  emptySlot: {
-    borderRadius: 8,
-    borderStyle: 'dashed',
-  },
-  card: {
-    position: 'absolute',
-    left: 0,
-    borderRadius: 8,
-    padding: 4,
-    justifyContent: 'space-between',
-  },
-  cardCorner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 2,
-  },
-  cardRank: {
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-  },
-  cardCenterSuit: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cardBackInner: {
-    flex: 1,
-    borderRadius: 5,
-    borderWidth: 1.5,
-    margin: 2,
-  },
+  tableScrollContent: { flexGrow: 1 },
+  tableHorizontalContent: { flexGrow: 1, justifyContent: 'center' },
+  columnsRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'center' },
+  column: { position: 'relative' },
+  emptySlot: { borderRadius: 10 },
+  card: { position: 'absolute', left: 0, borderRadius: 10, padding: 4, justifyContent: 'space-between' },
+  cardCorner: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 3 },
+  cardRank: { fontFamily: SONG, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  cardCenterSuit: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  cardBackInner: { flex: 1, borderRadius: 6, borderWidth: 1.5, margin: 2 },
+  dock: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  runs: { flexDirection: 'row', flexWrap: 'wrap', flexShrink: 1, gap: 6 },
+  run: { width: 30, height: 42, borderRadius: 6, alignItems: 'center', justifyContent: 'center' },
+  stock: { height: 70, marginLeft: 12 },
+  stockCard: { position: 'absolute', top: 0, width: 50, height: 70, borderRadius: 8, borderWidth: 1.5 },
+  menu: { gap: 8, padding: 4, paddingBottom: 8 },
 });

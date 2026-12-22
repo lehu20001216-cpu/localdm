@@ -17,6 +17,9 @@ const withV2 = (node: React.ReactNode, dark = false) => (
 const mockWindowDimensions = { width: 1194, height: 834 };
 const mockUseAndroidBack = jest.fn();
 
+jest.mock('../../src/v3/kit', () => require('../helpers/v3KitMock'));
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
+
 jest.mock('../../src/components/androidSystemUi', () => ({
   useAndroidBack: (...args: any[]) => mockUseAndroidBack(...args),
 }));
@@ -33,6 +36,7 @@ jest.mock('react-native', () => {
   const ReactMod = require('react');
 
   const flattenStyle = (style: any): Record<string, any> => {
+    if (typeof style === 'function') return flattenStyle(style({ pressed: false }));
     if (!style) return {};
     if (Array.isArray(style)) {
       return Object.assign({}, ...style.map(flattenStyle));
@@ -128,7 +132,6 @@ function deterministicRng() {
 
 function makeBaseProps(overrides: Partial<React.ComponentProps<typeof SudokuGame>> = {}) {
   return {
-    theme: 'light' as const,
     roomId: 'room-sudoku-1',
     paused: false,
     elapsedMs: 12_000,
@@ -192,6 +195,7 @@ describe('SudokuGame UI & layout', () => {
     expect(container.querySelector('[data-testid="sudoku-feedback-bar"]')?.textContent).toContain('已撤销');
 
     // 3. digitLock mode: lock a digit and tap cellB directly
+    click(container.querySelector('[data-testid="minigame-header-more-btn"]'));
     click(container.querySelector('[data-testid="sudoku-mode-digitLock"]'));
     const digitLockVal = initial.solution[cellB]!;
     click(container.querySelector(`[data-testid="sudoku-digit-${digitLockVal}"]`));
@@ -205,6 +209,7 @@ describe('SudokuGame UI & layout', () => {
     expect(container.querySelector(`[data-testid="sudoku-cell-val-${cellB}"]`)).toBeNull();
 
     // 5. Notes mode toggles candidate on empty cellA
+    click(container.querySelector('[data-testid="minigame-header-more-btn"]'));
     click(container.querySelector('[data-testid="sudoku-mode-cellFirst"]'));
     click(container.querySelector('[data-testid="sudoku-tool-notes"]'));
     click(container.querySelector(`[data-testid="sudoku-cell-${cellA}"]`));
@@ -215,7 +220,7 @@ describe('SudokuGame UI & layout', () => {
 
     // 6. Hint fills a correct digit and increments hint count
     click(container.querySelector('[data-testid="sudoku-tool-hint"]'));
-    expect(container.querySelector('[data-testid="sudoku-hint-count"]')?.textContent).toContain('1');
+    expect(container.querySelector('[data-testid="sudoku-tool-hint"]')?.getAttribute('aria-label')).toContain('1');
 
     act(() => {
       root.unmount();
@@ -241,7 +246,7 @@ describe('SudokuGame UI & layout', () => {
     }
     expect(sameRowEmpty).toBeGreaterThanOrEqual(0);
 
-    const props = makeBaseProps({ theme: 'dark', initialState: initial });
+    const props = makeBaseProps({ initialState: initial });
     act(() => {
       root.render(withV2(<SudokuGame {...props} />));
     });
@@ -291,6 +296,7 @@ describe('SudokuGame UI & layout', () => {
     });
 
     // Switch difficulty prompts confirmation
+    click(container.querySelector('[data-testid="minigame-header-more-btn"]'));
     click(container.querySelector('[data-testid="sudoku-diff-hard"]'));
     expect(container.querySelector('[data-testid="sudoku-diff-confirm-box"]')).not.toBeNull();
 
@@ -352,8 +358,7 @@ describe('SudokuGame UI & layout', () => {
     expect(container.querySelector(`[data-testid="sudoku-cell-val-${emptyIdx}"]`)?.textContent).toBe(
       String(correctDigit),
     );
-    expect(container.querySelector('[data-testid="sudoku-tool-undo"]')?.textContent).toContain('1');
-    expect(container.querySelector('[data-testid="sudoku-hint-count"]')?.textContent).toContain('0');
+    expect(container.querySelector('[data-testid="sudoku-tool-hint"]')?.getAttribute('aria-label')).toContain('0');
 
     // Pause manually
     click(container.querySelector('[data-testid="minigame-header-more-btn"]'));
@@ -366,8 +371,6 @@ describe('SudokuGame UI & layout', () => {
       'sudoku-tool-undo',
       'sudoku-tool-erase',
       'sudoku-tool-hint',
-      'sudoku-mode-cellFirst',
-      'sudoku-mode-digitLock',
       'sudoku-digit-1',
       'sudoku-digit-2',
       'sudoku-digit-3',
@@ -383,7 +386,6 @@ describe('SudokuGame UI & layout', () => {
       const btn = container.querySelector(`[data-testid="${id}"]`) as HTMLButtonElement | null;
       expect(btn).not.toBeNull();
       expect(btn?.disabled).toBe(true);
-      expect(btn?.getAttribute('aria-disabled')).toBe('true');
       expect(Number(btn?.getAttribute('data-opacity'))).toBeLessThan(1);
       click(btn);
     }
@@ -392,9 +394,9 @@ describe('SudokuGame UI & layout', () => {
     expect(container.querySelector(`[data-testid="sudoku-cell-val-${emptyIdx}"]`)?.textContent).toBe(
       String(correctDigit),
     );
-    expect(container.querySelector('[data-testid="sudoku-hint-count"]')?.textContent).toContain('0');
-    expect(container.querySelector('[data-testid="sudoku-tool-undo"]')?.textContent).toContain('1');
-    expect(container.querySelector('[data-testid="sudoku-tool-notes"]')?.textContent).toContain('草稿: 关');
+    expect(container.querySelector('[data-testid="sudoku-tool-hint"]')?.getAttribute('aria-label')).toContain('0');
+    click(container.querySelector('[data-testid="minigame-header-more-btn"]'));
+    expect(container.querySelector('[data-testid="sudoku-mode-digitLock"]')).toBeNull();
     expect(onSaveState).not.toHaveBeenCalled();
 
     act(() => {

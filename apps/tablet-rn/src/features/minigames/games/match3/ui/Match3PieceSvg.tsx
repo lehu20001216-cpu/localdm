@@ -1,6 +1,6 @@
 import React from 'react';
 import Svg, { Circle, Path, Polygon, Rect } from 'react-native-svg';
-import type { MinigamePalette } from '../../../shared/palette';
+import { PALETTE } from '../../../shared/palette';
 import type { PieceType } from '../core';
 
 export const PIECE_SHAPE_LABELS: Readonly<Record<PieceType, string>> = {
@@ -15,7 +15,6 @@ export const PIECE_SHAPE_LABELS: Readonly<Record<PieceType, string>> = {
 export interface Match3PieceSvgProps {
   piece: PieceType;
   size: number;
-  palette: MinigamePalette;
 }
 
 /**
@@ -24,10 +23,9 @@ export interface Match3PieceSvgProps {
 export const Match3PieceSvg = React.memo(function Match3PieceSvg({
   piece,
   size,
-  palette,
 }: Match3PieceSvgProps) {
-  const colors = palette.match3Pieces[piece];
-  const iconSize = Math.max(20, Math.round(size * 0.76));
+  const colors = PALETTE.match3Pieces[piece];
+  const iconSize = Math.max(20, Math.round(size * 0.9));
 
   return (
     <Svg width={iconSize} height={iconSize} viewBox="0 0 40 40">
@@ -37,9 +35,6 @@ export const Match3PieceSvg = React.memo(function Match3PieceSvg({
           <Polygon
             points="20,3 25,13 36,14 28,22 30,34 20,28 10,34 12,22 4,14 15,13"
             fill={colors.fill}
-            stroke={colors.stroke}
-            strokeWidth={2.2}
-            strokeLinejoin="round"
           />
           <Circle cx={20} cy={20} r={4.5} fill={colors.detail} />
         </>
@@ -51,9 +46,6 @@ export const Match3PieceSvg = React.memo(function Match3PieceSvg({
           <Polygon
             points="20,3 35,20 20,37 5,20"
             fill={colors.fill}
-            stroke={colors.stroke}
-            strokeWidth={2.2}
-            strokeLinejoin="round"
           />
           <Polygon points="20,11 27,20 20,29 13,20" fill={colors.detail} />
         </>
@@ -67,8 +59,6 @@ export const Match3PieceSvg = React.memo(function Match3PieceSvg({
             cy={20}
             r={15}
             fill={colors.fill}
-            stroke={colors.stroke}
-            strokeWidth={2.4}
           />
           <Circle
             cx={20}
@@ -88,9 +78,6 @@ export const Match3PieceSvg = React.memo(function Match3PieceSvg({
           <Polygon
             points="20,4 36,34 4,34"
             fill={colors.fill}
-            stroke={colors.stroke}
-            strokeWidth={2.2}
-            strokeLinejoin="round"
           />
           <Polygon points="20,15 26,28 14,28" fill={colors.detail} />
         </>
@@ -102,9 +89,6 @@ export const Match3PieceSvg = React.memo(function Match3PieceSvg({
           <Polygon
             points="20,3 34,11 34,29 20,37 6,29 6,11"
             fill={colors.fill}
-            stroke={colors.stroke}
-            strokeWidth={2.2}
-            strokeLinejoin="round"
           />
           <Path
             d="M20 10 L27 20 L20 30 L13 20 Z"
@@ -123,8 +107,6 @@ export const Match3PieceSvg = React.memo(function Match3PieceSvg({
             height={28}
             rx={6}
             fill={colors.fill}
-            stroke={colors.stroke}
-            strokeWidth={2.2}
           />
           <Path
             d="M17 12 H23 V17 H28 V23 H23 V28 H17 V23 H12 V17 H17 Z"

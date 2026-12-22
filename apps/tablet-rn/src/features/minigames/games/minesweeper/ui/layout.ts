@@ -1,9 +1,11 @@
+import { boardRoom } from '../../../shared/boardRoom';
 import { getDisplayDimensions } from '../core/minesweeperCore';
 
 export const MIN_MINESWEEPER_CELL_SIZE = 40;
-export const MAX_MINESWEEPER_CELL_SIZE = 54;
-export const MINESWEEPER_CELL_GAP = 3;
-export const MINESWEEPER_BOARD_MARGIN = 16;
+export const MAX_MINESWEEPER_CELL_SIZE = 80;
+export const MINESWEEPER_CELL_GAP = 4;
+/** 竖屏底下一排：挖开、插旗 */
+const BOTTOM_CONTROLS = 106;
 
 export interface MinesweeperLayoutInput {
   viewportWidth: number;
@@ -15,6 +17,7 @@ export interface MinesweeperLayoutInput {
 export interface MinesweeperLayout {
   isPortrait: boolean;
   controlsPlacement: 'side' | 'bottom';
+  pad: number;
   displayRows: number;
   displayCols: number;
   transposed: boolean;
@@ -39,27 +42,10 @@ export function computeMinesweeperLayout({
   rows,
   cols,
 }: MinesweeperLayoutInput): MinesweeperLayout {
-  const safeW = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 1024;
-  const safeH = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : 768;
+  const { controlsPlacement, pad, width: availW, height: availH } = boardRoom(viewportWidth, viewportHeight, BOTTOM_CONTROLS);
+  const isPortrait = viewportHeight > viewportWidth;
 
-  const isPortrait = safeH > safeW;
-  const controlsPlacement: 'side' | 'bottom' = isPortrait ? 'bottom' : 'side';
   const { displayRows, displayCols, transposed } = getDisplayDimensions(rows, cols, isPortrait);
-
-  // 预留宿主顶部返回条 + 游戏头部 + 控制区 + 盘面四周 >= 16pt 安全边距
-  const headerChromeH = 128;
-  const sideControlsW = 240;
-  const bottomControlsH = 168;
-  const marginTwice = MINESWEEPER_BOARD_MARGIN * 2 + 16;
-
-  const availW = Math.max(
-    MIN_MINESWEEPER_CELL_SIZE,
-    safeW - (controlsPlacement === 'side' ? sideControlsW : 0) - marginTwice,
-  );
-  const availH = Math.max(
-    MIN_MINESWEEPER_CELL_SIZE,
-    safeH - headerChromeH - (controlsPlacement === 'bottom' ? bottomControlsH : 0) - marginTwice,
-  );
 
   const fitW = Math.floor(
     (availW - (displayCols - 1) * MINESWEEPER_CELL_GAP) / Math.max(1, displayCols),
@@ -79,6 +65,7 @@ export function computeMinesweeperLayout({
   return {
     isPortrait,
     controlsPlacement,
+    pad,
     displayRows,
     displayCols,
     transposed,
