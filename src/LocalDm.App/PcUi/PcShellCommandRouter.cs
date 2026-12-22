@@ -680,6 +680,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             PcCommand.TabletEdit => EditTablet(request.TabletEdit),
             PcCommand.WizardOpen => OpenWizard(host, wizard),
             PcCommand.WizardChooseFolder => ChooseFolder(),
+            PcCommand.WizardDropFolder => OpenWizardWithHostDropFolder(host, wizard),
             PcCommand.WizardNext => wizard is not null && Run(wizard.NextCommand, wizard.CanGoNext),
             PcCommand.WizardBack => wizard is not null && Run(wizard.BackCommand, wizard.CanGoBack),
             PcCommand.WizardCancel => CancelWizard(),
@@ -1268,6 +1269,25 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         var session = shell.Host.Session;
         if (!session.IsRestartConfirming || !session.CanRestart) return false;
         session.ConfirmRestart(keepSeats);
+        return true;
+    }
+
+    private string? _pendingHostDropFolder;
+
+    internal void SetPendingHostDropFolder(string? folderPath) =>
+        Volatile.Write(ref _pendingHostDropFolder,
+            !string.IsNullOrWhiteSpace(folderPath) && Directory.Exists(folderPath) ? folderPath : null);
+
+    internal void ClearPendingHostDropFolder() =>
+        Volatile.Write(ref _pendingHostDropFolder, null);
+
+    private bool OpenWizardWithHostDropFolder(HostViewModel host, ImportWizardViewModel? wizard)
+    {
+        var folderPath = Interlocked.Exchange(ref _pendingHostDropFolder, null);
+        if (string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath)) return false;
+        if (!OpenWizard(host, wizard)) return false;
+        if (shell.Import is not { IsFolderStep: true, Busy: false } activeWizard) return false;
+        activeWizard.SetFolder(folderPath);
         return true;
     }
 

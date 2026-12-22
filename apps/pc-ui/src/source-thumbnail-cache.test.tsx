@@ -117,8 +117,8 @@ describe('PC 原件缩略图缓存', () => {
     const { adapter, previewSourceCalls } = makeHarness(rows, () => review, thumbUrl)
     render(<ProductionShell adapter={adapter} />)
 
-    await waitFor(() => expect(screen.getByRole('button', { name: '看详情' })).toBeVisible())
-    fireEvent.click(screen.getByRole('button', { name: '看详情' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '看原件' })).toBeVisible())
+    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
     const drawer = await screen.findByTestId('shelf-detail')
     fireEvent.click(within(drawer).getByRole('button', { name: '查看原件源页' }))
 
@@ -136,7 +136,7 @@ describe('PC 原件缩略图缓存', () => {
     fireEvent.keyDown(document, { key: 'Escape' })
     await waitFor(() => expect(drawer).not.toBeVisible())
 
-    fireEvent.click(screen.getByRole('button', { name: '看详情' }))
+    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
     const reopened = await screen.findByTestId('shelf-detail')
     fireEvent.click(within(reopened).getByRole('button', { name: '查看原件源页' }))
 
@@ -166,8 +166,8 @@ describe('PC 原件缩略图缓存', () => {
     const { adapter, previewSourceCalls } = makeHarness(rows, () => review, thumbUrl)
     render(<ProductionShell adapter={adapter} />)
 
-    await waitFor(() => expect(screen.getByRole('button', { name: '看详情' })).toBeVisible())
-    fireEvent.click(screen.getByRole('button', { name: '看详情' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '看原件' })).toBeVisible())
+    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
     const drawer = await screen.findByTestId('shelf-detail')
     fireEvent.click(within(drawer).getByRole('button', { name: '查看原件源页' }))
 

@@ -1,0 +1,18 @@
+{
+  "requirement": "REQ-0615",
+  "claims": [
+    {
+      "statement": "电脑书架 p05 按人数筛选已接入第三版人数选择器，不符人数封面退后变淡，切换人数自动选中第一本人数相符的剧本并同步 library.select，所选人数与选书持久化到 localStorage 且重启恢复，沙盒自动测试与截图已验证，待 Windows 真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "apps/pc-ui/src/ProductionLibraryScreen.tsx",
+        "apps/pc-ui/src/shelf-layout.ts",
+        "apps/pc-ui/src/production-library-v3.test.tsx",
+        "docs/acceptance/evidence/REQ-0613/verification-summary.txt"
+      ],
+      "commit": "f5792b23a028e8251793ace2a3d4fe8217e8e819",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

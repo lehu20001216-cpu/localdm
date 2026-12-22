@@ -187,14 +187,14 @@ describe('PC v2 timeout & retry recovery', () => {
     })
 
     render(<ProductionShell adapter={adapter} />)
-    expect(screen.getByRole('status')).toHaveTextContent('正在连接宿主服务')
-    expect(screen.queryByRole('button', { name: '重新读取目录' })).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent('正在把书摆上架')
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
 
     act(() => { vi.advanceTimersByTime(CATALOG_LOAD_TIMEOUT_MS) })
 
     const bootAlert = screen.getByRole('alert')
     expect(bootAlert).toHaveTextContent('目录读取超时，请重试。')
-    const retryBtn = screen.getByRole('button', { name: '重新读取目录' })
+    const retryBtn = within(bootAlert).getByRole('button', { name: '重试' })
     expect(retryBtn).toBeEnabled()
 
     // Stale resolution from the timed-out first call must be ignored
@@ -205,12 +205,11 @@ describe('PC v2 timeout & retry recovery', () => {
     expect(screen.queryByRole('option', { name: /过期目录/ })).toBeNull()
     expect(screen.getByRole('alert')).toHaveTextContent('目录读取超时，请重试。')
 
-    // Clicking Retry clears the error, disables button while pending, and loads on resolve
+    // Clicking Retry clears the error and loads on resolve
     fireEvent.click(retryBtn)
     expect(listLibrary).toHaveBeenCalledTimes(2)
     expect(screen.queryByText('目录读取超时，请重试。')).toBeNull()
-    const pendingBtn = screen.getByRole('button', { name: '正在读取…' })
-    expect(pendingBtn).toBeDisabled()
+    expect(screen.getByRole('status')).toHaveTextContent('正在把书摆上架')
 
     await act(async () => {
       resolveSecond([row])
@@ -250,17 +249,17 @@ describe('PC v2 timeout & retry recovery', () => {
     const retryBtn = within(alert).getByRole('button', { name: '重试' })
     expect(retryBtn).toBeEnabled()
 
-    // Click inline Retry -> button disables while pending, then recovers
+    // Click inline Retry -> clears error while pending, then recovers
     fireEvent.click(retryBtn)
     expect(previewLibrary).toHaveBeenCalledTimes(2)
-    expect(screen.getByRole('button', { name: '正在读取…' })).toBeDisabled()
+    expect(screen.queryByText('预览读取超时，请重试。')).toBeNull()
 
     await act(async () => {
       resolvePreviewRetry(makePreview(rowA))
       await Promise.resolve()
     })
     expect(screen.queryByText('预览读取超时，请重试。')).toBeNull()
-    expect(screen.getByTestId('shelf-scene-details')).toHaveTextContent('三环')
+    expect(screen.getByText('白夜馆 简介')).toBeInTheDocument()
 
     // Select rowB -> immediate failure shows inline Retry -> clicking Retry recovers
     fireEvent.click(screen.getByRole('option', { name: /红月旅店/ }))

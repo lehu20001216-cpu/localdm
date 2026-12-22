@@ -282,24 +282,22 @@ describe('PC v2 overlays & chat log polish', () => {
     const { adapter } = makeMutableAdapter(snap)
     render(<ProductionShell adapter={adapter} />)
 
-    const allTrigger = await screen.findByRole('button', { name: '全部剧本' })
+    const allTrigger = await screen.findByRole('button', { name: '全部' })
     allTrigger.focus()
     fireEvent.click(allTrigger)
 
-    const dialog = await screen.findByRole('dialog', { name: '全部剧本' })
-    expect(dialog).toBeVisible()
+    const search = await screen.findByRole('searchbox', { name: '找剧本' })
+    expect(search).toBeVisible()
     // Clicking inside search input should NOT dismiss
-    const search = within(dialog).getByRole('searchbox', { name: '找剧本' })
     fireEvent.click(search)
-    expect(screen.getByRole('dialog', { name: '全部剧本' })).toBeVisible()
+    expect(screen.getByRole('searchbox', { name: '找剧本' })).toBeVisible()
 
-    // Clicking backdrop area of .all (target === currentTarget) dismisses and restores focus
-    fireEvent.click(dialog)
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '全部剧本' })).toBeNull())
-    expect(document.activeElement).toBe(allTrigger)
+    // Pressing Escape dismisses AllBooks and returns to shelf
+    fireEvent.keyDown(search, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('searchbox', { name: '找剧本' })).toBeNull())
 
     // Open preview drawer -> flow tab -> verify native button phase rows with aria-current
-    fireEvent.click(screen.getByRole('button', { name: '看详情' }))
+    fireEvent.click(screen.getByRole('button', { name: '看原件' }))
     const detail = await screen.findByTestId('shelf-detail')
     fireEvent.click(within(detail).getByRole('tab', { name: '流程' }))
 

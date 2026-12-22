@@ -5795,6 +5795,8 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const showBackdropControl = !!(state && inActiveHost && !launchScreen && publicHostBackdropHash(state))
   const showTruthTopbarReturn = !!(state && inActiveHost && !launchScreen && state.session.revealedText?.trim() && !truthConsole)
   const isV3HostStage = Boolean(state && inActiveHost && !launchScreen && !showTruthTopbarReturn)
+  const isV3Library = Boolean(state && effectivePage === 'library')
+  const isV3FullPage = isV3HostStage || isV3Library
   const hasControls = !!state && hasStageControlContent(state)
   const showStageControlTrigger = inActiveHost && hasControls && narrowDrawer
   const showNarrowDrawerHandle = inActiveHost && hasControls && narrowDrawer && !logOpen
@@ -6128,8 +6130,8 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const motionAttr = (state.setup.motion === false || appReducedMotion) ? 'off' : 'on'
   const shellNode = (
       <div
-        id={isV2PilotPage && !isV3HostStage ? 'dm-v2' : undefined}
-        className={isV3HostStage ? 'app-shell' : isV2PilotPage ? 'app-shell' + (effectiveLight ? ' day' : '') + (compactView ? ' nw' : '') : 'app-shell fy-shell'}
+        id={isV2PilotPage && !isV3FullPage ? 'dm-v2' : undefined}
+        className={isV3FullPage ? 'app-shell' : isV2PilotPage ? 'app-shell' + (effectiveLight ? ' day' : '') + (compactView ? ' nw' : '') : 'app-shell fy-shell'}
         data-testid="production-app"
         style={stageTone}
         ref={shellRef}
@@ -6140,7 +6142,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
       >
 
         <SkipLink href="#main-content" />
-        {isV3HostStage ? null : isV2PilotPage ? (
+        {isV3FullPage ? null : isV2PilotPage ? (
           // eslint-disable-next-line jsx-a11y/no-static-element-interactions
           <header className="top" data-testid="topbar" onMouseDown={handleHeaderMouseDown} onDoubleClick={handleHeaderDoubleClick}>
             <img className="logo" src={bootLogoUrl} alt="" />
@@ -6526,7 +6528,40 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
           ) : effectivePage === 'wizard' ? (
             isP2Wizard ? <ProductionWizardP2 state={state} run={run} sharedHeader onOpenQr={tabletDialogAvailable ? openQrModal : undefined} /> : <ProductionWizard state={state} run={run} />
           ) : (
-            <ProductionLibrary adapter={adapter} run={run} lastSelectedPackageId={state.setup.lastSelectedPackageId} lightTheme={effectiveLight} resetDetailNonce={libraryResetNonce} />
+            <ProductionLibrary
+              adapter={adapter}
+              run={run}
+              lastSelectedPackageId={state.setup.lastSelectedPackageId}
+              lightTheme={effectiveLight}
+              resetDetailNonce={libraryResetNonce}
+              importing={isShellPending('wizard.open') || Boolean(state.wizard?.busy)}
+              activeSession={
+                state.session.hasSession && (state.session.state === 'Playing' || state.session.state === 'Paused') && state.session.phaseTitle.trim()
+                  ? {
+                      title: state.session.title,
+                      phaseTitle: state.session.phaseTitle.trim(),
+                      onContinue: () => navigate('host'),
+                      onRestart: restartAction?.enabled
+                        // 确认窗在主持台上；先切页会让命令过期，所以收下后再切
+                        ? () => fireShellLocked('session.restart', async () => {
+                            const accepted = await run({ command: 'session.restart', payload: {} })
+                            if (accepted) navigate('host')
+                            return accepted
+                          })
+                        : undefined,
+                    }
+                  : null
+              }
+              top={{
+                onPage: page => navigate(page),
+                onTablets: () => {
+                  if (tabletDialogAvailable) openQrModal()
+                  else fireShellLocked('tablet.toggle', () => run({ command: 'tablet.toggle', payload: {} }))
+                },
+                onLight: toggleTheme,
+                onWindow: command => { void run({ command, payload: {} }) },
+              }}
+            />
           )}
         </main>
         </div>

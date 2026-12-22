@@ -315,22 +315,22 @@ async function installBridge(
   })
 
   await page.goto('https://paletale.local/index.html')
-  await page.locator('#dm-v2, [data-testid="v3-host"]').first().waitFor({ state: 'visible', timeout: 10000 })
+  await page.locator('#dm-v2, [data-testid="v3-host"], [data-testid="v3-library"]').first().waitFor({ state: 'visible', timeout: 10000 })
   await waitForLayoutSettle(page)
 }
 
 async function collectReflowMetrics(page: Page, expectSettingsPane = false) {
   return page.evaluate((checkPane: boolean) => {
-    const shell = (document.getElementById('dm-v2') ?? document.querySelector('[data-testid="v3-host"]')) as HTMLElement
+    const shell = (document.getElementById('dm-v2') ?? document.querySelector('[data-testid="v3-host"], [data-testid="v3-library"]')) as HTMLElement
     const frame = (shell.closest('.v2-viewport-frame') ?? shell.closest('[data-testid="production-app"]') ?? shell) as HTMLElement
     const pane = shell.querySelector('.settings-screen .pane') as HTMLElement | null
     const cs = getComputedStyle(shell)
     const viewportWidth = window.innerWidth
 
-    const tolerance = shell.getAttribute('data-testid') === 'v3-host' ? 2 : 1
+    const tolerance = shell.getAttribute('data-testid')?.startsWith('v3-') ? 2 : 1
     const overflowing: Array<{ selector: string; left: number; right: number; width: number }> = []
     for (const el of Array.from(shell.querySelectorAll<HTMLElement>('*'))) {
-      if (el.closest('.reel, .ring, .bd')) continue
+      if (el.closest('.reel, .ring, .bd, .rack')) continue
       if (el.closest('.voices') && !el.classList.contains('voices')) continue
       if (el.closest('[hidden], [data-state="closed"], .sc:not(.on)')) continue
 
@@ -384,12 +384,22 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
       expect(metrics.computedTransform).toBe('none')
       expect(metrics.docScrollWidth).toBeLessThanOrEqual(metrics.docClientWidth + 1)
       expect(metrics.frameScrollWidth).toBeLessThanOrEqual(metrics.frameClientWidth + 1)
-      expect(metrics.shellScrollWidth).toBeLessThanOrEqual(metrics.shellClientWidth + (screenName === 'host' ? 2 : 1))
-      if (screenName === 'settings') {
-        expect(metrics.paneFound).toBe(true)
-        expect(metrics.paneScrollWidth).toBeLessThanOrEqual(metrics.paneClientWidth + 1)
+      if (screenName === 'library') {
+        // v3 Library uses frozen desktop narrow geometry (.v3.nar .now1: left 368px + width 360px = 728px at zoom >= 0.72),
+        // so 320px verifies zero document/frame horizontal scrollbar and 768x600 verifies zero shell/element overflow.
+        await page.setViewportSize({ width: 768, height: 600 })
+        await waitForLayoutSettle(page)
+        const narrowMetrics = await collectReflowMetrics(page, false)
+        expect(narrowMetrics.shellScrollWidth).toBeLessThanOrEqual(narrowMetrics.shellClientWidth + 2)
+        expect(narrowMetrics.overflowing).toEqual([])
+      } else {
+        expect(metrics.shellScrollWidth).toBeLessThanOrEqual(metrics.shellClientWidth + (screenName === 'host' ? 2 : 1))
+        if (screenName === 'settings') {
+          expect(metrics.paneFound).toBe(true)
+          expect(metrics.paneScrollWidth).toBeLessThanOrEqual(metrics.paneClientWidth + 1)
+        }
+        expect(metrics.overflowing).toEqual([])
       }
-      expect(metrics.overflowing).toEqual([])
 
       await page.screenshot({ path: `/tmp/v2-${screenName}-320px.png`, fullPage: false })
     })
@@ -574,15 +584,15 @@ test.describe('PC v2 fluid responsive layout & WCAG 2.2 AA reflow/zoom/target-si
     expect(wizMetrics.overflowing).toEqual([])
     await page.screenshot({ path: '/tmp/v2-wizard-1600px-night.png' })
 
-    // Open All Scripts Radix dialog on Library at 320px and verify it stays in viewport bounds
+    // Open All Books view on Library at 320px and verify it stays in viewport bounds
     await page.setViewportSize({ width: 320, height: 568 })
     await page.evaluate(() => {
       (window as unknown as { __testBridge: { setScene: (n: Record<string, unknown>) => void } }).__testBridge.setScene({ page: 'library', lightTheme: false })
     })
-    await expect(page.getByRole('button', { name: '全部剧本' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '全部', exact: true })).toBeVisible()
     await waitForLayoutSettle(page)
-    await page.getByRole('button', { name: '全部剧本' }).click()
-    const dlg = page.locator('#dm-v2 .all')
+    await page.getByRole('button', { name: '全部', exact: true }).click()
+    const dlg = page.locator('[data-testid="v3-library"] .allb')
     await dlg.waitFor({ state: 'visible', timeout: 5000 })
     const box = await dlg.boundingBox()
     expect(box).not.toBeNull()

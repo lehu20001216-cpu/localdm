@@ -37,7 +37,7 @@ export type PcCoverInput=Readonly<{package:PcPackageKey;action:'browse'|'pick'|'
 export type PcCoverResult=Readonly<{key:PcPackageKey;external:boolean;coverUrl:string|null;accentColor:string|null;preview:string|null;ticket:string|null;index:number;count:number}>
 type Command='library.cover'|'library.list'|'library.preview'|'library.intro-review'|'library.preview-source'|'library.confirm-intro'|'library.save-stop-points'|'library.reanalyze-stop-points'|'library.replace-role-avatar'|'library.select'|'state.get'|PcActionRequest['command']
 export type PcEnvelope=Readonly<PcContext&{version:1;requestId:string;command:Command;payload:Record<string,never>|PcPackageKey|PcActionRequest['payload']|{package:PcPackageKey}|{package:PcPackageKey;fileId:string;pageNumber:number}|PcConfirmIntroInput|PcSaveStopPointsInput|PcReplaceRoleAvatarInput|PcCoverInput}>
-export interface PcTransport {send(message:PcEnvelope):void;subscribe(listener:(data:unknown)=>void):()=>void}
+export interface PcTransport {send(message:PcEnvelope):void;sendWithAdditionalObjects?(message:PcEnvelope,additionalObjects:readonly unknown[]):void;subscribe(listener:(data:unknown)=>void):()=>void}
 type Pending={context:PcContext;command:Command;key?:PcPackageKey;selectionSequence?:number;resolve:(value:unknown)=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}
 const MAX_SAFE_RETRY_ATTEMPTS=3
 const MAX_COVER_DATA_URL_LENGTH = 2_000_000
@@ -205,6 +205,22 @@ export class WebView2Adapter {
   }
   getShellState=()=>this.shellState
   subscribeShell=(listener:()=>void)=>{this.stateListeners.add(listener);return()=>{this.stateListeners.delete(listener)}}
+  supportsHostDropObjects():boolean{
+    return !this.disposed&&typeof this.transport.sendWithAdditionalObjects==='function'
+  }
+  dropImportFolder(files:readonly unknown[]):Promise<PcCommandReceipt>{
+    if(this.disposed)return Promise.reject(new Error('disposed'))
+    const sendObjects=this.transport.sendWithAdditionalObjects
+    if(typeof sendObjects!=='function'||files.length===0)return Promise.reject(new Error('drop-unsupported'))
+    if(this.pending.size+this.settingsZoomQueued>=32)return Promise.reject(new Error('capacity'))
+    const requestId=crypto.randomUUID(),context=this.context
+    return new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>this.reject(requestId,'timeout'),10000)
+      this.pending.set(requestId,{context,command:'wizard.drop-folder',resolve:value=>resolve(value as PcCommandReceipt),reject,timer})
+      try{sendObjects(Object.freeze({version:1,requestId,...context,command:'wizard.drop-folder',payload:{}}),files)}
+      catch{this.reject(requestId,'transport-failed')}
+    })
+  }
   command(request:PcActionRequest):Promise<PcCommandReceipt>{
     const execute=async():Promise<PcCommandReceipt>=>{
       const startEpoch=this.context.epoch
@@ -224,8 +240,39 @@ export class WebView2Adapter {
     return isSerializedSettingsOrZoomCommand(request.command)?this.enqueueSettingsZoom(execute):execute()
   }
   checkMineruReadiness():Promise<PcMineruReadinessResult>{
-    if(this.disposed)return Promise.reject(new Error('disposed'))
-    return Promise.resolve(deriveFallbackMineruReadiness(this.shellState?.setup))
+    return this.enqueueSettingsZoom(async()=>{
+      const startEpoch=this.context.epoch
+      for(let attempt=1;;attempt++){
+        try{
+          const raw=await this.request('settings.check-mineru',{})
+          if(isMineruReadinessProbeData(raw)){
+            return Object.freeze({
+              status:raw.available?'ready':'unavailable',
+              available:raw.available,
+              verified:true,
+              source:'live',
+              supported:true,
+              summary:raw.summary??(raw.available?'MinerU 实时探测可用':'MinerU 实时探测不可用'),
+              detail:raw.detail,
+              errorCode:raw.errorCode,
+              executablePath:Object.hasOwn(raw,'executablePath')?(raw.executablePath??null):(this.shellState?.setup.mineruExecutable??null),
+              ocrPythonPath:Object.hasOwn(raw,'ocrPythonPath')?(raw.ocrPythonPath??null):(this.shellState?.setup.ocrPythonPath??null),
+              elapsedMs:raw.elapsedMs,
+            })
+          }
+          return deriveFallbackMineruReadiness(this.shellState?.setup)
+        }catch(err:unknown){
+          if(isUnsupportedHostError(err)){
+            return deriveFallbackMineruReadiness(this.shellState?.setup)
+          }
+          const msg=err instanceof Error?err.message:''
+          if(attempt<MAX_SAFE_RETRY_ATTEMPTS&&msg==='context-changed'&&!this.disposed&&this.context.epoch===startEpoch){
+            continue
+          }
+          throw err
+        }
+      }
+    })
   }
   private enqueueSettingsZoom<T>(fn:()=>Promise<T>):Promise<T>{
     if(this.disposed)return Promise.reject(new Error('disposed'))
@@ -502,13 +549,17 @@ export class WebView2Adapter {
   private rejectAll(reason:string){for(const id of this.pending.keys())this.reject(id,reason)}
   dispose(){if(this.disposed)return;this.disposed=true;this.selection?.release();this.unsubscribe();this.rejectAll('disposed');this.stateListeners.clear()}
 }
-type NativeWebView={postMessage(message:PcEnvelope):void;addEventListener(type:'message',listener:(event:MessageEvent)=>void):void;removeEventListener(type:'message',listener:(event:MessageEvent)=>void):void}
+type NativeWebView={postMessage(message:PcEnvelope):void;postMessageWithAdditionalObjects?(message:PcEnvelope,additionalObjects:unknown[]):void;addEventListener(type:'message',listener:(event:MessageEvent)=>void):void;removeEventListener(type:'message',listener:(event:MessageEvent)=>void):void}
 export function requireWebView2Transport():PcTransport{
   const native=(window as unknown as {chrome?:{webview?:NativeWebView}}).chrome?.webview
   if(!native)throw new Error('webview2-host-unavailable')
-  return {send:message=>native.postMessage(message),subscribe:listener=>{
+  const transport:PcTransport={send:message=>native.postMessage(message),subscribe:listener=>{
     const handle=(event:MessageEvent)=>listener(event.data)
     native.addEventListener('message',handle)
     return ()=>native.removeEventListener('message',handle)
   }}
+  if(typeof native.postMessageWithAdditionalObjects==='function'){
+    transport.sendWithAdditionalObjects=(message,additionalObjects)=>native.postMessageWithAdditionalObjects!(message,[...additionalObjects])
+  }
+  return transport
 }
