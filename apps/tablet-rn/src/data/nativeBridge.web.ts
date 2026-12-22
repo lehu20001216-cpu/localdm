@@ -153,9 +153,8 @@ export interface BoardCanvasNativeModule {
   exportStrokes?(instanceId?: string | null): Promise<{ json: string; strokeCount: number; pointCount: number }>;
   applyStrokes?(instanceId: string | null, json: string): Promise<{ applied: boolean; strokeCount: number; pointCount: number }>;
   syncUndoState?(instanceId: string | null, canUndo: boolean, canRedo: boolean): Promise<void>;
-  setToolPickerVisible?(instanceId: string | null, visible: boolean): Promise<void>;
   clearCanvas?(instanceId?: string | null): Promise<void>;
-  scrollToPoint?(instanceId: string | null, x: number, y: number): Promise<void>;
+  showRect?(instanceId: string | null, x: number, y: number, width: number, height: number): Promise<void>;
 }
 
 export function getNativeBoardCanvasModule(): BoardCanvasNativeModule | null {
@@ -174,7 +173,6 @@ export const BoardCanvasBridge = {
     return false;
   },
   async syncUndoState(_instanceId: string, _canUndo: boolean, _canRedo: boolean): Promise<void> {},
-  async setToolPickerVisible(_instanceId: string, _visible: boolean): Promise<void> {},
   async clearCanvas(_instanceId = 'personal'): Promise<void> {},
-  async scrollToPoint(_instanceId: string, _x: number, _y: number): Promise<void> {},
+  async showRect(_instanceId: string, _rect: { x: number; y: number; width: number; height: number }): Promise<void> {},
 };

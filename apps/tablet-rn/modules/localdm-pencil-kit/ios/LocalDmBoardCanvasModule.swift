@@ -79,11 +79,40 @@ struct LocalDmBoardElementDTO: Codable {
   let imageDataUri: String?
   let imageHeaders: [String: String]?
   let sourceLabel: String?
-  let dimmed: Bool?
-  let canDelete: Bool?
   let recalled: Bool?
-  let showBack: Bool?
+  /// 自己写的是黄纸，别人写的是淡绿纸
+  let own: Bool?
+  let tilt: Double?
+  let autoWidth: Bool?
+  /// 只有别人放的才带名字
   let authorLabel: String?
+}
+
+private enum LocalDmBoardLook {
+  static let ink = UIColor(red: 0x17 / 255, green: 0x20 / 255, blue: 0x1C / 255, alpha: 1)
+  static let dim = UIColor(red: 0x56 / 255, green: 0x60 / 255, blue: 0x5A / 255, alpha: 1)
+  static let mine = UIColor(red: 0xE9 / 255, green: 0xE2 / 255, blue: 0xB4 / 255, alpha: 1)
+  static let theirs = UIColor(red: 0xCF / 255, green: 0xDC / 255, blue: 0xCF / 255, alpha: 1)
+  static let paper = UIColor(red: 0xF6 / 255, green: 0xF6 / 255, blue: 0xF1 / 255, alpha: 1)
+  static let cover = UIColor(red: 0x24 / 255, green: 0x38 / 255, blue: 0x2F / 255, alpha: 1)
+  static let board = UIColor(red: 0x1A / 255, green: 0x24 / 255, blue: 0x20 / 255, alpha: 1)
+  static let chalk = UIColor(red: 0xEC / 255, green: 0xEE / 255, blue: 0xE6 / 255, alpha: 1)
+
+  static func words(_ text: String, color: UIColor, size: CGFloat = 16, align: NSTextAlignment = .left) -> NSAttributedString {
+    let style = NSMutableParagraphStyle()
+    style.minimumLineHeight = size * 1.5
+    style.maximumLineHeight = size * 1.5
+    style.alignment = align
+    return NSAttributedString(string: text, attributes: [
+      .font: UIFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: color, .paragraphStyle: style,
+    ])
+  }
+
+  static func color(hex: String) -> UIColor {
+    let raw = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
+    guard raw.count == 6, let value = UInt32(raw, radix: 16) else { return chalk }
+    return UIColor(red: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255, blue: CGFloat(value & 0xFF) / 255, alpha: 1)
+  }
 }
 
 enum LocalDmBoardStrokeCodec {
@@ -226,81 +255,75 @@ private class LocalDmBoardElementView: UIView, UIGestureRecognizerDelegate {
   var onLongPressMenu: ((String, CGPoint) -> Void)?
   var onTapElement: ((String) -> Void)?
   var onJumpSource: ((String) -> Void)?
-  var onDeleteRequested: ((String) -> Void)?
 
   private var longPressStartOrigin: CGPoint = .zero
   private var longPressStartPoint: CGPoint = .zero
   private var didDragDuringLongPress = false
 
+  /// 倾斜只加在这一层，外层的 frame 始终是正的，拖动时才算得准
+  private let content = UIView()
   private let stickerImageView = UIImageView()
   private let textLabel = UILabel()
-  private let footerBar = UIView()
-  private let sourceBadgeView = UIView()
-  private let sourceBadgeLabel = UILabel()
-  private let deleteBadgeView = UIView()
-  private let deleteBadgeLabel = UILabel()
+  private let sourceLabel = UILabel()
+  private let authorLabel = UILabel()
 
   private var currentImageDataUri: String?
   private var currentImageHeaders: [String: String]?
   private var currentKind: String = "text"
 
+  static let padX: CGFloat = 16
+  static let padY: CGFloat = 14
+  static let footH: CGFloat = 26
+
+  /// 便签按字数长高，没定过宽的也按字数长宽
+  static func size(of item: LocalDmBoardElementDTO) -> CGSize {
+    let w = CGFloat(item.width), h = CGFloat(item.height), auto = item.autoWidth == true
+    guard item.kind == "text" else { return CGSize(width: max(80, w), height: max(48, h)) }
+    let text = LocalDmBoardLook.words(item.text?.isEmpty == false ? item.text! : "还没写", color: LocalDmBoardLook.ink)
+    let limit: CGFloat = (auto ? 640 : max(72, w)) - padX * 2
+    let fit = text.boundingRect(with: CGSize(width: limit, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+    let foot: CGFloat = hasFoot(item) ? footH - 4 : 0
+    return CGSize(
+      width: auto ? max(72, ceil(fit.width) + padX * 2 + 1) : max(72, w),
+      height: max(h, ceil(fit.height) + padY * 2 + foot)
+    )
+  }
+
+  private static func hasFoot(_ item: LocalDmBoardElementDTO) -> Bool {
+    item.kind != "card" && (item.sourceLabel?.isEmpty == false || item.authorLabel?.isEmpty == false)
+  }
+
   init(elementId: String, frame: CGRect) {
     self.elementId = elementId
     super.init(frame: frame)
-    layer.cornerRadius = 10
-    clipsToBounds = true
-    layer.borderWidth = 1
-    layer.borderColor = UIColor(white: 1, alpha: 0.16).cgColor
+    isAccessibilityElement = true
+    accessibilityTraits = .button
 
-    stickerImageView.contentMode = .scaleAspectFill
+    content.layer.cornerRadius = 4
+    content.layer.shadowColor = UIColor.black.cgColor
+    content.layer.shadowOpacity = 0.35
+    content.layer.shadowRadius = 8
+    content.layer.shadowOffset = CGSize(width: 0, height: 6)
+    addSubview(content)
+
     stickerImageView.clipsToBounds = true
-    stickerImageView.layer.cornerRadius = 6
-    stickerImageView.backgroundColor = UIColor(red: 0.92, green: 0.91, blue: 0.86, alpha: 1.0)
-    stickerImageView.isUserInteractionEnabled = false
-    addSubview(stickerImageView)
-
+    stickerImageView.layer.cornerRadius = 4
+    content.addSubview(stickerImageView)
     textLabel.numberOfLines = 0
-    textLabel.lineBreakMode = .byTruncatingTail
-    textLabel.font = UIFont.systemFont(ofSize: 15, weight: .regular)
-    textLabel.textColor = UIColor(red: 0.95, green: 0.93, blue: 0.88, alpha: 1.0)
-    textLabel.isUserInteractionEnabled = false
-    addSubview(textLabel)
-
-    footerBar.backgroundColor = .clear
-    addSubview(footerBar)
-
-    sourceBadgeView.layer.cornerRadius = 11
-    sourceBadgeView.layer.borderWidth = 0.5
-    sourceBadgeView.layer.borderColor = UIColor(white: 1, alpha: 0.22).cgColor
-    sourceBadgeView.backgroundColor = UIColor(red: 0.08, green: 0.10, blue: 0.09, alpha: 0.84)
-    sourceBadgeLabel.font = UIFont.systemFont(ofSize: 11, weight: .semibold)
-    sourceBadgeLabel.textColor = UIColor(red: 0.93, green: 0.82, blue: 0.60, alpha: 1.0)
-    sourceBadgeLabel.lineBreakMode = .byTruncatingTail
-    sourceBadgeLabel.isUserInteractionEnabled = false
-    sourceBadgeView.addSubview(sourceBadgeLabel)
-    footerBar.addSubview(sourceBadgeView)
+    content.addSubview(textLabel)
+    for label in [sourceLabel, authorLabel] {
+      label.font = UIFont.systemFont(ofSize: 13, weight: .medium)
+      label.textColor = LocalDmBoardLook.dim
+      content.addSubview(label)
+    }
+    sourceLabel.isUserInteractionEnabled = true
 
     let sourceTap = UITapGestureRecognizer(target: self, action: #selector(handleSourceTap(_:)))
     sourceTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
     sourceTap.delegate = self
-    sourceBadgeView.addGestureRecognizer(sourceTap)
+    sourceLabel.addGestureRecognizer(sourceTap)
 
-    deleteBadgeView.layer.cornerRadius = 11
-    deleteBadgeView.backgroundColor = UIColor(red: 0.08, green: 0.10, blue: 0.09, alpha: 0.78)
-    deleteBadgeLabel.text = "删除"
-    deleteBadgeLabel.font = UIFont.systemFont(ofSize: 11, weight: .medium)
-    deleteBadgeLabel.textColor = UIColor(white: 0.82, alpha: 1.0)
-    deleteBadgeLabel.textAlignment = .center
-    deleteBadgeLabel.isUserInteractionEnabled = false
-    deleteBadgeView.addSubview(deleteBadgeLabel)
-    footerBar.addSubview(deleteBadgeView)
-
-    let deleteTap = UITapGestureRecognizer(target: self, action: #selector(handleDeleteTap(_:)))
-    deleteTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-    deleteTap.delegate = self
-    deleteBadgeView.addGestureRecognizer(deleteTap)
-
-    // Finger-only long-press (~0.5s) to drag or open menu; Apple Pencil always writes on PKCanvasView.
+    // 手指按住半秒：拖着走，或者松手出菜单。笔一直是写字。
     let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
     longPress.minimumPressDuration = 0.5
     longPress.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
@@ -311,7 +334,6 @@ private class LocalDmBoardElementView: UIView, UIGestureRecognizerDelegate {
     tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
     tap.delegate = self
     tap.require(toFail: sourceTap)
-    tap.require(toFail: deleteTap)
     addGestureRecognizer(tap)
   }
 
@@ -321,74 +343,35 @@ private class LocalDmBoardElementView: UIView, UIGestureRecognizerDelegate {
 
   func configure(item: LocalDmBoardElementDTO) {
     currentKind = item.kind
-    let isSticker = item.kind == "sticker"
     let isCard = item.kind == "card"
-    let isRecalledCard = isCard && (item.recalled == true)
+    let text = item.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let hasImage = item.imageDataUri?.isEmpty == false && item.kind != "text"
 
-    if isSticker {
-      backgroundColor = UIColor(red: 0.95, green: 0.94, blue: 0.92, alpha: 0.96)
-    } else if isCard {
-      backgroundColor = UIColor(red: 0.09, green: 0.12, blue: 0.11, alpha: 0.96)
-    } else {
-      backgroundColor = UIColor(red: 0.14, green: 0.18, blue: 0.16, alpha: 0.92)
-    }
+    content.backgroundColor = isCard ? LocalDmBoardLook.cover
+      : item.kind == "sticker" ? LocalDmBoardLook.paper
+      : item.own == true ? LocalDmBoardLook.mine : LocalDmBoardLook.theirs
+    content.transform = CGAffineTransform(rotationAngle: CGFloat(item.tilt ?? 0) * .pi / 180)
 
-    if isSticker {
-      stickerImageView.isHidden = false
-      textLabel.isHidden = true
+    stickerImageView.isHidden = !hasImage
+    stickerImageView.contentMode = isCard ? .scaleAspectFill : .scaleAspectFit
+    if hasImage {
       loadElementImage(from: item.imageDataUri, headers: item.imageHeaders)
-    } else if isCard {
-      if isRecalledCard {
-        currentImageDataUri = nil
-        currentImageHeaders = nil
-        stickerImageView.image = nil
-        stickerImageView.isHidden = true
-        textLabel.isHidden = false
-        textLabel.textAlignment = .center
-        textLabel.textColor = UIColor(red: 0.96, green: 0.95, blue: 0.90, alpha: 0.56)
-        let sub = item.sourceLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
-        textLabel.text = (sub?.isEmpty == false) ? "已收回\n\(sub!)" : "已收回\n这张线索卡已被主持人收回"
-      } else if let uri = item.imageDataUri, !uri.isEmpty {
-        stickerImageView.isHidden = false
-        textLabel.isHidden = true
-        loadElementImage(from: uri, headers: item.imageHeaders)
-      } else {
-        currentImageDataUri = nil
-        currentImageHeaders = nil
-        stickerImageView.image = nil
-        stickerImageView.isHidden = true
-        textLabel.isHidden = false
-        textLabel.textAlignment = .center
-        textLabel.textColor = UIColor(red: 0.95, green: 0.93, blue: 0.88, alpha: 1.0)
-        let title = item.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let faceSuffix = (item.showBack == true) ? "（背面）" : ""
-        textLabel.text = (title.isEmpty ? "线索卡" : title) + faceSuffix
-      }
     } else {
-      currentImageDataUri = nil
-      currentImageHeaders = nil
-      stickerImageView.image = nil
-      stickerImageView.isHidden = true
-      textLabel.isHidden = false
-      textLabel.textAlignment = .left
-      textLabel.textColor = UIColor(red: 0.95, green: 0.93, blue: 0.88, alpha: 1.0)
-      let rawText = item.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      textLabel.text = rawText.isEmpty ? "点击输入笔记内容" : rawText
+      loadElementImage(from: nil)
     }
+    // 截图不叠字，网页和安卓上字排在图下面，这里读屏能念到
+    textLabel.isHidden = hasImage
+    textLabel.attributedText = isCard
+      ? LocalDmBoardLook.words(text, color: LocalDmBoardLook.chalk, size: 17, align: .center)
+      : LocalDmBoardLook.words(text.isEmpty ? "还没写" : text, color: LocalDmBoardLook.ink)
+    textLabel.lineBreakMode = .byTruncatingTail
 
-    if let label = item.sourceLabel, !label.isEmpty {
-      sourceBadgeView.isHidden = false
-      sourceBadgeLabel.text = label
-    } else if let author = item.authorLabel, !author.isEmpty {
-      sourceBadgeView.isHidden = false
-      sourceBadgeLabel.text = author
-    } else {
-      sourceBadgeView.isHidden = true
-      sourceBadgeLabel.text = nil
-    }
-
-    deleteBadgeView.isHidden = (item.canDelete == false)
-    alpha = (item.dimmed ?? false) ? 0.22 : 1.0
+    let foot = Self.hasFoot(item)
+    sourceLabel.isHidden = !foot || (item.sourceLabel ?? "").isEmpty
+    sourceLabel.attributedText = NSAttributedString(string: item.sourceLabel ?? "", attributes: [.underlineStyle: NSUnderlineStyle.single.rawValue])
+    authorLabel.isHidden = !foot || (item.authorLabel ?? "").isEmpty
+    authorLabel.text = item.authorLabel
+    accessibilityLabel = [text, item.sourceLabel, item.authorLabel].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "，")
     setNeedsLayout()
   }
 
@@ -448,26 +431,22 @@ private class LocalDmBoardElementView: UIView, UIGestureRecognizerDelegate {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    let pad: CGFloat = 10
-    let footerH: CGFloat = 24
-    let contentW = max(16, bounds.width - pad * 2)
-    let contentH = max(24, bounds.height - pad * 2 - footerH - 6)
+    // 有旋转时不能设 frame，只能设 bounds 和 center
+    content.bounds = CGRect(origin: .zero, size: bounds.size)
+    content.center = CGPoint(x: bounds.midX, y: bounds.midY)
+    content.layer.shadowPath = UIBezierPath(roundedRect: content.bounds, cornerRadius: 4).cgPath
 
-    stickerImageView.frame = CGRect(x: pad, y: pad, width: contentW, height: contentH)
-    textLabel.frame = CGRect(x: pad, y: pad, width: contentW, height: contentH)
+    let w = bounds.width, h = bounds.height
+    let foot = !sourceLabel.isHidden || !authorLabel.isHidden
+    let pad: CGFloat = currentKind == "text" ? Self.padX : 10
+    stickerImageView.frame = currentKind == "card" ? content.bounds : CGRect(x: 4, y: 4, width: max(0, w - 8), height: max(0, h - 8 - (foot ? Self.footH : 0)))
+    textLabel.frame = CGRect(x: pad, y: Self.padY, width: max(0, w - pad * 2), height: max(0, h - Self.padY * 2 - (foot ? Self.footH - 4 : 0)))
 
-    footerBar.frame = CGRect(x: pad, y: bounds.height - pad - footerH, width: contentW, height: footerH)
-
-    let deleteW: CGFloat = 42
-    deleteBadgeView.frame = CGRect(x: contentW - deleteW, y: 1, width: deleteW, height: 22)
-    deleteBadgeLabel.frame = deleteBadgeView.bounds
-
-    if !sourceBadgeView.isHidden {
-      let maxSourceW = max(48, contentW - deleteW - 8)
-      let fitted = sourceBadgeLabel.sizeThatFits(CGSize(width: maxSourceW - 14, height: 22))
-      let badgeW = min(maxSourceW, max(48, fitted.width + 14))
-      sourceBadgeView.frame = CGRect(x: 0, y: 1, width: badgeW, height: 22)
-      sourceBadgeLabel.frame = CGRect(x: 7, y: 0, width: badgeW - 14, height: 22)
+    var x = pad
+    for label in [sourceLabel, authorLabel] where !label.isHidden {
+      let width = min(ceil(label.intrinsicContentSize.width), max(0, w - pad - x))
+      label.frame = CGRect(x: x, y: h - Self.footH - 4, width: width, height: Self.footH)
+      x += width + 10
     }
   }
 
@@ -520,12 +499,6 @@ private class LocalDmBoardElementView: UIView, UIGestureRecognizerDelegate {
     }
   }
 
-  @objc private func handleDeleteTap(_ recognizer: UITapGestureRecognizer) {
-    if recognizer.state == .ended {
-      onDeleteRequested?(elementId)
-    }
-  }
-
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
     return touch.type == .direct
   }
@@ -536,10 +509,6 @@ private class LocalDmBoardElementView: UIView, UIGestureRecognizerDelegate {
 final class LocalDmBoardCanvasManager {
   static let shared = LocalDmBoardCanvasManager()
 
-  // Reuse the single shared PKToolPicker from PencilCanvasManager (never allocate a second toolPicker).
-  private var sharedToolPicker: PKToolPicker {
-    PencilCanvasManager.shared.toolPicker
-  }
   private var views: [String: WeakBoardRef] = [:]
 
   private struct WeakBoardRef {
@@ -558,26 +527,15 @@ final class LocalDmBoardCanvasManager {
     let key = instanceId ?? "personal"
     return views[key]?.view
   }
-
-  func setToolPickerVisible(_ visible: Bool, for view: LocalDmBoardCanvasView) {
-    let picker = sharedToolPicker
-    picker.addObserver(view.canvasView)
-    picker.setVisible(visible, forFirstResponder: view.canvasView)
-    if visible {
-      view.canvasView.becomeFirstResponder()
-    } else if view.canvasView.isFirstResponder {
-      view.canvasView.resignFirstResponder()
-    }
-  }
 }
 
 // MARK: - Viewport-Sized Tiled Dot Grid View (Constant Memory Across Zoom)
 
 private final class LocalDmDotGridView: UIView {
-  var baseSpacing: CGFloat = 28
+  var baseSpacing: CGFloat = 32
   private var gridOffset: CGPoint = .zero
   private var gridZoomScale: CGFloat = 1.0
-  var dotColor: UIColor = UIColor(red: 0.96, green: 0.93, blue: 0.88, alpha: 0.14) {
+  var dotColor: UIColor = LocalDmBoardLook.chalk.withAlphaComponent(0.13) {
     didSet { setNeedsDisplay() }
   }
 
@@ -594,7 +552,7 @@ private final class LocalDmDotGridView: UIView {
   }
 
   func updateViewport(offset: CGPoint, zoomScale: CGFloat) {
-    let clampedScale = max(0.25, zoomScale)
+    let clampedScale = max(0.2, zoomScale)
     if abs(gridOffset.x - offset.x) > 0.25 || abs(gridOffset.y - offset.y) > 0.25 || abs(gridZoomScale - clampedScale) > 0.002 {
       gridOffset = offset
       gridZoomScale = clampedScale
@@ -604,7 +562,9 @@ private final class LocalDmDotGridView: UIView {
 
   override func draw(_ rect: CGRect) {
     guard let ctx = UIGraphicsGetCurrentContext() else { return }
-    let step = max(10, baseSpacing * gridZoomScale)
+    // 缩得很小时隔几个画一个，不然糊成一片
+    var step = baseSpacing * gridZoomScale
+    while step < 16 { step *= 2 }
     ctx.setFillColor(dotColor.cgColor)
     let modX = gridOffset.x.truncatingRemainder(dividingBy: step)
     let modY = gridOffset.y.truncatingRemainder(dividingBy: step)
@@ -627,13 +587,13 @@ private final class LocalDmDotGridView: UIView {
 
 // MARK: - Reusable Native Board Canvas View (Personal Board + Shared Board)
 
-public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGestureRecognizerDelegate {
+public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGestureRecognizerDelegate, UIPencilInteractionDelegate {
   let onReady = EventDispatcher()
   let onDrawingCommitted = EventDispatcher()
   let onElementMoved = EventDispatcher()
   let onElementSelected = EventDispatcher()
   let onElementJumpSource = EventDispatcher()
-  let onElementDeleteRequested = EventDispatcher()
+  let onPencilTap = EventDispatcher()
   let onElementLongPress = EventDispatcher()
   let onBlankLongPress = EventDispatcher()
   let onBlankTap = EventDispatcher()
@@ -642,7 +602,8 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
 
   var nextInstanceId = "personal"
   var nextAllowFingerDrawing = false
-  var nextShowToolPicker = false
+  var nextTool = "pen"
+  var nextPenColor = "#f4f1e6"
   var nextReadOnly = false
   var nextFixedLocalCanvas = false
   var nextElementsJson = "[]"
@@ -656,26 +617,29 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
   let canvasView = LocalDmBoardPKCanvasView()
   private let hScrollIndicator = UIView()
   private let vScrollIndicator = UIView()
-  private var hideScrollbarsWorkItem: DispatchWorkItem?
   private var elementViews: [String: LocalDmBoardElementView] = [:]
   private var isApplyingProgrammaticDrawing = false
   private var lastReadOnlyStrokesJson = ""
   private var blankLongPressRecognizer: UILongPressGestureRecognizer?
   private var blankTapRecognizer: UITapGestureRecognizer?
   private var didCenterInitialViewport = false
+  private var pendingRect: CGRect?
+  private var appliedTool = ""
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
-    backgroundColor = UIColor(red: 0.086, green: 0.114, blue: 0.102, alpha: 1.0)
+    backgroundColor = LocalDmBoardLook.board
     clipsToBounds = true
 
     canvasView.backgroundColor = .clear
     canvasView.isOpaque = false
     canvasView.contentSize = contentSize
-    canvasView.minimumZoomScale = 0.5
+    // 深色模式下 PencilKit 会把笔迹颜色反过来，这里固定按浅色算，存的是什么颜色就画什么颜色
+    canvasView.overrideUserInterfaceStyle = .light
+    readOnlyCanvasView.overrideUserInterfaceStyle = .light
+    canvasView.minimumZoomScale = 0.2
     canvasView.maximumZoomScale = 3.0
     canvasView.drawingPolicy = .pencilOnly
-    canvasView.tool = PKInkingTool(.pen, color: UIColor(red: 0.96, green: 0.93, blue: 0.88, alpha: 1.0), width: 3.5)
     canvasView.delegate = self
 
     readOnlyCanvasView.backgroundColor = .clear
@@ -683,7 +647,7 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
     readOnlyCanvasView.isUserInteractionEnabled = false
     readOnlyCanvasView.isScrollEnabled = false
     readOnlyCanvasView.contentSize = contentSize
-    readOnlyCanvasView.minimumZoomScale = 0.5
+    readOnlyCanvasView.minimumZoomScale = 0.2
     readOnlyCanvasView.maximumZoomScale = 3.0
     readOnlyCanvasView.layer.anchorPoint = .zero
     readOnlyCanvasView.frame = CGRect(origin: .zero, size: contentSize)
@@ -699,14 +663,18 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
     addSubview(canvasView)
 
     for bar in [hScrollIndicator, vScrollIndicator] {
-      bar.backgroundColor = UIColor(red: 0.96, green: 0.93, blue: 0.88, alpha: 0.52)
-      bar.layer.cornerRadius = 2.5
+      bar.backgroundColor = LocalDmBoardLook.chalk.withAlphaComponent(0.3)
+      bar.layer.cornerRadius = 2
       bar.isUserInteractionEnabled = false
       bar.alpha = 0
       addSubview(bar)
     }
 
     syncContentLayers()
+
+    let pencil = UIPencilInteraction()
+    pencil.delegate = self
+    addInteraction(pencil)
 
     let blankLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleBlankLongPress(_:)))
     blankLongPress.minimumPressDuration = 0.5
@@ -739,15 +707,19 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
   }
 
   deinit {
-    hideScrollbarsWorkItem?.cancel()
     LocalDmBoardCanvasManager.shared.unregister(instanceId: currentInstanceId)
   }
 
   public override func didMoveToWindow() {
     super.didMoveToWindow()
     if window != nil {
-      LocalDmBoardCanvasManager.shared.setToolPickerVisible(nextShowToolPicker && !nextReadOnly, for: self)
+      // 三指撤销要画布先拿到焦点
+      canvasView.becomeFirstResponder()
     }
+  }
+
+  public func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
+    if UIPencilInteraction.preferredTapAction != .ignore { onPencilTap([:]) }
   }
 
   public override func layoutSubviews() {
@@ -762,8 +734,13 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
       let startX = max(0, (contentSize.width - bounds.width) * 0.5)
       let startY = max(0, (contentSize.height - bounds.height) * 0.5)
       canvasView.contentOffset = CGPoint(x: startX, y: startY)
+      if let rect = pendingRect {
+        pendingRect = nil
+        show(rect, animated: false)
+      }
     }
     syncContentLayers()
+    updateScrollIndicators()
   }
 
   /// Keep viewport-sized dotGridView, readOnlyCanvasView and elementLayer aligned with PKCanvasView's zoomScale and content origin.
@@ -820,7 +797,8 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
     return unionRect
   }
 
-  private func updateScrollIndicators(reveal: Bool) {
+  /// 右边和底下两根细条常显，全在眼前时不画
+  private func updateScrollIndicators() {
     guard !nextFixedLocalCanvas, bounds.width > 40, bounds.height > 40 else {
       hScrollIndicator.alpha = 0
       vScrollIndicator.alpha = 0
@@ -843,7 +821,7 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
     let hRange = max(0, unionRect.width - visibleRect.width)
     let hProgress = hRange > 1 ? min(1, max(0, (visibleRect.minX - unionRect.minX) / hRange)) : 0
     let thumbX = inset + (trackW - thumbW) * hProgress
-    hScrollIndicator.frame = CGRect(x: thumbX, y: bounds.height - 10, width: thumbW, height: 5)
+    hScrollIndicator.frame = CGRect(x: thumbX, y: bounds.height - 10, width: thumbW, height: 4)
 
     let trackH = max(minThumb, bounds.height - inset * 2 - 12)
     let vRatio = min(1, max(0, visibleRect.height / max(visibleRect.height, unionRect.height)))
@@ -851,23 +829,10 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
     let vRange = max(0, unionRect.height - visibleRect.height)
     let vProgress = vRange > 1 ? min(1, max(0, (visibleRect.minY - unionRect.minY) / vRange)) : 0
     let thumbY = inset + (trackH - thumbH) * vProgress
-    vScrollIndicator.frame = CGRect(x: bounds.width - 10, y: thumbY, width: 5, height: thumbH)
+    vScrollIndicator.frame = CGRect(x: bounds.width - 10, y: thumbY, width: 4, height: thumbH)
 
-    if reveal {
-      hideScrollbarsWorkItem?.cancel()
-      UIView.animate(withDuration: 0.14) {
-        self.hScrollIndicator.alpha = 1
-        self.vScrollIndicator.alpha = 1
-      }
-      let workItem = DispatchWorkItem { [weak self] in
-        UIView.animate(withDuration: 0.28) {
-          self?.hScrollIndicator.alpha = 0
-          self?.vScrollIndicator.alpha = 0
-        }
-      }
-      hideScrollbarsWorkItem = workItem
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: workItem)
-    }
+    hScrollIndicator.alpha = hRange > 1 ? 1 : 0
+    vScrollIndicator.alpha = vRange > 1 ? 1 : 0
   }
 
   @objc private func handleBlankTap(_ recognizer: UITapGestureRecognizer) {
@@ -915,15 +880,19 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
       canvasView.contentSize = bounds.size
       canvasView.contentOffset = .zero
     } else {
-      backgroundColor = UIColor(red: 0.086, green: 0.114, blue: 0.102, alpha: 1.0)
-      canvasView.minimumZoomScale = 0.5
+      backgroundColor = LocalDmBoardLook.board
+      canvasView.minimumZoomScale = 0.2
       canvasView.maximumZoomScale = 3.0
       canvasView.isScrollEnabled = true
       canvasView.contentSize = contentSize
     }
     canvasView.drawingPolicy = nextAllowFingerDrawing ? .anyInput : .pencilOnly
     canvasView.isUserInteractionEnabled = !nextReadOnly
-    LocalDmBoardCanvasManager.shared.setToolPickerVisible(nextShowToolPicker && !nextReadOnly, for: self)
+    let tool = nextTool + nextPenColor
+    if tool != appliedTool {
+      appliedTool = tool
+      canvasView.tool = nextTool == "eraser" ? PKEraserTool(.vector) : PKInkingTool(.pen, color: LocalDmBoardLook.color(hex: nextPenColor), width: 3.5)
+    }
     applyElements(json: nextElementsJson)
     if nextReadOnlyStrokesJson != lastReadOnlyStrokesJson {
       lastReadOnlyStrokesJson = nextReadOnlyStrokesJson
@@ -935,6 +904,7 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
       }
     }
     syncContentLayers()
+    updateScrollIndicators()
   }
 
   private func applyElements(json: String) {
@@ -948,7 +918,7 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
       elementViews.removeValue(forKey: id)
     }
     for item in items {
-      let frame = CGRect(x: item.x, y: item.y, width: max(80, item.width), height: max(48, item.height))
+      let frame = CGRect(origin: CGPoint(x: item.x, y: item.y), size: LocalDmBoardElementView.size(of: item))
       let view: LocalDmBoardElementView
       if let existing = elementViews[item.id] {
         view = existing
@@ -977,9 +947,6 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
         }
         view.onJumpSource = { [weak self] id in
           self?.onElementJumpSource(["id": id])
-        }
-        view.onDeleteRequested = { [weak self] id in
-          self?.onElementDeleteRequested(["id": id])
         }
         elementLayer.addSubview(view)
         elementViews[item.id] = view
@@ -1016,14 +983,14 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
   public func scrollViewDidScroll(_ scrollView: UIScrollView) {
     guard scrollView === canvasView else { return }
     syncContentLayers()
-    updateScrollIndicators(reveal: true)
+    updateScrollIndicators()
     emitViewportChanged()
   }
 
   public func scrollViewDidZoom(_ scrollView: UIScrollView) {
     guard scrollView === canvasView else { return }
     syncContentLayers()
-    updateScrollIndicators(reveal: true)
+    updateScrollIndicators()
     emitViewportChanged()
   }
 
@@ -1058,15 +1025,20 @@ public final class LocalDmBoardCanvasView: ExpoView, PKCanvasViewDelegate, UIGes
     isApplyingProgrammaticDrawing = false
   }
 
-  func scrollToPoint(x: Double, y: Double) {
-    let scale = max(canvasView.minimumZoomScale, min(canvasView.maximumZoomScale, canvasView.zoomScale))
-    let maxX = max(0, contentSize.width * scale - bounds.width)
-    let maxY = max(0, contentSize.height * scale - bounds.height)
+  /// 让这一块露在眼前：上面让开分段，下面让开工具条，最多放到原大
+  func show(_ rect: CGRect, animated: Bool = true) {
+    guard didCenterInitialViewport else {
+      pendingRect = rect
+      return
+    }
+    let room = CGRect(x: 40, y: 84, width: max(1, bounds.width - 80), height: max(1, bounds.height - 188))
+    let scale = max(canvasView.minimumZoomScale, min(1, room.width / max(1, rect.width), room.height / max(1, rect.height)))
+    canvasView.setZoomScale(scale, animated: false)
     let target = CGPoint(
-      x: max(0, min(maxX, CGFloat(x) * scale - bounds.width * 0.35)),
-      y: max(0, min(maxY, CGFloat(y) * scale - bounds.height * 0.35))
+      x: min(max(0, contentSize.width * scale - bounds.width), max(0, rect.midX * scale - room.midX)),
+      y: min(max(0, contentSize.height * scale - bounds.height), max(0, rect.midY * scale - room.midY))
     )
-    canvasView.setContentOffset(target, animated: true)
+    canvasView.setContentOffset(target, animated: animated)
   }
 }
 
@@ -1102,22 +1074,15 @@ public class LocalDmBoardCanvasModule: Module {
       }
     }
 
-    AsyncFunction("setToolPickerVisible") { (instanceId: String?, visible: Bool) in
-      DispatchQueue.main.async {
-        guard let view = LocalDmBoardCanvasManager.shared.view(for: instanceId) else { return }
-        LocalDmBoardCanvasManager.shared.setToolPickerVisible(visible, for: view)
-      }
-    }
-
     AsyncFunction("clearCanvas") { (instanceId: String?) in
       DispatchQueue.main.async {
         LocalDmBoardCanvasManager.shared.view(for: instanceId)?.clearCanvasDrawing()
       }
     }
 
-    AsyncFunction("scrollToPoint") { (instanceId: String?, x: Double, y: Double) in
+    AsyncFunction("showRect") { (instanceId: String?, x: Double, y: Double, width: Double, height: Double) in
       DispatchQueue.main.async {
-        LocalDmBoardCanvasManager.shared.view(for: instanceId)?.scrollToPoint(x: x, y: y)
+        LocalDmBoardCanvasManager.shared.view(for: instanceId)?.show(CGRect(x: x, y: y, width: width, height: height))
       }
     }
 
@@ -1128,7 +1093,7 @@ public class LocalDmBoardCanvasModule: Module {
         "onElementMoved",
         "onElementSelected",
         "onElementJumpSource",
-        "onElementDeleteRequested",
+        "onPencilTap",
         "onElementLongPress",
         "onBlankLongPress",
         "onBlankTap",
@@ -1138,7 +1103,8 @@ public class LocalDmBoardCanvasModule: Module {
 
       Prop("instanceId") { (view: LocalDmBoardCanvasView, v: String?) in view.nextInstanceId = v ?? "personal" }
       Prop("allowFingerDrawing") { (view: LocalDmBoardCanvasView, v: Bool?) in view.nextAllowFingerDrawing = v ?? false }
-      Prop("showToolPicker") { (view: LocalDmBoardCanvasView, v: Bool?) in view.nextShowToolPicker = v ?? false }
+      Prop("tool") { (view: LocalDmBoardCanvasView, v: String?) in view.nextTool = v ?? "pen" }
+      Prop("penColor") { (view: LocalDmBoardCanvasView, v: String?) in view.nextPenColor = v ?? "#f4f1e6" }
       Prop("readOnly") { (view: LocalDmBoardCanvasView, v: Bool?) in view.nextReadOnly = v ?? false }
       Prop("fixedLocalCanvas") { (view: LocalDmBoardCanvasView, v: Bool?) in view.nextFixedLocalCanvas = v ?? false }
       Prop("elementsJson") { (view: LocalDmBoardCanvasView, v: String?) in view.nextElementsJson = v ?? "[]" }

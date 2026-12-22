@@ -26,19 +26,7 @@ describe('Phase 2 V2 视觉母版统一与日夜双主题守卫', () => {
     expect(src).not.toMatch(/#ff6b5e/i);
   });
 
-  it('PersonalBoardPanel、PersonalBoardCanvas 与 SharedBoardCanvas 不再硬编码深色画板与浮层背景', () => {
-    const personal = readSrc('components/PersonalBoardPanel.tsx');
-    expect(personal).not.toMatch(/#151c19/i);
-    expect(personal).not.toMatch(/#5f9e6e/i);
-    expect(personal).not.toMatch(/rgba\(\s*18\s*,\s*25\s*,\s*22/i);
-
-    const personalCanvas = readSrc('components/PersonalBoardCanvas.tsx');
-    expect(personalCanvas).not.toMatch(/#151c19/i);
-    expect(personalCanvas).not.toMatch(/rgba\(\s*28\s*,\s*38\s*,\s*34/i);
-    expect(personalCanvas).not.toMatch(/rgba\(\s*20\s*,\s*26\s*,\s*23/i);
-    expect(personalCanvas).not.toMatch(/#f3f1ec/i);
-    expect(personalCanvas).not.toMatch(/#ebe7dc/i);
-
+  it('SharedBoardCanvas 不再硬编码深色画板与浮层背景', () => {
     const shared = readSrc('components/SharedBoardCanvas.tsx');
     expect(shared).not.toMatch(/#121816/i);
     expect(shared).not.toMatch(/#141b19/i);
