@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0684",
+  "claims": [
+    {
+      "statement": "第三版读本缩放回调（onZoom）与流程手册/真相只读切换接线，移除旧分屏个人黑板与旧三页舞台，待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/screens/ReaderPort.tsx",
+        "apps/tablet-rn/src/screens/ReaderScreen.tsx",
+        "apps/tablet-rn/__tests__/v3ReaderWiring.test.tsx"
+      ],
+      "commit": "cec6d194a62941ec7524de90af6e44cbf32dfb5a",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

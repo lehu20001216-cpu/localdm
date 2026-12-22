@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0709",
+  "claims": [
+    {
+      "statement": "新增并迁移第三版读本与设置接线单元测试（v3ReaderWiring.test.tsx 及 25 个存量测试文件迁移，删除 4 个旧 ReaderView 专属测试），全量 328 套件通过，待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/__tests__/v3ReaderWiring.test.tsx"
+      ],
+      "commit": "cec6d194a62941ec7524de90af6e44cbf32dfb5a",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

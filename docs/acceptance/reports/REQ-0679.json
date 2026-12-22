@@ -1,0 +1,16 @@
+{
+  "requirement": "REQ-0679",
+  "claims": [
+    {
+      "statement": "第三版读本便签面板接线（notes 绑定 ReaderNotes，按角色与已拆封页过滤，支持新建/删除/跳回正文），待真机复核。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/screens/ReaderPort.tsx",
+        "apps/tablet-rn/__tests__/v3ReaderWiring.test.tsx"
+      ],
+      "commit": "cec6d194a62941ec7524de90af6e44cbf32dfb5a",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}
