@@ -15,6 +15,7 @@ import {
 } from './shelf-layout'
 import { Library } from './v3/Library'
 import type { Book, BookAction, LibraryProps } from './v3/Library'
+import { fitScreen } from './v3/kit'
 import { LibraryCoverPicker } from './LibraryCoverPicker'
 import { Dialog, DialogContent, DialogTitle } from './components/primitives/dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/primitives/tabs'
@@ -715,7 +716,21 @@ export function ProductionLibrary({
   const currentPhase = preview?.phases[flowIndex] ?? preview?.phases[0] ?? null
   const synopsisSources = introReview?.synopsisSources ?? []
 
+  const [topBarOffsetPx, setTopBarOffsetPx] = useState(() =>
+    typeof window === 'undefined' ? 64 : Math.ceil(64 * fitScreen(window.innerWidth, window.innerHeight).zoom),
+  )
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const update = () => {
+      const next = Math.ceil(64 * fitScreen(window.innerWidth, window.innerHeight).zoom)
+      setTopBarOffsetPx(prev => (prev === next ? prev : next))
+    }
+    window.addEventListener('resize', update)
+    return () => window.removeEventListener('resize', update)
+  }, [])
+
   return (
+    <>
     <Library
       tone={v3Tone}
       top={resolvedTop}
@@ -732,12 +747,13 @@ export function ProductionLibrary({
       importing={Boolean(importing || openWizardPending)}
       error={libraryError}
       damaged={damagedCount}
-    >
+    />
       {!empty && selected && drawerOpen && (
         <div
           ref={drawerHostRef}
           id="dm-v2"
           className={'v2-pc-viewport open' + (lightTheme ? ' day' : '')}
+          style={{ position: 'fixed', inset: 0, zIndex: 40, pointerEvents: 'none' }}
         >
         <div
           className="v2-dt-backdrop"
@@ -745,12 +761,14 @@ export function ProductionLibrary({
           role="region"
           aria-label={`${selected.title} — 剧本详情`}
           data-testid="shelf-detail"
+          style={{ top: `${topBarOffsetPx}px`, pointerEvents: 'auto' }}
         >
             <div className="bd" aria-hidden="true" />
             <div className="v2-pc-stage">
               <Tabs
                 unstyled
                 className="dt"
+                style={{ paddingTop: 'var(--v2-space-4)' }}
                 value={view === 'source' ? '' : view}
                 onValueChange={next => { if (next) changeView(next as DrawerView) }}
               >
@@ -1124,7 +1142,7 @@ export function ProductionLibrary({
         </div>
         </div>
       )}
-    </Library>
+    </>
   )
 }
 
@@ -1479,6 +1497,7 @@ function SourcePages({
           showCloseButton={false}
           container={viewportEl}
           className="lb-backdrop"
+          style={{ pointerEvents: 'auto' }}
           aria-label={sourceCaption(selected)}
           aria-describedby={undefined}
           onClick={event => { if (event.target === event.currentTarget) close() }}
