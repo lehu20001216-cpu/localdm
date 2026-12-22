@@ -673,6 +673,7 @@ public sealed class PcWebViewWindow : Window
                         if (ServeBackdrop(e, environment, uri)) return;
                         if (ServeSeat(e, environment, uri.AbsolutePath)) return;
                         if (ServeCard(e, environment, uri.AbsolutePath)) return;
+                        if (ServeWizardImage(e, environment, uri)) return;
                         if (PcStaticAsset.Resolve(_assets, uri.AbsolutePath) is { } asset)
                         {
                             var readResult = PcStaticAsset.ReadAsset(asset);
@@ -913,6 +914,39 @@ public sealed class PcWebViewWindow : Window
             : "application/octet-stream";
         e.Response = environment.CreateWebResourceResponse(new MemoryStream(bytes, writable: false), 200, "OK",
             "Content-Type: " + type + "\r\nCache-Control: private, max-age=300, must-revalidate");
+        return true;
+    }
+
+    // 导入向导只读预览图：分组首页、正在识别页、手册依据页、角色海报、卡片整版与单卡、刚建好的封面。
+    // 只认 64 位十六进制令牌，不暴露本机磁盘路径。
+    private bool ServeWizardImage(CoreWebView2WebResourceRequestedEventArgs e, CoreWebView2Environment environment, Uri uri)
+    {
+        const string prefix = "/wizard-image/";
+        if (!uri.AbsolutePath.StartsWith(prefix, StringComparison.Ordinal)) return false;
+        if (e.ResourceContext != CoreWebView2WebResourceContext.Image || e.Request.Method != "GET" ||
+            uri.Query.Length != 0 || uri.Fragment.Length != 0)
+        {
+            Forbid(e, environment);
+            return true;
+        }
+
+        var token = uri.AbsolutePath[prefix.Length..];
+        var bytes = token.Length == 64 && token.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'))
+            ? _router?.WizardImage(token)
+            : null;
+        if (bytes is null)
+        {
+            e.Response = environment.CreateWebResourceResponse(null, 404, "Not Found",
+                "Content-Type: text/plain\r\nCache-Control: no-store");
+            return true;
+        }
+
+        var type = bytes.Length > 2 && bytes[0] == 0xFF && bytes[1] == 0xD8 ? "image/jpeg"
+            : bytes.Length > 8 && bytes[0] == 0x89 && bytes[1] == 0x50 ? "image/png"
+            : bytes.Length > 12 && bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[8] == 0x57 && bytes[9] == 0x45 ? "image/webp"
+            : "application/octet-stream";
+        e.Response = environment.CreateWebResourceResponse(new MemoryStream(bytes, writable: false), 200, "OK",
+            "Content-Type: " + type + "\r\nX-Content-Type-Options: nosniff\r\nCache-Control: private, max-age=300, must-revalidate");
         return true;
     }
 

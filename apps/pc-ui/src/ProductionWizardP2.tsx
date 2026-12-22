@@ -1,918 +1,1112 @@
-import { useEffect, useRef, useState } from 'react'
-import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react'
-import { Minus, Moon, Square, Sun, X } from 'lucide-react'
-import { V2Icon, toV2CnNum } from './components/V2Icon'
-import { HoldButton } from './components/ui'
-import { Dialog, DialogContent, DialogTitle } from './components/primitives/dialog'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Library } from './v3/Library'
+import type { Book, LibraryProps } from './v3/Library'
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from './components/primitives/dropdown-menu'
-type Theme = 'dark' | 'light'
-import { playUiSound } from './ui-sound'
+  CutStep,
+  FlowStep,
+  FolderStep,
+  GiveStep,
+  MatchSheet,
+  QuitSheet,
+  ReadStep,
+  Shelved,
+  SortStep,
+} from './v3/Import'
+import type { CutSheet, GiveCard, Phase, Rail, SortGroup } from './v3/Import'
+import type { Choice } from './v3/kit'
 import type { PcActionRequest, PcShellSnapshot, PcWizardEdit, PcWizardState } from './pc-shell-contract'
+import type { PcPackageKey, WebView2Adapter } from './webview2-adapter'
 import { usePendingActions } from './usePendingActions'
-import './styles/v2-import.css'
 
 type Run = (request: PcActionRequest) => Promise<boolean>
+
 const UNASSIGNED_ROLE = '（开局时选）'
-const WIZARD_STEPS = ['选文件夹', '分清材料', '提取文本', '核对流程', '完成导入']
-const categoryLabels = {
-  Role: '角色本', Material: '线索卡', Organizer: '流程手册', Truth: '真相', OpeningMaterial: '开本资料', Unconfirmed: '未归类', Ignore: '不进包',
-}
-type Kind = keyof typeof categoryLabels
+const DEFAULT_SORT_KINDS: readonly Choice[] = [
+  { id: 'Organizer', label: '组织者手册' },
+  { id: 'Truth', label: '真相手册' },
+  { id: 'Role', label: '角色本' },
+  { id: 'Material', label: '线索卡' },
+  { id: 'OpeningMaterial', label: '开本资料' },
+  { id: 'Ignore', label: '不进包' },
+]
+const DEFAULT_FLOW_KINDS: readonly Choice[] = [
+  { id: 'Read', label: '读本' },
+  { id: 'Talk', label: '讨论' },
+  { id: 'Search', label: '搜证' },
+  { id: 'Vote', label: '投票' },
+  { id: 'Reveal', label: '复盘' },
+]
+const NO_BOOKS: readonly Book[] = []
 
-// Legacy labels and current host enum values use separate names for the same columns.
-function materialKind(kind: string): Kind {
-  switch (kind) {
-    case 'Role': case 'Truth': case 'OpeningMaterial': case 'Ignore': return kind
-    case 'Material': case 'Clue': return 'Material'
-    case 'Organizer': case 'Handbook': return 'Organizer'
-    default: return 'Unconfirmed'
-  }
-}
-
-function extractionProgress(wizard: PcWizardState) {
-  const match = /(\d+)\s*\/\s*(?:共\s*)?(\d+)/.exec(wizard.progress)
-  const total = match ? Number(match[2]) : wizard.groups.reduce((n, group) => n + (group.kind === 'Ignore' || group.kind === 'OpeningMaterial' ? 0 : group.pageCount), 0)
-  const progress = match && total > 0 ? 100 * Number(match[1]) / total : Number(wizard.progress.match(/(\d+(?:\.\d+)?)\s*%/)?.[1] ?? 0)
-  const percent = Math.max(0, Math.min(100, Math.round(progress)))
-  return { percent, total, completed: match ? Math.min(Number(match[1]), total) : Math.round(total * percent / 100) }
-}
-
-function FlowTitleInput({
-  title,
-  index,
-  disabled,
-  onCommit,
-}: {
+export type WizardResumeTarget = Readonly<{
   title: string
-  index: number
-  disabled: boolean
-  onCommit: (nextTitle: string) => void
-}) {
-  const inputRef = useRef<HTMLInputElement>(null)
-  const focusedRef = useRef(false)
+  note?: string
+  key: PcPackageKey
+}>
 
-  useEffect(() => {
-    const input = inputRef.current
-    if (input && !focusedRef.current && input.value !== title) {
-      input.value = title
-    }
-  }, [title])
-
-  return (
-    <input
-      ref={inputRef}
-      className="t0"
-      aria-label={`环节${index + 1}标题`}
-      defaultValue={title}
-      disabled={disabled}
-      maxLength={256}
-      onFocus={() => {
-        focusedRef.current = true
-      }}
-      onBlur={event => {
-        focusedRef.current = false
-        if (!disabled && event.currentTarget.value !== title) {
-          onCommit(event.currentTarget.value)
-        }
-      }}
-      onKeyDown={event => {
-        if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
-          event.currentTarget.blur()
-        }
-      }}
-    />
-  )
-}
-
-function WizardTopbar({
-  theme,
-  busy,
-  cancelEnabled,
-  isPending,
-  showQr,
-  onNavigate,
-  onCancel,
-  onOpenQr,
-  onToggleTheme,
-  onWindowCommand,
-}: {
-  theme: Theme
-  busy: boolean
-  cancelEnabled: boolean
-  isPending: (key: string) => boolean
-  showQr: boolean
-  onNavigate: (page: 'library' | 'host' | 'settings') => void
-  onCancel: () => void
-  onOpenQr?: () => void
-  onToggleTheme: () => void
-  onWindowCommand: (command: 'window.minimize' | 'window.maximize' | 'window.close' | 'window.drag') => void
-}) {
-  const isInteractiveTarget = (target: EventTarget | null) =>
-    target instanceof Element && !!target.closest('button, input, select, textarea, [role="button"], .win')
-
-  const handleMouseDown = (event: ReactMouseEvent<HTMLElement>) => {
-    if (event.button !== 0 || event.detail > 1 || isInteractiveTarget(event.target)) return
-    onWindowCommand('window.drag')
-  }
-
-  const handleDoubleClick = (event: ReactMouseEvent<HTMLElement>) => {
-    if (isInteractiveTarget(event.target)) return
-    onWindowCommand('window.maximize')
-  }
-
-  return (
-    // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- Desktop window drag titlebar region
-    <header className="topbar" aria-label="应用工具栏" data-testid="wizard-topbar" onMouseDown={handleMouseDown} onDoubleClick={handleDoubleClick}>
-      <i className="logo" aria-hidden="true" />
-      <nav aria-label="主导航">
-        <button type="button" className="on" aria-current="page" disabled={busy || isPending('nav.library')} aria-busy={isPending('nav.library') || undefined} onClick={() => onNavigate('library')}>剧本库</button>
-        <button type="button" disabled={busy || isPending('nav.host')} aria-busy={isPending('nav.host') || undefined} onClick={() => onNavigate('host')}>主持</button>
-        <button type="button" disabled={busy || isPending('nav.settings')} aria-busy={isPending('nav.settings') || undefined} onClick={() => onNavigate('settings')}>设置</button>
-      </nav>
-      <span className="ctr" />
-      <button className="pill p2-top-action" type="button" disabled={!cancelEnabled || isPending('wizard.cancel')} aria-busy={isPending('wizard.cancel') || undefined} onClick={onCancel}>取消导入</button>
-      {showQr && onOpenQr && (
-        <button className="pill p2-top-action" type="button" aria-label="平板扫码" onClick={onOpenQr}>平板扫码</button>
-      )}
-      <button className="pill p2-top-action" type="button" aria-label={theme === 'dark' ? '切换到日间主题' : '切换到夜间主题'} onClick={onToggleTheme}>
-        {theme === 'dark' ? <Sun size={14} strokeWidth={1.6} /> : <Moon size={14} strokeWidth={1.6} />}
-      </button>
-      <span className="win">
-        <button type="button" aria-label="最小化" onClick={() => onWindowCommand('window.minimize')}><Minus size={13} /></button>
-        <button type="button" aria-label="最大化或还原" onClick={() => onWindowCommand('window.maximize')}><Square size={11} /></button>
-        <button type="button" className="window-close" aria-label="关闭" onClick={() => onWindowCommand('window.close')}><X size={14} /></button>
-      </span>
-    </header>
-  )
-}
-
-type WizardProps = {
+export type WizardProps = {
   state: PcShellSnapshot
   run: Run
+  adapter?: WebView2Adapter
+  top?: LibraryProps['top']
+  lightTheme?: boolean
+  resume?: WizardResumeTarget | null
+  onBackground?: () => void
+  onLook?: (bookKey: PcPackageKey | null) => void
+  onShelf?: () => void
+  onOpenSettings?: () => void
   onOpenQr?: () => void
   initialDonePane?: 'layout' | 'assign'
   sharedHeader?: boolean
 }
 
+function parseExtractionProgress(wizard: PcWizardState): { done: number; total: number } {
+  if (typeof wizard.donePages === 'number' && typeof wizard.totalPages === 'number') {
+    return {
+      done: Math.max(0, wizard.donePages),
+      total: Math.max(0, wizard.totalPages),
+    }
+  }
+  const slashMatch = /(\d+)\s*\/\s*(?:共\s*)?(\d+)/.exec(wizard.progress)
+  if (slashMatch) {
+    return {
+      done: Math.max(0, Number(slashMatch[1])),
+      total: Math.max(0, Number(slashMatch[2])),
+    }
+  }
+  const groupTotal = wizard.groups.reduce(
+    (sum, group) => sum + (group.kind === 'Ignore' || group.kind === 'OpeningMaterial' ? 0 : group.pageCount),
+    0,
+  )
+  const pctMatch = /(\d+(?:\.\d+)?)\s*%/.exec(wizard.progress)
+  if (pctMatch && groupTotal > 0) {
+    const pct = Math.max(0, Math.min(100, Number(pctMatch[1])))
+    return { done: Math.round((groupTotal * pct) / 100), total: groupTotal }
+  }
+  return { done: 0, total: groupTotal }
+}
+
+function isErrorStatus(text: string): boolean {
+  return /(?:失败|出错|未通过|被拦|停下|找不到|无效|超过|拒绝)/.test(text)
+}
+
+function resolveFlowKindId(rawKind: string, options?: readonly { value: string; label: string }[]): string {
+  if (!options || options.length === 0) return rawKind
+  const byValue = options.find(opt => opt.value === rawKind)
+  if (byValue) return byValue.value
+  const byLabel = options.find(opt => opt.label === rawKind)
+  return byLabel ? byLabel.value : rawKind
+}
+
 export function ProductionWizardP2(props: WizardProps) {
   const wizard = props.state.wizard
   if (!wizard) return <p role="alert" className="production-error">导入服务未连接。</p>
-  return <WizardBody {...props} wizard={wizard} />
+  return <WizardV3Body {...props} wizard={wizard} />
 }
 
-// Original final PC design: wizard(), markup of the five steps, actions supplied by the production bridge.
-function WizardBody({ state, wizard, run, onOpenQr, initialDonePane = 'layout', sharedHeader = false }: WizardProps & { wizard: PcWizardState }) {
-  const [openGroup, setOpenGroup] = useState<number | null>(null)
-  const [flowIndex, setFlowIndex] = useState(0)
-  const [evidenceExpanded, setEvidenceExpanded] = useState(false)
-  const [donePane, setDonePane] = useState(initialDonePane)
+type ActiveSheet = 'posters' | 'bgm' | 'layers' | 'redraft' | 'blank' | null
+type DoneStage = 'cut' | 'give' | 'shelved'
+
+function WizardV3Body({
+  state,
+  wizard,
+  run,
+  adapter,
+  top,
+  lightTheme,
+  resume,
+  onBackground,
+  onLook,
+  onShelf,
+  onOpenSettings,
+  onOpenQr,
+  initialDonePane = 'layout',
+}: WizardProps & { wizard: PcWizardState }) {
+  const { isPending, runLocked } = usePendingActions()
+  const [localError, setLocalError] = useState('')
+  const [sheetError, setSheetError] = useState('')
+  const [quitOpen, setQuitOpen] = useState(false)
+  const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null)
+  const [activePhaseId, setActivePhaseId] = useState<string | null>(null)
+  const [doneStage, setDoneStage] = useState<DoneStage>(initialDonePane === 'assign' ? 'give' : 'cut')
   const [groupIndex, setGroupIndex] = useState(0)
   const [sheetIndex, setSheetIndex] = useState(0)
-  const [selectedCard, setSelectedCard] = useState<string | null>(null)
-  const [finishing, setFinishing] = useState(false)
-  const [copiedPreflight, setCopiedPreflight] = useState(false)
-  const [assignmentTarget, setAssignmentTarget] = useState<string | null>(null)
-  const { isPending, runLocked, fireLocked } = usePendingActions()
-  const groupButtons = useRef(new Map<number, HTMLButtonElement>())
-  const pendingFocusGroup = useRef<number | null>(null)
-  const stage = useRef<HTMLDivElement>(null)
-  const evidenceButton = useRef<HTMLButtonElement>(null)
-  const assignmentButton = useRef<HTMLButtonElement | null>(null)
-  const edit = (operation: PcWizardEdit['operation'], value: string, row = 0, column = 0, cell = 0) =>
-    runLocked(`wizard.edit:${operation}`, () => run({ command: 'wizard.edit', payload: { operation, value, row, column, cell } }))
-      .then(ok => Boolean(ok), () => false)
-  const command = (name: 'wizard.cancel' | 'wizard.next' | 'wizard.back' | 'wizard.finish' | 'wizard.save-cards' | 'wizard.choose-folder' | 'wizard.add-step' | 'wizard.redraft' | 'wizard.confirm-public' | 'wizard.build') =>
-    runLocked(name, () => run({ command: name, payload: {} }))
-      .then(ok => Boolean(ok), () => false)
+  const [batchBusy, setBatchBusy] = useState(false)
+
+  const step = wizard.step
+  const isFolder = step === 'Folder'
+  const isGroups = step === 'Groups'
+  const isExtracting = step === 'Extracting' || step === 'Extract'
+  const isFlow = step === 'Flow'
+  const isDone = step === 'Done'
+  const cardGroups = useMemo(() => wizard.cards ?? [], [wizard.cards])
+  const hasCards = cardGroups.length > 0
+
+  useEffect(() => {
+    setLocalError('')
+    setSheetError('')
+    setActiveSheet(null)
+    setQuitOpen(false)
+    setGroupIndex(0)
+    setSheetIndex(0)
+    if (step === 'Done') {
+      if (!hasCards) {
+        setDoneStage('shelved')
+      } else {
+        setDoneStage(initialDonePane === 'assign' ? 'give' : 'cut')
+      }
+    }
+  }, [step, hasCards, initialDonePane])
+
+  useEffect(() => {
+    if (!isFlow) {
+      setActivePhaseId(null)
+      return
+    }
+    if (wizard.flow.length === 0) {
+      setActivePhaseId(null)
+      return
+    }
+    setActivePhaseId(prev => {
+      if (prev !== null) {
+        const idx = Number(prev)
+        if (Number.isInteger(idx) && idx >= 0 && idx < wizard.flow.length) return prev
+      }
+      const firstDoubt = wizard.flow.findIndex(f => f.conditionsRemoved || !f.editable)
+      return String(firstDoubt >= 0 ? firstDoubt : 0)
+    })
+  }, [isFlow, wizard.flow])
+
+  const edit = useCallback(
+    async (operation: PcWizardEdit['operation'], value: string, row = 0, column = 0, cell = 0) => {
+      setLocalError('')
+      const ok = await runLocked(`wizard.edit:${operation}:${row}:${column}:${cell}`, () =>
+        run({ command: 'wizard.edit', payload: { operation, value, row, column, cell } }),
+      ).then(res => Boolean(res), () => false)
+      return ok
+    },
+    [run, runLocked],
+  )
+
+  const command = useCallback(
+    async (
+      name:
+        | 'wizard.cancel'
+        | 'wizard.next'
+        | 'wizard.back'
+        | 'wizard.finish'
+        | 'wizard.save-cards'
+        | 'wizard.choose-folder'
+        | 'wizard.add-step'
+        | 'wizard.redraft'
+        | 'wizard.confirm-public'
+        | 'wizard.build'
+        | 'settings.check-diagnostics',
+    ) => {
+      setLocalError('')
+      return runLocked(name, () => run({ command: name, payload: {} })).then(res => Boolean(res), () => false)
+    },
+    [run, runLocked],
+  )
+
   const action = (name: string) => wizard.actions.find(item => item.command === name)
   const nextAction = action('wizard.next')
   const backAction = action('wizard.back')
+  const buildAction = action('wizard.build')
+  const saveCardsAction = action('wizard.save-cards')
   const finishAction = action('wizard.finish')
-  const saveAction = action('wizard.save-cards')
   const confirmAction = action('wizard.confirm-public')
   const addAction = action('wizard.add-step')
   const redraftAction = action('wizard.redraft')
-  const busy = wizard.busy || finishing
-  const theme: Theme = state.setup.lightTheme ? 'light' : 'dark'
 
-  useEffect(() => {
-    setOpenGroup(null)
-    setFlowIndex(0)
-    setEvidenceExpanded(false)
-    setDonePane(initialDonePane)
-    setGroupIndex(0)
-    setSheetIndex(0)
-    setSelectedCard(null)
-    setAssignmentTarget(null)
-    setFinishing(false)
-  }, [wizard.step, initialDonePane])
+  const busy = wizard.busy || batchBusy || isPending('wizard.next') || isPending('wizard.build') || isPending('wizard.save-cards') || isPending('wizard.finish')
+  const v3Tone: 'lit' | 'dim' = lightTheme === undefined
+    ? (state.setup.lightTheme === false ? 'dim' : 'lit')
+    : (lightTheme ? 'lit' : 'dim')
 
-  useEffect(() => {
-    if (pendingFocusGroup.current === null) return
-    const target = groupButtons.current.get(pendingFocusGroup.current)
-    if (target) {
-      pendingFocusGroup.current = null
-      target.focus()
-    }
-  }, [wizard.groups])
-
-  const { step, groups, flow } = wizard
-  const folder = step === 'Folder'
-  const grouping = step === 'Groups'
-  const extracting = step === 'Extracting' || step === 'Extract'
-  const reviewing = step === 'Flow'
-  const done = step === 'Done'
-  const railStep = folder ? 0 : grouping ? 1 : extracting ? 2 : reviewing ? 3 : 4
-  const counts = extractionProgress(wizard)
-  const kinds: Kind[] = ['Role', 'Material', 'Organizer', 'Truth', 'OpeningMaterial', 'Unconfirmed']
-  if (groups.some(group => group.kind === 'Ignore')) kinds.push('Ignore')
-  const pending = groups.filter(group => materialKind(group.kind) === 'Unconfirmed').length
-  const phaseIndex = Math.max(0, Math.min(flowIndex, flow.length - 1))
-  const phase = flow[phaseIndex]
-  const evidence = phase?.materials?.length ? phase.materials : wizard.draftPages ?? []
-  const reference = evidence.find(page => page.checked) ?? evidence[0]
-  const cardGroups = wizard.cards ?? []
-  const gi = Math.max(0, Math.min(groupIndex, cardGroups.length - 1))
-  const activeGroup = cardGroups[gi]
-  const si = Math.max(0, Math.min(sheetIndex, (activeGroup?.sheets.length ?? 0) - 1))
-  const sheet = activeGroup?.sheets[si]
-  const rows = sheet?.rows ?? 1
-  const columns = sheet?.columns ?? 1
-  const scale = Math.min(1, 700 / (150 * columns), 520 / (210 * rows))
-  const cards = cardGroups.flatMap((group, g) => group.requiresGrant ? group.sheets.flatMap((item, s) =>
-    item.cells.map((card, c) => ({ ...card, g, s, c, key: `${g}:${s}:${c}`, roles: group.roles })).filter(card => card.present)) : [])
-  const slots = (activeGroup?.roles ?? []).filter(role => role && role !== UNASSIGNED_ROLE)
-  const assigned = cards.filter(card => card.g === gi)
-  const chosen = cards.find(card => card.key === selectedCard)
-  const remaining = cards.filter(card => !card.recipient || card.recipient === UNASSIGNED_ROLE).length
-  const assigning = done && donePane === 'assign' && cards.length > 0
-  const layout = done && !assigning && !!sheet
-  const sceneNumber = folder ? 1 : grouping ? 2 : extracting ? 0 : reviewing ? 3 : assigning ? 5 : 4
-  const hasBlank = reviewing && wizard.hasBlankFiles
-  const statusText = wizard.status.trim()
-  const readinessText = wizard.readiness.trim()
-  const blocked = !wizard.busy && !nextAction?.enabled
-
-  const extractionDoneRef = useRef(false)
-  useEffect(() => {
-    if (!extracting) {
-      extractionDoneRef.current = false
-      return
-    }
-    if (counts.percent >= 100 && !extractionDoneRef.current) {
-      extractionDoneRef.current = true
-      playUiSound('done')
-    }
-  }, [extracting, counts.percent])
-
-  const [preflightCopyError, setPreflightCopyError] = useState('')
-  const [importActionTip, setImportActionTip] = useState('')
-  const [tracklistOcrDraft, setTracklistOcrDraft] = useState(wizard.bgmReview?.tracklistOcrText ?? '')
-  const [usageOcrDraft, setUsageOcrDraft] = useState(wizard.bgmReview?.usageOcrText ?? '')
-  const [bgmOcrError, setBgmOcrError] = useState('')
-
-  useEffect(() => {
-    setTracklistOcrDraft(wizard.bgmReview?.tracklistOcrText ?? '')
-  }, [wizard.bgmReview?.tracklistOcrText])
-
-  useEffect(() => {
-    setUsageOcrDraft(wizard.bgmReview?.usageOcrText ?? '')
-  }, [wizard.bgmReview?.usageOcrText])
-
-  async function finishImport() {
-    if (busy) return
-    if (!finishAction?.enabled && !saveAction?.enabled) {
-      setImportActionTip('当前无可执行的导入操作，请先完成必要步骤。')
-      return
-    }
-    setImportActionTip('')
-    setFinishing(true)
-    try {
-      if (finishAction?.enabled) {
-        await command('wizard.finish')
-      } else if (saveAction?.enabled) {
-        await command('wizard.save-cards')
-      }
-    } finally {
-      setFinishing(false)
-    }
-  }
-
-  async function movePhase(from: number, to: number) {
-    if (busy || to < 0 || to >= flow.length || from < 0 || from >= flow.length || from === to) return
-    await runLocked('wizard.edit:flow-move', async () => {
-      const dir = to > from ? 1 : -1
-      for (let i = from; i !== to; i += dir) {
-        const ok = await run({ command: 'wizard.edit', payload: { operation: 'flow-move', value: dir > 0 ? 'down' : 'up', row: i, column: 0, cell: 0 } })
-        if (!ok) return
-        setFlowIndex(i + dir)
-      }
-      playUiSound('land')
-    }).catch(() => {})
-  }
-
-  async function assign(card: typeof cards[number], role: string) {
-    if (!card.roles.includes(role) || busy) return
-    if (await edit('card-recipient', role, card.g, card.s, card.c)) {
-      setSelectedCard(null)
-      setAssignmentTarget(null)
-      assignmentButton.current?.focus()
-      playUiSound('land')
-    }
-  }
-
-
-  const evidenceControls = (
-    <>
-      {(wizard.draftPages?.length ?? 0) > 0 && <fieldset disabled={busy}>
-        <legend>起草引用页</legend>
-        {wizard.draftPages?.map((page, i) => <label key={i}>
-          <input type="checkbox" checked={page.checked} onChange={() => void edit('draft-page', String(!page.checked), i)} /> {page.label}
-        </label>)}
-      </fieldset>}
-      {(phase?.materials?.length ?? 0) > 0 && <fieldset disabled={busy}>
-        <legend>本环材料</legend>
-        {phase.materials?.map((material, i) => <label key={i}>
-          <input type="checkbox" checked={material.checked} onChange={() => void edit('flow-material', String(!material.checked), phaseIndex, i)} /> {material.label}
-        </label>)}
-      </fieldset>}
-      {(wizard.layers?.length ?? 0) > 0 && <fieldset disabled={busy}>
-        <legend>分层审核</legend>
-        {wizard.layers?.map((page, i) => <div key={i} role="group" aria-label={page.label}>
-          <span>{page.label}</span>
-          {page.options.map(option => <button key={option} type="button" className={page.value === option ? 'tx on' : 'tx'} aria-pressed={page.value === option} onClick={() => void edit('layer', option, i)}>{option}</button>)}
-        </div>)}
-      </fieldset>}
-    </>
+  const resolvedTop: LibraryProps['top'] = useMemo(
+    () =>
+      top ?? {
+        onPage: page => {
+          void run({ command: page === 'settings' ? 'nav.settings' : 'nav.library', payload: {} })
+        },
+        onTablets: () => {
+          if (onOpenQr) onOpenQr()
+          else void run({ command: 'tablet.toggle', payload: {} })
+        },
+        onLight: () => {
+          void run({ command: 'settings.theme', payload: { lightTheme: !state.setup.lightTheme } })
+        },
+        onWindow: winCmd => {
+          void run({ command: winCmd, payload: {} })
+        },
+      },
+    [top, run, onOpenQr, state.setup.lightTheme],
   )
 
-  return (
-    <div ref={stage} className="sc on import-screen">
-      <div className="bd" aria-hidden="true" />
-      {!sharedHeader && <WizardTopbar
-        theme={theme}
+  const railNotes = useMemo(() => {
+    const totalGroupPages = wizard.groups.reduce((sum, g) => sum + g.pageCount, 0)
+    const folderNote = wizard.folderSelected ? (wizard.title || '已选目录') : undefined
+    const sortNote = wizard.groups.length > 0 ? `${wizard.groups.length} 组` : undefined
+    const readNote = totalGroupPages > 0 ? `${totalGroupPages} 页` : undefined
+    const flowNote = wizard.flow.length > 0 ? `${wizard.flow.length} 环` : undefined
+    const cutNote = hasCards ? `${cardGroups.length} 组卡` : undefined
+    return [folderNote, sortNote, readNote, flowNote, cutNote] as const
+  }, [wizard.folderSelected, wizard.title, wizard.groups, wizard.flow.length, hasCards, cardGroups.length])
+
+  const handleRequestQuit = useCallback(() => {
+    if (isDone && doneStage === 'shelved') {
+      if (onShelf) onShelf()
+      else void command('wizard.cancel')
+      return
+    }
+    if (isFolder && !wizard.folderSelected) {
+      void command('wizard.cancel')
+      return
+    }
+    setQuitOpen(true)
+  }, [isDone, doneStage, onShelf, command, isFolder, wizard.folderSelected])
+
+  const handleConfirmQuit = useCallback(() => {
+    setQuitOpen(false)
+    void command('wizard.cancel')
+  }, [command])
+
+  // p16: 宿主原生拖放仅在通道可用时提供
+  const handleFolderDrop = useMemo(() => {
+    if (!adapter || typeof adapter.supportsHostDropObjects !== 'function' || !adapter.supportsHostDropObjects()) {
+      return undefined
+    }
+    return (data: DataTransfer) => {
+      const dropped = Array.from(data.files ?? [])
+      if (dropped.length === 0) return
+      setLocalError('')
+      void adapter.dropImportFolder(dropped).catch(() => {
+        setLocalError('拖放的文件夹无法读取，请改用「选文件夹」或「粘贴路径」。')
+      })
+    }
+  }, [adapter])
+
+  const handleFolderPath = useCallback(
+    async (rawPath: string) => {
+      const ok = await edit('folder-path', rawPath)
+      if (!ok) {
+        setLocalError('找不到这个文件夹，请核对路径后再试。')
+      }
+    },
+    [edit],
+  )
+
+  // p19: 跨多格顺序连发 flow-move
+  const handleMovePhase = useCallback(
+    async (id: string, to: number) => {
+      const from = Number(id)
+      if (!Number.isInteger(from) || from === to || from < 0 || to < 0 || from >= wizard.flow.length || to >= wizard.flow.length) {
+        return
+      }
+      const stepDir = to > from ? 1 : -1
+      const direction = stepDir > 0 ? 'down' : 'up'
+      const steps = Math.abs(to - from)
+      setBatchBusy(true)
+      setLocalError('')
+      try {
+        for (let k = 0; k < steps; k += 1) {
+          const currentRow = from + k * stepDir
+          const ok = await edit('flow-move', direction, currentRow)
+          if (!ok) {
+            setLocalError('调整环节顺序未完成，请重试。')
+            return
+          }
+        }
+        setActivePhaseId(String(to))
+      } finally {
+        setBatchBusy(false)
+      }
+    },
+    [edit, wizard.flow.length],
+  )
+
+  const gi = Math.max(0, Math.min(groupIndex, Math.max(0, cardGroups.length - 1)))
+  const activeCardGroup = cardGroups[gi]
+  const si = Math.max(0, Math.min(sheetIndex, Math.max(0, (activeCardGroup?.sheets.length ?? 1) - 1)))
+  const activeCardSheet = activeCardGroup?.sheets[si]
+
+  // p20: 「对，全部这样切」批量套用，中途失败立刻停止并报告停在哪一组
+  const handleApplyCutToAll = useCallback(async () => {
+    if (!activeCardGroup || !activeCardSheet) {
+      setDoneStage('give')
+      return
+    }
+    setBatchBusy(true)
+    setLocalError('')
+    try {
+      for (let gIdx = 0; gIdx < cardGroups.length; gIdx += 1) {
+        const targetGroup = cardGroups[gIdx]
+        if (gIdx !== gi && targetGroup.flipped !== activeCardGroup.flipped) {
+          const ok = await edit('card-flip', String(activeCardGroup.flipped), gIdx, 0, 0)
+          if (!ok) {
+            setLocalError(`套用到「${targetGroup.name}」翻面设置失败，已停在这一组。`)
+            setGroupIndex(gIdx)
+            setSheetIndex(0)
+            return
+          }
+        }
+        for (let sIdx = 0; sIdx < targetGroup.sheets.length; sIdx += 1) {
+          if (gIdx === gi && sIdx === si) continue
+          const targetSheet = targetGroup.sheets[sIdx]
+          if (targetSheet.rows !== activeCardSheet.rows) {
+            const ok = await edit('card-rows', String(activeCardSheet.rows), gIdx, sIdx, 0)
+            if (!ok) {
+              setLocalError(`套用到「${targetGroup.name}」第 ${sIdx + 1} 版行数失败，已停在这一组。`)
+              setGroupIndex(gIdx)
+              setSheetIndex(sIdx)
+              return
+            }
+          }
+          if (targetSheet.columns !== activeCardSheet.columns) {
+            const ok = await edit('card-columns', String(activeCardSheet.columns), gIdx, sIdx, 0)
+            if (!ok) {
+              setLocalError(`套用到「${targetGroup.name}」第 ${sIdx + 1} 版列数失败，已停在这一组。`)
+              setGroupIndex(gIdx)
+              setSheetIndex(sIdx)
+              return
+            }
+          }
+          if (targetSheet.hasFace && activeCardSheet.hasFace && targetSheet.mirrored !== activeCardSheet.mirrored) {
+            const ok = await edit('card-mirror', String(activeCardSheet.mirrored), gIdx, sIdx, 0)
+            if (!ok) {
+              setLocalError(`套用到「${targetGroup.name}」第 ${sIdx + 1} 版镜像设置失败，已停在这一组。`)
+              setGroupIndex(gIdx)
+              setSheetIndex(sIdx)
+              return
+            }
+          }
+        }
+      }
+      setDoneStage('give')
+    } finally {
+      setBatchBusy(false)
+    }
+  }, [activeCardGroup, activeCardSheet, cardGroups, edit, gi, si])
+
+  // p21: 「收入书架」先保存卡片，失败则留在 p21，成功才进 p22
+  const handleSaveCardsAndShelve = useCallback(async () => {
+    setLocalError('')
+    if (!saveCardsAction?.enabled && !finishAction?.enabled) {
+      setLocalError(wizard.status || '当前还不能收入书架，请先完成必要核对。')
+      return
+    }
+    if (saveCardsAction?.enabled) {
+      const ok = await command('wizard.save-cards')
+      if (!ok) {
+        setLocalError(wizard.status || '保存卡片设置失败，请重试。')
+        return
+      }
+      setDoneStage('shelved')
+      return
+    }
+    const ok = await command('wizard.finish')
+    if (!ok) {
+      setLocalError(wizard.status || '完成导入失败，请重试。')
+    }
+  }, [command, finishAction?.enabled, saveCardsAction?.enabled, wizard.status])
+
+  const builtBookKey: PcPackageKey | null = useMemo(() => {
+    if (!wizard.builtBook) return null
+    return {
+      packageId: wizard.builtBook.packageId,
+      packageVersion: wizard.builtBook.packageVersion,
+      identity: wizard.builtBook.identity,
+    }
+  }, [wizard.builtBook])
+
+  const renderPage = () => {
+    // p16: 选文件夹
+    if (isFolder) {
+      const rail: Rail = {
+        notes: railNotes,
+        busy,
+        error: localError
+          ? { text: localError }
+          : isErrorStatus(wizard.status)
+            ? { text: wizard.status }
+            : undefined,
+      }
+      const lacking = wizard.preflight && wizard.preflight.status !== 'ok'
+        ? {
+            text: wizard.preflight.summary || wizard.preflight.detail || '读文字工具未就绪，请先检查配置。',
+            actions: [
+              {
+                label: '去设置',
+                onPress: () => {
+                  if (onOpenSettings) onOpenSettings()
+                  else void run({ command: 'nav.settings', payload: {} })
+                },
+              },
+              {
+                label: '重试',
+                onPress: () => {
+                  void command('settings.check-diagnostics')
+                },
+              },
+            ],
+          }
+        : undefined
+
+      return (
+        <FolderStep
+          rail={rail}
+          picked={
+            wizard.folderSelected
+              ? {
+                  name: wizard.title || '已选文件夹',
+                  note: !isErrorStatus(wizard.status) && wizard.status ? wizard.status : undefined,
+                }
+              : undefined
+          }
+          onChoose={() => {
+            void command('wizard.choose-folder')
+          }}
+          onDrop={handleFolderDrop}
+          onPath={path => {
+            void handleFolderPath(path)
+          }}
+          players={{
+            options: [4, 5, 6],
+            value: wizard.playerCount,
+            onPick: count => {
+              void edit('players', String(count))
+            },
+          }}
+          lacking={lacking}
+          resume={
+            resume
+              ? {
+                  title: resume.title,
+                  note: resume.note,
+                  onPress: () => {
+                    void run({ command: 'library.resume', payload: resume.key })
+                  },
+                }
+              : undefined
+          }
+          onNext={
+            nextAction?.enabled
+              ? () => {
+                  void command('wizard.next')
+                }
+              : undefined
+          }
+        />
+      )
+    }
+
+    // p17: 归类
+    if (isGroups) {
+      const rawOptions = wizard.groups[0]?.options
+      const kinds: readonly Choice[] = rawOptions && rawOptions.length > 0
+        ? rawOptions.filter(opt => opt.value !== 'Unconfirmed' && opt.value !== 'Unknown').map(opt => ({ id: opt.value, label: opt.label }))
+        : DEFAULT_SORT_KINDS
+      const groups: readonly SortGroup[] = wizard.groups.map((group, idx) => ({
+        id: String(idx),
+        name: group.name,
+        note: group.note ?? `${group.pageCount} 页`,
+        image: group.imageUrl,
+        kind: !group.kind || group.kind === 'Unconfirmed' || group.kind === 'Unknown' ? '' : group.kind,
+      }))
+      const rail: Rail = {
+        notes: railNotes,
+        busy,
+        onBack: backAction?.enabled ? () => { void command('wizard.back') } : undefined,
+        error: localError
+          ? { text: localError }
+          : isErrorStatus(wizard.status)
+            ? { text: wizard.status }
+            : undefined,
+      }
+      return (
+        <SortStep
+          rail={rail}
+          groups={groups}
+          kinds={kinds}
+          onKind={(id, kind) => {
+            void edit('group-kind', kind, Number(id))
+          }}
+          blank={
+            wizard.hasBlankFiles
+              ? {
+                  text: '已确认空白页或纯插图文件可跳过',
+                  ok: Boolean(wizard.blankFilesConfirmed),
+                  onToggle: ok => {
+                    void edit('blank-confirm', String(ok))
+                  },
+                }
+              : undefined
+          }
+          onNext={() => {
+            void command('wizard.next')
+          }}
+        />
+      )
+    }
+
+    // p18: 读文字
+    if (isExtracting) {
+      const { done, total } = parseExtractionProgress(wizard)
+      const previewPages = wizard.previewPages && wizard.previewPages.some(p => p.imageUrl)
+        ? wizard.previewPages.map(p => ({
+            id: p.id,
+            label: p.label,
+            image: p.imageUrl,
+            now: p.now,
+          }))
+        : undefined
+      const errText = localError
+        || (wizard.failedPagesText
+          ? `${wizard.status || '部分页面识别出错'}（${wizard.failedPagesText}）`
+          : isErrorStatus(wizard.status)
+            ? wizard.status
+            : '')
+      const rail: Rail = {
+        notes: railNotes,
+        busy: false,
+        error: errText
+          ? {
+              text: errText,
+              onRetry: () => {
+                void command('wizard.next')
+              },
+            }
+          : undefined,
+      }
+      return (
+        <ReadStep
+          rail={rail}
+          done={done}
+          total={total}
+          pages={previewPages}
+          onBackground={onBackground}
+          onStop={() => {
+            void command('wizard.cancel')
+          }}
+        />
+      )
+    }
+
+    // p19: 核对流程
+    if (isFlow) {
+      const rawFlowOptions = wizard.flow[0]?.options
+      const flowKinds: readonly Choice[] = rawFlowOptions && rawFlowOptions.length > 0
+        ? rawFlowOptions.map(opt => ({ id: opt.value, label: opt.label }))
+        : DEFAULT_FLOW_KINDS
+      const phases: readonly Phase[] = wizard.flow.map((f, idx) => ({
+        id: String(idx),
+        title: f.title,
+        kind: resolveFlowKindId(f.kind, f.options ?? rawFlowOptions),
+        hint: f.hint,
+        conditions: f.conditions ?? '',
+        doubt: f.conditionsRemoved
+          ? { text: '这一环的条件曾被删掉，请补写或修改一次以确认。' }
+          : !f.editable
+            ? { text: '这一环含剧透提示已被隐藏，请删掉后重新加一环。' }
+            : undefined,
+        locked: !f.editable,
+        materials: f.materials?.map(m => ({ label: m.label, on: m.checked })),
+        canDelete: f.canDelete ?? true,
+      }))
+
+      const extras: { label: string; note?: string; onOpen: () => void }[] = []
+      if (wizard.rolePosters && wizard.rolePosters.length > 0) {
+        const assigned = wizard.rolePosters.filter(p => Boolean(p.assignedRoleId)).length
+        extras.push({
+          label: '角色海报',
+          note: `已配 ${assigned}/${wizard.rolePosters.length}`,
+          onOpen: () => {
+            setSheetError('')
+            setActiveSheet('posters')
+          },
+        })
+      }
+      if (wizard.bgmReview) {
+        extras.push({
+          label: '背景音乐',
+          note: `${wizard.bgmReview.tracks.length} 首`,
+          onOpen: () => {
+            setSheetError('')
+            setActiveSheet('bgm')
+          },
+        })
+      }
+      if (wizard.layers && wizard.layers.length > 0) {
+        extras.push({
+          label: '公开材料审核',
+          note: wizard.publicLayerReviewConfirmed ? '已确认' : '待确认',
+          onOpen: () => {
+            setSheetError('')
+            setActiveSheet('layers')
+          },
+        })
+      }
+      if (wizard.hasBlankFiles) {
+        extras.push({
+          label: '空白文件确认',
+          note: wizard.blankFilesConfirmed ? '已确认' : '待确认',
+          onOpen: () => {
+            setSheetError('')
+            setActiveSheet('blank')
+          },
+        })
+      }
+
+      const activeIdx = activePhaseId !== null ? Number(activePhaseId) : 0
+      const activeFlow = wizard.flow[activeIdx] ?? wizard.flow[0]
+      const canRedraft = Boolean((wizard.draftPages && wizard.draftPages.length > 0) || redraftAction?.enabled)
+      const source = activeFlow
+        ? {
+            image: activeFlow.sourceImageUrl ?? null,
+            label: activeFlow.sourceRef || '手册依据页',
+            onRedraft: canRedraft
+              ? () => {
+                  setSheetError('')
+                  setActiveSheet('redraft')
+                }
+              : undefined,
+          }
+        : undefined
+
+      let blocked: string | undefined
+      if (!buildAction?.enabled) {
+        if (wizard.hasBlankFiles && !wizard.blankFilesConfirmed) {
+          blocked = '还有空白或纯插图文件未确认，请先在右侧「空白文件确认」里确认。'
+        } else if (wizard.layers && wizard.layers.length > 0 && !wizard.publicLayerReviewConfirmed) {
+          blocked = '公开材料还没确认，请先在右侧「公开材料审核」里确认。'
+        } else if (wizard.flow.some(f => !f.editable)) {
+          blocked = '还有带剧透的隐藏环节未处理，请删掉后重新加一环。'
+        } else if (wizard.flow.some(f => f.conditionsRemoved)) {
+          blocked = '有环节的条件曾被删掉，请补写或修改一次以确认。'
+        } else if (wizard.flow.some(f => f.materials && f.materials.length > 0 && resolveFlowKindId(f.kind, f.options) === 'Search' && !f.materials.some(m => m.checked))) {
+          blocked = '有搜证环节还没勾上要发的线索。'
+        } else if (wizard.status) {
+          blocked = wizard.status
+        }
+      }
+
+      const rail: Rail = {
+        notes: railNotes,
+        busy,
+        onBack: backAction?.enabled ? () => { void command('wizard.back') } : undefined,
+        error: localError
+          ? { text: localError }
+          : isErrorStatus(wizard.status)
+            ? { text: wizard.status }
+            : undefined,
+        extras: extras.length > 0 ? extras : undefined,
+      }
+
+      return (
+        <FlowStep
+          rail={rail}
+          phases={phases}
+          kinds={flowKinds}
+          at={activePhaseId}
+          onAt={setActivePhaseId}
+          onEdit={(id, field, value) => {
+            const opMap = {
+              title: 'flow-title',
+              kind: 'flow-kind',
+              hint: 'flow-hint',
+              conditions: 'flow-conditions',
+            } as const
+            void edit(opMap[field], value, Number(id))
+          }}
+          onMaterial={(id, index, on) => {
+            void edit('flow-material', String(on), Number(id), index)
+          }}
+          onMove={(id, to) => {
+            void handleMovePhase(id, to)
+          }}
+          onDelete={id => {
+            void edit('flow-delete', '', Number(id))
+          }}
+          onAdd={
+            addAction?.enabled
+              ? () => {
+                  void command('wizard.add-step')
+                }
+              : undefined
+          }
+          source={source}
+          blocked={blocked}
+          onNext={() => {
+            void command('wizard.build')
+          }}
+        />
+      )
+    }
+
+    // p20: 卡片裁切
+    if (isDone && hasCards && doneStage === 'cut' && activeCardGroup && activeCardSheet) {
+      const cutSheet: CutSheet = {
+        name: activeCardGroup.name,
+        image: activeCardSheet.imageUrl ?? null,
+        rows: activeCardSheet.rows,
+        columns: activeCardSheet.columns,
+        mirrored: activeCardSheet.mirrored,
+        flipped: activeCardGroup.flipped,
+        canMirror: activeCardSheet.hasFace,
+        cells: activeCardSheet.cells.map(c => ({ name: c.label, on: c.present })),
+      }
+      const cardCount = activeCardSheet.cells.filter(c => c.present).length
+      const rail: Rail = {
+        notes: railNotes,
+        busy,
+        error: localError
+          ? { text: localError }
+          : isErrorStatus(wizard.status)
+            ? { text: wizard.status }
+            : undefined,
+      }
+      return (
+        <CutStep
+          rail={rail}
+          sheet={cutSheet}
+          sheets={activeCardGroup.sheets.map(s => s.name)}
+          at={si}
+          onAt={setSheetIndex}
+          note={`本版 ${cardCount} 张卡，共 ${cardGroups.length} 组。点格子可标为空格。`}
+          onChange={change => {
+            if (typeof change.rows === 'number') void edit('card-rows', String(change.rows), gi, si, 0)
+            if (typeof change.columns === 'number') void edit('card-columns', String(change.columns), gi, si, 0)
+            if (typeof change.mirrored === 'boolean') void edit('card-mirror', String(change.mirrored), gi, si, 0)
+            if (typeof change.flipped === 'boolean') void edit('card-flip', String(change.flipped), gi, 0, 0)
+          }}
+          onCell={(index, on) => {
+            void edit('card-present', String(on), gi, si, index)
+          }}
+          onNextGroup={
+            gi < cardGroups.length - 1
+              ? () => {
+                  setGroupIndex(gi + 1)
+                  setSheetIndex(0)
+                }
+              : () => {
+                  setDoneStage('give')
+                }
+          }
+          onAll={() => {
+            void handleApplyCutToAll()
+          }}
+        />
+      )
+    }
+
+    // p21: 分给谁
+    if (isDone && hasCards && doneStage === 'give' && activeCardGroup) {
+      const giveCards: GiveCard[] = activeCardGroup.sheets.flatMap((s, sIdx) =>
+        s.cells
+          .map((c, cIdx) => ({
+            id: `${sIdx}:${cIdx}`,
+            name: `${s.name} ${c.label}`,
+            image: c.imageUrl ?? null,
+            present: c.present,
+            owner: !c.recipient || c.recipient === UNASSIGNED_ROLE ? null : c.recipient,
+          }))
+          .filter(c => c.present)
+          .map(({ id, name, image, owner }) => ({ id, name, image, owner })),
+      )
+      const people = (activeCardGroup.roles ?? [])
+        .filter(role => role && role !== UNASSIGNED_ROLE)
+        .map(role => ({ id: role, name: role, face: null as string | null }))
+      const rail: Rail = {
+        notes: railNotes,
+        busy,
+        onBack: () => setDoneStage('cut'),
+        error: localError
+          ? { text: localError }
+          : isErrorStatus(wizard.status)
+            ? { text: wizard.status }
+            : undefined,
+      }
+      return (
+        <GiveStep
+          rail={rail}
+          cards={giveCards}
+          people={people}
+          groups={cardGroups.map((g, idx) => ({ id: String(idx), label: g.name }))}
+          group={String(gi)}
+          onGroup={id => setGroupIndex(Number(id))}
+          own={activeCardGroup.requiresGrant}
+          onOwn={next => {
+            void edit('card-grant', String(next), gi)
+          }}
+          onGive={(cardId, person) => {
+            const [sIdxStr, cIdxStr] = cardId.split(':')
+            void edit('card-recipient', person ?? UNASSIGNED_ROLE, gi, Number(sIdxStr), Number(cIdxStr))
+          }}
+          onNext={() => {
+            void handleSaveCardsAndShelve()
+          }}
+        />
+      )
+    }
+
+    // p22: 收好了
+    const built = wizard.builtBook
+    const book: Book = built
+      ? {
+          id: built.packageId,
+          title: built.title,
+          players: built.playerCount,
+          cover: built.coverUrl,
+          tone: built.tone,
+        }
+      : {
+          id: wizard.title || 'built',
+          title: wizard.title || '新剧本',
+          players: wizard.playerCount,
+          cover: null,
+        }
+    const lacks: readonly string[] = built
+      ? built.lacks
+      : !finishAction?.enabled && wizard.readiness
+        ? [wizard.readiness]
+        : []
+    const canStart = (built ? built.canStart : Boolean(finishAction?.enabled)) && lacks.length === 0
+    const note = built?.note || wizard.readiness || `${book.players} 人本，已经放进书架。`
+
+    return (
+      <Shelved
+        book={book}
+        note={note}
+        lacks={lacks.length > 0 ? lacks : undefined}
         busy={busy}
-        cancelEnabled={Boolean(action('wizard.cancel')?.enabled)}
-        isPending={isPending}
-        showQr={Boolean(state.tablet?.running && state.tablet.qrCodeDataUrl)}
-        onNavigate={page => fireLocked(`nav.${page}`, () => run({ command: `nav.${page}`, payload: {} }))}
-        onCancel={() => void command('wizard.cancel')}
-        onOpenQr={onOpenQr}
-        onToggleTheme={() => void run({ command: 'settings.theme', payload: { lightTheme: theme !== 'light' } })}
-        onWindowCommand={cmd => void run({ command: cmd, payload: {} })}
-      />}
-      <div id={`p2s${sceneNumber}`} data-testid="p2-stage" className="wz">
-        {(folder || grouping || extracting || reviewing) && <h1 className="sr-only">导入剧本 · {WIZARD_STEPS[railStep]}</h1>}
-        <div className="stp" role="group" aria-label="导入步骤">{WIZARD_STEPS.map((name, i) =>
-          <span key={name} data-testid={i === railStep ? 'wizard-title' : undefined} aria-current={i === railStep ? 'step' : undefined} className={i === railStep ? 'on' : i < railStep ? 'p' : ''}>{name}</span>
-        )}</div>
-        {!extracting && (!folder || wizard.folderSelected) && <label className="nam">
-          <input key={wizard.title} defaultValue={wizard.title} readOnly={!folder} disabled={busy} aria-label="剧本名称" maxLength={256}
-            title={folder ? '剧本名称' : '请返回选文件夹步骤修改名称'}
-            onBlur={event => {
-              if (folder && event.target.value !== wizard.title) void edit('title', event.target.value)
-            }}
-            onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) event.currentTarget.blur() }}
-          />{toV2CnNum(wizard.playerCount)}人
-        </label>}
-        <div className="pn">
-          {folder && <>
-            <div className="wz-drop-col">
-              {wizard.preflight && wizard.preflight.status !== 'ok' && (
-                <section className="wz-preflight" role="region" aria-label="MinerU 隐私预检指引">
-                  <div className="wz-preflight-head">
-                    <strong>导入前需先完成文档识别组件准备</strong>
-                  </div>
-                  <p>{wizard.preflight.summary} — {wizard.preflight.detail}</p>
-                  <div className="wz-preflight-actions">
-                    <button
-                      type="button"
-                      className="tx"
-                      disabled={isPending('nav.settings')}
-                      aria-busy={isPending('nav.settings') || undefined}
-                      onClick={() => fireLocked('nav.settings', () => run({ command: 'nav.settings', payload: {} }))}
-                    >
-                      前往设置诊断
-                    </button>
-                    <button
-                      type="button"
-                      className="tx"
-                      disabled={isPending('settings.check-diagnostics')}
-                      aria-busy={isPending('settings.check-diagnostics') || undefined}
-                      onClick={() => fireLocked('settings.check-diagnostics', () => run({ command: 'settings.check-diagnostics', payload: {} }))}
-                    >
-                      重新检查
-                    </button>
-                  </div>
-                  {(wizard.preflight.errorCode || wizard.preflight.setupCommand) && (
-                    <details className="wz-preflight-details">
-                      <summary>查看技术详情与修复命令</summary>
-                      {wizard.preflight.errorCode && (
-                        <p className="wz-preflight-code">错误代码：{wizard.preflight.errorCode}</p>
-                      )}
-                      {wizard.preflight.setupCommand && (
-                        <div className="wz-preflight-cmd">
-                          <code>{wizard.preflight.setupCommand}</code>
-                          <button
-                            type="button"
-                            className="tx"
-                            onClick={() => {
-                              const cmd = wizard.preflight?.setupCommand
-                              if (!cmd) return
-                              if (!navigator.clipboard?.writeText) {
-                                setPreflightCopyError('当前环境不支持自动复制，请手动复制。')
-                                return
-                              }
-                              setPreflightCopyError('')
-                              void navigator.clipboard.writeText(cmd).then(() => {
-                                setCopiedPreflight(true)
-                                window.setTimeout(() => setCopiedPreflight(false), 1600)
-                              }).catch(() => {
-                                setPreflightCopyError('剪贴板写入失败，请手动复制。')
-                              })
-                            }}
-                          >
-                            {copiedPreflight ? '已复制命令' : '复制命令'}
-                          </button>
-                        </div>
-                      )}
-                      {preflightCopyError && (
-                        <p className="wz-preflight-code" role="alert" data-testid="preflight-copy-error">{preflightCopyError}</p>
-                      )}
-                    </details>
-                  )}
-                </section>
-              )}
-              {(() => {
-                const canChooseFolder = !busy && Boolean(action('wizard.choose-folder')?.enabled)
-                const stackCount = 9
-                const visibleGroups = groups.slice(0, stackCount)
-                const decorativeCount = Math.max(0, stackCount - visibleGroups.length)
-                const sheets: Array<{ key: string; name?: string; testId?: string; decorative: boolean }> = [
-                  ...Array.from({ length: decorativeCount }, (_, idx) => ({
-                    key: `paper-${idx}`,
-                    decorative: true,
-                  })),
-                  ...visibleGroups.map((group, idx) => ({
-                    key: `group-${idx}`,
-                    name: group.name,
-                    testId: idx < 4 ? `import-file-name-${idx + 1}` : undefined,
-                    decorative: false,
-                  })),
-                ]
-                return (
-                  <button
-                    type="button"
-                    className="drop"
-                    disabled={!canChooseFolder || isPending('wizard.choose-folder')}
-                    aria-busy={isPending('wizard.choose-folder') || undefined}
-                    style={{ '--sp': wizard.folderSelected ? 6.5 : 1.6 } as CSSProperties}
-                    onClick={() => void command('wizard.choose-folder')}
-                  >
-                    <span className="pg0-stack" data-testid="import-paper-stack">
-                      {sheets.map((sheet, i) => (
-                        <span
-                          className={sheet.decorative ? 'pg0 pg0-paper' : 'pg0 pg0-paper pg0-group'}
-                          key={sheet.key}
-                          aria-hidden={sheet.decorative || undefined}
-                          style={{ '--d': i - (sheets.length - 1) / 2 } as CSSProperties}
-                        >
-                          <span className="pg0-head" aria-hidden="true" />
-                          {sheet.name && (
-                            <span className="pg0-title" data-testid={sheet.testId}>{sheet.name}</span>
-                          )}
-                          <span className="pg0-lines" aria-hidden="true">
-                            <i className="w85" />
-                            <i className="w100" />
-                            <i className="w92" />
-                            <i className="w70" />
-                            <i className="w96 hi" />
-                            <i className="w88" />
-                            <i className="w64" />
-                            <i className="w94" />
-                            <i className="w78 hi" />
-                            <i className="w82" />
-                          </span>
-                        </span>
-                      ))}
-                    </span>
-                    <span className="fdr">
-                      <span>{wizard.folderSelected ? wizard.title || '已选择文件夹' : '选一个剧本文件夹'}</span>
-                      <small>{wizard.folderSelected ? (groups.length ? `已扫描 ${groups.length} 组材料` : '继续后扫描材料') : '点击打开文件夹选择窗口'}</small>
-                      {wizard.folderSelected && <span className="sr-only">（重新选择剧本文件夹）</span>}
-                    </span>
-                  </button>
-                )
-              })()}
-            </div>
-            <div className="cnt"><b>{toV2CnNum(wizard.playerCount)}</b><div>
-              <button type="button" className="ib" aria-label="减少人数" disabled={busy || isPending('wizard.edit:players') || wizard.playerCount <= 4} aria-busy={isPending('wizard.edit:players') || undefined} onClick={() => void edit('players', String(wizard.playerCount - 1))}><V2Icon name="min" /></button>
-              位玩家
-              <button type="button" className="ib" aria-label="增加人数" disabled={busy || isPending('wizard.edit:players') || wizard.playerCount >= 6} aria-busy={isPending('wizard.edit:players') || undefined} onClick={() => void edit('players', String(wizard.playerCount + 1))}><V2Icon name="plus" /></button>
-            </div></div>
-          </>}
+        onStart={
+          canStart
+            ? () => {
+                if (finishAction?.enabled) {
+                  void command('wizard.finish')
+                } else if (builtBookKey) {
+                  void run({ command: 'library.open', payload: builtBookKey })
+                }
+              }
+            : undefined
+        }
+        onLook={() => {
+          if (onLook) onLook(builtBookKey)
+          else void command('wizard.cancel')
+        }}
+        onShelf={() => {
+          if (onShelf) onShelf()
+          else void command('wizard.cancel')
+        }}
+      />
+    )
+  }
 
-          {grouping && <div className="cols" style={{ gridTemplateColumns: `repeat(${kinds.length}, minmax(0, 1fr))` }}>
-            {kinds.map(kind => <div key={kind} className={kind === 'Unconfirmed' && pending ? 'un' : ''}>
-              <h2>{categoryLabels[kind]}</h2>
-              <div className="sb" onScroll={() => setOpenGroup(null)}>
-                {groups.map((group, i) => materialKind(group.kind) === kind && <div key={i} className="item-anchor">
-                  <DropdownMenu
-                    open={openGroup === i}
-                    onOpenChange={open => setOpenGroup(open ? i : null)}
-                    modal={false}
-                  >
-                    <DropdownMenuTrigger asChild>
-                      <button type="button" className="it" title={group.name}
-                        ref={node => { if (node) groupButtons.current.set(i, node); else groupButtons.current.delete(i) }}
-                        disabled={busy || !group.options?.length}>
-                        <span className="meta-page">{group.pageCount} 页</span><span>{group.name}</span><span className="sr-only">（修改分类）</span>
-                      </button>
-                    </DropdownMenuTrigger>
-                    {group.options?.length ? (
-                      <DropdownMenuContent
-                        unstyled
-                        side="bottom"
-                        align="start"
-                        sideOffset={4}
-                        collisionPadding={12}
-                        className="mnu sb"
-                        aria-label={`${group.name} 分类选项`}
-                      >
-                        <DropdownMenuRadioGroup
-                          value={group.kind}
-                          onValueChange={async value => {
-                            pendingFocusGroup.current = i
-                            setOpenGroup(null)
-                            if (await edit('group-kind', value, i)) playUiSound('land')
-                            groupButtons.current.get(i)?.focus()
-                          }}
-                        >
-                          {group.options.map(option => (
-                            <DropdownMenuRadioItem
-                              key={option.value}
-                              unstyled
-                              value={option.value}
-                              className={group.kind === option.value ? 'on' : ''}
-                              disabled={busy || isPending('wizard.edit:group-kind')}
-                            >
-                              {option.label}
-                            </DropdownMenuRadioItem>
-                          ))}
-                        </DropdownMenuRadioGroup>
-                      </DropdownMenuContent>
-                    ) : null}
-                  </DropdownMenu>
-                </div>)}
-              </div>
-            </div>)}
-          </div>}
+  const renderMatchSheet = () => {
+    if (!activeSheet) return null
+    if (activeSheet === 'posters' && wizard.rolePosters) {
+      return (
+        <MatchSheet
+          title="角色海报归谁"
+          none="不分配角色"
+          busy={busy}
+          error={sheetError || undefined}
+          rows={wizard.rolePosters.map((poster, idx) => ({
+            id: String(idx),
+            label: poster.fileName,
+            image: poster.imageUrl ?? null,
+            value: poster.assignedRoleId ?? '',
+            options: poster.roleOptions.map(role => ({ id: role, label: role })),
+          }))}
+          onPick={(id, value) => {
+            void edit('role-poster', value, Number(id)).then(ok => {
+              if (!ok) setSheetError('保存角色海报分配失败，请重试。')
+              else setSheetError('')
+            })
+          }}
+          onClose={() => setActiveSheet(null)}
+        />
+      )
+    }
 
-          {extracting && <div data-testid="extraction-panel" data-complete={counts.percent >= 100}>
-            <div className="pct" data-testid="extraction-title" aria-label="文本提取进度" role="progressbar"
-              aria-valuenow={counts.percent} aria-valuemin={0} aria-valuemax={100}>{counts.percent}<small>%</small></div>
-            <p data-testid="extract-pages">{wizard.progress || '正在读取材料'}{counts.total > 0 && !wizard.progress.includes('/') ? `\u3000${counts.completed} / ${counts.total} 页` : ''}</p>
-            <div className="stk">
-              {kinds.slice(0, 4).map(kind => {
-                const total = groups.filter(group => materialKind(group.kind) === kind).reduce((n, group) => n + group.pageCount, 0)
-                return <div key={kind} className={counts.percent === 100 ? 'ok' : ''}>
-                  <div className="m" style={{ '--q': `${counts.percent}%`, '--o': total && counts.percent > 0 && counts.percent < 100 ? 1 : 0 } as CSSProperties}>
-                    <span className="sheet-meta">{total} 页</span>
-                  </div>{categoryLabels[kind]}
-                </div>
-              })}
-            </div>
-          </div>}
+    if (activeSheet === 'bgm' && wizard.bgmReview) {
+      const bgm = wizard.bgmReview
+      return (
+        <MatchSheet
+          title="背景音乐配对"
+          none="未配音频"
+          busy={busy}
+          error={sheetError || undefined}
+          rows={bgm.tracks.map(track => ({
+            id: String(track.order),
+            label: track.artist ? `${track.title} · ${track.artist}` : track.title,
+            value: track.matchedAudioPath ?? '',
+            options: bgm.audioOptions.map(audio => ({ id: audio, label: audio })),
+          }))}
+          texts={[
+            {
+              label: '歌单识别文字',
+              value: bgm.tracklistOcrText ?? '',
+              onSave: value => {
+                void edit('bgm-tracklist-ocr', value).then(ok => {
+                  if (!ok) setSheetError('保存歌单文字失败（内容可能过长）。')
+                  else setSheetError('')
+                })
+              },
+            },
+            {
+              label: '用法说明识别文字',
+              value: bgm.usageOcrText ?? '',
+              onSave: value => {
+                void edit('bgm-usage-ocr', value).then(ok => {
+                  if (!ok) setSheetError('保存用法说明失败（内容可能过长）。')
+                  else setSheetError('')
+                })
+              },
+            },
+          ]}
+          onPick={(id, value) => {
+            void edit('bgm-track-audio', value, Number(id)).then(ok => {
+              if (!ok) setSheetError('保存音频配对失败，请重试。')
+              else setSheetError('')
+            })
+          }}
+          onClose={() => setActiveSheet(null)}
+        />
+      )
+    }
 
-          {reviewing && <div className="fe">
-            <ol className="sb">{flow.map((item, index) =>
-              <li key={index} className={(index === phaseIndex ? 'n' : '') + (item.conditionsRemoved || !item.editable ? ' w' : '')}
-                draggable={!busy} onDragStart={event => event.dataTransfer.setData('application/x-localdm-phase', String(index))}
-                onDragOver={event => event.preventDefault()} onDrop={event => {
-                  event.preventDefault()
-                  const value = event.dataTransfer.getData('application/x-localdm-phase')
-                  if (/^\d+$/.test(value)) void movePhase(Number(value), index)
-                }}>
-                <em>{index < 99 ? toV2CnNum(index + 1) : index + 1}</em>
-                <button type="button" title={item.title} aria-pressed={index === phaseIndex} onClick={() => setFlowIndex(index)}>{item.title || '未命名环节'}</button>
-              </li>
-            )}</ol>
-            <div className="sb">
-              {phase ? <div key={phaseIndex}>
-                <FlowTitleInput title={phase.editable ? phase.title : ''} index={phaseIndex} disabled={busy}
-                  onCommit={value => void edit('flow-title', value, phaseIndex)} />
-                <div className="tabs" role="group" aria-label={`环节${phaseIndex + 1}类别`}>
-                  {phase.options?.map(option => {
-                    const active = phase.kind === option.label || phase.kind === option.value
-                    return <button key={option.value} type="button" className={active ? 'on' : ''} aria-pressed={active} disabled={busy || isPending('wizard.edit:flow-kind')} aria-busy={isPending('wizard.edit:flow-kind') || undefined}
-                      onClick={() => void edit('flow-kind', option.value, phaseIndex)}>{option.label}</button>
-                  })}
-                </div>
-                {!phase.editable && <p role="alert">{phase.hint}</p>}
-                <label htmlFor="wizard-hint">指引</label>
-                <textarea key={`hint-${phase.hint}`} id="wizard-hint" rows={5} disabled={busy} maxLength={4096}
-                  defaultValue={phase.editable ? phase.hint : ''}
-                  onBlur={event => { if (event.target.value !== (phase.editable ? phase.hint : '')) void edit('flow-hint', event.target.value, phaseIndex) }} />
-                <label htmlFor="wizard-conditions">{phase.conditionsRemoved ? '条件已移除，请复核' : '进入下一环的条件'}</label>
-                <span id="wizard-conditions-hint" className="sr-only">每行一条</span>
-                <textarea key={`conditions-${phase.conditions ?? ''}`} id="wizard-conditions" rows={2}
-                  aria-describedby="wizard-conditions-hint" placeholder="每行一条" disabled={busy}
-                  maxLength={4096} defaultValue={phase.conditions ?? ''} onBlur={event => {
-                    if (event.target.value !== (phase.conditions ?? '')) void edit('flow-conditions', event.target.value, phaseIndex)
-                  }} />
-                <div className="tb">
-                  <div className="cap">
-                    <button className="ib" type="button" aria-label={`将${phase.title}上移`} disabled={busy || isPending('wizard.edit:flow-move') || !phaseIndex} aria-busy={isPending('wizard.edit:flow-move') || undefined} onClick={() => void movePhase(phaseIndex, phaseIndex - 1)}><V2Icon name="up" /></button>
-                    <button className="ib" type="button" aria-label={`将${phase.title}下移`} disabled={busy || isPending('wizard.edit:flow-move') || phaseIndex >= flow.length - 1} aria-busy={isPending('wizard.edit:flow-move') || undefined} onClick={() => void movePhase(phaseIndex, phaseIndex + 1)}><V2Icon name="down" /></button>
-                    <button className="ib" type="button" aria-label="添加环节" disabled={busy || isPending('wizard.add-step') || !addAction?.enabled} aria-busy={isPending('wizard.add-step') || undefined} onClick={() => void command('wizard.add-step')}><V2Icon name="plus" /></button>
-                    <HoldButton
-                      key={`${phaseIndex}-${flow.length}`}
-                      className="ib"
-                      variant="ghost"
-                      size="icon"
-                      tone="warning"
-                      durationMs={900}
-                      aria-label={`删除${phase.title}`}
-                      title="按住 0.9 秒删除此环节"
-                      armedLabel="确认"
-                      disabled={busy || isPending('wizard.edit:flow-delete') || !phase.canDelete}
-                      aria-busy={isPending('wizard.edit:flow-delete') || undefined}
-                      onHoldComplete={() => void edit('flow-delete', '', phaseIndex)}
-                    >
-                      <V2Icon name="bin" />
-                    </HoldButton>
-                  </div>
-                  {phase.conditionsRemoved && <button className="tx on" type="button" disabled={busy || isPending('wizard.edit:flow-conditions')} aria-busy={isPending('wizard.edit:flow-conditions') || undefined} onClick={() => void edit('flow-conditions', phase.conditions ?? '', phaseIndex)}>确认条件</button>}
-                </div>
-              </div> : <button className="tx on" type="button" disabled={busy || isPending('wizard.add-step') || !addAction?.enabled} aria-busy={isPending('wizard.add-step') || undefined} onClick={() => void command('wizard.add-step')}>添加环节</button>}
-            </div>
-            <div className="ev">
-              <button ref={evidenceButton} type="button" className="source-list" disabled={busy} onClick={() => setEvidenceExpanded(true)}>
-                {reference?.label ?? '分层审核与引用页'}<span className="sr-only">{phase ? `（查看${phase.title}依据）` : '（查看依据页）'}</span>
-              </button>
-              <p>{reference?.label ?? '起草依据页'}{redraftAction && <button type="button" className="tx" disabled={busy || isPending('wizard.redraft') || !redraftAction.enabled} aria-busy={isPending('wizard.redraft') || undefined} onClick={() => void command('wizard.redraft')}>重新起草</button>}</p>
-              {wizard.rolePosters && wizard.rolePosters.length > 0 && (
-                <div className="v2-wizard-extras" data-testid="wizard-role-posters">
-                  <p className="v2-wizard-extras-title">角色海报归属</p>
-                  {wizard.rolePosters.map((poster, idx) => (
-                    <label key={poster.relativePath} className="v2-wizard-extras-row">
-                      <img
-                        src={poster.relativePath}
-                        alt={poster.fileName}
-                        width={40}
-                        height={56}
-                        style={{ objectFit: 'cover', borderRadius: 4, flexShrink: 0 }}
-                        onError={event => { event.currentTarget.style.display = 'none' }}
-                      />
-                      <span>{poster.fileName}</span>
-                      <select
-                        aria-label={`为${poster.fileName}指定角色`}
-                        disabled={busy || isPending('wizard.edit:role-poster')}
-                        value={poster.assignedRoleId ?? ''}
-                        onChange={event => void edit('role-poster', event.target.value, idx)}
-                      >
-                        <option value="">不绑定角色（保留为封面候选）</option>
-                        {poster.roleOptions.map(roleName => (
-                          <option key={roleName} value={roleName}>{roleName}</option>
-                        ))}
-                      </select>
-                    </label>
-                  ))}
-                </div>
-              )}
-              {wizard.bgmReview && (
-                <div className="v2-wizard-extras" data-testid="wizard-bgm-review">
-                  <p className="v2-wizard-extras-title">BGM 歌单与用法识别</p>
-                  <label>
-                    <span>歌单识别文本</span>
-                    <textarea
-                      rows={3}
-                      disabled={busy}
-                      maxLength={16384}
-                      value={tracklistOcrDraft}
-                      onChange={event => {
-                        const next = event.target.value
-                        setTracklistOcrDraft(next)
-                        setBgmOcrError(next.length > 16384 ? '识别文本超过 16384 字上限，请精简后再保存。' : '')
-                      }}
-                      onBlur={() => {
-                        if (tracklistOcrDraft.length > 16384) {
-                          setBgmOcrError('歌单识别文本超过 16384 字上限，未保存。')
-                          return
-                        }
-                        if (tracklistOcrDraft !== (wizard.bgmReview?.tracklistOcrText ?? '')) {
-                          setBgmOcrError('')
-                          void edit('bgm-tracklist-ocr', tracklistOcrDraft, 0)
-                        }
-                      }}
-                    />
-                  </label>
-                  <label>
-                    <span>用法说明文本</span>
-                    <textarea
-                      rows={3}
-                      disabled={busy}
-                      maxLength={16384}
-                      value={usageOcrDraft}
-                      onChange={event => {
-                        const next = event.target.value
-                        setUsageOcrDraft(next)
-                        setBgmOcrError(next.length > 16384 ? '识别文本超过 16384 字上限，请精简后再保存。' : '')
-                      }}
-                      onBlur={() => {
-                        if (usageOcrDraft.length > 16384) {
-                          setBgmOcrError('用法说明文本超过 16384 字上限，未保存。')
-                          return
-                        }
-                        if (usageOcrDraft !== (wizard.bgmReview?.usageOcrText ?? '')) {
-                          setBgmOcrError('')
-                          void edit('bgm-usage-ocr', usageOcrDraft, 0)
-                        }
-                      }}
-                    />
-                  </label>
-                  {bgmOcrError && (
-                    <p role="alert" data-testid="wizard-bgm-ocr-error">{bgmOcrError}</p>
-                  )}
-                  {wizard.bgmReview.tracks.map(track => (
-                    <label key={track.order} className="v2-wizard-extras-row">
-                      <span>{track.order}. {track.title}</span>
-                      <select
-                        aria-label={`为第 ${track.order} 首指定音频`}
-                        disabled={busy || isPending('wizard.edit:bgm-track-audio')}
-                        value={track.matchedAudioPath ?? ''}
-                        onChange={event => void edit('bgm-track-audio', event.target.value, track.order)}
-                      >
-                        <option value="">未匹配</option>
-                        {wizard.bgmReview?.audioOptions.map(audio => (
-                          <option key={audio} value={audio}>{audio}</option>
-                        ))}
-                      </select>
-                    </label>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>}
+    if (activeSheet === 'layers' && wizard.layers) {
+      return (
+        <MatchSheet
+          title="公开材料审核"
+          busy={busy}
+          error={sheetError || undefined}
+          rows={wizard.layers.map((layer, idx) => ({
+            id: String(idx),
+            label: layer.label,
+            value: layer.value,
+            options: layer.options.map(opt => ({ id: opt, label: opt })),
+          }))}
+          onPick={(id, value) => {
+            void edit('layer', value, Number(id)).then(ok => {
+              if (!ok) setSheetError('更新公开层失败，请重试。')
+              else setSheetError('')
+            })
+          }}
+          action={{
+            label: wizard.publicLayerReviewConfirmed ? '已确认公开材料' : '确认公开材料审核',
+            disabled: Boolean(wizard.publicLayerReviewConfirmed) || !confirmAction?.enabled,
+            onPress: () => {
+              void command('wizard.confirm-public').then(ok => {
+                if (ok) setActiveSheet(null)
+                else setSheetError('确认公开材料失败，请重试。')
+              })
+            },
+          }}
+          onClose={() => setActiveSheet(null)}
+        />
+      )
+    }
 
+    if (activeSheet === 'redraft') {
+      const draftPages = wizard.draftPages ?? []
+      return (
+        <MatchSheet
+          title="选依据页重新认流程"
+          busy={busy}
+          error={sheetError || undefined}
+          rows={draftPages.map((page, idx) => ({
+            id: String(idx),
+            label: page.label,
+            value: page.checked ? 'true' : 'false',
+            options: [
+              { id: 'true', label: '纳入起草' },
+              { id: 'false', label: '不纳入' },
+            ],
+          }))}
+          onPick={(id, value) => {
+            void edit('draft-page', value, Number(id)).then(ok => {
+              if (!ok) setSheetError('更新依据页失败，请重试。')
+              else setSheetError('')
+            })
+          }}
+          action={{
+            label: '按选页重新认一遍',
+            disabled: !redraftAction?.enabled,
+            onPress: () => {
+              void command('wizard.redraft').then(ok => {
+                if (ok) setActiveSheet(null)
+                else setSheetError('重新识别流程失败，请重试。')
+              })
+            },
+          }}
+          onClose={() => setActiveSheet(null)}
+        />
+      )
+    }
 
-          {layout && <>
-            <div className="sht">
-              <div className="pp0" data-testid="card-side" data-sheet-side={sheet.mirrored ? 'back' : 'front'} style={{
-                width: 150 * columns * scale, height: 210 * rows * scale,
-                gridTemplate: `repeat(${rows}, minmax(0, 1fr)) / repeat(${columns}, minmax(0, 1fr))`,
-                transform: `${sheet.mirrored ? 'scaleX(-1)' : ''} ${activeGroup.flipped ? 'rotate(180deg)' : ''}`,
-              }}>
-                {sheet.cells.map((cell, i) => <button key={i} type="button" className="card-cell" disabled={busy || isPending('wizard.edit:card-present')} aria-busy={isPending('wizard.edit:card-present') || undefined} aria-pressed={cell.present}
-                  title={cell.label}
-                  onClick={() => void edit('card-present', String(!cell.present), gi, si, i)}>
-                  <span style={{ transform: `${activeGroup.flipped ? 'rotate(180deg)' : ''} ${sheet.mirrored ? 'scaleX(-1)' : ''}` }}>{cell.present ? cell.label : '空'}</span>
-                  <span className="sr-only">{cell.present ? '（有卡）' : `（${cell.label}，无卡）`}</span>
-                </button>)}
-                {Array.from({ length: columns - 1 }, (_, i) => <i key={`v${i}`} style={{ left: `${(i + 1) / columns * 100}%` }} />)}
-                {Array.from({ length: rows - 1 }, (_, i) => <i key={`h${i}`} style={{ top: `${(i + 1) / rows * 100}%` }} />)}
-              </div>
-            </div>
-            <div className="opts sb">
-              <h1 className="h" data-testid="sheet-config-title"><span>{activeGroup.name}</span><span className="g" />
-                <button type="button" className="ib" aria-label="上一组卡" disabled={busy || gi <= 0} onClick={() => { setGroupIndex(gi - 1); setSheetIndex(0) }}><V2Icon name="prv" /></button>
-                <button type="button" className="ib" aria-label="下一组卡" disabled={busy || gi >= cardGroups.length - 1} onClick={() => { setGroupIndex(gi + 1); setSheetIndex(0) }}><V2Icon name="nx2" /></button>
-              </h1>
-              {activeGroup.sheets.length > 1 && <div className="tabs sb" role="group" aria-label="同组卡版">{activeGroup.sheets.map((item, i) =>
-                <button type="button" key={i} className={si === i ? 'on' : ''} disabled={busy} onClick={() => setSheetIndex(i)}>{item.name}</button>
-              )}</div>}
-              {(['rows', 'columns'] as const).map(dimension => {
-                const label = dimension === 'rows' ? '行数' : '列数'
-                const value = sheet[dimension]
-                const operation = dimension === 'rows' ? 'card-rows' : 'card-columns'
-                const pendingKey = `wizard.edit:${operation}`
-                return <div key={dimension} className="ln"><b>{label}</b>
-                  <button type="button" className="ib" aria-label={`减少${label}`} disabled={busy || isPending(pendingKey) || value <= 1} aria-busy={isPending(pendingKey) || undefined} onClick={() => void edit(operation, String(value - 1), gi, si)}><V2Icon name="min" /></button>
-                  <span className="num">{value}</span>
-                  <button type="button" className="ib" aria-label={`增加${label}`} disabled={busy || isPending(pendingKey) || value >= 8} aria-busy={isPending(pendingKey) || undefined} onClick={() => void edit(operation, String(value + 1), gi, si)}><V2Icon name="plus" /></button>
-                </div>
-              })}
-              {([['左右镜像', 'card-mirror', sheet.mirrored], ['翻转版面', 'card-flip', activeGroup.flipped], ['按角色领取', 'card-grant', activeGroup.requiresGrant]] as const).map(([label, op, checked]) =>
-                <div className="ln" key={op}><b>{label}</b>
-                  <button type="button" className="sw" role="switch" aria-label={label} aria-checked={checked} disabled={busy || isPending(`wizard.edit:${op}`) || (op === 'card-mirror' && !sheet.hasFace)} aria-busy={isPending(`wizard.edit:${op}`) || undefined}
-                    onClick={() => void edit(op, String(!checked), gi, si)}><i /></button>
-                </div>)}
-            </div>
-          </>}
+    if (activeSheet === 'blank') {
+      return (
+        <MatchSheet
+          title="空白或纯插图文件确认"
+          busy={busy}
+          error={sheetError || undefined}
+          rows={[
+            {
+              id: '0',
+              label: '确认这些没识别出文字的文件可以跳过',
+              value: wizard.blankFilesConfirmed ? 'true' : 'false',
+              options: [
+                { id: 'true', label: '已确认跳过' },
+                { id: 'false', label: '未确认' },
+              ],
+            },
+          ]}
+          onPick={(itemId, value) => {
+            if (!itemId) return
+            void edit('blank-confirm', value).then(ok => {
+              if (ok && value === 'true') setActiveSheet(null)
+              else if (!ok) setSheetError('保存确认状态失败，请重试。')
+            })
+          }}
+          onClose={() => setActiveSheet(null)}
+        />
+      )
+    }
 
-          {done && !assigning && !sheet && <div className="fin"><h1>{wizard.title}</h1>
-            {cardGroups.length > 1 && <div className="tabs sb">{cardGroups.map((group, i) => <button key={i} type="button" onClick={() => { setGroupIndex(i); setSheetIndex(0) }}>{group.name}</button>)}</div>}
-          </div>}
-          {assigning && <>
-            <h1 className="h">{activeGroup?.name}{'\u3000'}谁来领</h1>
-            <div className="asg sb">
-              {slots.map(role => {
-                const mine = assigned.filter(item => item.recipient === role)
-                return <div key={role} className="sl0">
-                  <span className="initial" aria-hidden="true">{Array.from(role)[0]}</span>{role}
-                  <button type="button" className={mine.length ? 'cd0' : 'emp'}
-                    disabled={busy || isPending('wizard.edit:card-recipient') || (!!chosen && !chosen.roles.includes(role))}
-                    aria-busy={isPending('wizard.edit:card-recipient') || undefined} onClick={event => {
-                      if (chosen) void assign(chosen, role)
-                      else { assignmentButton.current = event.currentTarget; setAssignmentTarget(role) }
-                    }}>{mine.length ? mine.map(card => card.label).join('、') : '选一张'}<span className="sr-only">（分配到{role}）</span></button>
-                </div>
-              })}
-            </div>
-            <div className="tabs sb assignment-groups" role="group" aria-label="卡组">
-              {cardGroups.map((group, i) => cards.some(card => card.g === i) && <button type="button" key={i} aria-pressed={i === gi} className={i === gi ? 'on' : ''} onClick={() => { setGroupIndex(i); setSheetIndex(0); setSelectedCard(null) }}>{group.name}</button>)}
-            </div>
-            <div className="tabs sb assignment-cards" role="group" aria-label="逐张分配">
-              {assigned.map(card => <button type="button" key={card.key} aria-pressed={selectedCard === card.key} disabled={busy}
-                className={selectedCard === card.key ? 'on' : ''} onClick={() => setSelectedCard(current => current === card.key ? null : card.key)}>{card.label}{card.recipient && card.recipient !== UNASSIGNED_ROLE ? ` · ${card.recipient}` : ''}</button>)}
-              {chosen && <button type="button" className="on" disabled={busy || isPending('wizard.edit:card-recipient')} aria-busy={isPending('wizard.edit:card-recipient') || undefined} onClick={() => void assign(chosen, UNASSIGNED_ROLE)}>开局时选</button>}
-            </div>
-          </>}
-        </div>
+    return null
+  }
 
-        <div className={blocked ? 'msg warn' : 'msg'} role="status" data-testid="wizard-blockers">
-          {grouping && <span>{pending ? `还有 ${pending} 组没归类` : '都归好类了'}</span>}
-          {statusText && <span data-testid="wizard-status">{statusText}</span>}
-          {readinessText && <span data-testid="wizard-readiness">{readinessText}</span>}
-          {hasBlank && <label data-testid="wizard-blank-confirm"><input type="checkbox" checked={Boolean(wizard.blankFilesConfirmed)} disabled={busy || isPending('wizard.edit:blank-confirm')}
-            onChange={event => void edit('blank-confirm', String(event.target.checked))} /> 确认空白/纯插图文件不入包</label>}
-          {reviewing && confirmAction && <button type="button" className="tx on" disabled={busy || isPending('wizard.confirm-public') || !confirmAction.enabled} aria-busy={isPending('wizard.confirm-public') || undefined} onClick={() => void command('wizard.confirm-public')}>{wizard.publicLayerReviewConfirmed ? '公共层已审核' : '确认公共层审核'}</button>}
-          {assigning && remaining > 0 && <span>还有 {remaining} 张没有领取者，空着的开局时选</span>}
-          {importActionTip && <span role="alert" data-testid="wizard-import-tip">{importActionTip}</span>}
-          {finishing && <span>正在处理…</span>}
-        </div>
-        <div className="ft1">
-          {(backAction || assigning) && !folder && <button type="button" className="tx" data-testid="wizard-prev" disabled={busy || (!assigning && (isPending('wizard.back') || !backAction?.enabled))} aria-busy={(!assigning && isPending('wizard.back')) || undefined}
-            onClick={() => { if (assigning) { setDonePane('layout'); setSelectedCard(null) } else void command('wizard.back') }}>上一步</button>}
-          {done && !assigning && cards.length > 0
-            ? <button type="button" className="cta" data-testid="wizard-next" disabled={busy} onClick={() => {
-              if (!assigned.length) { setGroupIndex(cards[0].g); setSheetIndex(cards[0].s) }
-              setDonePane('assign')
-            }}>继续<span className="sr-only"> · 分配领取者</span></button>
-            : done ? <button type="button" className="cta" data-testid="wizard-next"
-              disabled={busy || isPending('wizard.save-cards') || isPending('wizard.finish') || !(finishAction?.enabled || saveAction?.enabled)}
-              aria-busy={(finishing || isPending('wizard.save-cards') || isPending('wizard.finish')) || undefined}
-              onClick={() => void finishImport()}>{finishAction?.enabled ? '收入' : '保存'}<span className="sr-only">{finishAction?.enabled ? '（完成导入）' : '（保存卡版）'}</span></button>
-            : <button type="button" className="cta" data-testid="wizard-next"
-              disabled={busy || isPending('wizard.next') || !nextAction?.enabled}
-              aria-busy={isPending('wizard.next') || undefined}
-              onClick={() => void command('wizard.next')}>继续<span className="sr-only">，下一步 {WIZARD_STEPS[railStep + 1]}</span></button>}
-        </div>
-      </div>
-
-      <Dialog modal={false} open={evidenceExpanded} onOpenChange={open => { if (!open) { setEvidenceExpanded(false); evidenceButton.current?.focus() } }}>
-        {evidenceExpanded && (
-          <DialogContent
-            unstyled
-            hideOverlay
-            showCloseButton={false}
-            container={stage.current}
-            className="lb p2-subview"
-            aria-label="核对依据页"
-            aria-describedby={undefined}
-            onClick={event => {
-              if (event.target === event.currentTarget) { setEvidenceExpanded(false); evidenceButton.current?.focus() }
-            }}
-          >
-            <DialogTitle className="sr-only">核对依据页</DialogTitle>
-            <div className="evidence-list sb">{evidenceControls}
-              {evidence.length === 0 && !wizard.layers?.length && <p>没有可用依据页</p>}
-              {redraftAction && <button type="button" className="tx on" disabled={busy || isPending('wizard.redraft') || !redraftAction.enabled} aria-busy={isPending('wizard.redraft') || undefined} onClick={() => void command('wizard.redraft')}>重新起草</button>}
-            </div>
-            <button type="button" className="ib" aria-label="关闭依据页" autoFocus onClick={() => { setEvidenceExpanded(false); evidenceButton.current?.focus() }}><V2Icon name="x" /></button>
-          </DialogContent>
-        )}
-      </Dialog>
-      <Dialog modal={false} open={assignmentTarget !== null} onOpenChange={open => { if (!open) { setAssignmentTarget(null); assignmentButton.current?.focus() } }}>
-        {assignmentTarget !== null && (
-          <DialogContent
-            unstyled
-            hideOverlay
-            showCloseButton={false}
-            container={stage.current}
-            className="lb p2-subview"
-            aria-label="选一张"
-            aria-describedby={undefined}
-            onClick={event => {
-              if (event.target === event.currentTarget) { setAssignmentTarget(null); assignmentButton.current?.focus() }
-            }}
-          >
-            <DialogTitle className="sr-only">为{assignmentTarget}选一张线索卡</DialogTitle>
-            <div className="evidence-list sb">{assigned.map(card =>
-              <button type="button" key={card.key} className="tx" disabled={busy || isPending('wizard.edit:card-recipient')} aria-busy={isPending('wizard.edit:card-recipient') || undefined}
-                onClick={() => void assign(card, card.recipient === assignmentTarget ? UNASSIGNED_ROLE : assignmentTarget)}>
-                {card.label}{card.recipient === assignmentTarget ? ' · 取消领取' : card.recipient && card.recipient !== UNASSIGNED_ROLE ? ` · ${card.recipient}` : ''}
-              </button>)}</div>
-            <button type="button" className="ib" aria-label="关闭分配" autoFocus onClick={() => { setAssignmentTarget(null); assignmentButton.current?.focus() }}><V2Icon name="x" /></button>
-          </DialogContent>
-        )}
-      </Dialog>
-    </div>
+  return (
+    <Library
+      tone={v3Tone}
+      top={resolvedTop}
+      books={NO_BOOKS}
+      picked=""
+      onPick={() => {}}
+      people={wizard.playerCount}
+      onPeople={() => {}}
+      actions={[]}
+      all={{ open: false, onToggle: () => {} }}
+      onImport={() => {}}
+      page={renderPage()}
+      onBack={handleRequestQuit}
+      backLabel={isDone && doneStage === 'shelved' ? '回书架' : '不导了'}
+    >
+      {quitOpen && (
+        <QuitSheet
+          note={
+            isExtracting
+              ? '现在停下来，已经读完的页会留在缓存里，下次接着来。'
+              : '退出后未保存的改动不会生效，原文件夹里的文件不会动。'
+          }
+          onStay={() => setQuitOpen(false)}
+          onQuit={handleConfirmQuit}
+        />
+      )}
+      {renderMatchSheet()}
+    </Library>
   )
 }

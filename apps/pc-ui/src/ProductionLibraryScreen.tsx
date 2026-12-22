@@ -47,6 +47,7 @@ import type {
   PcLibraryIntroReview,
   PcLibraryPreview,
   PcLibraryRow,
+  PcPackageKey,
   WebView2Adapter,
 } from './webview2-adapter'
 import type { PcActionRequest, PcQuarantinedPackage } from './pc-shell-contract'
@@ -154,6 +155,22 @@ export type ProductionLibraryActiveSession = Readonly<{
   onRestart?: () => void
 }>
 
+export type ProductionLibraryBackgroundImport = Readonly<{
+  title: string
+  playerCount?: number
+  progress?: number
+  ready?: boolean
+  onReturn: () => void
+}>
+
+export type ProductionLibraryResumeTarget = Readonly<{
+  title: string
+  note?: string
+  key: PcPackageKey
+}>
+
+const BG_IMPORT_BOOK_ID = '__bg_import__'
+
 export function ProductionLibrary({
   adapter,
   run,
@@ -164,6 +181,10 @@ export function ProductionLibrary({
   importing,
   activeSession,
   importingProgress,
+  backgroundImport,
+  autoOpenOriginalsKey,
+  onAutoOpenOriginalsHandled,
+  onIncompleteResumeChange,
 }: {
   adapter: WebView2Adapter
   run: Run
@@ -174,11 +195,16 @@ export function ProductionLibrary({
   importing?: boolean
   activeSession?: ProductionLibraryActiveSession | null
   importingProgress?: Readonly<Record<string, number>>
+  backgroundImport?: ProductionLibraryBackgroundImport | null
+  autoOpenOriginalsKey?: PcPackageKey | null
+  onAutoOpenOriginalsHandled?: () => void
+  onIncompleteResumeChange?: (target: ProductionLibraryResumeTarget | null) => void
 }) {
   // null 表示还没收到有效目录；只有宿主成功返回 [] 才是空书架。
   const [catalog, setRows] = useState<readonly PcLibraryRow[] | null>(null)
   const rows = catalog ?? NO_ROWS
   const [selected, setSelected] = useState<PcLibraryRow | null>(null)
+  const [bgSelected, setBgSelected] = useState(false)
   const [people, setPeople] = useState<number>(() => readPersistedPeople() ?? 0)
   const [allOpen, setAllOpen] = useState(false)
   const [previewCache, setPreviewCache] = useState<Record<string, PcLibraryPreview>>({})
@@ -634,25 +660,78 @@ export function ProductionLibrary({
   }, [activeSession, sortedRows, lastSelectedPackageId])
 
   const getRowProgress = useCallback((row: PcLibraryRow): number | undefined => {
+    if (backgroundImport && !backgroundImport.ready && backgroundImport.title && row.title === backgroundImport.title) {
+      return Math.max(0, Math.min(100, backgroundImport.progress ?? 0))
+    }
     if (!importingProgress) return undefined
     const key = libraryRowKey(row.key)
     const value = importingProgress[key] ?? importingProgress[row.key.packageId]
     return typeof value === 'number' && Number.isFinite(value)
       ? Math.max(0, Math.min(100, value))
       : undefined
-  }, [importingProgress])
+  }, [backgroundImport, importingProgress])
+
+  const matchedBackgroundRowKey = useMemo(() => {
+    if (!backgroundImport?.title) return null
+    const match = sortedRows.find(row => row.title === backgroundImport.title)
+    return match ? libraryRowKey(match.key) : null
+  }, [backgroundImport, sortedRows])
+
+  const hasSyntheticBackgroundBook = Boolean(backgroundImport && !matchedBackgroundRowKey)
+
+  useEffect(() => {
+    if (!hasSyntheticBackgroundBook && bgSelected) {
+      setBgSelected(false)
+    }
+  }, [bgSelected, hasSyntheticBackgroundBook])
+
+  useEffect(() => {
+    if (!onIncompleteResumeChange || catalog === null) return
+    const firstIncomplete = sortedRows.find(row => !row.canStart)
+    if (!firstIncomplete) {
+      onIncompleteResumeChange(null)
+      return
+    }
+    onIncompleteResumeChange({
+      title: firstIncomplete.title,
+      note: firstIncomplete.readinessSummary?.trim() || '上次还没整理完',
+      key: firstIncomplete.key,
+    })
+  }, [catalog, onIncompleteResumeChange, sortedRows])
+
+  useEffect(() => {
+    if (!autoOpenOriginalsKey || catalog === null) return
+    const targetKey = libraryRowKey(autoOpenOriginalsKey)
+    const match = sortedRows.find(row => libraryRowKey(row.key) === targetKey)
+      ?? sortedRows.find(row => row.key.packageId === autoOpenOriginalsKey.packageId)
+    if (match) {
+      setBgSelected(false)
+      setSelected(match)
+      writePersistedSelection(match)
+      setTab('over')
+      setCoverOpen(false)
+      setErrataOpen(false)
+      setRoleId(null)
+      setViewer(null)
+      setDrawerOpen(true)
+    }
+    onAutoOpenOriginalsHandled?.()
+  }, [autoOpenOriginalsKey, catalog, onAutoOpenOriginalsHandled, sortedRows])
 
   const v3Books: readonly Book[] | null = useMemo(() => {
     if (catalog === null) return null
-    return sortedRows.map(row => {
+    const mapped = sortedRows.map(row => {
       const key = libraryRowKey(row.key)
       const rowPreview = previewCache[key]
       const rowIntro = introReviewCache[key]
       const about = rowIntro?.synopsisText?.trim() || rowPreview?.synopsis?.trim() || undefined
       const firstBlocker = rowPreview?.readinessBlockers?.find(item => item.trim().length > 0)?.trim()
-      const missing = row.canStart
-        ? undefined
-        : firstBlocker || row.readinessSummary?.trim() || '准备未完成'
+      const isBgMatched = matchedBackgroundRowKey === key && backgroundImport
+      const missing = isBgMatched && backgroundImport.ready
+        ? '已读完，点开继续整理'
+        : row.canStart
+          ? undefined
+          : firstBlocker || row.readinessSummary?.trim() || '准备未完成'
       const stopped = matchedStoppedKey === key && activeSession ? activeSession.phaseTitle.trim() : undefined
       const progress = getRowProgress(row)
       return {
@@ -667,9 +746,36 @@ export function ProductionLibrary({
         progress,
       }
     })
-  }, [catalog, sortedRows, previewCache, introReviewCache, matchedStoppedKey, activeSession, getRowProgress])
+    if (hasSyntheticBackgroundBook && backgroundImport) {
+      return [
+        {
+          id: BG_IMPORT_BOOK_ID,
+          title: backgroundImport.title || '正在导入的剧本',
+          players: backgroundImport.playerCount ?? 0,
+          cover: null,
+          tone: null,
+          progress: backgroundImport.ready ? undefined : Math.max(0, Math.min(100, backgroundImport.progress ?? 0)),
+          missing: backgroundImport.ready ? '已读完，点开继续整理' : undefined,
+        },
+        ...mapped,
+      ]
+    }
+    return mapped
+  }, [
+    catalog,
+    sortedRows,
+    previewCache,
+    introReviewCache,
+    matchedBackgroundRowKey,
+    backgroundImport,
+    matchedStoppedKey,
+    activeSession,
+    getRowProgress,
+    hasSyntheticBackgroundBook,
+  ])
 
   const selectedBook = useMemo<Book | null>(() => {
+    if (bgSelected && hasSyntheticBackgroundBook) return null
     if (!selected) return null
     return v3Books?.find(book => book.id === selectedKey) ?? {
       id: selectedKey,
@@ -678,12 +784,30 @@ export function ProductionLibrary({
       cover: shelfCoverUrl(selected.coverUrl),
       tone: selected.accentColor ?? null,
     }
-  }, [selected, selectedKey, v3Books])
+  }, [bgSelected, hasSyntheticBackgroundBook, selected, selectedKey, v3Books])
 
-  const selectedProgress = selected ? getRowProgress(selected) : undefined
-  const isActiveBook = Boolean(activeSession && matchedStoppedKey === selectedKey)
+  const selectedProgress = selected && !bgSelected ? getRowProgress(selected) : undefined
+  const isActiveBook = Boolean(!bgSelected && activeSession && matchedStoppedKey === selectedKey)
+  const isSelectedBgBook = Boolean(
+    backgroundImport && (
+      (bgSelected && hasSyntheticBackgroundBook)
+      || (!bgSelected && matchedBackgroundRowKey && matchedBackgroundRowKey === selectedKey)
+    ),
+  )
 
   const actions: readonly BookAction[] = useMemo(() => {
+    if (isSelectedBgBook && backgroundImport) {
+      const list: BookAction[] = [
+        {
+          label: backgroundImport.ready ? '继续整理' : '查看导入进度',
+          onPress: backgroundImport.onReturn,
+        },
+      ]
+      if (!bgSelected && selected) {
+        list.push({ label: '看原件', onPress: () => openDrawer() })
+      }
+      return list
+    }
     if (!selected) return []
     if (selectedProgress !== undefined) {
       return [{ label: '看原件', onPress: () => openDrawer() }]
@@ -706,22 +830,62 @@ export function ProductionLibrary({
         onPress: () => openDrawer(),
       },
     ]
-  }, [selected, selectedProgress, isActiveBook, activeSession, startOrContinue, startPending, openDrawer])
+  }, [
+    isSelectedBgBook,
+    backgroundImport,
+    bgSelected,
+    selected,
+    selectedProgress,
+    isActiveBook,
+    activeSession,
+    startOrContinue,
+    startPending,
+    openDrawer,
+  ])
 
   const handleOpenBook = useMemo(() => {
+    if (isSelectedBgBook && backgroundImport) {
+      return () => backgroundImport.onReturn()
+    }
     if (!selected || selectedProgress !== undefined) return undefined
     return (id: string) => {
+      if (id === BG_IMPORT_BOOK_ID && backgroundImport) {
+        backgroundImport.onReturn()
+        return
+      }
+      if (matchedBackgroundRowKey === id && backgroundImport) {
+        backgroundImport.onReturn()
+        return
+      }
       const target = sortedRows.find(row => libraryRowKey(row.key) === id) ?? selected
       if (!target || getRowProgress(target) !== undefined) return
       if (activeSession && matchedStoppedKey === id) activeSession.onContinue()
       else startOrContinue(target)
     }
-  }, [selected, selectedProgress, sortedRows, getRowProgress, activeSession, matchedStoppedKey, startOrContinue])
+  }, [
+    isSelectedBgBook,
+    backgroundImport,
+    selected,
+    selectedProgress,
+    matchedBackgroundRowKey,
+    sortedRows,
+    getRowProgress,
+    activeSession,
+    matchedStoppedKey,
+    startOrContinue,
+  ])
 
   const handlePickById = useCallback((id: string) => {
+    if (id === BG_IMPORT_BOOK_ID && hasSyntheticBackgroundBook) {
+      setBgSelected(true)
+      return
+    }
     const row = sortedRows.find(item => libraryRowKey(item.key) === id)
-    if (row) selectBook(row)
-  }, [sortedRows, selectBook])
+    if (row) {
+      setBgSelected(false)
+      selectBook(row)
+    }
+  }, [hasSyntheticBackgroundBook, sortedRows, selectBook])
 
   const handleImport = useCallback(() => {
     fireLocked('wizard.open', () => run({ command: 'wizard.open', payload: {} }))
@@ -1369,7 +1533,7 @@ export function ProductionLibrary({
       tone={v3Tone}
       top={resolvedTop}
       books={v3Books}
-      picked={selectedKey}
+      picked={bgSelected && hasSyntheticBackgroundBook ? BG_IMPORT_BOOK_ID : (selectedKey || (hasSyntheticBackgroundBook ? BG_IMPORT_BOOK_ID : ''))}
       onPick={handlePickById}
       people={people}
       onPeople={handlePeopleChange}

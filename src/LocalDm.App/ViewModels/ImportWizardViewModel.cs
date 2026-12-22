@@ -641,6 +641,28 @@ public sealed class ImportWizardViewModel : ObservableObject
         private set => SetProperty(ref _failedPagesText, value);
     }
 
+    public int ExtractedPageCount
+    {
+        get => _extractedPageCount;
+        private set => SetProperty(ref _extractedPageCount, value);
+    }
+
+    public int TotalExtractPageCount
+    {
+        get => _totalExtractPageCount;
+        private set => SetProperty(ref _totalExtractPageCount, value);
+    }
+
+    public string CurrentExtractPageLabel
+    {
+        get => _currentExtractPageLabel;
+        private set => SetProperty(ref _currentExtractPageLabel, value);
+    }
+
+    private int _extractedPageCount;
+    private int _totalExtractPageCount;
+    private string _currentExtractPageLabel = string.Empty;
+
     /// <summary>剧本库列表里那行「正在导入：第 N/M 页」。</summary>
     public string ImportingText
     {
@@ -821,7 +843,15 @@ public sealed class ImportWizardViewModel : ObservableObject
         ProgressText = string.Empty;
         EstimatedRemainingText = string.Empty;
         FailedPagesText = string.Empty;
+        ExtractedPageCount = 0;
+        TotalExtractPageCount = 0;
+        CurrentExtractPageLabel = string.Empty;
         ReadinessText = string.Empty;
+        ReadinessLacks = [];
+        _built = null;
+        _builtPath = null;
+        _builtReadiness = null;
+        _canStartAfterBuild = false;
     }
 
     /// <summary>选好文件夹后由界面调用：默认标题取文件夹名，人数先在 4–6 里取 5。</summary>
@@ -968,10 +998,16 @@ public sealed class ImportWizardViewModel : ObservableObject
         {
             Step = ImportWizardStep.Extracting;
             ProgressText = "准备识别…";
+            ExtractedPageCount = 0;
+            TotalExtractPageCount = confirmed.Where(g => g.Kind is not (ScriptGroupKind.Ignore or ScriptGroupKind.OpeningMaterial)).Sum(g => g.PageCount);
+            CurrentExtractPageLabel = string.Empty;
             CancelCommand.RaiseCanExecuteChanged();
 
             var progress = new Progress<ImportProgress>(report =>
             {
+                ExtractedPageCount = report.Completed;
+                TotalExtractPageCount = report.Total;
+                CurrentExtractPageLabel = report.PageLabel ?? string.Empty;
                 ProgressText = $"第 {report.Completed} / 共 {report.Total} 页";
                 ImportingText = $"正在导入：第 {report.Completed}/{report.Total} 页";
                 FailedPagesText = report.FailedCount == 0 ? string.Empty : $"失败 {report.FailedCount} 页";
@@ -1889,6 +1925,106 @@ public sealed class ImportWizardViewModel : ObservableObject
     /// <summary>刚建好的包（完成页用）。</summary>
     public ScriptPackage? BuiltPackage => _built;
 
+    public string? BuiltPackagePath => _builtPath;
+
+    public bool CanStartAfterBuild => _canStartAfterBuild;
+
+    public IReadOnlyList<string> ReadinessLacks { get; private set; } = [];
+
+    internal string? ResolveGroupFirstFile(string groupName)
+    {
+        if (_scan is null || string.IsNullOrWhiteSpace(groupName)) return null;
+        var group = _scan.Groups.FirstOrDefault(g => string.Equals(g.Name, groupName, StringComparison.Ordinal));
+        return group?.Files.FirstOrDefault(f => !string.IsNullOrWhiteSpace(f) && File.Exists(f));
+    }
+
+    internal IReadOnlyList<(string Id, string Label, string FilePath, int PageNumber, bool Now)> GetExtractionPreviewWindow(int maxCount = 5)
+    {
+        if (_scan is null) return [];
+        var activeKinds = Groups.ToDictionary(g => g.Name, g => g.Kind, StringComparer.Ordinal);
+        var entries = new List<(string Id, string Label, string FilePath, int PageNumber)>();
+        foreach (var group in _scan.Groups)
+        {
+            if (activeKinds.TryGetValue(group.Name, out var kind) && kind is ScriptGroupKind.Ignore or ScriptGroupKind.OpeningMaterial)
+            {
+                continue;
+            }
+            foreach (var file in group.Files)
+            {
+                if (string.IsNullOrWhiteSpace(file) || !File.Exists(file)) continue;
+                var fileName = Path.GetFileName(file);
+                entries.Add(($"{group.Name}:{fileName}:1", $"{group.Name} · {fileName}", file, 1));
+            }
+        }
+        if (entries.Count == 0) return [];
+        var currentIndex = Math.Clamp(ExtractedPageCount, 0, entries.Count - 1);
+        if (!string.IsNullOrWhiteSpace(CurrentExtractPageLabel))
+        {
+            var matched = entries.FindIndex(e =>
+                e.Label.Contains(CurrentExtractPageLabel, StringComparison.OrdinalIgnoreCase)
+                || Path.GetFileName(e.FilePath).Equals(CurrentExtractPageLabel, StringComparison.OrdinalIgnoreCase));
+            if (matched >= 0) currentIndex = matched;
+        }
+        var half = maxCount / 2;
+        var start = Math.Max(0, Math.Min(currentIndex - half, Math.Max(0, entries.Count - maxCount)));
+        var count = Math.Min(maxCount, entries.Count - start);
+        var window = new List<(string Id, string Label, string FilePath, int PageNumber, bool Now)>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var item = entries[start + i];
+            window.Add((item.Id, item.Label, item.FilePath, item.PageNumber, start + i == currentIndex));
+        }
+        return window;
+    }
+
+    internal (string FilePath, int PageNumber)? ResolveSourceRefPage(string? sourceRef)
+    {
+        if (_extraction is null || string.IsNullOrWhiteSpace(sourceRef)) return null;
+        var match = System.Text.RegularExpressions.Regex.Match(sourceRef, @"(?:第\s*(\d+)\s*页|[pP]\.?\s*(\d+))");
+        if (!match.Success) return null;
+        var numText = match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
+        if (!int.TryParse(numText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var pageNumber) || pageNumber < 1)
+        {
+            return null;
+        }
+        var preferredGroups = Groups
+            .Where(g => g.Kind is ScriptGroupKind.Organizer or ScriptGroupKind.Truth)
+            .OrderBy(g => g.Kind == ScriptGroupKind.Organizer ? 0 : 1)
+            .Select(g => g.Name)
+            .ToArray();
+        var fileById = _extraction.Sources.ToDictionary(s => s.FileId, StringComparer.Ordinal);
+        foreach (var groupName in preferredGroups)
+        {
+            var pages = _extraction.Pages
+                .Where(p => string.Equals(p.Group, groupName, StringComparison.Ordinal))
+                .ToArray();
+            if (pages.Length == 0) continue;
+            var exact = pages.FirstOrDefault(p => p.PageNumber == pageNumber)
+                ?? (pageNumber <= pages.Length ? pages[pageNumber - 1] : null);
+            if (exact is not null && fileById.TryGetValue(exact.FileId, out var src) && !string.IsNullOrWhiteSpace(src.PrivatePath) && File.Exists(src.PrivatePath))
+            {
+                return (src.PrivatePath, Math.Clamp(exact.PageNumber, 1, Math.Max(1, src.PageCount)));
+            }
+        }
+        return null;
+    }
+
+    internal string? ResolveRolePosterFile(string relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(FolderPath) || string.IsNullOrWhiteSpace(relativePath)) return null;
+        try
+        {
+            var root = Path.GetFullPath(FolderPath);
+            var candidate = Path.GetFullPath(Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar)));
+            if (!candidate.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return null;
+            return File.Exists(candidate) ? candidate : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     public RelayCommand SaveCardsCommand { get; }
 
     /// <summary>
@@ -1917,6 +2053,14 @@ public sealed class ImportWizardViewModel : ObservableObject
                 problems.Add($"线索组「{group.GroupName}」有 {group.NotReadyCardCount} 张没准备好（{NotReadyLabel(group.Reason)}）");
             }
         }
+
+        var lacks = new List<string>();
+        if (!readiness.CanStart)
+        {
+            lacks.AddRange(readiness.IssueCategories);
+        }
+        lacks.AddRange(problems);
+        ReadinessLacks = lacks;
 
         var cards = tablet is null
             ? string.Empty

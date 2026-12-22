@@ -10,14 +10,11 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { createPortal } from 'react-dom'
 import type { CSSProperties, MouseEvent, MutableRefObject, PointerEvent, RefObject } from 'react'
 import {
-  ArrowLeft, ArrowRight, Check, Copy,
+  Check, Copy,
   Pause, Play, RotateCcw, SkipForward, SlidersHorizontal, X
 } from 'lucide-react'
-import { durationMs, ease as designEase } from './styles/designSpec.generated'
-import { Button, Choice, HoldButton, SkipLink, Status, TopNavItem, useDocumentTitle } from './components/ui'
+import { HoldButton, SkipLink, Status, TopNavItem, useDocumentTitle } from './components/ui'
 import { AudioProgressPill } from './AudioProgressPill'
-import { Input } from './components/primitives/input'
-import { Textarea } from './components/primitives/textarea'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './components/primitives/dialog'
 import { TooltipProvider } from './components/primitives/tooltip'
 import { OverlayRootProvider } from './components/primitives/overlay-root'
@@ -39,12 +36,16 @@ import {
 } from './v3/HostScenes'
 import type { TrackAct } from './v3/kit'
 import { ProductionWizardP2 } from './ProductionWizardP2'
-import { ProductionLibrary } from './ProductionLibraryScreen'
+import {
+  ProductionLibrary,
+  type ProductionLibraryBackgroundImport,
+  type ProductionLibraryResumeTarget,
+} from './ProductionLibraryScreen'
 import { isEmptyCommand } from './pc-shell-contract'
 import { isUiSoundEnabled, playUiSound, setUiSoundEnabled } from './ui-sound'
 import { usePendingActions } from './usePendingActions'
-import type { PcAction, PcActionRequest, PcCountdownState, PcHintTopicState, PcMineruReadinessResult, PcSeat, PcShellSnapshot, PcSettingsInput, PcTabletAddress, PcTabletAddressKind, PcWizardEdit } from './pc-shell-contract'
-import type { WebView2Adapter } from './webview2-adapter'
+import type { PcAction, PcActionRequest, PcCountdownState, PcHintTopicState, PcMineruReadinessResult, PcSeat, PcShellSnapshot, PcSettingsInput, PcTabletAddress, PcTabletAddressKind } from './pc-shell-contract'
+import type { PcPackageKey, WebView2Adapter } from './webview2-adapter'
 import './styles/ported/reveal.css'
 import './styles/live-house.css'
 import './styles/live-dispatch.css'
@@ -519,33 +520,6 @@ function submittedSeat(index: number) {
 
 function hasExclusiveCardsToGrant(tablet: PcShellSnapshot['tablet']): boolean {
   return (tablet?.roles ?? []).some(role => (role.cards?.length ?? 0) > 0)
-}
-
-function ActionButton({ action, run, variant = 'outline', size = 'default', className, testId }: {
-  action: PcAction
-  run: Run
-  variant?: 'default' | 'outline' | 'ghost' | 'secondary'
-  size?: 'default' | 'sm' | 'lg'
-  className?: string
-  testId?: string
-}) {
-  const { isPending, fireLocked } = usePendingActions()
-  if (!isEmptyCommand(action.command)) return null
-  const cmd = action.command
-  const pending = isPending(cmd)
-  return (
-    <Button
-      variant={variant}
-      size={size}
-      className={className}
-      data-testid={testId}
-      disabled={!action.enabled || pending}
-      aria-busy={pending || undefined}
-      onClick={() => fireLocked(cmd, () => run({ command: cmd, payload: {} }))}
-    >
-      {action.label}
-    </Button>
-  )
 }
 
 function buildHostPhaseGroups(phases: PcShellSnapshot['session']['phases']) {
@@ -3218,332 +3192,6 @@ export function ProductionSettings({
   )
 }
 
-const wizardSteps = ['选文件夹', '分清材料', '提取文本', '核对流程', '完成导入']
-const wizardStepKeys = ['Folder', 'Groups', 'Extracting', 'Flow', 'Done']
-
-function ProductionWizard({ state, run }: { state: PcShellSnapshot; run: Run }) {
-  const w = state.wizard
-  const extractionPct = Math.max(0, Math.min(100, Number(w?.progress.match(/(\d+(?:\.\d+)?)\s*%/)?.[1] ?? 0)))
-  const extractionComplete = w?.step === 'Extracting' && extractionPct >= 100
-  const [extractionSettled, setExtractionSettled] = useState(extractionComplete)
-  const previousExtractionComplete = useRef(extractionComplete)
-  const extractSourceRef = useRef<HTMLDivElement | null>(null)
-  const extractTileRefs = useRef<Record<string, HTMLElement | null>>({})
-  const prevExtractCountsRef = useRef<number[]>([0, 0, 0, 0])
-  useEffect(() => {
-    if (extractionComplete && !previousExtractionComplete.current) playUiSound('done')
-    previousExtractionComplete.current = extractionComplete
-  }, [extractionComplete])
-  useEffect(() => {
-    if (!extractionComplete) { setExtractionSettled(false); return }
-    if (extractionSettled) return
-    const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (reduced) { setExtractionSettled(true); return }
-    const timer = window.setTimeout(() => setExtractionSettled(true), 950)
-    return () => { window.clearTimeout(timer) }
-  }, [extractionComplete, extractionSettled])
-
-  const wizardGroups = w?.groups ?? []
-  const extractionTotal = wizardGroups.reduce((sum, group) => sum + group.pageCount, 0)
-  const extractionPages = Math.round(extractionTotal * extractionPct / 100)
-  const extractionKinds = [
-    { kind: 'Role', label: '角色本' },
-    { kind: 'Clue', label: '线索卡' },
-    { kind: 'Handbook', label: '流程手册' },
-    { kind: 'Truth', label: '真相' },
-  ]
-  const extractionTargets = extractionKinds.map(category => wizardGroups.filter(group => group.kind === category.kind).reduce((sum, group) => sum + group.pageCount, 0))
-  const extractionCounts = extractionTargets.map(() => 0)
-  let extractionRemaining = Math.min(extractionPages, extractionTargets.reduce((sum, count) => sum + count, 0))
-  while (extractionRemaining > 0) {
-    let best = -1
-    let bestRatio = Infinity
-    for (let index = 0; index < extractionTargets.length; index++) {
-      const target = extractionTargets[index]
-      if (target > 0 && extractionCounts[index] < target && extractionCounts[index] / target < bestRatio) {
-        best = index
-        bestRatio = extractionCounts[index] / target
-      }
-    }
-    if (best < 0) break
-    extractionCounts[best]++
-    extractionRemaining--
-  }
-
-  useLayoutEffect(() => {
-    const prevCounts = prevExtractCountsRef.current
-    prevExtractCountsRef.current = extractionCounts.slice()
-    if (w?.step !== 'Extracting') return
-    const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const sourceEl = extractSourceRef.current
-    if (reduced || !sourceEl) return
-    const sr = sourceEl.getBoundingClientRect()
-    const stage = sourceEl.closest('.fy-extract')
-    const scale = stage ? (stage.getBoundingClientRect().width / (stage as HTMLElement).offsetWidth || 1) : 1
-    extractionCounts.forEach((count, binIdx) => {
-      const prev = prevCounts[binIdx] ?? 0
-      for (let tileIdx = prev; tileIdx < count; tileIdx++) {
-        const el = extractTileRefs.current[`${binIdx}-${tileIdx}`]
-        if (!el?.animate) continue
-        const er = el.getBoundingClientRect()
-        const dx = ((sr.left + sr.width / 2) - (er.left + er.width / 2)) / scale
-        const dy = ((sr.top + sr.height / 2) - (er.top + er.height / 2)) / scale
-        el.animate(
-          [{ transform: `translate(${dx}px, ${dy}px) scale(3)`, opacity: .2 }, { transform: 'none', opacity: .9 }],
-          { duration: durationMs('--dur-650'), easing: designEase('--ease-0d2-0d8-0d2-1') }
-        )
-      }
-    })
-  })
-
-  if (!w) return <p role="alert" className="production-error">导入服务未连接。</p>
-  function edit(operation: PcWizardEdit['operation'], value: string, row = 0, column = 0, cell = 0) {
-    void run({ command: 'wizard.edit', payload: { operation, value, row, column, cell } })
-  }
-  const disabled = w.busy
-  const activeIdx = Math.max(0, wizardStepKeys.indexOf(w.step))
-  const progressPct = Math.round(activeIdx / Math.max(1, wizardSteps.length - 1) * 100)
-  const backAction = w.actions.find(a => a.command === 'wizard.back')
-  const nextAction = w.actions.find(a => a.command === 'wizard.next')
-  const finishAction = w.actions.find(a => a.command === 'wizard.finish')
-  const inlineActions = w.actions.filter(a => a.command !== 'wizard.back' && a.command !== 'wizard.next' && a.command !== 'wizard.finish' && a.command !== 'wizard.cancel')
-  const nextStepTitle = wizardSteps[activeIdx + 1]
-
-  return (
-    <div className={'fy-wizard' + (w.step === 'Extracting' ? ' is-extracting' : '')}>
-      <h1 className="sr-only">导入剧本</h1>
-      {w.step === 'Extracting' ? (
-        <div className="fy-steps fy-wiz-rail" role="group" aria-label="导入步骤">
-          <div className="fy-flow-ln"><i style={{ width: `${progressPct}%` }} /></div>
-          {wizardSteps.map((s, i) => {
-            const isCur = i === activeIdx
-            const isDone = i < activeIdx
-            return (
-              <div
-                key={s}
-                className={'fy-flow-node node' + (isDone ? ' is-done done' : '') + (isCur ? ' is-cur cur' : '')}
-                style={{ left: `calc(6px + (100% - 12px) * ${i / Math.max(1, wizardSteps.length - 1)})` }}
-                aria-current={isCur ? 'step' : undefined}
-              >
-                <b aria-hidden="true" />
-                <span>{s}</span>
-              </div>
-            )
-          })}
-        </div>
-      ) : (
-        <div className="fy-steps" role="group" aria-label="导入步骤">
-          {wizardSteps.map((s, i) => {
-            const isCur = i === activeIdx
-            const isDone = i < activeIdx
-            return (
-              <div
-                key={s}
-                className={'fy-fr' + (isDone ? ' done' : '') + (isCur ? ' cur' : '')}
-                aria-current={isCur ? 'step' : undefined}
-              >
-                <small>{isCur ? `${toCnNum(i + 1)} · 进行中` : toCnNum(i + 1)}</small>
-                <span className="fy-fr-title">{s}</span>
-                {isCur && <span className="fy-fr-bar" style={{ width: `${progressPct}%` }} />}
-              </div>
-            )
-          })}
-        </div>
-      )}
-
-      <div className="fy-wiz-grid">
-        <section className="fy-wiz-main fy-glass production-wizard-edit">
-          {w.step !== 'Extracting' && <h2>{wizardSteps[activeIdx] ?? w.label}</h2>}
-          {w.step !== 'Extracting' && <p className="fy-wiz-hint" role="status">{w.status || w.progress || w.label}</p>}
-
-          {w.step !== 'Extracting' && inlineActions.length > 0 && (
-            <div className="production-action-strip">
-              {inlineActions.map(a => <ActionButton key={a.command} action={a} run={run} variant="outline" size="sm" />)}
-            </div>
-          )}
-
-          {w.step === 'Extracting' && (
-            <div className="fy-extract" data-testid="extraction-panel" data-complete={extractionSettled ? 'true' : 'false'}>
-              <h2 className="fy-extract-title" data-testid="extraction-title">提取文本 <small data-testid="extract-pages" role="progressbar" aria-label="文本提取进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={extractionPct}>{extractionPages} / {extractionTotal} 页</small></h2>
-              <div ref={extractSourceRef} className={'fy-extract-source pile' + (extractionSettled ? ' is-done' : ' is-scanning')} role="status" aria-label="正在扫描导入材料">
-                <i className="fy-extract-sheet" aria-hidden="true" />
-                <i className="fy-extract-sheet" aria-hidden="true" />
-                <i className="fy-extract-sheet" aria-hidden="true" />
-                {!extractionSettled && <span className="fy-extract-scan" aria-hidden="true" />}
-              </div>
-              <div className="fy-extract-bins">
-                {extractionKinds.map((category, index) => {
-                  const target = extractionTargets[index]
-                  const extracted = extractionCounts[index]
-                  const percent = target > 0 ? Math.round(extracted / target * 100) : 0
-                  return (
-                    <section className="fy-extract-bin" key={category.kind}>
-                      <h3 data-testid={`extraction-bin-${['roles', 'clues', 'flow', 'truth'][index] ?? index + 1}`}>{category.label}<em>{extracted}</em></h3>
-                      <div className="sr-only" role="progressbar" aria-label={`${category.label}提取进度`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} />
-                      <div className="fy-extract-grid grid">
-                        {Array.from({ length: extracted }, (_, tileIdx) => (
-                          <i
-                            key={tileIdx}
-                            ref={el => { extractTileRefs.current[`${index}-${tileIdx}`] = el }}
-                            aria-hidden="true"
-                          />
-                        ))}
-                      </div>
-                    </section>
-                  )
-                })}
-              </div>
-            </div>
-          )}
-
-          {w.step === 'Folder' && (
-            <fieldset disabled={disabled}>
-              <label>名称<Input key={w.title} defaultValue={w.title} maxLength={256} onBlur={e => { if (e.target.value !== w.title) edit('title', e.target.value) }} /></label>
-              <label>人数<select aria-label="人数" value={String(w.playerCount)} onChange={e => edit('players', e.target.value)}>{[4, 5, 6].map(n => <option key={n}>{n}</option>)}</select></label>
-            </fieldset>
-          )}
-
-          {w.step === 'Groups' && (
-            <fieldset disabled={disabled}>
-              <table className="fy-table">
-                <thead>
-                  <tr><th>材料</th><th>页数</th><th>归类</th></tr>
-                </thead>
-                <tbody>
-                  {w.groups.map((g, i) => (
-                    <tr key={i}>
-                      <td>{g.name}</td>
-                      <td>{g.pageCount}</td>
-                      <td>
-                        <Choice
-                          label={'分类 ' + (i + 1)}
-                          value={g.kind}
-                          onChange={v => edit('group-kind', v, i)}
-                          options={(g.options ?? []).map(o => ({ value: o.value, label: o.label }))}
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </fieldset>
-          )}
-
-          {w.step === 'Flow' && (
-            <fieldset disabled={disabled}>
-              {w.hasBlankFiles && <label><input type="checkbox" checked={w.blankFilesConfirmed ?? false} onChange={e => edit('blank-confirm', String(e.target.checked))} />确认未识别文件为空白或插图</label>}
-              {(w.layers ?? []).map((p, i) => (
-                <label key={i}>{p.label}<select aria-label={'分层 ' + (i + 1)} value={p.value} onChange={e => edit('layer', e.target.value, i)}>{p.options.map(o => <option key={o}>{o}</option>)}</select></label>
-              ))}
-              <details><summary>起草依据页</summary>{(w.draftPages ?? []).map((p, i) => <label key={i}><input type="checkbox" checked={p.checked} onChange={e => edit('draft-page', String(e.target.checked), i)} />{p.label}</label>)}</details>
-              {w.flow.map((step, i) => (
-                <section className="production-wizard-row" key={i}>
-                  <label>环节 {i + 1} 标题<Input key={step.title} defaultValue={step.editable ? step.title : ''} maxLength={256} onBlur={e => { if (e.target.value !== (step.editable ? step.title : '')) edit('flow-title', e.target.value, i) }} /></label>
-                  <label>类别<select value={step.kind} onChange={e => edit('flow-kind', e.target.value, i)}>{(step.options ?? []).map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
-                  {!step.editable && <p role="alert">{step.hint}</p>}
-                  <label>提示<Textarea key={step.hint} defaultValue={step.editable ? step.hint : ''} maxLength={4096} onBlur={e => { if (e.target.value !== (step.editable ? step.hint : '')) edit('flow-hint', e.target.value, i) }} /></label>
-                  {step.conditionsRemoved && <p role="alert">条件需要重新确认</p>}
-                  <label>条件（每行一条）<Textarea key={step.conditions} defaultValue={step.conditions ?? ''} maxLength={4096} onBlur={e => { if (e.target.value !== (step.conditions ?? '')) edit('flow-conditions', e.target.value, i) }} /></label>
-                  {(step.materials ?? []).map((m, j) => <label key={j}><input type="checkbox" checked={m.checked} onChange={e => edit('flow-material', String(e.target.checked), i, j)} />{m.label}</label>)}
-                  <div className="production-action-strip">
-                    <Button type="button" variant="outline" size="sm" disabled={i === 0} onClick={() => edit('flow-move', 'up', i)}>上移</Button>
-                    <Button type="button" variant="outline" size="sm" disabled={i === w.flow.length - 1} onClick={() => edit('flow-move', 'down', i)}>下移</Button>
-                    <Button type="button" variant="outline" size="sm" disabled={!step.canDelete} onClick={() => edit('flow-delete', '', i)}>删除环节</Button>
-                  </div>
-                </section>
-              ))}
-            </fieldset>
-          )}
-
-          {w.step === 'Done' && (
-            <fieldset disabled={disabled}>
-              {(w.cards ?? []).map((g, i) => (
-                <section className="production-wizard-row" key={i}>
-                  <h3>{g.name}</h3>
-                  <label><input type="checkbox" checked={g.requiresGrant} onChange={e => edit('card-grant', String(e.target.checked), i)} />按角色领取</label>
-                  <label><input type="checkbox" checked={g.flipped} onChange={e => edit('card-flip', String(e.target.checked), i)} />翻转版面</label>
-                  {g.sheets.map((s, j) => (
-                    <section className="production-wizard-row" key={j}>
-                      <h4>{s.name}</h4>
-                      <label>行数<select value={s.rows} onChange={e => edit('card-rows', e.target.value, i, j)}>{Array.from({ length: 8 }, (_, n) => <option key={n}>{n + 1}</option>)}</select></label>
-                      <label>列数<select value={s.columns} onChange={e => edit('card-columns', e.target.value, i, j)}>{Array.from({ length: 8 }, (_, n) => <option key={n}>{n + 1}</option>)}</select></label>
-                      {s.hasFace && <label><input type="checkbox" checked={s.mirrored} onChange={e => edit('card-mirror', String(e.target.checked), i, j)} />左右镜像</label>}
-                      {s.cells.map((c, k) => (
-                        <div key={k} className="production-action-strip">
-                          <label><input type="checkbox" checked={c.present} onChange={e => edit('card-present', String(e.target.checked), i, j, k)} />{c.label}</label>
-                          {g.requiresGrant && c.present && (
-                            <select aria-label={'领取者 ' + c.label} value={c.recipient} onChange={e => edit('card-recipient', e.target.value, i, j, k)}>
-                              {g.roles.map(role => <option key={role}>{role}</option>)}
-                            </select>
-                          )}
-                        </div>
-                      ))}
-                    </section>
-                  ))}
-                </section>
-              ))}
-            </fieldset>
-          )}
-        </section>
-
-        <aside className={'fy-wiz-side fy-glass' + (w.step === 'Extracting' ? ' fy-extract-side' + (extractionSettled ? ' is-done' : '') : '')} aria-label="导入摘要" data-testid="extraction-side">
-          {w.step === 'Extracting' ? (
-            <>
-              <div className="fy-extract-meta"><span>{w.title || '新剧本'}</span><span>{w.playerCount} 人</span></div>
-              <div className={'fy-extract-cover cover' + (extractionSettled ? ' is-done' : '')} style={{ '--h': `${extractionPct}%` } as CSSProperties}>
-                <i aria-hidden="true" />
-                <b data-testid="extraction-cover-title">{w.title || '新剧本'}</b>
-              </div>
-              <div className="fy-extract-percent" data-testid="extraction-pct">{extractionPct}%</div>
-              {w.readiness && <div className="fy-extract-warn" data-testid="extraction-warn">{w.readiness}</div>}
-            </>
-          ) : (
-            <>
-              <h3>
-                <span>{w.title || '新剧本'}</span>
-                <span>{w.playerCount} 人</span>
-              </h3>
-              <div className="fy-prog"><b style={{ width: `${progressPct}%` }} /></div>
-              <div className="fy-thumbs">
-                {Array.from({ length: 6 }, (_, i) => {
-                  const g = w.groups[i]
-                  return <i key={i}>{g ? `${g.pageCount}p` : ''}</i>
-                })}
-              </div>
-              {w.readiness && <div className="fy-wiz-todo">{w.readiness}</div>}
-            </>
-          )}
-        </aside>
-      </div>
-
-      <footer className={'fy-wiz-foot' + (w.step === 'Extracting' ? ' is-extracting' : '')}>
-        <div>
-          {backAction && isEmptyCommand(backAction.command) && (
-            <Button variant="outline" data-testid="wizard-prev" disabled={!backAction.enabled} onClick={() => void run({ command: 'wizard.back', payload: {} })}>
-              <ArrowLeft size={15} />
-              上一步
-            </Button>
-          )}
-        </div>
-        <div>
-          {nextAction && isEmptyCommand(nextAction.command) && (
-            <Button className={w.step === 'Extracting' ? `fy-extract-next${extractionSettled && nextAction.enabled ? ' is-ready' : ''}` : undefined} data-testid="wizard-next" disabled={!nextAction.enabled} onClick={() => void run({ command: 'wizard.next', payload: {} })}>
-              {nextStepTitle ? `下一步 · ${nextStepTitle}` : '下一步'}
-              <ArrowRight size={15} />
-            </Button>
-          )}
-          {!nextAction && finishAction && isEmptyCommand(finishAction.command) && (
-            <Button disabled={!finishAction.enabled} onClick={() => void run({ command: 'wizard.finish', payload: {} })}>
-              {finishAction.label}
-              <Check size={15} />
-            </Button>
-          )}
-        </div>
-      </footer>
-    </div>
-  )
-}
-
 export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const [failedPairKey,setFailedPairKey] = useState('')
   const state = useSyncExternalStore(adapter.subscribeShell, adapter.getShellState, adapter.getShellState)
@@ -3726,9 +3374,28 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     ? JSON.stringify(state.session.paletteOverrides) : undefined
   useLayoutEffect(() => applyPack(document.documentElement, experience, effectiveLight,
     paletteKey ? JSON.parse(paletteKey) : undefined), [experience, effectiveLight, paletteKey])
-  const isP2Wizard = effectivePage === 'wizard' && !!state?.wizard && ['Folder','Groups','Extracting','Extract','Flow','Done'].includes(state.wizard.step)
   const [truthConsole, setTruthConsole] = useState(false)
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false)
+  const [backgroundImport, setBackgroundImport] = useState(false)
+  const [pendingOpenOriginalsKey, setPendingOpenOriginalsKey] = useState<PcPackageKey | null>(null)
+  const [incompleteResume, setIncompleteResume] = useState<ProductionLibraryResumeTarget | null>(null)
+  const prevWizardStepRef = useRef<string | null>(null)
+  const wizardStep = state?.wizard?.step ?? null
+
+  useEffect(() => {
+    const prevStep = prevWizardStepRef.current
+    prevWizardStepRef.current = wizardStep
+    if (prevStep === 'Extracting' && (wizardStep === 'Flow' || wizardStep === 'Done')) {
+      playUiSound('done')
+    }
+  }, [wizardStep])
+
+  useEffect(() => {
+    if (!state?.wizard || state.page !== 'wizard') {
+      setBackgroundImport(false)
+    }
+  }, [state?.page, state?.wizard])
+
   // 重开要在「这一局」里按住确认，别处的入口都带到那里
   const askRestart = () => {
     setSessionMenuOpen(true)
@@ -3739,8 +3406,9 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     && state.session.phases.find(phase => phase.isCurrent)?.number === 1 && !state.session.sessionClockRunning && state.session.label === '0:00' && !state.host.countdownStatus
   const showBackdropControl = !!(state && inActiveHost && !launchScreen && publicHostBackdropHash(state))
   const isV3HostStage = Boolean(state && inActiveHost && !launchScreen)
-  const isV3Library = Boolean(state && effectivePage === 'library')
-  const isV3FullPage = isV3HostStage || isV3Library
+  const isV3Wizard = Boolean(state && effectivePage === 'wizard' && state.wizard && !backgroundImport)
+  const isV3Library = Boolean(state && (effectivePage === 'library' || (effectivePage === 'wizard' && backgroundImport)))
+  const isV3FullPage = isV3HostStage || isV3Library || isV3Wizard
   const hasControls = !!state && hasStageControlContent(state)
   const showStageControlTrigger = inActiveHost && hasControls && narrowDrawer
   const showNarrowDrawerHandle = inActiveHost && hasControls && narrowDrawer && !logOpen
@@ -3842,7 +3510,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     }
   }, [showStageControlTrigger, showNarrowDrawerHandle, stageControlOpen, inActiveHost, narrowDrawer, logOpen])
 
-  const isV2PilotPage = isP2Wizard || effectivePage === 'library' || effectivePage === 'settings' || effectivePage === 'host'
+  const isV2PilotPage = isV3Wizard || effectivePage === 'library' || effectivePage === 'settings' || effectivePage === 'host'
   const documentTitle = effectivePage === 'library'
     ? '剧本库'
     : effectivePage === 'settings'
@@ -4080,7 +3748,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                 <button type="button" key={id} className={'nav' + (effectivePage === id ? ' on' : '')}
                   aria-current={effectivePage === id ? 'page' : undefined}
                   aria-busy={id === 'library' && waitingForLibrary}
-                  disabled={(isP2Wizard && state.wizard?.busy) || (id === 'library' && waitingForLibrary)}
+                  disabled={(isV3Wizard && state.wizard?.busy) || (id === 'library' && waitingForLibrary)}
                   onClick={() => navigate(id)}>{label}</button>
               )}
             </nav>
@@ -4095,7 +3763,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                 <span className="o"><V2Icon name="plus" /></span>导入剧本
               </button>
             )}
-            {isP2Wizard && <button type="button" className="tx"
+            {isV3Wizard && <button type="button" className="tx"
               disabled={!state.wizard?.actions.some(a=>a.command==='wizard.cancel' && a.enabled) || isShellPending('wizard.cancel')}
               aria-busy={isShellPending('wizard.cancel') || undefined}
               onClick={() => fireShellLocked('wizard.cancel', () => run({command:'wizard.cancel',payload:{}}))}>取消导入</button>}
@@ -4142,7 +3810,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               <button type="button" aria-label="关闭" onClick={() => void run({ command: 'window.close', payload: {} })}><V2Icon name="x" /></button>
             </span>
           </header>
-        ) : !isP2Wizard && (
+        ) : !isV3Wizard && (
         <div className={'dg dg-local dg-bar' + narrowDrawerBarClass}>
         {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
         <header className="app-bar topbar main-wrap" data-testid="topbar" onMouseDown={handleHeaderMouseDown} onDoubleClick={handleHeaderDoubleClick}>
@@ -4374,8 +4042,35 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               onToggleUiSound={toggleUiSound}
               checkMineruReadiness={checkMineruReadiness}
             />
-          ) : effectivePage === 'wizard' ? (
-            isP2Wizard ? <ProductionWizardP2 state={state} run={run} sharedHeader onOpenQr={tabletDialogAvailable ? openQrModal : undefined} /> : <ProductionWizard state={state} run={run} />
+          ) : effectivePage === 'wizard' && !backgroundImport ? (
+            <ProductionWizardP2
+              state={state}
+              run={run}
+              adapter={adapter}
+              lightTheme={effectiveLight}
+              resume={incompleteResume}
+              onBackground={() => setBackgroundImport(true)}
+              onLook={bookKey => {
+                if (bookKey) setPendingOpenOriginalsKey(bookKey)
+                setBackgroundImport(false)
+                void run({ command: 'wizard.cancel', payload: {} })
+              }}
+              onShelf={() => {
+                setBackgroundImport(false)
+                void run({ command: 'wizard.cancel', payload: {} })
+              }}
+              onOpenSettings={() => navigate('settings')}
+              onOpenQr={tabletDialogAvailable ? openQrModal : undefined}
+              top={{
+                onPage: page => navigate(page),
+                onTablets: () => {
+                  if (tabletDialogAvailable) openQrModal()
+                  else fireShellLocked('tablet.toggle', () => run({ command: 'tablet.toggle', payload: {} }))
+                },
+                onLight: toggleTheme,
+                onWindow: command => { void run({ command, payload: {} }) },
+              }}
+            />
           ) : (
             <ProductionLibrary
               adapter={adapter}
@@ -4384,6 +4079,31 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               lightTheme={effectiveLight}
               resetDetailNonce={libraryResetNonce}
               importing={isShellPending('wizard.open') || Boolean(state.wizard?.busy)}
+              autoOpenOriginalsKey={pendingOpenOriginalsKey}
+              onAutoOpenOriginalsHandled={() => setPendingOpenOriginalsKey(null)}
+              onIncompleteResumeChange={setIncompleteResume}
+              backgroundImport={
+                backgroundImport && state.wizard
+                  ? ((): ProductionLibraryBackgroundImport => {
+                      const w = state.wizard
+                      const total = typeof w.totalPages === 'number' && w.totalPages > 0 ? w.totalPages : 0
+                      const done = typeof w.donePages === 'number' ? w.donePages : 0
+                      const pctMatch = /(\d+(?:\.\d+)?)\s*%/.exec(w.progress)
+                      const progress = total > 0
+                        ? Math.round((done / total) * 100)
+                        : pctMatch
+                          ? Math.round(Number(pctMatch[1]))
+                          : 0
+                      return {
+                        title: w.builtBook?.title || w.title || '正在导入的剧本',
+                        playerCount: w.builtBook?.playerCount ?? (w.playerCount > 0 ? w.playerCount : undefined),
+                        progress,
+                        ready: w.step !== 'Extracting',
+                        onReturn: () => setBackgroundImport(false),
+                      }
+                    })()
+                  : null
+              }
               activeSession={
                 state.session.hasSession && (state.session.state === 'Playing' || state.session.state === 'Paused') && state.session.phaseTitle.trim()
                   ? {
@@ -4397,7 +4117,12 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
                   : null
               }
               top={{
-                onPage: page => navigate(page),
+                onPage: page => {
+                  if (page === 'library' && backgroundImport) {
+                    return
+                  }
+                  navigate(page)
+                },
                 onTablets: () => {
                   if (tabletDialogAvailable) openQrModal()
                   else fireShellLocked('tablet.toggle', () => run({ command: 'tablet.toggle', payload: {} }))
