@@ -1,0 +1,8 @@
+A4 (REQ-0635 / REQ-0645 / REQ-0664 / REQ-0665) 沙盒验证记录（合成数据）
+
+1. pnpm --filter localdm-pc-ui run typecheck -> 退出码 0（tsc --noEmit 无错误）
+2. pnpm --filter localdm-pc-ui run lint -> 退出码 0（eslint . --max-warnings 0 无错误无告警）
+3. pnpm --filter localdm-pc-ui run build -> 退出码 0（vite build + 字体检查通过）
+4. npx vitest run --maxWorkers=2 src/production-host-stage-v3.test.tsx -> 9 passed (9)
+5. 全量 Vitest（--maxWorkers=2）：65 passed, 1 skipped (production-library-cover-fallback.test.tsx), 1 pre-existing baseline failure on origin/main (webview2-adapter.test.ts:368 checkMineruReadiness，不在本包 allowed_paths 范围内)
+6. 无头 Chrome 截图核验：1920x1032、1536x816、960x820 窄窗、更多主持操作弹窗、p54 长台词、p55 无大画剧本，均无横向溢出（scrollWidth === innerWidth）且版式清晰。

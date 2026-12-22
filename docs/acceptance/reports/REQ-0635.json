@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0635",
+  "claims": [
+    {
+      "statement": "已将 PC 主持舞台（p25）整页接入 v3 HostStage，完成背景大画、顶部环节轨与目录、句级朗读高亮与语速/暂停/停止/重播、卡点门禁与强行推进、线索组、在座角色与管理员弹窗、底部输入与 @提及、Claude/GPT 模型筛选、以及「更多主持操作」「这一局」「曲目」「本局记录」全部真实状态与命令接线，并清理旧 v2 主持舞台死代码。沙盒单测、构建与 1920x1032 / 1536x816 截图已通过，待 Windows 真机带真本走完整局验收。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0635/vitest-and-build.txt"
+      ],
+      "commit": "bfb2c91561be8f0d6e0953749aea078afcf2d161",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

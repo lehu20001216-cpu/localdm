@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0665",
+  "claims": [
+    {
+      "statement": "已接入无大画剧本（p55）与背景画强度归零处理：当 session.publicCoverHash 缺失或主持背景浓淡调至 0 时向 HostStage 传 art={null}，不渲染 .art 背景层且舞台对比度与可读性保持正常。沙盒单测与截图已通过，待 Windows 真机带真本复核。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0635/vitest-and-build.txt"
+      ],
+      "commit": "bfb2c91561be8f0d6e0953749aea078afcf2d161",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}
