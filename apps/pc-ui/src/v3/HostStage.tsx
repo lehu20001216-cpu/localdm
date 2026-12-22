@@ -116,9 +116,9 @@ function Groups({ groups }: { groups: readonly HostGroup[] }) {
     <p>这一环看这几组，都在平板的「查」里</p>
     <ul>{groups.map(group => <li key={group.id}>
       <span className="stack"><span className="bk" /><span className="bk" />
-        {group.image ? <img className="cd" src={group.image} alt="" draggable={false} /> : <span className="bk" />}
+        {group.image ? <img className="cd" src={group.image} alt="" draggable={false} onError={event => { event.currentTarget.hidden = true }} /> : <span className="bk" />}
       </span>
-      <b>{group.name}</b>
+      <b>{group.name.replace(/[（(]\d+\s*[份张][）)]$/, '')}</b>
     </li>)}</ul>
   </aside>
 }
