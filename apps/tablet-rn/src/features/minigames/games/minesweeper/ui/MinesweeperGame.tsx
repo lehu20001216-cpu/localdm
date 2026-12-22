@@ -5,20 +5,17 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
   type ViewStyle,
 } from 'react-native';
 import { safeDispatch, safeTimeout } from '../../../host/safeDispatch';
 import { safeHaptics } from '../../../host/safeHaptics';
 import { formatElapsedTime } from '../../../host/timer';
-import { GameShellHeader, MinigameElapsedText } from '../../../shared/GameShellHeader';
-import {
-  MinigameHelpModal,
-  MinigamePauseOverlay,
-  useMinigameOverlays,
-} from '../../../shared/MinigameOverlays';
-import { getMinigamePalette, type MinigamePalette } from '../../../shared/palette';
+import { Icon, Seg, T } from '../../../../../v3/kit';
+import { INK, MARK, SONG } from '../../../../../v3/theme';
+import { GameFrame, Key, MenuConfirm, useGameViewport } from '../../../shared/GameFrame';
+import { PALETTE } from '../../../shared/palette';
+import { useMinigameOverlays } from '../../../shared/useMinigameOverlays';
 import type { GameProps } from '../../../types';
 import {
   createInitialMinesweeperState,
@@ -33,7 +30,7 @@ import type {
   MinesweeperDifficulty,
   MinesweeperState,
 } from '../core/types';
-import { computeMinesweeperLayout, MINESWEEPER_BOARD_MARGIN } from './layout';
+import { computeMinesweeperLayout } from './layout';
 
 type InputMode = 'dig' | 'flag';
 
@@ -62,7 +59,6 @@ interface MinesweeperCellProps {
   adjacent: number;
   gameLost: boolean;
   disabled: boolean;
-  palette: MinigamePalette;
   onCellTap: (row: number, col: number) => void;
   onCellLongPress: (row: number, col: number) => void;
   onCellError: (error: Error) => void;
@@ -79,7 +75,6 @@ const MinesweeperCell = React.memo(function MinesweeperCell({
   adjacent,
   gameLost,
   disabled,
-  palette,
   onCellTap,
   onCellLongPress,
   onCellError,
@@ -127,45 +122,39 @@ const MinesweeperCell = React.memo(function MinesweeperCell({
   const isWrongFlag = gameLost && isFlagged && !isMine;
   const showUnflaggedMine = gameLost && isMine && !isFlagged;
 
-  let backgroundColor = palette.mineCellHiddenBg;
-  let borderColor = palette.mineCellHiddenBorder;
+  let backgroundColor: string = PALETTE.mineCellHiddenBg;
   let glyph = '';
-  let glyphColor = palette.ink;
+  let glyphColor: string = PALETTE.ink;
   let a11yState = '未翻开';
 
   if (isExploded) {
-    backgroundColor = palette.mineCellMineBg;
-    borderColor = palette.danger;
+    backgroundColor = PALETTE.mineCellMineBg;
     glyph = '✹';
-    glyphColor = palette.danger;
+    glyphColor = PALETTE.danger;
     a11yState = '踩中地雷';
   } else if (isWrongFlag) {
-    backgroundColor = palette.mineCellWrongFlagBg;
-    borderColor = palette.warning;
+    backgroundColor = PALETTE.mineCellWrongFlagBg;
     glyph = '✕';
-    glyphColor = palette.warningInk;
+    glyphColor = PALETTE.warningInk;
     a11yState = '误标旗';
   } else if (showUnflaggedMine) {
-    backgroundColor = palette.mineCellRevealedBg;
-    borderColor = palette.mineCellRevealedBorder;
+    backgroundColor = PALETTE.mineCellRevealedBg;
     glyph = '●';
-    glyphColor = palette.ink;
+    glyphColor = PALETTE.ink;
     a11yState = '地雷';
   } else if (isRevealed) {
-    backgroundColor = palette.mineCellRevealedBg;
-    borderColor = palette.mineCellRevealedBorder;
+    backgroundColor = PALETTE.mineCellRevealedBg;
     if (adjacent > 0) {
       glyph = String(adjacent);
-      glyphColor = palette.mineNumbers[adjacent - 1] ?? palette.ink;
+      glyphColor = PALETTE.mineNumbers[adjacent - 1] ?? PALETTE.ink;
       a11yState = `数字 ${adjacent}`;
     } else {
       a11yState = '空白已翻开';
     }
   } else if (isFlagged) {
-    backgroundColor = palette.mineCellHiddenBg;
-    borderColor = palette.mineFlagColor;
+    backgroundColor = MARK;
     glyph = '⚑';
-    glyphColor = palette.mineFlagColor;
+    glyphColor = INK;
     a11yState = '已插旗';
   }
 
@@ -185,7 +174,7 @@ const MinesweeperCell = React.memo(function MinesweeperCell({
           width: cellSize,
           height: cellSize,
           backgroundColor,
-          borderColor,
+          borderRadius: cellSize * 0.2,
         },
       ]}
     >
@@ -208,7 +197,6 @@ const MinesweeperCell = React.memo(function MinesweeperCell({
 });
 
 export function MinesweeperGame({
-  theme,
   paused,
   elapsedMs,
   initialState,
@@ -220,8 +208,7 @@ export function MinesweeperGame({
   onReturnToMain,
   onReportFatalError,
 }: GameProps<MinesweeperState>) {
-  const palette = getMinigamePalette(theme);
-  const { width: viewportWidth, height: viewportHeight } = useWindowDimensions();
+  const { viewportWidth, viewportHeight } = useGameViewport();
 
   const [state, setState] = useState<MinesweeperState>(
     () => initialState ?? createInitialMinesweeperState('easy'),
@@ -238,19 +225,12 @@ export function MinesweeperGame({
 
   const isPlaying = state.status === 'playing';
   const isFinished = state.status === 'won' || state.status === 'lost';
-  const {
-    manualPaused,
-    setManualPaused,
-    isEffectivePaused,
-    helpOpen,
-    handleTogglePause,
-    openHelp,
-    closeHelp,
-  } = useMinigameOverlays({
+  const overlays = useMinigameOverlays({
     paused,
     canPause: isPlaying,
     onSetTimerPaused,
   });
+  const { setManualPaused, isEffectivePaused, setMenuOpen } = overlays;
   const remainingMines = useMemo(() => getRemainingMines(state), [state]);
 
   // Web 端屏蔽盘面长按右键菜单，防止 350ms 长按插旗弹出系统菜单
@@ -353,6 +333,7 @@ export function MinesweeperGame({
       setState(freshState);
       setManualPaused(false);
       setPendingDifficulty(null);
+      setMenuOpen(false);
       onSetTimerPaused?.(true);
       onResetTimer();
       void onResetSavedState()
@@ -364,7 +345,7 @@ export function MinesweeperGame({
         .catch(() => {});
       safeHaptics('selection');
     },
-    [onReportFatalError, onResetSavedState, onResetTimer, onSaveState, onSetTimerPaused, setManualPaused],
+    [onReportFatalError, onResetSavedState, onResetTimer, onSaveState, onSetTimerPaused, setManualPaused, setMenuOpen],
   );
 
   const handleResetGame = useCallback(() => {
@@ -406,515 +387,153 @@ export function MinesweeperGame({
     [layout.displayCols],
   );
 
-  const controlsPanel = (
-    <View
-      testID={`minesweeper-controls-${layout.controlsPlacement}`}
-      style={[
-        styles.controlsPanel,
-        layout.controlsPlacement === 'side' ? styles.controlsSide : styles.controlsBottom,
-        {
-          backgroundColor: palette.surface,
-          borderColor: palette.cardBorder,
-        },
-      ]}
+  const modeKey = (mode: InputMode, icon: 'dig' | 'flag', label: string) => (
+    <Key
+      testID={`minesweeper-mode-${mode}-btn`}
+      accessibilityLabel={label}
+      on={inputMode === mode}
+      height={layout.controlsPlacement === 'side' ? 104 : 72}
+      style={styles.modeKey}
+      onPress={() => {
+        setInputMode(mode);
+        safeHaptics('selection');
+      }}
     >
-      {/* 剩余雷数与状态概览 */}
-      <View style={styles.hudRow}>
-        <View style={[styles.hudCard, { backgroundColor: palette.surfaceElevated, borderColor: palette.cardBorder }]}>
-          <Text style={[styles.hudLabel, { color: palette.inkSubtle }]}>剩余雷数</Text>
-          <Text testID="minesweeper-remaining-mines" style={[styles.hudValue, { color: palette.ink }]}>
-            ⚑ {remainingMines}
-          </Text>
+      {(color) => (
+        <View style={layout.controlsPlacement === 'side' ? styles.modeStack : styles.modeRow}>
+          <Icon name={icon} size={26} color={color} />
+          <T bold size={18} style={{ color }}>{label}</T>
         </View>
-        <View style={[styles.hudCard, { backgroundColor: palette.surfaceElevated, borderColor: palette.cardBorder }]}>
-          <Text style={[styles.hudLabel, { color: palette.inkSubtle }]}>用时</Text>
-          <MinigameElapsedText
-            fallbackElapsedMs={elapsedMs}
-            testID="minesweeper-elapsed-time"
-            style={[styles.hudValue, { color: palette.ink }]}
-          />
-        </View>
-      </View>
-
-      {/* 挖雷 / 插旗模式切换 */}
-      <View style={styles.controlSection}>
-        <Text style={[styles.sectionLabel, { color: palette.inkMuted }]}>操作模式（长按 0.35 秒也可插旗）</Text>
-        <View
-          accessibilityRole="tablist"
-          accessibilityLabel="操作模式"
-          style={styles.modeRow}
-        >
-          <Pressable
-            testID="minesweeper-mode-dig-btn"
-            accessibilityRole="tab"
-            accessibilityState={{ selected: inputMode === 'dig' }}
-            onPress={() => {
-              setInputMode('dig');
-              safeHaptics('selection');
-            }}
-            style={[
-              styles.modeBtn,
-              {
-                backgroundColor: inputMode === 'dig' ? palette.accent : palette.surfaceElevated,
-                borderColor: inputMode === 'dig' ? palette.accent : palette.cardBorder,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.modeBtnText,
-                { color: inputMode === 'dig' ? palette.onAccent : palette.ink },
-              ]}
-            >
-              ⛏ 挖雷
-            </Text>
-          </Pressable>
-
-          <Pressable
-            testID="minesweeper-mode-flag-btn"
-            accessibilityRole="tab"
-            accessibilityState={{ selected: inputMode === 'flag' }}
-            onPress={() => {
-              setInputMode('flag');
-              safeHaptics('selection');
-            }}
-            style={[
-              styles.modeBtn,
-              {
-                backgroundColor: inputMode === 'flag' ? palette.danger : palette.surfaceElevated,
-                borderColor: inputMode === 'flag' ? palette.danger : palette.cardBorder,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.modeBtnText,
-                { color: inputMode === 'flag' ? '#FFFFFF' : palette.ink },
-              ]}
-            >
-              ⚑ 插旗
-            </Text>
-          </Pressable>
-        </View>
-      </View>
-
-      {/* 难度切换（进行中二次确认） */}
-      <View style={styles.controlSection}>
-        <Text style={[styles.sectionLabel, { color: palette.inkMuted }]}>
-          难度档位{layout.transposed ? '（竖屏已自动转置为 12×16）' : ''}
-        </Text>
-        <View
-          accessibilityRole="tablist"
-          accessibilityLabel="难度档位"
-          style={styles.difficultyRow}
-        >
-          {MINESWEEPER_DIFFICULTY_ORDER.map((diffId) => {
-            const spec = MINESWEEPER_DIFFICULTIES[diffId];
-            const active = state.difficulty === diffId;
-            return (
-              <Pressable
-                key={diffId}
-                testID={`minesweeper-diff-${diffId}`}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                onPress={() => handleSelectDifficulty(diffId)}
-                style={[
-                  styles.diffBtn,
-                  {
-                    backgroundColor: active ? palette.accentSoft : palette.surfaceElevated,
-                    borderColor: active ? palette.accent : palette.cardBorder,
-                  },
-                ]}
-              >
-                <Text style={[styles.diffTitle, { color: active ? palette.accent : palette.ink }]}>
-                  {spec.label}
-                </Text>
-                <Text style={[styles.diffMeta, { color: palette.inkSubtle }]}>
-                  {spec.cols}×{spec.rows} · {spec.mines}雷
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        {pendingDifficulty ? (
-          <View
-            testID="minesweeper-diff-confirm-box"
-            style={[
-              styles.confirmBox,
-              { backgroundColor: palette.warningBg, borderColor: palette.warning },
-            ]}
-          >
-            <Text style={[styles.confirmText, { color: palette.warningInk }]}>
-              切换至「{MINESWEEPER_DIFFICULTIES[pendingDifficulty].label}」将重置当前局面，确认吗？
-            </Text>
-            <View style={styles.confirmActions}>
-              <Pressable
-                testID="minesweeper-diff-confirm-yes"
-                accessibilityRole="button"
-                onPress={() => startFreshGame(pendingDifficulty)}
-                style={[styles.smallBtn, { backgroundColor: palette.danger }]}
-              >
-                <Text style={[styles.smallBtnText, { color: '#FFFFFF' }]}>确认切换</Text>
-              </Pressable>
-              <Pressable
-                testID="minesweeper-diff-confirm-no"
-                accessibilityRole="button"
-                onPress={() => setPendingDifficulty(null)}
-                style={[
-                  styles.smallBtn,
-                  { backgroundColor: palette.surfaceElevated, borderColor: palette.cardBorder, borderWidth: 1 },
-                ]}
-              >
-                <Text style={[styles.smallBtnText, { color: palette.ink }]}>取消</Text>
-              </Pressable>
-            </View>
-          </View>
-        ) : null}
-      </View>
-    </View>
+      )}
+    </Key>
   );
 
   return (
-    <View testID="minesweeper-game" style={[styles.root, { backgroundColor: palette.bg }]}>
-      <GameShellHeader
-        title={`扫雷 · ${MINESWEEPER_DIFFICULTIES[state.difficulty].label}`}
-        theme={theme}
-        elapsedMs={elapsedMs}
-        paused={isEffectivePaused}
-        requireResetConfirm={isPlaying}
-        canPause={isPlaying}
-        onTogglePause={handleTogglePause}
-        onOpenHelp={openHelp}
-        onExitToLobby={onExitToLobby}
-        onResetGame={handleResetGame}
-        onReturnToMain={onReturnToMain}
-      />
-
-      {/* 胜负状态明确视觉反馈条 */}
-      {isFinished ? (
-        <View
-          testID={state.status === 'won' ? 'minesweeper-banner-won' : 'minesweeper-banner-lost'}
-          style={[
-            styles.resultBanner,
-            state.status === 'won'
-              ? { backgroundColor: palette.successBg, borderColor: palette.success }
-              : { backgroundColor: palette.dangerBg, borderColor: palette.danger },
-          ]}
-        >
-          <View style={styles.resultTextWrap}>
-            <Text
-              style={[
-                styles.resultTitle,
-                { color: state.status === 'won' ? palette.success : palette.dangerInk },
-              ]}
-            >
-              {state.status === 'won'
-                ? `排雷成功！用时 ${formatElapsedTime(elapsedMs)}`
-                : '踩到地雷了！已标出踩中雷（✹）与误标旗（✕）'}
-            </Text>
-          </View>
-          <Pressable
-            testID="minesweeper-play-again-btn"
-            accessibilityRole="button"
-            onPress={handleResetGame}
-            style={[
-              styles.smallBtn,
-              { backgroundColor: state.status === 'won' ? palette.success : palette.danger },
-            ]}
-          >
-            <Text
-              style={[
-                styles.smallBtnText,
-                { color: state.status === 'won' ? palette.onSuccess : palette.onDanger },
-              ]}
-            >
-              再来一局
-            </Text>
-          </Pressable>
+    <GameFrame
+      id="minesweeper"
+      title="扫雷"
+      placement={layout.controlsPlacement}
+      pad={layout.pad}
+      overlays={overlays}
+      elapsedMs={elapsedMs}
+      status={
+        <View style={styles.modeRow}>
+          <T testID="minesweeper-remaining-mines" dim={2}>{`还剩 ${remainingMines} 个雷`}</T>
         </View>
-      ) : null}
-
-      {/* 主区域：横屏左右排布，竖屏上下排布 */}
-      <View
-        testID={`minesweeper-workspace-${layout.controlsPlacement}`}
-        style={[
-          styles.workspace,
-          layout.controlsPlacement === 'side' ? styles.workspaceRow : styles.workspaceColumn,
-        ]}
-      >
-        <View style={styles.boardArea}>
+      }
+      requireResetConfirm={isPlaying}
+      onExitToLobby={onExitToLobby}
+      onResetGame={handleResetGame}
+      onReturnToMain={onReturnToMain}
+      help={HELP}
+      result={isFinished ? {
+        testID: state.status === 'won' ? 'minesweeper-banner-won' : 'minesweeper-banner-lost',
+        title: state.status === 'won' ? '排雷成功' : '踩到雷了',
+        detail: state.status === 'won' ? `用时 ${formatElapsedTime(elapsedMs)}` : '✹ 是踩中的，✕ 是插错的旗',
+        action: '再来一局',
+        actionTestID: 'minesweeper-play-again-btn',
+        onAction: handleResetGame,
+      } : null}
+      menu={
+        <View style={styles.menu}>
+          <Seg
+            testID="minesweeper-diff"
+            label="难度"
+            value={state.difficulty}
+            onChange={handleSelectDifficulty}
+            items={MINESWEEPER_DIFFICULTY_ORDER.map((id) => [id, MINESWEEPER_DIFFICULTIES[id].label] as const)}
+          />
+          {pendingDifficulty ? (
+            <MenuConfirm
+              testID="minesweeper-diff-confirm"
+              ask={`换成${MINESWEEPER_DIFFICULTIES[pendingDifficulty].label}的，这一局就不留了`}
+              yes="换"
+              onYes={() => startFreshGame(pendingDifficulty)}
+              onNo={() => setPendingDifficulty(null)}
+            />
+          ) : null}
+        </View>
+      }
+      board={
+        <ScrollView
+          testID="minesweeper-scroll-vertical"
+          nestedScrollEnabled
+          contentContainerStyle={styles.scrollCenter}
+          showsVerticalScrollIndicator={layout.needsVerticalScroll}
+        >
           <ScrollView
-            testID="minesweeper-scroll-vertical"
+            testID="minesweeper-scroll-horizontal"
+            horizontal
             nestedScrollEnabled
             contentContainerStyle={styles.scrollCenter}
-            showsVerticalScrollIndicator={layout.needsVerticalScroll}
+            showsHorizontalScrollIndicator={layout.needsHorizontalScroll}
           >
-            <ScrollView
-              testID="minesweeper-scroll-horizontal"
-              horizontal
-              nestedScrollEnabled
-              contentContainerStyle={styles.scrollCenter}
-              showsHorizontalScrollIndicator={layout.needsHorizontalScroll}
+            <View
+              ref={boardSurfaceRef}
+              testID="minesweeper-board"
+              style={[webBoardStyle, { width: layout.boardWidth, height: layout.boardHeight, gap: layout.cellGap }]}
             >
-              <View
-                ref={boardSurfaceRef}
-                testID="minesweeper-board"
-                style={[
-                  styles.boardContainer,
-                  webBoardStyle,
-                  {
-                    margin: MINESWEEPER_BOARD_MARGIN,
-                    backgroundColor: palette.surface,
-                    borderColor: palette.cardBorder,
-                    width: layout.boardWidth + 18,
-                    height: layout.boardHeight + 18,
-                  },
-                ]}
-              >
-                {displayRowIndices.map((displayRow) => (
-                  <View
-                    key={`r-${displayRow}`}
-                    style={[
-                      styles.boardRow,
-                      {
-                        gap: layout.cellGap,
-                        marginBottom: displayRow < layout.displayRows - 1 ? layout.cellGap : 0,
-                      },
-                    ]}
-                  >
-                    {displayColIndices.map((displayCol) => {
-                      const { row, col } = displayToLogical(
-                        displayRow,
-                        displayCol,
-                        state.rows,
-                        state.cols,
-                        layout.transposed,
-                      );
-                      const idx = row * state.cols + col;
-                      return (
-                        <MinesweeperCell
-                          key={`c-${row}-${col}`}
-                          row={row}
-                          col={col}
-                          cellSize={layout.cellSize}
-                          isMine={Boolean(state.mines[idx])}
-                          isRevealed={Boolean(state.revealed[idx])}
-                          isFlagged={Boolean(state.flagged[idx])}
-                          isExploded={state.explodedIndex === idx}
-                          adjacent={state.adjacentMines[idx] ?? 0}
-                          gameLost={state.status === 'lost'}
-                          disabled={isEffectivePaused || isFinished}
-                          palette={palette}
-                          onCellTap={handleCellTap}
-                          onCellLongPress={handleCellLongPress}
-                          onCellError={onReportFatalError}
-                        />
-                      );
-                    })}
-                  </View>
-                ))}
-              </View>
-            </ScrollView>
+              {displayRowIndices.map((displayRow) => (
+                <View key={`r-${displayRow}`} style={[styles.boardRow, { gap: layout.cellGap }]}>
+                  {displayColIndices.map((displayCol) => {
+                    const { row, col } = displayToLogical(
+                      displayRow,
+                      displayCol,
+                      state.rows,
+                      state.cols,
+                      layout.transposed,
+                    );
+                    const idx = row * state.cols + col;
+                    return (
+                      <MinesweeperCell
+                        key={`c-${row}-${col}`}
+                        row={row}
+                        col={col}
+                        cellSize={layout.cellSize}
+                        isMine={Boolean(state.mines[idx])}
+                        isRevealed={Boolean(state.revealed[idx])}
+                        isFlagged={Boolean(state.flagged[idx])}
+                        isExploded={state.explodedIndex === idx}
+                        adjacent={state.adjacentMines[idx] ?? 0}
+                        gameLost={state.status === 'lost'}
+                        disabled={isEffectivePaused || isFinished}
+                        onCellTap={handleCellTap}
+                        onCellLongPress={handleCellLongPress}
+                        onCellError={onReportFatalError}
+                      />
+                    );
+                  })}
+                </View>
+              ))}
+            </View>
           </ScrollView>
-
-          {/* 暂停遮罩（防止暂停看盘） */}
-          <MinigamePauseOverlay
-            visible={isEffectivePaused && isPlaying}
-            manualPaused={manualPaused}
-            palette={palette}
-            testIDPrefix="minesweeper"
-            body="计时已暂停，盘面已自动隐藏。随时点击继续返回本局。"
-            onResume={handleTogglePause}
-          />
-        </View>
-
-        {controlsPanel}
+        </ScrollView>
+      }
+    >
+      <View style={styles.modes}>
+        {modeKey('dig', 'dig', '挖开')}
+        {modeKey('flag', 'flag', '插旗')}
       </View>
-
-      {/* 玩法说明弹窗 */}
-      <MinigameHelpModal
-        visible={helpOpen}
-        palette={palette}
-        testIDPrefix="minesweeper"
-        title="扫雷玩法说明"
-        body={
-          '• 首次点击安全：开局第一下必不为雷，且周围 8 格均无雷，放心起手。\n' +
-          '• 挖雷 / 插旗：切换操作模式轻点，或在任意未翻开格子上长按 0.35 秒直接插旗 / 取消旗。\n' +
-          '• 数字速开（Chord）：点击已翻开的数字格，当周围旗数等于该数字时，自动翻开周围其余安全格；若误标旗则会触发踩雷。\n' +
-          '• 三档规格：简单 9×9（10 雷）、中等 12×12（22 雷）、困难 16×12（34 雷，竖屏自动转置为 12×16 方便单屏查看，旋转不改变局面）。\n' +
-          '• 胜利条件：翻开所有非雷格即自动标完剩余地雷并判胜。'
-        }
-        onClose={closeHelp}
-      />
-    </View>
+    </GameFrame>
   );
 }
 
+const HELP = [
+  '格子上的数字，是它周围八格里一共有几个雷。',
+  '第一下一定安全，放心点。',
+  '觉得是雷就插旗。不用切换，按住格子不放也能插上或拔掉。',
+  '数字周围的旗插够了，点一下数字，剩下的格子会一起翻开；旗插错了就会踩雷。',
+  '把没有雷的格子全翻开就赢了。',
+].join('\n');
+
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
-  resultBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    gap: 12,
-    flexWrap: 'wrap',
-  },
-  resultTextWrap: {
-    flex: 1,
-    minWidth: 180,
-  },
-  resultTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  workspace: {
-    flex: 1,
-  },
-  workspaceRow: {
-    flexDirection: 'row',
-  },
-  workspaceColumn: {
-    flexDirection: 'column',
-  },
-  boardArea: {
-    flex: 1,
-    position: 'relative',
-  },
-  scrollCenter: {
-    flexGrow: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  boardContainer: {
-    padding: 8,
-    borderRadius: 14,
-    borderWidth: 1,
-  },
-  boardRow: {
-    flexDirection: 'row',
-  },
-  cell: {
-    borderRadius: 6,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cellText: {
-    fontWeight: '800',
-    includeFontPadding: false,
-  },
-  controlsPanel: {
-    padding: 14,
-    gap: 12,
-  },
-  controlsSide: {
-    width: 236,
-    borderLeftWidth: 1,
-    justifyContent: 'flex-start',
-  },
-  controlsBottom: {
-    borderTopWidth: 1,
-  },
-  hudRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  hudCard: {
-    flex: 1,
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    gap: 2,
-  },
-  hudLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  hudValue: {
-    fontSize: 17,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  controlSection: {
-    gap: 6,
-  },
-  sectionLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  modeRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  modeBtn: {
-    flex: 1,
-    minHeight: 42,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 10,
-  },
-  modeBtnText: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  difficultyRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  diffBtn: {
-    flexGrow: 1,
-    flexBasis: 68,
-    minHeight: 44,
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
-  },
-  diffTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  diffMeta: {
-    fontSize: 11,
-  },
-  confirmBox: {
-    borderRadius: 10,
-    borderWidth: 1,
-    padding: 10,
-    gap: 8,
-  },
-  confirmText: {
-    fontSize: 12,
-    lineHeight: 18,
-    fontWeight: '600',
-  },
-  confirmActions: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  smallBtn: {
-    minHeight: 34,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  smallBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
+  scrollCenter: { flexGrow: 1, alignItems: 'center', justifyContent: 'center' },
+  boardRow: { flexDirection: 'row' },
+  cell: { alignItems: 'center', justifyContent: 'center' },
+  cellText: { fontFamily: SONG, fontWeight: '700' },
+  modes: { flexDirection: 'row', gap: 12 },
+  modeKey: { flex: 1 },
+  modeStack: { alignItems: 'center', gap: 8 },
+  modeRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  menu: { gap: 8, padding: 4, paddingBottom: 8 },
 });

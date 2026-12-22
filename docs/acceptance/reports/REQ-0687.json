@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0687",
+  "claims": [
+    {
+      "statement": "已将第三版 src/v3/Clues 的找线索筛选与搜索接入真实数据：people 传入全桌角色姓名与头像，matches 沿用 matchesClue(card, query, clue.opened) 确保未翻开单面卡正文不被搜索命中，同时支持没翻过、翻过的、收藏的、我的及按人/回合筛选。沙盒已完成 tsc、eslint 与全量 Android Jest 回归，待真机加载真实剧本核对 t22 截图与防剧透搜索。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0685/sandbox-verify.md"
+      ],
+      "commit": "42046a8a0162145efc019d94732975c13a5854b9",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

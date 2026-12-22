@@ -4,6 +4,9 @@ import { Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PersonalTimelineStore } from '../../data/personalTimelineStore';
+import { MiniGameLobby } from '../../features/minigames/lobby/MiniGameLobby';
+import { getGameById } from '../../features/minigames/registry';
+import type { GameId } from '../../features/minigames/types';
 import { ensureLocalFonts } from '../../theme/loadFonts';
 import Svg, { Path } from 'react-native-svg';
 import type { FrameProps } from '../../v2/Frame';
@@ -25,6 +28,7 @@ import { useV3 } from '../theme';
  * one 一页一页、missing 图没到、cover 封面、notes 便签、errata 勘误、none 一页都没有、big 很厚的本。
  * 线索：t20、t21、t22、t23、t24、t25、t26、t55 换一本，clue-many 一组很多，clue-none 没有卡。
  * 时间线：t39、t40 写一格、line-none 刚开局、line-many 列多人多，打字、连格、挂线索都有。
+ * 小游戏：t48、t48-in 开本以后，t49 或 play-sudoku、play-minesweeper、play-match3、play-spider。
  * 另加 &tone=night 换纸色、&stage=failed 换导出状态、&day=1 亮灯。
  */
 const base = process.env.EXPO_PUBLIC_V3_DEMO ?? '';
@@ -46,9 +50,16 @@ export default function Demo() {
   useEffect(() => { void ensureLocalFonts().finally(() => setReady(true)); }, []);
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <SafeAreaProvider>{ready && <V2Provider dark={query.get('day') !== '1'} glass="solid" reduced={query.get('still') === '1'} rail>{/^(t2[0-6]|t55|clue)/.test(state) ? <Look /> : /^(t39|t40|line)/.test(state) ? <Line /> : <Read />}</V2Provider>}</SafeAreaProvider>
+      <SafeAreaProvider>{ready && <V2Provider dark={query.get('day') !== '1'} glass="solid" reduced={query.get('still') === '1'} rail>{/^(t2[0-6]|t55|clue)/.test(state) ? <Look /> : /^(t39|t40|line)/.test(state) ? <Line /> : /^(t48|t49|play)/.test(state) ? <Play /> : <Read />}</V2Provider>}</SafeAreaProvider>
     </GestureHandlerRootView>
   );
+}
+
+function Play() {
+  if (state.startsWith('t48')) return <MiniGameLobby roomId="demo" inGame={state === 't48-in'} unreadTalk={state === 't48-in' ? 3 : 0} isGameTripped={id => query.get('off') === id} onSelectGame={noop} onClose={noop} />;
+  const Game = getGameById((state === 't49' ? 'sudoku' : state.slice(5)) as GameId)!.Component;
+  return <Game roomId="demo" paused={false} elapsedMs={258_000} initialState={null} onSaveState={noop} onResetSavedState={async () => {}} onResetTimer={noop}
+    onExitToLobby={noop} onReturnToMain={noop} onReportFatalError={e => { throw e; }} />;
 }
 
 const kind = state === 't18' || state === 'errata' ? 'manual' : state === 't19' ? 'truth' : 'role';

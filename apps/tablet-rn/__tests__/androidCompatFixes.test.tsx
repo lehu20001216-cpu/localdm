@@ -144,6 +144,7 @@ jest.mock('react-native-gesture-handler', () => ({
 jest.mock('react-native-reanimated', () => {
   const ReactMod = require('react');
   const flatten = (style: unknown): Record<string, unknown> => {
+    if (typeof style === 'function') return flatten(style({ pressed: false }));
     if (!style) return {};
     if (Array.isArray(style)) return Object.assign({}, ...style.map(flatten));
     return typeof style === 'object' ? (style as Record<string, unknown>) : {};
@@ -183,6 +184,7 @@ jest.mock('react-native-reanimated', () => {
 jest.mock('react-native', () => {
   const ReactMod = require('react');
   const flatten = (style: unknown): Record<string, unknown> => {
+    if (typeof style === 'function') return flatten(style({ pressed: false }));
     if (!style) return {};
     if (Array.isArray(style)) return Object.assign({}, ...style.map(flatten));
     return typeof style === 'object' ? (style as Record<string, unknown>) : {};
@@ -576,7 +578,6 @@ describe('Android tablet compatibility fixes', () => {
         root.render(
           <V2Provider dark glass="regular" reduced>
             <MinesweeperGame
-              theme="dark"
               roomId="room-android-ms"
               paused={false}
               elapsedMs={0}

@@ -521,7 +521,7 @@ describe('Static Accessibility Regression Checks', () => {
       'components/ChatFanGalleryOverlay.tsx',
       'components/ClueAttachmentControl.tsx',
       'components/FullscreenCardViewer.tsx',
-      'screens/CardStage.tsx',
+      'v3/ClueViewer.tsx',
       'components/OverlaySecretPanel.tsx',
     ];
 

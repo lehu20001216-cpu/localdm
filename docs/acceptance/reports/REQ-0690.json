@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0690",
+  "claims": [
+    {
+      "statement": "已在 useV3ClueActions 中接通第三版 ClueViewer 的「谁提过它」与记批注能力：records 合并公聊/私聊提及记录（点击跳回原消息）与个人卡片文字笔记（过滤贴黑板产生的空白卡条目），onNote 调用 readerNotes.addCardNote 并仅在返回非空条目时返回 true 以清空输入框。沙盒已完成 tsc、eslint 与全量 Android Jest 回归，待真机核对 t25 截图与跳转/批注交互。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0685/sandbox-verify.md"
+      ],
+      "commit": "42046a8a0162145efc019d94732975c13a5854b9",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

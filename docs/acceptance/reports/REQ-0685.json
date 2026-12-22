@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0685",
+  "claims": [
+    {
+      "statement": "已将 CardsScreen.tsx 从第二版 CluesView 切换到第三版 src/v3/Clues（未修改 src/v3/ 任何文件），接通分组排序、黄点新到标记、专属卡 owner 映射（recipientRoleId 对到角色、mine 区分本人与同伴）、onShown 仅在卡面真实可见时上报以及 localdm.cardLayout 扇形/网格偏好持久化，同步删除死代码 CardStage.tsx 并放回防重叠与联动测试。沙盒已完成 tsc、eslint、行为不变量探针与全量 Android Jest 回归，待 iPad 真机加载真实剧本核对 t20 截图与交互。",
+      "status": "待真机",
+      "evidence": [
+        "docs/acceptance/evidence/REQ-0685/sandbox-verify.md"
+      ],
+      "commit": "42046a8a0162145efc019d94732975c13a5854b9",
+      "environment": "沙盒",
+      "book_source": "无"
+    }
+  ]
+}

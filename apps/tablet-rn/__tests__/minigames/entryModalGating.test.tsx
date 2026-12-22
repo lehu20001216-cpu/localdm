@@ -259,6 +259,7 @@ jest.mock('react-native', () => {
   const ReactMod = require('react');
 
   const flattenStyle = (style: unknown): Record<string, unknown> => {
+    if (typeof style === 'function') return flattenStyle(style({ pressed: false }));
     if (!style) return {};
     if (Array.isArray(style)) {
       return Object.assign({}, ...style.map(flattenStyle));

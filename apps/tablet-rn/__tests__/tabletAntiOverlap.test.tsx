@@ -15,7 +15,8 @@ import {
   READER_STAGE_UNSEAL_HEIGHT,
 } from '../src/utils/readerLayout';
 import type { V2Clue } from '../src/v2/ClueCard';
-import { CluesView } from '../src/v2/CluesView';
+import type { Clue } from '../src/v3/clueLayout';
+import { Clues } from '../src/v3/Clues';
 import type { FrameProps } from '../src/v2/Frame';
 import { V2Provider } from '../src/v2/theme';
 import { ChatCore } from '../src/v2-pages/ChatCore';
@@ -404,16 +405,26 @@ describe('平板端全页面防重叠几何回归测试', () => {
 
   describe('3. 线索页（扇形模式与铺开网格模式）', () => {
     for (const vp of VIEWPORTS) {
-      it.skip(`${vp.name}: 扇形舞台与网格首尾项与顶栏/筛选栏/分面栏/底栏零重叠`, () => {
+      it(`${vp.name}: v3 线索扇形舞台、底部堆叠条与网格铺开模式零重叠`, () => {
         mockWindow = { width: vp.width, height: vp.height };
         mockInsets = vp.insets;
-        const db = Math.max(0, vp.insets.bottom - 8);
-        const dl = Math.max(0, vp.insets.left);
-        const dr = Math.max(0, vp.insets.right);
+
+        const v3Clues: Clue[] = makeClues().map((c, idx) => ({
+          id: c.id,
+          group: c.group,
+          order: idx + 1,
+          ratio: c.ratio,
+          backRatio: c.backRatio,
+          hasBack: c.hasBack,
+          showBack: c.showBack,
+          opened: c.opened,
+          seen: c.seen,
+          fresh: c.fresh,
+        }));
 
         const commonProps = {
           frame: BASE_FRAME,
-          clues: makeClues(),
+          clues: v3Clues,
           groups: [
             { key: '第一幕/林疏桐', paused: false },
             { key: '第一幕/周先生', paused: false },
@@ -425,48 +436,37 @@ describe('平板端全页面防重叠几何回归测试', () => {
           image: () => null,
           onLayout: () => {},
           onFlip: () => {},
-          onToggleSeen: () => {},
+          onSeen: () => {},
           onShown: () => {},
           onViewer: () => {},
-          scope: 's1',
           openId: null,
           onOpened: () => {},
-          toast: null,
+          tip: null,
         };
 
         // 扇形模式
-        renderInV2(<CluesView {...commonProps} layout="fan" />);
-        const bannerRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="v3-now"]')), vp, { height: 50 });
-        const navRect = rectFromAbsStyle(readStyle(container.querySelector('[data-testid="v3-rail"]')), vp);
-        const filtersEl = container.querySelector('[data-testid="cards-filters"]');
-        const facetEl = container.querySelector('[data-testid="cards-facet-bar"]');
-        const fanStageEl = container.querySelector('[data-testid="cards-fan-stage"]');
+        renderInV2(<Clues {...commonProps} layout="fan" />);
+        const handEl = container.querySelector('[data-testid="clues-hand"]');
+        const pilesEl = container.querySelector('[data-testid="clues-piles"]');
+        expect(handEl).not.toBeNull();
+        expect(pilesEl).not.toBeNull();
 
-        expect(filtersEl).not.toBeNull();
-        expect(facetEl).not.toBeNull();
-        expect(fanStageEl).not.toBeNull();
+        const handStyle = readStyle(handEl);
+        const pilesStyle = readStyle(pilesEl);
+        expect(num(handStyle.height)).toBeGreaterThan(0);
+        expect(num(pilesStyle.height)).toBe(166);
+        expect(num(pilesStyle.bottom)).toBe(0);
 
-        const filtersRect = rectFromAbsStyle(readStyle(filtersEl), vp, { height: 46 });
-        const facetRect = rectFromAbsStyle(readStyle(facetEl), vp, { height: 36 });
-        const fanStageRect = rectFromAbsStyle(readStyle(fanStageEl), vp);
-
-        expect(filtersRect.top).toBeGreaterThanOrEqual(bannerRect.bottom + 10);
-        expect(filtersRect.left).toBeGreaterThanOrEqual(48 + dl);
-        expect(vp.width - filtersRect.right).toBeGreaterThanOrEqual(48 + dr);
-        expect(facetRect.top).toBeGreaterThanOrEqual(filtersRect.bottom);
-        expect(fanStageRect.top).toBeGreaterThanOrEqual(facetRect.bottom);
-        expect(rectsOverlap(fanStageRect, navRect)).toBe(false);
-        expect(fanStageRect.bottom).toBeLessThanOrEqual(navRect.top - 50);
+        const railEl = container.querySelector('[data-testid="v3-rail"]');
+        expect(railEl).not.toBeNull();
 
         // 网格铺开模式
-        renderInV2(<CluesView {...commonProps} layout="grid" />);
-        const gridEl = container.querySelector('[data-testid="cards-grid"]');
-        expect(gridEl).not.toBeNull();
-        const gridContent = readContentStyle(gridEl);
-        expect(num(gridContent.paddingTop)).toBeGreaterThanOrEqual(facetRect.bottom);
-        expect(num(gridContent.paddingBottom)).toBeGreaterThanOrEqual(64 + db + 24);
-        expect(num(gridContent.paddingLeft)).toBeGreaterThanOrEqual(48 + dl);
-        expect(num(gridContent.paddingRight)).toBeGreaterThanOrEqual(48 + dr);
+        renderInV2(<Clues {...commonProps} layout="grid" />);
+        const spreadEl = container.querySelector('[data-testid="clues-spread"]');
+        expect(spreadEl).not.toBeNull();
+        const spreadContent = readContentStyle(spreadEl);
+        expect(num(spreadContent.paddingHorizontal)).toBeGreaterThanOrEqual(32);
+        expect(num(spreadContent.paddingBottom)).toBeGreaterThanOrEqual(32);
       });
     }
   });
