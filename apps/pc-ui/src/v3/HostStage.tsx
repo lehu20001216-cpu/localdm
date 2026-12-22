@@ -54,6 +54,10 @@ export interface HostStageProps {
   next: { hint?: string; label: string; onDone: () => void; disabled?: boolean; blocked?: { reason: string; onForce: () => void } } | null
   /** 改流程提议、出错、倒计时等临时内容，放在话的下面 */
   notice?: ReactNode
+  /** 主持人提议改流程时，换掉正在说的话和线索（p32） */
+  proposal?: ReactNode
+  /** 收答案、发音频、真相：换掉整个中间，连底栏一起（p38 到 p40） */
+  scene?: ReactNode
   /** 菜单、抽屉、弹窗 */
   children?: ReactNode
 }
@@ -162,6 +166,18 @@ function Art({ src, strength }: { src: string; strength: number }) {
   </div>
 }
 
+export function VoiceBar({ voice, music }: { voice: HostStageProps['voice']; music?: HostStageProps['music'] }) {
+  return <div className="bx">
+    <Wave running={voice.playing && !voice.paused} style={{ color: 'var(--mark)', margin: '0 10px 0 8px' }} />
+    <IconButton icon={voice.paused ? 'play' : 'pause'} label={voice.paused ? '继续朗读' : '暂停朗读'}
+      disabled={!voice.onPauseToggle} onClick={voice.onPauseToggle} />
+    {(voice.playing || voice.paused) && voice.onStop && <IconButton icon="x" label="停止朗读" onClick={voice.onStop} />}
+    <IconButton icon="replay" label="重播这一句" disabled={!voice.onReplay} onClick={voice.onReplay} />
+    <button type="button" className="tx num" style={{ padding: '0 10px' }} aria-label={`朗读语速 ${voice.speed}`} onClick={voice.onSpeed}>{voice.speed}</button>
+    {music && <IconButton icon="music" label="曲目" on={music.on} aria-expanded={music.on} onClick={music.onPress} />}
+  </div>
+}
+
 export function HostStage(p: HostStageProps) {
   const { voice, next, tools } = p
   return <Screen tone="dim" data-testid="v3-host">{narrow => <>
@@ -175,10 +191,10 @@ export function HostStage(p: HostStageProps) {
     </>}>
       <Track acts={p.acts} narrow={narrow} onOpen={p.onTrack} />
     </TopBar>
-    <main>
-      {p.reading ? <Reading {...p.reading} notice={p.notice} /> : <>
-      <Speech {...p.speech} notice={p.notice} narrow={narrow} />
-      <Groups groups={p.groups} />
+    {p.scene ? <main>{p.scene}</main> : <main>
+      {p.reading && !p.proposal ? <Reading {...p.reading} notice={p.notice} /> : <>
+      {p.proposal ?? <Speech {...p.speech} notice={p.notice} narrow={narrow} />}
+      {!p.proposal && <Groups groups={p.groups} />}
       <ul className="seats" aria-label="在座的人">{p.seats.map(seat => {
         const body = <><Face src={seat.face} name={seat.name} /><span className="who">{seat.name}</span></>
         const name = `${seat.active ? 'on' : ''}${seat.offline ? ' off' : ''}`
@@ -188,22 +204,14 @@ export function HostStage(p: HostStageProps) {
       })}</ul>
       </>}
       <div className="con">
-        <div className="bx">
-          <Wave running={voice.playing && !voice.paused} style={{ color: 'var(--mark)', margin: '0 10px 0 8px' }} />
-          <IconButton icon={voice.paused ? 'play' : 'pause'} label={voice.paused ? '继续朗读' : '暂停朗读'}
-            disabled={!voice.onPauseToggle} onClick={voice.onPauseToggle} />
-          {(voice.playing || voice.paused) && voice.onStop && <IconButton icon="x" label="停止朗读" onClick={voice.onStop} />}
-          <IconButton icon="replay" label="重播这一句" disabled={!voice.onReplay} onClick={voice.onReplay} />
-          <button type="button" className="tx num" style={{ padding: '0 10px' }} aria-label={`朗读语速 ${voice.speed}`} onClick={voice.onSpeed}>{voice.speed}</button>
-          <IconButton icon="music" label="曲目" on={p.music.on} aria-expanded={p.music.on} onClick={p.music.onPress} />
-        </div>
+        <VoiceBar voice={voice} music={p.music} />
         <Composer composer={p.composer} model={p.model} mic={p.mic} menu={p.menu} />
         {next && <Hold hint={next.blocked ? '还没到时候，按住硬进' : next.hint ?? '按住进入'} label={next.label} disabled={next.disabled}
           title={next.blocked?.reason} aria-describedby={next.blocked ? 'v3-gate' : undefined}
           onDone={next.blocked ? next.blocked.onForce : next.onDone} />}
       </div>
       {next?.blocked && <p className="pop gate" id="v3-gate">{next.blocked.reason}</p>}
-    </main>
+    </main>}
     {p.children}
   </>}</Screen>
 }
