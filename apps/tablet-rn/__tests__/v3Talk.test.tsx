@@ -228,6 +228,19 @@ describe('键盘弹起', () => {
   });
 });
 
+describe('打字', () => {
+  test('写字时，已经说过的话一条都不重画', async () => {
+    let reads = 0;
+    const messages = Array.from({ length: 200 }, (_, i) => Object.defineProperty(
+      { id: `m${i}`, kind: 'me', text: '', showHeader: true, sendState: 'sent' }, 'text', { get: () => { reads++; return `第 ${i} 句`; } }) as TalkMessage);
+    await show({ messages });
+    expect(reads).toBeGreaterThanOrEqual(200);
+    reads = 0;
+    for (const draft of ['写', '写一', '写一句']) await show({ draft });
+    expect(reads).toBe(0);
+  });
+});
+
 describe('主持人的话', () => {
   test('写模型名；最新一句能再听，念着时换成停和别念了', async () => {
     const onReplay = jest.fn();

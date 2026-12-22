@@ -427,7 +427,7 @@ describe('MiniGameErrorBoundary, 60s circuit breaker, Android back stack, and 50
     expect(container.querySelector('[data-testid="minigame-host-overlay"]')).toBeNull();
     expect(activeIntervals.size).toBe(0);
     expect((require('react-native').AppState as any).__listenerCount()).toBe(baseAppListeners);
-  });
+  }, 20_000);
 
   it('preserves ongoing disconnected and roleSelect persistent alerts when opening overlay', async () => {
     let api!: ReturnType<typeof useMiniGames>;

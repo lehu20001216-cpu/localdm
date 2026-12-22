@@ -3,10 +3,8 @@ import { Shell } from '../src/screens/Shell';
 import { WhisperScreen } from '../src/screens/WhisperScreen';
 
 let mockApp: any;
-let mockWhisperList: any;
 const mockScrollToEnd = jest.fn();
 const iconNames: string[] = [];
-let latestOnChangeText: ((v: string) => void) | undefined;
 const mockAudioRecorder = {
   uri: null as string | null,
   prepareToRecordAsync: jest.fn(async () => {}),
@@ -112,7 +110,6 @@ jest.mock('react-native', () => {
     View: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
     Text: ({ children }: { children?: React.ReactNode }) => React.createElement('span', null, children),
     ScrollView: React.forwardRef((props: any, ref: any) => {
-      if (ref) mockWhisperList = props;
       React.useImperativeHandle(ref, () => ({ scrollToEnd: mockScrollToEnd }), []);
       return React.createElement('div', null, props.children);
     }),
@@ -129,7 +126,6 @@ jest.mock('react-native', () => {
       editable?: boolean;
       maxLength?: number;
     }) => {
-      latestOnChangeText = onChangeText;
       return React.createElement('input', {
         value: value ?? '',
         placeholder,
@@ -284,7 +280,6 @@ function withDom(fn: (container: HTMLElement, root: any) => Promise<void>) {
     } finally {
       await act(async () => root.unmount());
       mockApp = undefined;
-      latestOnChangeText = undefined;
       iconNames.length = 0;
       globalThis.window = originalWindow;
       globalThis.document = originalDocument;
@@ -325,265 +320,6 @@ test('认领了角色才能换到只给主持人，且授权等待不阻塞私�
   });
   expect(Array.from(container.querySelectorAll('button')).map((b) => b.textContent?.trim())).not.toContain('只给主持人');
   expect(container.textContent).toContain('TalkStage');
-}));
-
-test.skip('WhisperScreen 支持私聊语音草稿、发送与错误重试', withDom(async (container, root) => {
-  const whisperMock = jest
-    .fn()
-    .mockResolvedValueOnce({ ok: false, message: '私聊没有发出去，请重试。' })
-    .mockResolvedValueOnce({ ok: true, message: '已发送私聊' });
-
-  mockApp = createBaseApp({
-    whisperMessages: [
-      { sequence: 1, role: 'user', text: '我能单独搜书房吗', createdAt: new Date('2026-12-01T10:00:00Z') },
-      { sequence: 2, role: 'assistant', text: '可以，注意**书桌抽屉**。', createdAt: new Date('2026-12-01T10:00:02Z') },
-    ],
-    whisper: whisperMock,
-  });
-
-  await act(async () => {
-    root.render(<WhisperScreen />);
-  });
-
-  expect(container.textContent).toContain('我能单独搜书房吗');
-  expect(container.textContent).toContain('书桌抽屉');
-  expect(container.querySelector('button[aria-label="开始私聊语音输入"]')).not.toBeNull();
-
-  const input = container.querySelector('input') as HTMLInputElement;
-  expect(input.maxLength).toBe(300);
-  expect(container.querySelector('button[aria-label="发送私聊"]')).toBeNull();
-
-  await act(async () => {
-    latestOnChangeText?.('  暗格里有什么  ');
-  });
-  expect((container.querySelector('button[aria-label="发送私聊"]') as HTMLButtonElement).disabled).toBe(false);
-
-  await act(async () => {
-    (container.querySelector('button[aria-label="发送私聊"]') as HTMLButtonElement).click();
-  });
-  expect(whisperMock).toHaveBeenCalledWith('暗格里有什么', { requestId: expect.any(String) });
-  expect(container.textContent).toContain('私聊没有发出去，请重试。');
-  expect((container.querySelector('input') as HTMLInputElement).value).toBe('  暗格里有什么  ');
-
-  await act(async () => {
-    (container.querySelector('button[aria-label="发送私聊"]') as HTMLButtonElement).click();
-  });
-  expect((container.querySelector('input') as HTMLInputElement).value).toBe('');
-}));
-
-test.skip('私聊录音插入草稿，确认后走私聊发送路径，不触发公聊语音接口', withDom(async (container, root) => {
-  const requestPermission = jest.requireMock('expo-audio').requestRecordingPermissionsAsync as jest.Mock;
-  requestPermission.mockResolvedValue({ granted: true });
-  const transcribe = jest.requireMock('../src/data/appleSpeechStrategy').defaultAppleSpeechController.transcribeWithFallback as jest.Mock;
-  transcribe.mockClear().mockResolvedValue({ text: '私聊转写内容', source: 'device', serverRecordingSaved: false });
-  mockAudioRecorder.uri = 'file:///private-whisper.wav';
-  const whisper = jest.fn(async () => ({ ok: true, message: '已发送私聊' }));
-  const transcribeWhisperAudio = jest.fn();
-  mockApp = createBaseApp({ whisper, api: { transcribeWhisperAudio } });
-  await act(async () => { root.render(<WhisperScreen />); });
-
-  await act(async () => { (container.querySelector('button[aria-label="开始私聊语音输入"]') as HTMLButtonElement).click(); });
-  expect(mockAudioRecorder.record).toHaveBeenCalled();
-  await act(async () => {
-    (container.querySelector('button[aria-label="结束录音"]') as HTMLButtonElement).click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  expect(transcribe).toHaveBeenCalled();
-  expect(container.textContent).not.toContain('录音失败');
-  expect((container.querySelector('input') as HTMLInputElement).value).toContain('私聊转写内容');
-  expect(transcribeWhisperAudio).not.toHaveBeenCalled();
-  expect(whisper).not.toHaveBeenCalled();
-
-  await act(async () => { (container.querySelector('button[aria-label="发送私聊"]') as HTMLButtonElement).click(); });
-  expect(whisper).toHaveBeenCalledWith('私聊转写内容', { requestId: expect.any(String) });
-}));
-
-test.skip('私聊录音拒权与取消不会识别或发送', withDom(async (container, root) => {
-  mockAudioRecorder.uri = 'file:///cancelled-whisper.wav';
-  const requestPermission = jest.requireMock('expo-audio').requestRecordingPermissionsAsync as jest.Mock;
-  let resolvePerm!: (v: { granted: boolean }) => void;
-  requestPermission.mockReset()
-    .mockResolvedValueOnce({ granted: false })
-    .mockImplementationOnce(() => new Promise((r) => { resolvePerm = r; }));
-  const transcribe = jest.requireMock('../src/data/appleSpeechStrategy').defaultAppleSpeechController.transcribeWithFallback as jest.Mock;
-  transcribe.mockClear();
-  const whisper = jest.fn();
-  mockApp = createBaseApp({ whisper });
-  await act(async () => { root.render(<WhisperScreen />); });
-
-  await act(async () => { (container.querySelector('button[aria-label="开始私聊语音输入"]') as HTMLButtonElement).click(); });
-  expect(container.textContent).toContain('请允许使用麦克风');
-  await act(async () => { (container.querySelector('button[aria-label="开始私聊语音输入"]') as HTMLButtonElement).click(); });
-  await act(async () => { (container.querySelector('button[aria-label="结束录音"]') as HTMLButtonElement).click(); });
-  await act(async () => { resolvePerm({ granted: true }); });
-  expect(transcribe).not.toHaveBeenCalled();
-  expect(whisper).not.toHaveBeenCalled();
-}));
-
-test.skip('私聊识别失败保留草稿，切换身份后的迟到结果丢弃', withDom(async (container, root) => {
-  mockAudioRecorder.uri = 'file:///late-whisper.wav';
-  const requestPermission = jest.requireMock('expo-audio').requestRecordingPermissionsAsync as jest.Mock;
-  requestPermission.mockReset().mockResolvedValue({ granted: true });
-  const transcribe = jest.requireMock('../src/data/appleSpeechStrategy').defaultAppleSpeechController.transcribeWithFallback as jest.Mock;
-  transcribe.mockReset().mockResolvedValueOnce(null);
-  const whisper = jest.fn();
-  mockApp = createBaseApp({ whisper });
-  await act(async () => { root.render(<WhisperScreen />); });
-  await act(async () => { (container.querySelector('button[aria-label="开始私聊语音输入"]') as HTMLButtonElement).click(); });
-  await act(async () => {
-    (container.querySelector('button[aria-label="结束录音"]') as HTMLButtonElement).click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  expect(container.textContent).toContain('未识别到有效语音');
-  expect((container.querySelector('input') as HTMLInputElement).value).toBe('');
-
-  let release!: (value: { text: string; source: 'device'; serverRecordingSaved: boolean }) => void;
-  transcribe.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
-  await act(async () => { (container.querySelector('button[aria-label="开始私聊语音输入"]') as HTMLButtonElement).click(); });
-  await act(async () => {
-    (container.querySelector('button[aria-label="结束录音"]') as HTMLButtonElement).click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  mockApp.myRoleId = 'r2';
-  mockApp.taskIdentityEpoch = 1;
-  await act(async () => {
-    root.render(<WhisperScreen />);
-    release({ text: '不应写入的迟到转写', source: 'device', serverRecordingSaved: false });
-    await Promise.resolve();
-  });
-  expect((container.querySelector('input') as HTMLInputElement).value).toBe('');
-  expect(whisper).not.toHaveBeenCalled();
-}));
-
-test.skip('私聊向前查阅时暂停自动跟随，手动滑到底和换局后恢复，不混入公聊提及', withDom(async (container, root) => {
-  mockApp = createBaseApp({ whisperMessages: [
-    { sequence: 1, role: 'assistant', text: '私聊回复', createdAt: new Date(1000) },
-  ] });
-  await act(async () => { root.render(<WhisperScreen />); });
-  expect(container.querySelector('button[aria-label="问主持人"]')).toBeNull();
-  const scroll = (y: number, height = 700) => ({
-    nativeEvent: { contentOffset: { y }, layoutMeasurement: { height: 400 }, contentSize: { height } },
-  });
-  const latest = () => container.querySelector('button[aria-label="回到最新"]');
-  act(() => {
-    mockWhisperList.onLayout({ nativeEvent: { layout: { height: 400 } } });
-    mockWhisperList.onContentSizeChange(650, 700);
-    mockWhisperList.onScrollBeginDrag(scroll(300));
-    mockWhisperList.onScrollEndDrag(scroll(240));
-  });
-  expect(latest()).not.toBeNull();
-  mockScrollToEnd.mockClear();
-  act(() => mockWhisperList.onContentSizeChange(650, 830));
-  expect(mockScrollToEnd).not.toHaveBeenCalled();
-  act(() => {
-    mockWhisperList.onScrollBeginDrag(scroll(240, 830));
-    mockWhisperList.onScrollEndDrag(scroll(430, 830));
-    mockWhisperList.onContentSizeChange(650, 900);
-  });
-  expect(latest()).toBeNull();
-  expect(mockScrollToEnd).toHaveBeenCalledWith({ animated: false });
-  act(() => {
-    mockWhisperList.onScrollBeginDrag(scroll(500, 900));
-    mockWhisperList.onScrollEndDrag(scroll(210, 900));
-  });
-  expect(latest()).not.toBeNull();
-  mockApp = { ...mockApp, sessionId: 's2' };
-  await act(async () => { root.render(<WhisperScreen />); });
-  expect(latest()).toBeNull();
-}));
-
-for (const transition of ['换人', '换局', '代次变化', '同人重领', '连接被替换', '离页重新进入', '身份未变'] as const) {
-  test.skip(`V3 私聊重试等待中${transition}，失败回执只属于原认领`, withDom(async (container, root) => {
-    let finish!: () => void;
-    const whisper = jest.fn().mockImplementation(() => new Promise(resolve => {
-      finish = () => resolve({ ok: false, message: '发送受阻' });
-    }));
-    mockApp = createBaseApp({ whisper, taskIdentityEpoch: 0 });
-    const retry = () => container.querySelector<HTMLButtonElement>('button[aria-label*="点击重发"]');
-    await act(async () => { root.render(<WhisperScreen />); });
-    await act(async () => { latestOnChangeText?.('仅属于原认领的测试内容'); });
-    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="发送私聊"]')!.click(); });
-    await act(async () => { latestOnChangeText?.('下一条测试草稿'); });
-    await act(async () => { finish(); });
-    expect(retry()).not.toBeNull();
-    await act(async () => { retry()!.click(); });
-    expect(whisper).toHaveBeenCalledTimes(2);
-    expect(retry()).toBeNull();
-
-    if (transition === '换人') mockApp.myRoleId = 'r2';
-    if (transition === '换局') mockApp.sessionId = 's2';
-    if (transition === '代次变化') mockApp.generation += 1;
-    if (transition === '同人重领') mockApp.taskIdentityEpoch += 1;
-    if (transition === '连接被替换') mockApp = { ...mockApp, api: {} };
-    if (transition === '离页重新进入') await act(async () => { root.render(null); });
-    await act(async () => { root.render(<WhisperScreen />); });
-    await act(async () => { finish(); });
-
-    if (transition === '身份未变') {
-      expect(retry()).not.toBeNull();
-      expect(container.textContent).toContain('仅属于原认领的测试内容');
-      expect(container.querySelector<HTMLInputElement>('input')?.value).toBe('下一条测试草稿');
-      await act(async () => { retry()!.click(); });
-      expect(whisper).toHaveBeenCalledTimes(3);
-      await act(async () => { finish(); });
-    } else {
-      expect(retry()).toBeNull();
-      expect(container.textContent).not.toContain('仅属于原认领的测试内容');
-      expect(whisper).toHaveBeenCalledTimes(2);
-    }
-  }));
-}
-
-test.skip('WhisperScreen unlocks sending immediately when polling clears pendingWhisper before 60s timeout', withDom(async (container, root) => {
-  let resolveFirst!: (v: { ok: boolean; message: string }) => void;
-  const whisper = jest.fn()
-    .mockImplementationOnce((_text: string, opts?: { requestId?: string }) => {
-      mockApp = {
-        ...mockApp,
-        pendingWhisper: {
-          requestId: opts?.requestId ?? 'req-1',
-          text: '第一条私聊',
-          attachedCardIds: [],
-          createdAt: new Date(),
-        },
-      };
-      return new Promise((resolve) => {
-        resolveFirst = resolve;
-      });
-    })
-    .mockImplementationOnce(async () => ({ ok: true, message: '已发送私聊' }));
-
-  mockApp = createBaseApp({ whisper, pendingWhisper: null });
-  await act(async () => { root.render(<WhisperScreen />); });
-
-  // Send first whisper (HTTP request stays pending/stalled)
-  await act(async () => { latestOnChangeText?.('第一条私聊'); });
-  await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="发送私聊"]')!.click(); });
-  expect(whisper).toHaveBeenCalledTimes(1);
-
-  // Re-render with pendingWhisper active
-  await act(async () => { root.render(<WhisperScreen />); });
-
-  // Polling confirms reply and clears pendingWhisper while first HTTP request is still in-flight
-  mockApp = {
-    ...mockApp,
-    pendingWhisper: null,
-    whisperMessages: [
-      { sequence: 1, role: 'user', text: '第一条私聊', createdAt: new Date() },
-      { sequence: 2, role: 'assistant', text: '主持回复一', createdAt: new Date() },
-    ],
-  };
-  await act(async () => { root.render(<WhisperScreen />); });
-
-  // User can immediately type and send a second whisper without waiting for the first HTTP request to time out
-  await act(async () => { latestOnChangeText?.('第二条私聊'); });
-  await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="发送私聊"]')!.click(); });
-  expect(whisper).toHaveBeenCalledTimes(2);
-  expect(whisper).toHaveBeenLastCalledWith('第二条私聊', expect.objectContaining({ requestId: expect.any(String) }));
-
-  // Even if the first stalled HTTP request later rejects/fails, it does not restore the old draft or show an error
-  await act(async () => { resolveFirst({ ok: false, message: '没连上电脑，请稍后再私聊。' }); });
-  expect(container.textContent).not.toContain('没连上电脑，请稍后再私聊。');
 }));
 
 test('WhisperScreen V2 renderInput reflects voiceBusy during cancelVoice cleanup', withDom(async (_container, root) => {

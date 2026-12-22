@@ -374,7 +374,7 @@ describe('Tablet polling & seat takeover lockout UX', () => {
     expect(friction.request).toHaveBeenCalledWith('ui');
   });
 
-  test.skip('RolePickScreen displays live last-seen time, takeover countdown, and host release prompt', withDom(async (container, root) => {
+  test('RolePickScreen displays live last-seen time, takeover countdown, and host release prompt', withDom(async (container, root) => {
     jest.useFakeTimers();
     jest.setSystemTime(new Date('2026-12-16T12:00:00Z'));
 
