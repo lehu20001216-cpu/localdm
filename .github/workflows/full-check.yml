@@ -298,9 +298,6 @@ jobs:
         with:
           node-version: '24'
           cache: 'pnpm'
-      - name: 验收凭据、页面范围与移植检查的回归测试
-        working-directory: .
-        run: node --test scripts/design-evidence.test.mjs
       - name: 增量选测回退与跳过防护契约测试
         working-directory: .
         run: node --test scripts/check-selector.test.mjs
@@ -317,6 +314,9 @@ jobs:
         run: node scripts/check-app-source.mjs
       - working-directory: .
         run: pnpm install --frozen-lockfile
+      - name: 验收凭据、页面范围与移植检查的回归测试
+        working-directory: .
+        run: node --test scripts/design-evidence.test.mjs
       - name: 实本溯源、盲审与合并门禁防伪回归测试
         working-directory: .
         run: node --test scripts/provenance-merge-gate.test.mjs scripts/blind-review.test.mjs scripts/build-blind-review-bundle.test.mjs
