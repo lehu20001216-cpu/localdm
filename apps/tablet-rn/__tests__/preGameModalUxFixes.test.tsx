@@ -3,7 +3,7 @@ import { JSDOM } from 'jsdom';
 import { AndroidBackRegistry } from '../src/data/androidBackRegistry';
 import type { Stage } from '../src/data/models';
 import { HoldDial } from '../src/v2/kit';
-import { PickView, type PickRole, type PickViewProps } from '../src/v2/PickView';
+import { PickView, type PickRole, type PickViewProps } from '../src/v3/Pick';
 import { MOTION } from '../src/v2/motion';
 import { V2Provider } from '../src/v2/theme';
 import { StoryCoverArt } from '../src/v2-pages/kitExtra';
@@ -170,6 +170,7 @@ jest.mock('react-native-reanimated', () => {
     Extrapolation: { CLAMP: 'clamp' },
     ReduceMotion: { Never: 'never' },
     runOnJS: (fn: any) => fn,
+    useDerivedValue: (f: () => unknown) => ({ value: f() }),
     useSharedValue: (v: number) => {
       const ref = React.useRef(null as { value: number } | null);
       if (!ref.current) {
@@ -811,7 +812,9 @@ describe('Fix 4: Seat takeover countdown overlap & intro modal omission', () => 
       </V2Provider>,
     );
     const takenRowWidth = Number(mockCapturedFadeMaskStyle?.width);
-    expect(takenRowWidth).toBeLessThan(freeRowWidth);
+    // 不管有没有人，头像行都给右边的按钮和说明留出同样的位置，换人时不跳
+    expect(takenRowWidth).toBe(freeRowWidth);
+    expect(takenRowWidth).toBeLessThanOrEqual(1194 - 320);
     expect(takenRowWidth).toBeGreaterThanOrEqual(120);
     // Gradient stops remain monotonic: [0, 1], [fadeStop, 1], [1, 0]
     expect(mockCapturedFadeMaskStops![1]![0]).toBeGreaterThanOrEqual(0);
@@ -823,7 +826,7 @@ describe('Fix 4: Seat takeover countdown overlap & intro modal omission', () => 
     const ownerWrap = ownerEl.parentElement!;
     expect(ownerWrap.getAttribute('data-pointer-events')).toBe('none');
     const ownerWrapStyle = JSON.parse(ownerWrap.getAttribute('data-style') || '{}');
-    expect(Number(ownerWrapStyle.maxWidth)).toBeGreaterThan(0);
+    expect(Number(ownerWrapStyle.width)).toBe(320);
 
     // Tapping another avatar switches selection immediately
     const seat1 = container.querySelector('[data-testid="role-seat-1"]') as HTMLButtonElement;
@@ -852,18 +855,15 @@ describe('Fix 4: Seat takeover countdown overlap & intro modal omission', () => 
       </V2Provider>,
     );
 
-    // Avatar strip keeps full width (768 - 40 - 150 = 578)
-    expect(Number(mockCapturedFadeMaskStyle?.width)).toBe(578);
+    // 竖屏头像行占满一整行，说明和按钮排在它下面
+    expect(Number(mockCapturedFadeMaskStyle?.width)).toBe(768);
 
     const ownerEl = container.querySelector('[data-testid="role-owner"]') as HTMLElement;
     const ownerWrap = ownerEl.parentElement!;
     expect(ownerWrap.getAttribute('data-pointer-events')).toBe('none');
     const ownerWrapStyle = JSON.parse(ownerWrap.getAttribute('data-style') || '{}');
-    expect(ownerWrapStyle.position).toBe('absolute');
-    // Container bottom is 52 + db; 52 + 124 = 176 + db, 2 lines at lineHeight 19 -> top 214 + db < Toast 216 + db
-    expect(Number(ownerWrapStyle.bottom)).toBe(124);
-    expect(ownerEl.getAttribute('data-number-of-lines')).toBe('2');
-    expect(ownerEl.getAttribute('data-ellipsize-mode')).toBe('tail');
+    expect(ownerWrapStyle.position).toBeUndefined();
+    expect(ownerEl.textContent).toBe(takenOwner);
 
     unmount();
   });

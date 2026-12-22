@@ -26,7 +26,7 @@ const OWN = {
   flag: 'M5 22V3M5 4h14l-3.5 5L19 14H5',
   dig: 'M2 22v-5l5-5 5 5-5 5zM9.5 14.5 16 8M17 2l5 5-.5.5a3.5 3.5 0 0 1-5 0 3.5 3.5 0 0 1 0-5z',
 } as const;
-const BASE = ['grid', 'x', 'more', 'set', 'dev', 'find', 'undo', 'redo', 'star', 'starFill', 'cols', 're', 'flip'] as const satisfies readonly V2Icon[];
+const BASE = ['grid', 'x', 'more', 'set', 'dev', 'find', 'undo', 'redo', 'star', 'starFill', 'cols', 're', 'flip', 'pc', 'seat'] as const satisfies readonly V2Icon[];
 type Extra = Extract<ExtraIconName, 'pen' | 'share' | 'mic' | 'crop' | 'hl' | 'rub' | 'trash' | 'textBox' | 'bookmark' | 'bookmarkFill'>;
 export type IconName = keyof typeof OWN | (typeof BASE)[number] | Extra;
 
@@ -201,6 +201,9 @@ export interface HoldProps {
   hint?: string;
   label: string;
   onDone: () => void;
+  /** 按下去、没按满 */
+  onStart?: () => void;
+  onCancel?: () => void;
   holdMs?: number;
   disabled?: boolean;
   busy?: boolean;
@@ -210,9 +213,9 @@ export interface HoldProps {
   progress?: SharedValue<number>;
   testID?: string;
 }
-export function Hold({ hint, label, onDone, holdMs = 900, disabled, busy, look = 'solid', progress: shared, testID }: HoldProps) {
+export function Hold({ hint, label, onDone, onStart, onCancel, holdMs = 900, disabled, busy, look = 'solid', progress: shared, testID }: HoldProps) {
   const { c } = useV3();
-  const { progress, armed, statusMessage, start, release, press, onBlur, onKeyDown } = useHoldGesture({ holdMs, disabled, busy, onDone });
+  const { progress, armed, statusMessage, start, release, press, onBlur, onKeyDown } = useHoldGesture({ holdMs, disabled, busy, onStart, onCancel, onDone });
   useDerivedValue(() => { if (shared) shared.value = progress.value; });
   const [width, setWidth] = useState(0);
   const small = look === 'line', size = small ? 17 : 22;

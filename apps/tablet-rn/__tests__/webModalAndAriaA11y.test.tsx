@@ -511,7 +511,7 @@ describe('Static Accessibility Regression Checks', () => {
     const expectedModalFiles = [
       'components/GlassModal.tsx',
       'v2/kit.tsx',
-      'v2/PickView.tsx',
+      'v3/Pick.tsx',
       'v2-pages/AvatarPickerModal.tsx',
       'v2-pages/DevicesModal.tsx',
       'v2-pages/RoleSeatModal.tsx',

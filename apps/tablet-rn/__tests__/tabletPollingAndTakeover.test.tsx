@@ -117,6 +117,7 @@ jest.mock('react-native-reanimated', () => {
     Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}), ease: () => ({}) },
     ReduceMotion: { Never: 'never', System: 'system', Always: 'always' },
     Extrapolation: { CLAMP: 'clamp' },
+    useDerivedValue: (f: () => unknown) => ({ value: f() }),
     useSharedValue: (v: number) => React.useRef({ value: v }).current,
     useAnimatedStyle: () => ({}),
     useAnimatedProps: () => ({}),

@@ -1,7 +1,7 @@
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
 import { V2Provider } from '../src/v2/theme';
-import { PickView, type PickRole } from '../src/v2/PickView';
+import { PickView, type PickRole } from '../src/v3/Pick';
 import { LobbyView, type LobbyStoryItem } from '../src/v2-pages/LobbyView';
 import { PhaseDrawer, type PhaseDrawerProps } from '../src/v2-pages/PhaseDrawer';
 import { ChatCore } from '../src/v2-pages/ChatCore';
@@ -86,6 +86,7 @@ jest.mock('react-native-reanimated', () => {
     ReduceMotion: { Never: 'never' },
     interpolate: (v: number) => v,
     runOnJS: (fn: any) => fn,
+    useDerivedValue: (f: () => unknown) => ({ value: f() }),
     useSharedValue: (v: any) => {
       const ref = React.useRef(null as { value: any } | null);
       if (!ref.current) {

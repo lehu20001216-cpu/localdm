@@ -106,6 +106,7 @@ jest.mock('react-native-reanimated', () => {
     Extrapolation: { CLAMP: 'clamp' },
     ReduceMotion: { Never: 'never' },
     runOnJS: (fn: any) => fn,
+    useDerivedValue: (f: () => unknown) => ({ value: f() }),
     useSharedValue: (v: any) => ({ value: v }),
     useAnimatedStyle: () => ({}),
     useAnimatedProps: () => ({}),
@@ -219,7 +220,7 @@ import { V2Provider, resolveV2Colors } from '../src/v2/theme';
 import { Avatar, V2Pressable } from '../src/v2/kit';
 import { Frame } from '../src/v2/Frame';
 import { ClueFace } from '../src/v2/ClueCard';
-import { PickView } from '../src/v2/PickView';
+import { PickView } from '../src/v3/Pick';
 import { CluesView } from '../src/v2/CluesView';
 import { PhaseDrawer } from '../src/v2-pages/PhaseDrawer';
 import { LobbyView } from '../src/v2-pages/LobbyView';

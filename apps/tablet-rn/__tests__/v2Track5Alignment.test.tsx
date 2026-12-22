@@ -2,7 +2,7 @@ import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
 import { V2Provider } from '../src/v2/theme';
 import { ClueThumb, type V2Clue } from '../src/v2/ClueCard';
-import { PickView, type PickViewProps } from '../src/v2/PickView';
+import { PickView, type PickViewProps } from '../src/v3/Pick';
 import { NativePencilCanvas } from '../src/components/NativePencilCanvas';
 import { ChatMessageBlocks } from '../src/components/ChatMessageBlocks';
 
@@ -175,6 +175,7 @@ jest.mock('react-native-reanimated', () => {
     Extrapolation: { CLAMP: 'clamp' },
     interpolate: (v: number) => v,
     runOnJS: (fn: any) => fn,
+    useDerivedValue: (f: () => unknown) => ({ value: f() }),
     useSharedValue: (v: any) => ({ value: v }),
     useAnimatedStyle: () => ({}),
     useAnimatedProps: () => ({}),

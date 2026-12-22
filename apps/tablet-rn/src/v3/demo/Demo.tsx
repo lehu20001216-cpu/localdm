@@ -16,6 +16,7 @@ import type { ContentBox } from '../pageFlip';
 import type { Tone } from '../Reader';
 import type { Clue } from '../clueLayout';
 import { Clues } from '../Clues';
+import { PickView, type PickRole, type PickViewProps } from '../Pick';
 import { ReaderPage, type ReaderLeaf } from '../ReaderPage';
 import type { ExportProps, Note, PenColor, PenKind } from '../ReaderTools';
 import { Settings } from '../Settings';
@@ -28,6 +29,7 @@ import { useV3 } from '../theme';
  * one 一页一页、missing 图没到、cover 封面、notes 便签、errata 勘误、none 一页都没有、big 很厚的本。
  * 线索：t20、t21、t22、t23、t24、t25、t26、t55 换一本，clue-many 一组很多，clue-none 没有卡。
  * 时间线：t39、t40 写一格、line-none 刚开局、line-many 列多人多，打字、连格、挂线索都有。
+ * 选角：t05、t06、t07、t54 换一本，pick-taken 有人了，pick-off 可接管，pick-back 被请回来，pick-many 人多，pick-bare 什么图都没有，pick-full 人齐了。
  * 小游戏：t48、t48-in 开本以后，t49 或 play-sudoku、play-minesweeper、play-match3、play-spider。
  * 另加 &tone=night 换纸色、&stage=failed 换导出状态、&day=1 亮灯。
  */
@@ -50,7 +52,7 @@ export default function Demo() {
   useEffect(() => { void ensureLocalFonts().finally(() => setReady(true)); }, []);
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <SafeAreaProvider>{ready && <V2Provider dark={query.get('day') !== '1'} glass="solid" reduced={query.get('still') === '1'} rail>{/^(t2[0-6]|t55|clue)/.test(state) ? <Look /> : /^(t39|t40|line)/.test(state) ? <Line /> : /^(t48|t49|play)/.test(state) ? <Play /> : <Read />}</V2Provider>}</SafeAreaProvider>
+      <SafeAreaProvider>{ready && <V2Provider dark={query.get('day') !== '1'} glass="solid" reduced={query.get('still') === '1'} rail>{/^(t0[567]|t54|pick)/.test(state) ? <Pick /> : /^(t2[0-6]|t55|clue)/.test(state) ? <Look /> : /^(t39|t40|line)/.test(state) ? <Line /> : /^(t48|t49|play)/.test(state) ? <Play /> : <Read />}</V2Provider>}</SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }
@@ -157,6 +159,23 @@ function Look() {
         onNote: (_, text) => { setNotes([...notes, text]); return true; },
       }} />
   );
+}
+
+// ---------- 选角 ----------
+function Pick() {
+  const old = state === 't54', many = state === 'pick-many', bare = state === 'pick-bare';
+  const names = old ? ['吴秉国', '李千月', '琼花', '璃烟', '耿先生', '莲芬'] : many ? [...NAMES6, '双眼一闭六亲不认', '备课', '陌西', '安妮'] : NAMES6;
+  const [me, setMe] = useState(state === 't06' ? '1' : old ? '3' : state === 'pick-taken' ? '2' : '0');
+  const [phase, setPhase] = useState<PickViewProps['phase']>(state === 't07' ? 'joined' : state === 'pick-full' ? 'full' : 'pick');
+  const [released, setReleased] = useState(state === 'pick-back' ? '管理员请你重新选一个角色' : undefined);
+  const roles: PickRole[] = names.map((name, i) => ({
+    id: String(i), name, intro: old || bare ? '' : many ? '午夜教学楼走廊中的六位苏醒者之一，醒来的时候什么都不记得。'.repeat(3) : '午夜教学楼走廊中的六位苏醒者之一。',
+    face: bare ? null : file(old ? `瑾人-${i}` : `脸-${i % 6}`), art: old || bare ? null : file(`画-${i % 6}`), page: bare ? null : file(old ? `瑾人-${i}` : `封-${i % 6}`),
+    state: phase === 'pick' && !old && state !== 'pick-off' && (i === 2 || i === 3) ? 'taken' : state === 'pick-off' && i === 0 ? 'takeover' : 'free', owner: '小林的平板（12 秒前在线）\n约 33 秒后可接管',
+  }));
+  return <PickView title="请将我深埋" roles={roles} selectedId={me} onSelect={setMe} phase={phase} joined={4} admins={phase === 'pick' ? undefined : '管理员：小野可可'} holdMs={900} onHoldStart={noop} onHoldCancel={noop}
+    onClaim={() => { setPhase('claiming'); setTimeout(() => setPhase('joined'), 900); }} onTakeover={() => setPhase('joined')} onContinue={noop} error={query.get('error') ?? undefined} onDismissError={noop}
+    released={released} onPickAgain={() => setReleased(undefined)} offline={query.get('off') ? '电脑没回应' : undefined} onRetry={noop} onChangePc={noop} onSeat={noop} onSettings={noop} />;
 }
 
 // ---------- 时间线 ----------
