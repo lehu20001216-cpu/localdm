@@ -39,6 +39,7 @@ export function Lobby({ title, qr, code, onQr, seats, onAdmin, needAdmin, note, 
   needAdmin: boolean
   /** 出错或还差什么条件，盖过平常的提示 */
   note?: { text: string; warn?: boolean }
+  /** label 是第一环的名字 */
   start: { label: string; disabled?: boolean; onDone: () => void } | null
   onShelf: () => void
   onSettings: () => void

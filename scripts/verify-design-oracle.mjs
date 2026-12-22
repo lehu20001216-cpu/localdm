@@ -113,7 +113,7 @@ const PAGE_FILE_RULES = [
   { pattern: /^apps\/pc-ui\/src\/generated\/v2-pc\.css$/, pages: ['pc/library', 'pc/all', 'pc/detail', 'pc/settings', 'pc/voice', 'pc/startup', 'pc/host', 'pc/prep', 'pc/send', 'pc/truth', 'pc/wizard'] },
   { pattern: /^apps\/pc-ui\/src\/(ProductionLibraryScreen|LibraryCoverPicker|shelf-layout)\./, pages: ['pc/library', 'pc/all', 'pc/detail'] },
   { pattern: /^apps\/pc-ui\/src\/ProductionWizardP2\./, pages: ['pc/wizard'] },
-  { pattern: /^apps\/pc-ui\/src\/SeatArc\./, pages: ['pc/prep'] },
+  { pattern: /^apps\/pc-ui\/src\/(seat-images|v3\/Lobby)\./, pages: ['pc/prep'] },
   { pattern: /^apps\/pc-ui\/src\/(ProductionShell|HostBackdrop|HostModelMark|AudioProgressPill|phase-groups)\./, pages: ['pc/startup', 'pc/library', 'pc/settings', 'pc/host', 'pc/prep', 'pc/send', 'pc/truth'] },
   { pattern: /^apps\/pc-ui\/src\/P5Settings\./, pages: ['pc/settings', 'pc/voice'] },
   { pattern: /^apps\/pc-ui\/src\/(v3\/|styles\/v3\.css$)/, pages: ['pc/library', 'pc/all', 'pc/detail', 'pc/wizard', 'pc/prep', 'pc/host', 'pc/send', 'pc/truth', 'pc/settings', 'pc/voice'] },

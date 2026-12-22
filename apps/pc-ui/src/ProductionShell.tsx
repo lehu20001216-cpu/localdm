@@ -1,21 +1,16 @@
-import { V2Icon } from './components/V2Icon'
 import { QrCodeSvg } from './components/QrCodeSvg'
-import { SeatArc, seatImages } from './SeatArc'
-import bootLogoUrl from './assets/paletale.ico?url'
-import prepChessboardUrl from './assets/prep-chessboard.webp?url'
+import { seatImages } from './seat-images'
 import { applyPack, paletteVariables, readPack } from './runtimePack'
 import { hexToRgbTuple } from './coverTheme'
 import { readPalette } from '../../../design/tokens/runtimePalette'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import type { CSSProperties, MouseEvent, MutableRefObject, PointerEvent, RefObject } from 'react'
+import type { CSSProperties, MutableRefObject, PointerEvent, RefObject } from 'react'
 import {
-  Check, Copy,
-  Pause, Play, RotateCcw, SkipForward, SlidersHorizontal, X
+  Pause, Play, RotateCcw, SkipForward, X
 } from 'lucide-react'
-import { HoldButton, SkipLink, Status, TopNavItem, useDocumentTitle } from './components/ui'
+import { HoldButton, SkipLink, useDocumentTitle } from './components/ui'
 import { AudioProgressPill } from './AudioProgressPill'
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from './components/primitives/dialog'
 import { TooltipProvider } from './components/primitives/tooltip'
 import { OverlayRootProvider } from './components/primitives/overlay-root'
 import { ProductionBoot } from './ProductionBoot'
@@ -24,7 +19,7 @@ import { P5Settings } from './P5Settings'
 import { NARRATION_SIZE_OPTIONS, useNarrationSize, type NarrationSizeKey } from './narration-size'
 import { groupPhases } from './phase-groups'
 import { displayHostModel } from './HostModelMark'
-import { BackdropControl, publicHostBackdropHash, setHostBackdropStrength, useHostBackdropStrength } from './HostBackdrop'
+import { publicHostBackdropHash, setHostBackdropStrength, useHostBackdropStrength } from './HostBackdrop'
 import { HostStage, type HostGroup, type HostSeat } from './v3/HostStage'
 import { ClockStart, SmallClock, clockText, type ClockProps, type Reader, type ReadingProps } from './v3/HostClock'
 import {
@@ -36,7 +31,8 @@ import {
   type Answers, type Goal, type Person, type Secret, type Whisper,
 } from './v3/HostScenes'
 import { Hush, Listening, PointScene, Trouble } from './v3/HostMoments'
-import type { TrackAct } from './v3/kit'
+import { Lobby, NoBook, PairSheet } from './v3/Lobby'
+import { Screen, type TrackAct } from './v3/kit'
 import { ProductionWizardP2 } from './ProductionWizardP2'
 import {
   ProductionLibrary,
@@ -160,33 +156,7 @@ function parseCountdownSeconds(status: string): number | null {
   return match ? Number(match[1]) * 60 + Number(match[2]) : null
 }
 
-function hasStageControlContent(state: PcShellSnapshot): boolean {
-  const session = state.session
-  if (!session.hasSession || session.state === 'Prepared') return false
-  const actions = session.actions
-  const hasAnyAction = actions.some(a =>
-    a.command === 'session.reveal' ||
-    a.command === 'session.complete' ||
-    a.command === 'session.dispatch-private-audio' ||
-    a.command === 'host.toggle-phase-audio' ||
-    a.command === 'session.restart'
-  )
-  return (
-    !!state.tablet ||
-    (state.host.bgmTracks?.length ?? 0) > 0 ||
-    !!state.host.currentBgmName ||
-    !!state.host.canToggleBgmMute ||
-    (session.submissionProgress?.length ?? 0) > 0 ||
-    session.releasedMaterials.length > 0 ||
-    !!session.guidance ||
-    session.conditions.length > 0 ||
-    hasAnyAction ||
-    !!session.privateAudio ||
-    (session.privateClueCards?.length ?? 0) > 0 ||
-    (session.privateClueReceipts?.length ?? 0) > 0 ||
-    (!session.statusIsSuccess && (session.status ?? '').trim().length > 0)
-  )
-}
+
 
 const cnDigits = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九']
 function toCnNum(n: number): string {
@@ -280,61 +250,6 @@ function isPlayerAuthor(author: string) {
   return !isHostAuthor(author) && !isEventAuthor(author) && author !== '流程已调整'
 }
 
-function formatPhaseClock(seconds: number | undefined): string {
-  const total = Math.max(0, Math.floor(seconds ?? 0))
-  const mm = String(Math.floor(total / 60)).padStart(2, '0')
-  const ss = String(total % 60).padStart(2, '0')
-  return `${mm}:${ss}`
-}
-
-type SessionClockAnchor = Pick<
-  PcShellSnapshot['session'],
-  'hasSession' | 'state' | 'label' | 'phaseElapsedSeconds' | 'sessionElapsedBaseSeconds' | 'sessionClockRunning' | 'sessionActiveSinceUtc' | 'phaseClockBaseElapsedSeconds'
->
-
-function computeSessionElapsedSeconds(session: SessionClockAnchor, nowMs: number): number {
-  const base = Math.max(0, Math.floor(session.sessionElapsedBaseSeconds ?? 0))
-  if (!session.sessionClockRunning || !session.sessionActiveSinceUtc) return base
-  const activeSinceMs = Date.parse(session.sessionActiveSinceUtc)
-  if (!Number.isFinite(activeSinceMs)) return base
-  const runningDelta = Math.max(0, Math.floor((nowMs - activeSinceMs) / 1000))
-  return base + runningDelta
-}
-
-function computePhaseElapsedSeconds(session: SessionClockAnchor, nowMs: number): number {
-  if (session.sessionElapsedBaseSeconds === undefined) {
-    return Math.max(0, Math.floor(session.phaseElapsedSeconds ?? 0))
-  }
-  const total = computeSessionElapsedSeconds(session, nowMs)
-  const phaseBase = Math.max(0, Math.floor(session.phaseClockBaseElapsedSeconds ?? 0))
-  return Math.max(0, total - phaseBase)
-}
-
-function useClockNowMs(running: boolean, activeSinceUtc?: string | null, anchorKey?: string): number {
-  const [nowMs, setNowMs] = useState(() => Date.now())
-  useEffect(() => {
-    if (!running || !activeSinceUtc) return
-    setNowMs(Date.now())
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000)
-    return () => window.clearInterval(id)
-  }, [running, activeSinceUtc, anchorKey])
-  return nowMs
-}
-
-const PhaseClockText = memo(function PhaseClockText({
-  session,
-  compact = false,
-}: {
-  session: SessionClockAnchor
-  compact?: boolean
-}) {
-  const running = session.sessionClockRunning === true && !!session.sessionActiveSinceUtc
-  const anchorKey = `${session.sessionElapsedBaseSeconds ?? ''}|${session.phaseClockBaseElapsedSeconds ?? ''}`
-  const nowMs = useClockNowMs(running, session.sessionActiveSinceUtc, anchorKey)
-  const formatted = formatPhaseClock(computePhaseElapsedSeconds(session, nowMs))
-  return <>{compact ? formatted.replace(/^0(\d:)/, '$1') : formatted}</>
-})
-
 type HostModelPickerProps = {
   candidates: PcShellSnapshot['setup']['models']
   model: string
@@ -369,107 +284,11 @@ function parseTotalSeats(summary: string, joinedCount: number): number {
   return joinedCount
 }
 
-const SEAT_ORDINALS = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
-function seatRoleName(index: number): string {
-  return `${SEAT_ORDINALS[index] ?? index + 1}号位`
-}
-function cnCount(value: number): string {
-  if (value <= 10) return SEAT_ORDINALS[value - 1] ?? String(value)
-  return String(value)
-}
-
 const BOOK_TONE_COUNT = 4
 
 // 书封配色按架上位置循环，四档就是设计稿 sA 的四本书（红/紫/褐/绿，端色见生成变量）
 export function bookToneIndex(position: number): number {
   return ((position % BOOK_TONE_COUNT) + BOOK_TONE_COUNT) % BOOK_TONE_COUNT
-}
-
-function TabletQrCard({ tablet, size }: { tablet: NonNullable<PcShellSnapshot['tablet']>; size: number }) {
-  if (!tablet.running || !tablet.qrCodeDataUrl) return null
-  const url = tablet.selectedAddress ?? tablet.localUrl
-  return (
-    <div className="fy-qr-card">
-      <div className="fy-qr-frame">
-        <img
-          className="fy-qr-img"
-          src={tablet.qrCodeDataUrl}
-          alt="平板扫码连接二维码"
-          width={size}
-          height={size}
-        />
-      </div>
-      <div className="fy-qr-url">{url}</div>
-    </div>
-  )
-}
-
-function qrTileMatrix(seedText: string) {
-  const size = 21
-  let seed = [...seedText].reduce((value, char) => (value * 31 + char.charCodeAt(0)) >>> 0, 7)
-  const random = () => (seed = (seed * 9301 + 49297) % 233280) / 233280
-  const finder = (x: number, y: number) => {
-    const originX = x >= size - 8 ? size - 7 : 0
-    const originY = y >= size - 8 ? size - 7 : 0
-    const localX = x - originX
-    const localY = y - originY
-    if (localX < 0 || localY < 0 || localX > 6 || localY > 6) return null
-    return localX === 0 || localX === 6 || localY === 0 || localY === 6 || (localX >= 2 && localX <= 4 && localY >= 2 && localY <= 4)
-  }
-  return Array.from({ length: size * size }, (_, index) => {
-    const x = index % size
-    const y = Math.floor(index / size)
-    return finder(x, y) ?? random() > .5
-  })
-}
-
-function P5QrGrid({ address }: { address: string }) {
-  const previousAddress = useRef(address)
-  const currentMatrix = useRef(qrTileMatrix(address))
-  const [cells, setCells] = useState(currentMatrix.current)
-  const [nextMatrix, setNextMatrix] = useState<boolean[] | null>(null)
-  const gridRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (previousAddress.current === address) return
-    const next = qrTileMatrix(address)
-    previousAddress.current = address
-    const reduced = document.querySelector('.fy-shell')?.getAttribute('data-motion') === 'off' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    if (reduced) {
-      currentMatrix.current = next
-      setCells(next)
-      return
-    }
-    setNextMatrix(next)
-  }, [address])
-
-  useEffect(() => {
-    if (!nextMatrix) return
-    const elements = gridRef.current?.querySelectorAll('i')
-    if (!elements) return
-    const timers: number[] = []
-    elements.forEach((element, index) => {
-      const x = index % 21
-      const y = Math.floor(index / 21)
-      if ((x < 8 && y < 8) || (x >= 13 && y < 8) || (x < 8 && y >= 13)) return
-      timers.push(window.setTimeout(() => {
-        element.classList.add('flip')
-        timers.push(window.setTimeout(() => {
-          element.classList.toggle('on', nextMatrix[index])
-          element.classList.remove('flip')
-        }, 150))
-      }, (x + y) * 9))
-    })
-    timers.push(window.setTimeout(() => {
-      currentMatrix.current = nextMatrix
-      setCells(nextMatrix)
-      setNextMatrix(null)
-    }, 510))
-    return () => timers.forEach(window.clearTimeout)
-  }, [nextMatrix])
-
-  if (!nextMatrix) return null
-  return <div ref={gridRef} className="qrgrid" aria-hidden="true">{cells.map((on, index) => <i key={index} className={on ? 'on' : ''} />)}</div>
 }
 
 function addressKindLabel(kind: PcTabletAddressKind, index: number): string {
@@ -714,9 +533,9 @@ const CueControlBar = memo(function CueControlBar({
 
 function ProductionHost({
   state, run, logOpen, onCloseLog, onToggleLog, narrowDrawer, stageControlOpen, setStageControlOpen,
-  model, effort, modelPicker, spaceHeldRef, pendingStopRef, onOpenQr, onToggleTablets, tabletDialogAvailable,
+  model, effort, modelPicker, spaceHeldRef, pendingStopRef, onToggleTablets, tabletDialogAvailable,
   onNavigate, onToggleTheme, effectiveLight, pauseResumeAction, shellPaused, isShellPending, fireShellLocked,
-  reducedMotion, enteredFromEmpty = false, qrOpen,
+  qrOpen,
   narrationSize, onNarrationSizeChange, truthConsole, setTruthConsole, sessionMenuOpen, setSessionMenuOpen,
 }: {
   state: PcShellSnapshot
@@ -743,9 +562,7 @@ function ProductionHost({
   shellPaused: boolean
   isShellPending: (key: string) => boolean
   fireShellLocked: (key: string, fn: () => Promise<boolean>) => void
-  reducedMotion: boolean
   pauseRevealing?: boolean
-  enteredFromEmpty?: boolean
   qrOpen?: boolean
   narrationSize: NarrationSizeKey
   onNarrationSizeChange: (next: NarrationSizeKey) => void
@@ -800,8 +617,6 @@ function ProductionHost({
   const [whisperError, setWhisperError] = useState('')
   const [sendClueBusy, setSendClueBusy] = useState(false)
   const [sendClueError, setSendClueError] = useState('')
-  const [exitingEmptyReady, setExitingEmptyReady] = useState(false)
-  const prepReady = state.session.hasSession && (!enteredFromEmpty || exitingEmptyReady)
 
   const session = state.session
   const host = state.host
@@ -809,7 +624,7 @@ function ProductionHost({
   const isPaused = session.state === 'Paused'
   const currentPhase = session.phases.find(p => p.isCurrent) ?? session.phases[0]
   const prepared = !session.hasSession || session.state === 'Prepared'
-  const showLaunch = prepared || (session.hasSession && session.state !== 'Prepared' && currentPhase?.number === 1 && !session.sessionClockRunning && session.label === '0:00' && !host.countdownStatus && (!host.countdown || host.countdown.status === 'Idle'))
+  const showLaunch = prepared
   const countdownStatusText = (host.countdownStatus ?? '').trim()
   const countdownSnapshot: PcCountdownState | null = host.countdown && host.countdown.status !== 'Idle' ? host.countdown : null
   const legacyCountdownRemaining = parseCountdownSeconds(countdownStatusText)
@@ -884,11 +699,6 @@ function ProductionHost({
       void hostRunRef.current({ command: 'host.set-bgm-volume', payload: { volume: bgmVolumeDraft } })
     }
   }, [bgmVolumeDraft])
-  useEffect(() => {
-    if (!enteredFromEmpty) return
-    const raf = window.requestAnimationFrame(() => setExitingEmptyReady(true))
-    return () => window.cancelAnimationFrame(raf)
-  }, [enteredFromEmpty])
   const revealText = session.revealedText?.trim() ? session.revealedText : null
   const revealActive = Boolean(revealText)
   const revealLines = revealText ? revealText.split(/\r?\n+/).filter(Boolean) : []
@@ -978,7 +788,7 @@ function ProductionHost({
       (tablet?.roles?.length === totalSeats ? tablet.roles[index]?.label : null) ?? `${toCnNum(index + 1)}号位`),
     [totalSeats, tablet?.roles, tablet?.seats, session.roleIds],
   )
-  const arrivalSeats = tablet?.seats?.length ? tablet.seats : seatNames.map((name,i) => ({
+  const arrivalSeats: readonly PcSeat[] = tablet?.seats?.length ? tablet.seats : seatNames.map((name,i) => ({
     roleId: String(i), name, joined: joinedRoles.includes(name), image: null, device: null, online:false, admin:false, holding:false,
   }))
   const requiresAdmin = arrivalSeats.some(s => s.joined) && !arrivalSeats.some(s => s.joined && s.admin && s.online)
@@ -1566,90 +1376,46 @@ function ProductionHost({
     }
   }, [draft, canSendComposer, model, submitting, dictationUsed, run, effort, host.inputText])
 
-  if (showLaunch && !session.hasSession) {
-    return (
-      <section className="sc on v2-host-empty" data-live-scene="empty" data-testid="chat-scroll" aria-label="尚未选择剧本">
-        <div className="bd" aria-hidden="true" />
-        <div className="v2-empty-stage">
-          <h1 data-testid="empty-title">还没选剧本</h1>
-          <p className="v2-empty-hint">先去剧本库挑选一部剧本，再回到这里主持开局。</p>
-          <button
-            type="button"
-            className="cta"
-            data-testid="empty-cta"
-            disabled={isPending('nav.library')}
-            aria-busy={isPending('nav.library') || undefined}
-            onClick={() => fireLocked('nav.library', () => run({ command: 'nav.library', payload: {} }))}
-          >
-            去剧本库
-          </button>
-        </div>
-      </section>
-    )
+  if (!session.hasSession) {
+    return <NoBook busy={isPending('nav.library')} onShelf={() => onNavigate('library')} onSettings={() => onNavigate('settings')}
+      onWindow={command => { void run({ command, payload: {} }) }} />
   }
 
-  if (showLaunch && session.hasSession) {
+  if (showLaunch) {
     const url = tablet?.selectedAddress || tablet?.localUrl
-    const code = tablet?.running ? formatRoomCode(url) : null
-    const joined = arrivalSeats.filter(s=>s.joined).length
-    const cue = requiresAdmin ? '先点一个座位，选一位管理员'
-      : joined > 0 && joined === arrivalSeats.length ? '人齐了'
-      : joined ? toCnNum(joined)+'人已入座，空位可开局后再入座'
-      : tablet?.running ? '同一个 Wi-Fi，平板扫码加入' : '等待平板接入，空位可开局后再入座'
-    return (
-      <section className="sc on" data-live-scene="prep" data-testid="chat-scroll" aria-label="准备开局">
-        <div className="bd" aria-hidden="true" />
-        <div className="prep v2-prep" role="group" aria-label="入座席位与开局" data-testid="prep-state" data-many={arrivalSeats.length>(narrowDrawer?7:10)||undefined}>
-          <div className="ring" aria-hidden="true" data-testid="prep-backdrop" style={{ backgroundImage: `url(${prepChessboardUrl})` }} />
-          <div className="tt0"><h1 className="h" data-testid="prep-title">{session.title || '准备开始这一局'}</h1>
-            <p data-testid="prep-meta">{totalSeats ? toCnNum(totalSeats)+'人' : '待入座'}{'\u3000'}{toCnNum(session.phases.length)}环</p>
-          </div>
-          <SeatArc key={session.sessionId} seats={arrivalSeats} active={prepReady && prepared} reducedMotion={reducedMotion}
-            stage compact={narrowDrawer}
-            onAdmin={(seat, desired) => {
-              const devices = tablet?.devices ?? []
-              const matches = devices.filter(d => (desired ? d.online : (d.online || d.admin)) && (seat.deviceId
-                ? d.id === seat.deviceId
-                : d.roleName === seat.name && d.label === seat.device))
-              if (matches.length !== 1) return false
-              return run({ command: 'tablet.edit', payload: {
-                operation:'device-admin', row:devices.indexOf(matches[0]), column:0, desired,
-              } })
-            }} />
-          <div className="ctr" style={{top:590}}>
-            {tablet?.running && (tablet.qrCodeDataUrl || url) && (
-              <button
-                type="button"
-                className="qr"
-                data-testid="prep-qr"
-                disabled={!onOpenQr}
-                onClick={onOpenQr}
-                aria-label="平板扫码，点开放大"
-              >
-                {tablet.qrCodeDataUrl ? <img src={tablet.qrCodeDataUrl} alt="" /> : <QrCodeSvg value={url!} />}
-              </button>
-            )}
-            {code && <b><span className="sr-only">房间码 </span>{code}</b>}
-          </div>
-          <div className="prep-feedback">
-            {prepared && session.status && !session.status.startsWith('已装载') &&
-              <Status tone={session.statusIsSuccess ? 'success' : 'warning'}>{session.status}</Status>}
-            {prepared && session.conditions.map((condition,index)=><span key={index}>{condition}</span>)}
-            {showHostStatus && <p data-testid="host-status" role={hostStatusWarn ? 'alert':'status'}>{hostStatusText}</p>}
-          </div>
-          <p className="hn" role="status" data-testid="prep-hint">{cue}</p>
-          <div className="go1">
-            {prepared && startAction
-              ? <button type="button" className="cta" data-testid="prep-start"
-                  disabled={!startAction.enabled || requiresAdmin || isPending('session.start')}
-                  aria-busy={isPending('session.start') || undefined}
-                  aria-label={startAction.label ? (startAction.label.includes('开始') ? startAction.label : `开始，${startAction.label}`) : '开始这一局'}
-                  onClick={() => fireLocked('session.start', () => run({command:'session.start',payload:{}}))}>开始</button>
-              : <span role="status">{prepared ? '等待开局操作' : '已开局'}</span>}
-          </div>
-        </div>
-      </section>
-    )
+    const trouble = session.status && !session.statusIsSuccess && !session.status.startsWith('已装载') ? session.status
+      : hostStatusWarn && showHostStatus ? hostStatusText : ''
+    const giveAdmin = (roleId: string, desired: boolean) => {
+      const seat = arrivalSeats.find(one => one.roleId === roleId)
+      const devices = tablet?.devices ?? []
+      const matches = devices.filter(d => seat && (desired ? d.online : (d.online || d.admin)) && (seat.deviceId
+        ? d.id === seat.deviceId
+        : d.roleName === seat.name && d.label === seat.device))
+      if (matches.length !== 1) return
+      void run({ command: 'tablet.edit', payload: { operation: 'device-admin', row: devices.indexOf(matches[0]), column: 0, desired } })
+    }
+    return <Lobby
+      title={session.title || '准备开始这一局'}
+      qr={!tablet?.running ? null : tablet.qrCodeDataUrl ? <img src={tablet.qrCodeDataUrl} alt="" /> : url ? <QrCodeSvg value={url} /> : null}
+      code={tablet?.running ? formatRoomCode(url) : null}
+      onQr={onToggleTablets}
+      seats={arrivalSeats.map((seat, k) => ({
+        id: seat.roleId, name: seat.name, face: liveSeatPortraits[k] ?? null,
+        state: seat.joined ? 'in' : seat.holding ? 'holding' : 'empty',
+        offline: seat.joined && Boolean(tablet?.seats?.length) && !seat.online, admin: seat.admin,
+      }))}
+      onAdmin={tablet?.seats?.length ? giveAdmin : undefined}
+      needAdmin={requiresAdmin}
+      note={trouble ? { text: trouble, warn: true } : undefined}
+      start={startAction ? {
+        label: session.phases[0]?.title || '这一局',
+        disabled: !startAction.enabled || isPending('session.start'),
+        onDone: () => { void fireLocked('session.start', () => run({ command: 'session.start', payload: {} })) },
+      } : null}
+      onShelf={() => onNavigate('library')}
+      onSettings={() => onNavigate('settings')}
+      onWindow={command => { void run({ command, payload: {} }) }}
+    />
   }
   const seats = arrivalSeats
   const portraits = liveSeatPortraits
@@ -3049,7 +2815,7 @@ function ProductionHost({
 
 
 export function ProductionSettings({
-  top,
+  top, startAt,
   effort, onSelectEffort, onOpenQr,
   state,
   run,
@@ -3060,6 +2826,7 @@ export function ProductionSettings({
   checkMineruReadiness,
 }: {
   top?: React.ComponentProps<typeof P5Settings>['top']
+  startAt?: React.ComponentProps<typeof P5Settings>['startAt']
   effort?: React.ComponentProps<typeof P5Settings>['effort']
   onSelectEffort?: React.ComponentProps<typeof P5Settings>['onSelectEffort']
   onOpenQr?: () => void
@@ -3280,6 +3047,7 @@ export function ProductionSettings({
   return (
     <P5Settings
       top={top}
+      startAt={startAt}
       effort={effort}
       onSelectEffort={onSelectEffort}
       onOpenQr={onOpenQr}
@@ -3304,7 +3072,6 @@ export function ProductionSettings({
 }
 
 export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
-  const [failedPairKey,setFailedPairKey] = useState('')
   const state = useSyncExternalStore(adapter.subscribeShell, adapter.getShellState, adapter.getShellState)
   const keyboardInset = useKeyboardInset()
   const keyboardOpen = keyboardInset > 0
@@ -3336,11 +3103,9 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   // 首帧还没有 state，外壳 div 不渲染，所以用回调 ref（不是 mount effect）挂弹层宿主。
   const shellRef = useCallback((node: HTMLDivElement | null) => { setOverlayHost(current => (current === node ? current : node)) }, [])
   const [qrCopied, setQrCopied] = useState(false)
-  const [pairView, setPairView] = useState<'seats' | 'address'>('seats')
+  const [settingsAt, setSettingsAt] = useState<React.ComponentProps<typeof P5Settings>['startAt']>()
   const [pairAddress, setPairAddress] = useState(state?.tablet?.selectedAddress ?? state?.tablet?.localUrl ?? '')
   const [pairAddressError, setPairAddressError] = useState<string | null>(null)
-  const [pinPanelPref, setPinPanelPref] = useState<boolean | null>(null)
-  const [ov0Scale, setOv0Scale] = useState(1)
   const qrCopiedTimerRef = useRef<number | null>(null)
   const [modelOverride, setModelOverride] = useState('')
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
@@ -3368,7 +3133,6 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const [soundEnabled, setSoundEnabled] = useState(isUiSoundEnabled)
   const [narrationSize, setNarrationSize] = useNarrationSize()
   const narrowDrawer = useMediaQuery('(max-width: 1100px)')
-  const compactTopbar = useMediaQuery('(max-width: 680px)')
   const appReducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
   const prevHostPage = useRef<PcShellSnapshot['page'] | null>(null)
   const spaceHeldRef = useRef(false)
@@ -3376,14 +3140,8 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const isListeningRef = useRef(false)
   isListeningRef.current = !!state?.host.isListening
   const prevInActiveHostRef = useRef(false)
-  const prevHasSessionRef = useRef(state?.session.hasSession ?? false)
-  const enteredFromEmpty = !!state?.session.hasSession && !prevHasSessionRef.current
   const zoomTargetRef = useRef(state?.setup.zoom ?? 1)
   const runRef = useRef<Run | null>(null)
-
-  useEffect(() => {
-    if (state) prevHasSessionRef.current = state.session.hasSession
-  }, [state])
 
   const setupZoom = state?.setup.zoom
   useEffect(() => {
@@ -3404,24 +3162,6 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     connectShell()
     return ()=>adapter.dispose()
   },[adapter,connectShell])
-
-  useEffect(() => {
-    if (qrOpen) {
-      setPairView('seats')
-      setPinPanelPref(null)
-    }
-  }, [qrOpen])
-
-  useLayoutEffect(() => {
-    if (!qrOpen) return
-    const updateScale = () => {
-      const next = Math.min(window.innerWidth / 1600, window.innerHeight / 860)
-      setOv0Scale(Number.isFinite(next) && next > 0 ? next : 1)
-    }
-    updateScale()
-    window.addEventListener('resize', updateScale)
-    return () => window.removeEventListener('resize', updateScale)
-  }, [qrOpen])
 
   useEffect(() => {
     setModelOverride('')
@@ -3513,19 +3253,6 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     if (effectivePage !== 'host') navigate('host')
   }
   const inActiveHost = !!state && effectivePage === 'host' && state.session.hasSession && state.session.state !== 'Prepared'
-  const launchScreen = !!state && state.session.hasSession && state.session.state !== 'Prepared'
-    && state.session.phases.find(phase => phase.isCurrent)?.number === 1 && !state.session.sessionClockRunning && state.session.label === '0:00' && !state.host.countdownStatus
-  const showBackdropControl = !!(state && inActiveHost && !launchScreen && publicHostBackdropHash(state))
-  const isV3HostStage = Boolean(state && inActiveHost && !launchScreen)
-  const isV3Wizard = Boolean(state && effectivePage === 'wizard' && state.wizard && !backgroundImport)
-  const isV3Library = Boolean(state && (effectivePage === 'library' || (effectivePage === 'wizard' && backgroundImport)))
-  const isV3FullPage = isV3HostStage || isV3Library || isV3Wizard || effectivePage === 'settings'
-  const hasControls = !!state && hasStageControlContent(state)
-  const showStageControlTrigger = inActiveHost && hasControls && narrowDrawer
-  const showNarrowDrawerHandle = inActiveHost && hasControls && narrowDrawer && !logOpen
-  const narrowDrawerBarClass = showNarrowDrawerHandle
-    ? ` is-narrow-drawer${stageControlOpen ? ' drawer-open' : ''}`
-    : ''
 
   if (state && typeof document !== 'undefined') {
     const nextTheme = effectiveLight ? 'light' : 'dark'
@@ -3616,12 +3343,11 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
 
   useEffect(() => {
     // 窄窗即使没有可授权设备，也始终保留计时与本环指引。
-    if (!showStageControlTrigger && !showNarrowDrawerHandle && stageControlOpen && !(inActiveHost && narrowDrawer && !logOpen)) {
+    if (stageControlOpen && !(inActiveHost && narrowDrawer && !logOpen)) {
       setStageControlOpen(false)
     }
-  }, [showStageControlTrigger, showNarrowDrawerHandle, stageControlOpen, inActiveHost, narrowDrawer, logOpen])
+  }, [stageControlOpen, inActiveHost, narrowDrawer, logOpen])
 
-  const isV2PilotPage = isV3Wizard || effectivePage === 'library' || effectivePage === 'settings' || effectivePage === 'host'
   const documentTitle = effectivePage === 'library'
     ? '剧本库'
     : effectivePage === 'settings'
@@ -3635,17 +3361,16 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
 
   const palettePair = readPack(experience)?.themes ?? readPalette(state?.session.paletteOverrides)
   const palette = palettePair?.[effectiveLight ? 'light' : 'dark']
-  const stageTone = isV2PilotPage && effectivePage === 'host' && state?.session.hasSession && palette ? {
+  const stageTone = effectivePage === 'host' && state?.session.hasSession && palette ? {
     ...paletteVariables(palette),
     '--pop': palette.panel,
     '--veil': hexToRgbTuple(palette.bg) ?? (effectiveLight ? '235,232,225' : '9,12,11'),
     '--acc': palette.brass,
     '--on': palette.onBrass,
   } as CSSProperties : undefined
-  const compactView = narrowDrawer && effectivePage === 'host'
   const tabletAddrAvailable = Boolean(state?.tablet?.selectedAddress || state?.tablet?.localUrl)
   const tabletDialogAvailable = Boolean(
-    state?.tablet?.running && (state.tablet.qrCodeDataUrl || (isV2PilotPage && tabletAddrAvailable))
+    state?.tablet?.running && (state.tablet.qrCodeDataUrl || tabletAddrAvailable)
   )
 
   useEffect(() => {
@@ -3695,19 +3420,6 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [state, run])
 
-  function isHeaderInteractiveTarget(target: EventTarget | null): boolean {
-    return target instanceof Element &&
-      !!target.closest('button, a, input, select, textarea, [role="button"], [data-slot="select-trigger"], .win, .nav-button')
-  }
-  function handleHeaderMouseDown(e: MouseEvent<HTMLElement>) {
-    if (e.button !== 0 || e.detail > 1) return
-    if (isHeaderInteractiveTarget(e.target)) return
-    void run({ command: 'window.drag', payload: {} })
-  }
-  function handleHeaderDoubleClick(e: MouseEvent<HTMLElement>) {
-    if (isHeaderInteractiveTarget(e.target)) return
-    void run({ command: 'window.maximize', payload: {} })
-  }
   function handleAppPointerDown(event: PointerEvent<HTMLDivElement>) {
     const target = event.target
     if (!(target instanceof Element) || target.closest('[data-sound-skip]')) return
@@ -3741,6 +3453,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   }
   const [libraryResetNonce, setLibraryResetNonce] = useState(0)
   function navigate(id: 'library' | 'host' | 'settings') {
+    if (id !== 'settings') setSettingsAt(undefined)
     setModelMenuOpen(false)
     setStageControlOpen(false)
     if (id === 'library') setLibraryResetNonce(n => n + 1)
@@ -3805,34 +3518,9 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const effortIndex = ['default', 'low', 'medium', 'high', 'xhigh'].indexOf(selectedEffort)
   const pauseResumeAction = state.session.actions.find(a => a.command === 'session.pause-resume')
   const restartAction = state.session.actions.find(a => a.command === 'session.restart')
-  const startAction = state.session.actions.find(a => a.command === 'session.start')
   const roster = state.tablet?.seats ?? []
-  const pairKey = JSON.stringify(roster.map(s => [s.roleId,s.image]))
-  const pairImages = seatImages(roster,failedPairKey === pairKey)
   const pairTotalSeats = roster.length || state.session.roleIds?.length || (state.tablet ? parseTotalSeats(state.tablet.summary, state.tablet.joinedRoles.length) : 0)
   const seatCount = roster.length ? roster.filter(s=>s.joined).length : state.tablet?.joinedRoles.length ?? 0
-  const pairJoinedRoles = state.tablet?.joinedRoles ?? []
-  const pairDevices = state.tablet?.devices ?? []
-  const pairRequiresAdmin = roster.length > 0
-    ? roster.some(s => s.joined) && !roster.some(s => s.joined && s.admin && s.online)
-    : pairDevices.length > 0
-      ? seatCount > 0 && !pairDevices.some(d => d.online && d.admin && (pairJoinedRoles.length === 0 || pairJoinedRoles.includes(d.roleName)))
-      : state.tablet?.adminCount !== undefined
-        ? seatCount > 0 && state.tablet.adminCount <= 0
-        : false
-  const pairCanStart = Boolean(startAction?.enabled) && !pairRequiresAdmin
-  const pairReady = pairTotalSeats > 0 && seatCount >= pairTotalSeats
-  const pairRoomCode = formatRoomCode(pairAddress)
-  const seatNames = Array.from({ length: pairTotalSeats }, (_, index) => roster[index]?.name ?? state.session.roleIds?.[index] ?? (state.tablet?.roles?.length === pairTotalSeats ? state.tablet.roles[index]?.label : null) ?? seatRoleName(index))
-  const seatDevices = new Map<string, string>()
-  for (const device of pairDevices) seatDevices.set(device.roleName, device.label)
-  const isPreparedHost = effectivePage === 'host' && state.session.state === 'Prepared'
-  const showPairingStartCta = true
-  const pairStartDisabled = !isPreparedHost || !pairCanStart || isShellPending('session.start')
-  const seatHint = pairReady
-    ? `${cnCount(seatCount)}位到齐，空着的座位可以开局后再加入`
-    : '同一个 Wi-Fi，平板扫左边的码加入'
-
   const pageTop: React.ComponentProps<typeof P5Settings>['top'] = {
     onPage: page => navigate(page),
     onTablets: () => {
@@ -3843,13 +3531,11 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     onWindow: command => { void run({ command, payload: {} }) },
   }
 
-  const navPage: string = effectivePage
 
   const motionAttr = (state.setup.motion === false || appReducedMotion) ? 'off' : 'on'
   const shellNode = (
       <div
-        id={isV2PilotPage && !isV3FullPage ? 'dm-v2' : undefined}
-        className={isV3FullPage ? 'app-shell' : isV2PilotPage ? 'app-shell' + (effectiveLight ? ' day' : '') + (compactView ? ' nw' : '') : 'app-shell fy-shell'}
+        className="app-shell"
         data-testid="production-app"
         style={stageTone}
         ref={shellRef}
@@ -3860,211 +3546,6 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
       >
 
         <SkipLink href="#main-content" />
-        {isV3FullPage ? null : isV2PilotPage ? (
-          // eslint-disable-next-line jsx-a11y/no-static-element-interactions
-          <header className="top" data-testid="topbar" onMouseDown={handleHeaderMouseDown} onDoubleClick={handleHeaderDoubleClick}>
-            <img className="logo" src={bootLogoUrl} alt="" />
-            <nav className="v2-nav" aria-label="主导航" data-testid="topbar-nav">
-              {([['library', '剧本库'], ['host', '主持'], ['settings', '设置']] as const).map(([id, label]) =>
-                <button type="button" key={id} className={'nav' + (effectivePage === id ? ' on' : '')}
-                  aria-current={effectivePage === id ? 'page' : undefined}
-                  aria-busy={id === 'library' && waitingForLibrary}
-                  disabled={(isV3Wizard && state.wizard?.busy) || (id === 'library' && waitingForLibrary)}
-                  onClick={() => navigate(id)}>{label}</button>
-              )}
-            </nav>
-            <span className="g live-identity" data-testid="topbar-timer">
-              {effectivePage === 'host' && <>{state.session.title}{state.session.phaseTitle && <> · <strong>{state.session.phaseTitle}</strong></>}</>}
-            </span>
-            {effectivePage === 'library' && (
-              <button type="button" className="rg"
-                disabled={isShellPending('wizard.open')}
-                aria-busy={isShellPending('wizard.open') || undefined}
-                onClick={() => fireShellLocked('wizard.open', () => run({ command: 'wizard.open', payload: {} }))}>
-                <span className="o"><V2Icon name="plus" /></span>导入剧本
-              </button>
-            )}
-            {isV3Wizard && <button type="button" className="tx"
-              disabled={!state.wizard?.actions.some(a=>a.command==='wizard.cancel' && a.enabled) || isShellPending('wizard.cancel')}
-              aria-busy={isShellPending('wizard.cancel') || undefined}
-              onClick={() => fireShellLocked('wizard.cancel', () => run({command:'wizard.cancel',payload:{}}))}>取消导入</button>}
-            <div className="cap">
-              {inActiveHost && !launchScreen && (
-                <>
-                  {showBackdropControl && (
-                    <BackdropControl key={state.session.sessionId} />
-                  )}
-                  <button ref={logTriggerRef} type="button" className="ib" title="本局记录" aria-label="本局记录" aria-expanded={logOpen} onClick={() => setLogOpen(v => !v)}>
-                    <V2Icon name="log" />
-                  </button>
-                  {pauseResumeAction && isEmptyCommand(pauseResumeAction.command) && (
-                    <button type="button" className="ib" data-testid="topbar-pause-pill" aria-label={pauseResumeAction.label}
-                      title={pauseResumeAction.label} disabled={!pauseResumeAction.enabled || isShellPending('session.pause-resume')}
-                      aria-busy={isShellPending('session.pause-resume') || undefined}
-                      onClick={() => fireShellLocked('session.pause-resume', () => run({ command: 'session.pause-resume', payload: {} }))}>
-                      <V2Icon name={shellPaused ? 'play' : 'pause'} />
-                    </button>
-                  )}
-                  {restartAction && isEmptyCommand(restartAction.command) && (
-                    <button type="button" className="ib" title="重启本局" aria-label="重启本局" data-testid="topbar-restart-pill"
-                      disabled={!restartAction.enabled}
-                      onClick={askRestart}>
-                      <V2Icon name="re" />
-                    </button>
-                  )}
-                </>
-              )}
-              {state.tablet && (
-                <button type="button" className="ib" data-testid={effectivePage === 'library' ? 'library-connect-tablet' : 'host-connect-tablet'}
-                  aria-label={tabletDialogAvailable ? '连接平板' : '开启平板服务'} title={tabletDialogAvailable ? '连接平板' : '开启平板服务'}
-                  disabled={!tabletDialogAvailable && isShellPending('tablet.toggle')}
-                  aria-busy={(!tabletDialogAvailable && isShellPending('tablet.toggle')) || undefined}
-                  onClick={() => { if (tabletDialogAvailable) openQrModal(); else fireShellLocked('tablet.toggle', () => run({ command: 'tablet.toggle', payload: {} })) }}>
-                  <V2Icon name="pad" />
-                </button>
-              )}
-              <button type="button" className="ib" title="切换日夜" aria-label="切换主题" onClick={toggleTheme}><V2Icon name="sun" /></button>
-            </div>
-            <span className="win">
-              <button type="button" aria-label="最小化" onClick={() => void run({ command: 'window.minimize', payload: {} })}><V2Icon name="min" /></button>
-              <button type="button" aria-label="最大化或还原" onClick={() => void run({ command: 'window.maximize', payload: {} })}><V2Icon name="max" /></button>
-              <button type="button" aria-label="关闭" onClick={() => void run({ command: 'window.close', payload: {} })}><V2Icon name="x" /></button>
-            </span>
-          </header>
-        ) : !isV3Wizard && (
-        <div className={'dg dg-local dg-bar' + narrowDrawerBarClass}>
-        {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
-        <header className="app-bar topbar main-wrap" data-testid="topbar" onMouseDown={handleHeaderMouseDown} onDoubleClick={handleHeaderDoubleClick}>
-          <i className="logo" aria-hidden="true" />
-          <nav className="app-nav" aria-label="主导航" data-testid="topbar-nav">
-            {([
-              { id: 'library', label: '剧本库' },
-              { id: 'host', label: '主持' },
-              { id: 'settings', label: '设置' }
-            ] as const).map(({ id, label }) => {
-              const active = navPage === id || (navPage === 'wizard' && id === 'library')
-              return (
-                <TopNavItem
-                  key={id}
-                  active={active}
-                  aria-current={navPage === id ? 'page' : undefined}
-                  onClick={() => navigate(id)}
-                >
-                  {label}
-                </TopNavItem>
-              )
-            })}
-          </nav>
-          <span className="ctr" data-testid="topbar-timer">
-            {state.session.hasSession && state.session.title ? (
-              state.session.state === 'Prepared' ? (
-                state.session.title
-              ) : (() => {
-                const activePhase = state.session.phases.find(p => p.isCurrent)
-                const rawName = state.session.phaseTitle || activePhase?.title || ''
-                const cleanName = phaseDisplayTitle(rawName)
-                const phaseText = activePhase
-                  ? `第${toCnNum(activePhase.number)}环${cleanName ? ` ${cleanName}` : ''}`
-                  : cleanName
-                return (
-                  <>
-                    {state.session.title}
-                    {phaseText ? <> · <strong>{phaseText}</strong></> : null}
-                    {' · '}
-                    <span className="phase-clock" title="仅当前环节计时"><PhaseClockText session={state.session} /></span>
-                  </>
-                )
-              })()
-            ) : ''}
-          </span>
-          <div className="app-actions">
-            {navPage === 'host' && (
-              <>
-                {state.session.hasSession && !launchScreen && showStageControlTrigger && (
-                  <button
-                    type="button"
-                    className={'pill fy-pill' + (stageControlOpen ? ' on is-active' : '')}
-                    aria-label="场控"
-                    aria-expanded={stageControlOpen}
-                    onClick={() => setStageControlOpen(v => !v)}
-                  >
-                    <SlidersHorizontal size={13} />
-                    <span>场控</span>
-                  </button>
-                )}
-                {showBackdropControl && (
-                    <BackdropControl key={state.session.sessionId} />
-                  )}
-                {!launchScreen && pauseResumeAction && isEmptyCommand(pauseResumeAction.command) && (
-                  <button
-                    type="button"
-                    className={'icon-btn press' + (shellPaused ? ' is-paused' : '')}
-                    data-testid="topbar-pause-pill"
-                    aria-label={pauseResumeAction.label}
-                    title={pauseResumeAction.label}
-                    disabled={!pauseResumeAction.enabled}
-                    onClick={() => void run({ command: 'session.pause-resume', payload: {} })}
-                  >
-                    {shellPaused ? <Play size={11} fill="currentColor" aria-hidden="true" /> : <Pause size={11} fill="currentColor" aria-hidden="true" />}
-                  </button>
-                )}
-                {!launchScreen && state.session.hasSession && state.session.state !== 'Prepared' && restartAction && isEmptyCommand(restartAction.command) && (
-                  <button
-                    type="button"
-                    className="pill fy-pill"
-                    data-testid="topbar-restart-pill"
-                    aria-label="重启本局"
-                    title="重启本局"
-                    disabled={!restartAction.enabled}
-                    onClick={askRestart}
-                  >
-                    <RotateCcw size={13} aria-hidden="true" />
-                    {!compactTopbar && <span>重启本局</span>}
-                  </button>
-                )}
-              </>
-            )}
-
-
-            {effectivePage === 'wizard' && (
-              <button
-                type="button"
-                className="pill fy-pill"
-                onClick={() => void run({ command: 'wizard.cancel', payload: {} })}
-              >
-                取消导入
-              </button>
-            )}
-
-            {effectivePage === 'wizard' && state.tablet?.running && state.tablet.qrCodeDataUrl && (
-              <button
-                type="button"
-                className="pill fy-pill"
-                aria-label="平板扫码"
-                onClick={() => setQrOpen(true)}
-              >
-                平板扫码
-              </button>
-            )}
-
-              <button type="button" className="pill" aria-label="切换主题" title="切换主题" onClick={toggleTheme}>☼</button>
-
-            <span className="win">
-              <button type="button" aria-label="最小化" onClick={() => void run({ command: 'window.minimize', payload: {} })}>
-                {'–'}
-              </button>
-              <button type="button" aria-label="最大化或还原" onClick={() => void run({ command: 'window.maximize', payload: {} })}>
-                {'▢'}
-              </button>
-              <button type="button" className="window-close" aria-label="关闭" onClick={() => void run({ command: 'window.close', payload: {} })}>
-                {'✕'}
-              </button>
-            </span>
-          </div>
-        </header>
-        </div>
-        )}
-
         {error && (
           <div className="production-error" role="alert" data-testid="production-error">
             <span>{error}</span>
@@ -4087,13 +3568,13 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
           </div>
         )}
 
-        <div className={isV2PilotPage ? 'v2-pc-stage' : 'dg dg-local dg-pause-shell'}>
-        <div className={isV2PilotPage ? 'v2-pc-stage v2-live-stage' : 'world-live'}>
+        <div className="v2-pc-stage">
+        <div className="v2-pc-stage v2-live-stage">
         <main
           id="main-content"
           tabIndex={-1}
-          className={isV2PilotPage ? 'v2-pc-stage' : 'app-main'}
-          style={isV3HostStage && keyboardInset > 0 ? { position: 'relative', height: `calc(100dvh - ${keyboardInset}px)` } : undefined}
+          className="v2-pc-stage"
+          style={inActiveHost && keyboardInset > 0 ? { position: 'relative', height: `calc(100dvh - ${keyboardInset}px)` } : undefined}
         >
           {effectivePage === 'host' ? (
             <ProductionHost
@@ -4126,11 +3607,8 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
               }}
               spaceHeldRef={spaceHeldRef}
               pendingStopRef={pendingStopRef}
-              reducedMotion={appReducedMotion}
               pauseRevealing={pauseRevealing}
-              enteredFromEmpty={enteredFromEmpty}
               qrOpen={qrOpen}
-              onOpenQr={openQrModal}
               onToggleTablets={() => {
                 if (tabletDialogAvailable) openQrModal()
                 else fireShellLocked('tablet.toggle', () => run({ command: 'tablet.toggle', payload: {} }))
@@ -4152,6 +3630,8 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
             />
           ) : effectivePage === 'settings' ? (
             <ProductionSettings
+              key={settingsAt}
+              startAt={settingsAt}
               top={pageTop}
               effort={selectedEffort}
               onSelectEffort={chooseEffort}
@@ -4237,363 +3717,38 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
         </div>
         </div>
 
-        {tabletDialogAvailable && state.tablet && (() => {
-          const isFirewallBlocked = state.tablet.firewall?.state === 'BlockedOrMissing' || state.tablet.firewall?.state === 'Error'
-          const pinState = state.tablet.takeoverPin
-          const pinOpen = pinPanelPref ?? Boolean(pinState?.isActive || pinState?.isLockedOut)
-          const formattedPin = pinState?.activePin
-            ? pinState.activePin.replace(/^(\d{3})(\d{3})$/, '$1 $2')
-            : ''
-          return (
-            <Dialog open={qrOpen} onOpenChange={setQrOpen}>
-              <DialogContent
-                id={pairView === 'address' ? 'p5s1' : 'sD'}
-                unstyled
-                hideOverlay
-                className={'ov0 fy-qr-ov0 is-' + pairView}
-                showCloseButton={false}
-                data-testid={pairView === 'address' ? 'network-pane' : 'pairing-pane'}
-              >
-                <DialogTitle className="sr-only">平板扫码连接</DialogTitle>
-                <DialogDescription className="sr-only">用平板 App 扫描二维码连接本机局域网服务</DialogDescription>
-
-                <div
-                  className="fy-ov0-stage"
-                  style={{ transform: `translate(-50%, -50%) scale(${ov0Scale})` }}
-                >
-                  <button
-                    type="button"
-                    className="ib fy-ov0-close"
-                    aria-label="关闭平板扫码"
-                    onClick={() => setQrOpen(false)}
-                  >
-                    <X size={24} strokeWidth={1.6} aria-hidden="true" />
-                  </button>
-
-                <div className="pair">
-                  <div className={'qr fy-pair-qr' + (pairReady ? ' is-ready' : '')}>
-                    {state.tablet.qrCodeDataUrl ? (
-                      <TabletQrCard tablet={{ ...state.tablet, selectedAddress: pairAddress }} size={360} />
-                    ) : pairAddress ? (
-                      <div className="fy-qr-card">
-                        <div className="fy-qr-frame" style={{ color: 'var(--v2-day-ink)' }}>
-                          <QrCodeSvg value={pairAddress} className="fy-qr-img" quietZone={0} />
-                        </div>
-                      </div>
-                    ) : (
-                      <span className="fy-pair-qr-pending">暂无可用局域网地址</span>
-                    )}
-                    <P5QrGrid address={pairAddress} />
-                  </div>
-
-                  <div className="fy-ov0-right">
-                    <div
-                      className="cd1"
-                      data-testid="pairing-room-code"
-                      role="group"
-                      aria-label={pairRoomCode ? `房间码 ${pairRoomCode}` : '房间码'}
-                    >
-                      <span className="fy-ov0-code">{pairRoomCode || '----'}</span>
-                      <button
-                        type="button"
-                        className={'ib' + (qrCopied ? ' on' : '')}
-                        aria-label={qrCopied ? '已复制' : '复制'}
-                        title={pairAddress ? `复制连接地址 ${p5AddressHost(pairAddress)}` : '复制房间码'}
-                        data-testid="pairing-copy"
-                        onClick={copyTabletLink}
-                      >
-                        {qrCopied ? <Check size={22} strokeWidth={1.8} aria-hidden="true" /> : <Copy size={22} strokeWidth={1.6} aria-hidden="true" />}
-                      </button>
-                    </div>
-
-                    <div className="fy-ov0-sr-meta">
-                      <span className="fy-pair-count" data-testid="pairing-count">{seatCount} / {pairTotalSeats}</span>
-                      <span className="fy-pair-hint" data-testid="pairing-hint">{seatHint}</span>
-                    </div>
-
-                    {pairView === 'address' ? (
-                      <>
-                        <div className="nic">
-                          {(() => {
-                            const items = resolvePairAddressItems(state.tablet)
-                            const seenKinds = new Set<string>()
-                            return items.map((item, index) => {
-                              const label = addressKindLabel(item.kind, index)
-                              const legacyIndex = state.tablet!.addresses?.indexOf(item.url) ?? -1
-                              const rowIndex = legacyIndex >= 0 ? legacyIndex : index
-                              const kindTestId = item.kind === 'wifi'
-                                ? 'network-nic-wifi'
-                                : item.kind === 'ethernet'
-                                  ? 'network-nic-ethernet'
-                                  : item.kind === 'virtual'
-                                    ? 'network-nic-virtual'
-                                    : undefined
-                              const testId = kindTestId && !seenKinds.has(kindTestId) ? kindTestId : undefined
-                              if (kindTestId) seenKinds.add(kindTestId)
-                              return (
-                                <button
-                                  key={item.url}
-                                  type="button"
-                                  className={'p5-nic' + (pairAddress === item.url ? ' on sel' : '') + (item.kind === 'virtual' ? ' dim' : '')}
-                                  data-testid={testId}
-                                  onClick={() => choosePairAddress(item.url, rowIndex)}
-                                  aria-pressed={pairAddress === item.url}
-                                >
-                                  <span>{label}</span>
-                                  {item.recommended && <span className="fy-nic-rec">推荐</span>}
-                                  {item.adapterName && <small className="fy-nic-adapter">{item.adapterName}</small>}
-                                  <em>{p5AddressHost(item.url)}</em>
-                                </button>
-                              )
-                            })
-                          })()}
-                        </div>
-
-                        <div className="fy-nic-url-row" data-testid="pairing-url">
-                          <code data-testid="pairing-url-value">http://{p5AddressHost(pairAddress)}</code>
-                          <button type="button" className={'tx' + (qrCopied ? ' on' : '')} onClick={copyTabletLink}>
-                            {qrCopied ? '已复制' : '复制地址'}
-                          </button>
-                        </div>
-
-                        {pairAddressError && (
-                          <p className="fy-pair-error" role="alert" data-testid="network-error">{pairAddressError}</p>
-                        )}
-
-                        {state.tablet.firewall && (
-                          <div className="fw0" data-testid="network-firewall-panel">
-                            <b
-                              className={isFirewallBlocked ? 'w' : undefined}
-                              data-testid="network-firewall-status"
-                            >
-                              {state.tablet.firewall.statusText || '等待检测'}
-                            </b>
-                            <button
-                              type="button"
-                              className="tx"
-                              data-testid="network-firewall-check"
-                              disabled={state.tablet.firewall.isBusy}
-                              onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'check-firewall', row: 0, column: 0, desired: true } })}
-                            >
-                              {state.tablet.firewall.isBusy ? '检测中' : '检测'}
-                            </button>
-                            {state.tablet.firewall.canConfigure && (
-                              <button
-                                type="button"
-                                className="tx on"
-                                data-testid="network-firewall-configure"
-                                disabled={state.tablet.firewall.isBusy}
-                                onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'configure-firewall', row: 0, column: 0, desired: true } })}
-                              >
-                                一键放行
-                              </button>
-                            )}
-                            {state.tablet.firewall.commandText && (
-                              <button
-                                type="button"
-                                className="tx"
-                                data-testid="network-firewall-copy"
-                                onClick={() => {
-                                  void run({ command: 'tablet.edit', payload: { operation: 'copy-firewall-command', row: 0, column: 0, desired: true } })
-                                  if (state.tablet?.firewall?.commandText) {
-                                    void navigator.clipboard?.writeText(state.tablet.firewall.commandText).catch(() => {})
-                                  }
-                                }}
-                              >
-                                复制命令
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="tx"
-                              data-testid="network-firewall-open-settings"
-                              onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'open-firewall-settings', row: 0, column: 0, desired: true } })}
-                            >
-                              系统设置
-                            </button>
-                          </div>
-                        )}
-
-                        <div className="fy-ov0-switch">
-                          <button
-                            type="button"
-                            className="tx"
-                            data-testid="network-back"
-                            onClick={() => { setPairAddressError(null); setPairView('seats') }}
-                          >
-                            看谁连上了
-                          </button>
-                          <span className="p5-seat-dots fy-ov0-dots">
-                            <span className="dots">{Array.from({ length: pairTotalSeats }, (_, index) => <i key={index} className={index < seatCount ? 'on' : ''} />)}</span>
-                            <span>已连 {seatCount} / {pairTotalSeats}</span>
-                          </span>
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="ho" data-testid="pairing-slots">
-                          {seatNames.map((name, i) => {
-                            const device = roster[i] ? roster[i].device : seatDevices.get(name)
-                            const joined = roster[i]?.joined ?? state.tablet!.joinedRoles.includes(name)
-                            return (
-                              <div
-                                key={roster[i]?.roleId ?? name}
-                                className={'fy-pair-slot' + (joined ? ' is-on' : ' no')}
-                                data-testid={`pairing-slot-${i + 1}`}
-                                title={joined ? (device ? `${name} · ${device}` : `${name} · 已接入`) : `${name} · 未连接`}
-                              >
-                                <span className="fy-ho-av" aria-hidden="true">
-                                  {pairImages[i]
-                                    ? <img alt="" src={pairImages[i]} onError={roster[i]?.image ? () => setFailedPairKey(pairKey) : undefined} />
-                                    : Array.from(name)[0]}
-                                </span>
-                                <span className="fy-ho-nm">{name}</span>
-                              </div>
-                            )
-                          })}
-                        </div>
-
-                        <div className="fy-ov0-switch">
-                          <button
-                            type="button"
-                            className="tx"
-                            onClick={() => { setPairAddressError(null); setPairView('address') }}
-                          >
-                            换本机地址
-                          </button>
-                          {pinState && (
-                            <button
-                              type="button"
-                              className={'tx' + (pinOpen ? ' on' : '')}
-                              data-testid="pairing-takeover-toggle"
-                              aria-pressed={pinOpen}
-                              onClick={() => {
-                                if (pinOpen) {
-                                  setPinPanelPref(false)
-                                } else {
-                                  setPinPanelPref(true)
-                                  if (!pinState.isActive && !pinState.isLockedOut) {
-                                    void run({ command: 'tablet.edit', payload: { operation: 'generate-takeover-pin', row: 0, column: 0, desired: true } })
-                                  }
-                                }
-                              }}
-                            >
-                              管理员接管码
-                            </button>
-                          )}
-                        </div>
-
-                        {pinState && pinOpen && (
-                          <div className="pin0" role="region" data-testid="pairing-takeover-panel" aria-label="管理员接管码">
-                            {pinState.isActive && formattedPin ? (
-                              <b data-testid="pairing-takeover-pin">{formattedPin}</b>
-                            ) : (
-                              <small data-testid="pairing-takeover-status">{pinState.statusText}</small>
-                            )}
-                            {pinState.isActive && pinState.countdown && (
-                              <small data-testid="pairing-takeover-countdown">剩余 {pinState.countdown}</small>
-                            )}
-                            <button
-                              type="button"
-                              className="tx"
-                              data-testid="pairing-takeover-generate"
-                              onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'generate-takeover-pin', row: 0, column: 0, desired: true } })}
-                            >
-                              重新生成
-                            </button>
-                            {(pinState.isActive || pinState.isLockedOut) && (
-                              <button
-                                type="button"
-                                className="tx"
-                                data-testid="pairing-takeover-revoke"
-                                onClick={() => {
-                                  setPinPanelPref(false)
-                                  void run({ command: 'tablet.edit', payload: { operation: 'revoke-takeover-pin', row: 0, column: 0, desired: false } })
-                                }}
-                              >
-                                作废
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                {pairView !== 'address' && isFirewallBlocked ? (
-                  <p className="tip fwt" role="status" data-testid="pairing-firewall-warning">
-                    <span>防火墙没放行，平板可能连不上</span>
-                    {state.tablet.firewall?.canConfigure && (
-                      <button
-                        type="button"
-                        className="tx on"
-                        data-testid="pairing-firewall-configure"
-                        disabled={state.tablet.firewall.isBusy}
-                        onClick={() => void run({ command: 'tablet.edit', payload: { operation: 'configure-firewall', row: 0, column: 0, desired: true } })}
-                      >
-                        一键放行
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="tx"
-                      onClick={() => { setPairAddressError(null); setPairView('address') }}
-                    >
-                      网络
-                    </button>
-                  </p>
-                ) : (
-                  <p className="tip" data-testid="pairing-qr-hint">同一个 Wi-Fi，平板扫码加入</p>
-                )}
-
-                <div className="ft2">
-                  {isPreparedHost && pairRequiresAdmin && (
-                    <span className="fy-pair-admin-note" role="status" data-testid="pairing-admin-hint">
-                      需至少一位在线管理员才能开局
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    className="tx"
-                    data-testid={pairView === 'address' ? 'network-done' : 'pairing-close'}
-                    onClick={() => {
-                      if (pairView === 'address') {
-                        setPairAddressError(null)
-                        setPairView('seats')
-                      } else {
-                        setQrOpen(false)
-                      }
-                    }}
-                  >
-                    完成
-                  </button>
-                  {showPairingStartCta && (
-                    <button
-                      type="button"
-                      className={'cta' + (!pairStartDisabled ? ' is-ready' : '')}
-                      data-testid="pairing-cta"
-                      aria-label="开始本局"
-                      disabled={pairStartDisabled}
-                      aria-busy={isShellPending('session.start') || undefined}
-                      onClick={() => {
-                        if (isPreparedHost && pairCanStart && startAction && isEmptyCommand(startAction.command)) {
-                          fireShellLocked('session.start', () =>
-                            run({ command: 'session.start', payload: {} }).then(accepted => {
-                              if (accepted) setQrOpen(false)
-                              return accepted
-                            }))
-                        }
-                      }}
-                    >
-                      开始
-                    </button>
-                  )}
-                </div>
-                </div>
-              </DialogContent>
-            </Dialog>
-          )
+        {qrOpen && tabletDialogAvailable && state.tablet && (() => {
+          const tablet = state.tablet
+          const wall = tablet.firewall
+          const pin = tablet.takeoverPin
+          const tabletEdit = (operation: 'configure-firewall' | 'generate-takeover-pin' | 'revoke-takeover-pin') => {
+            void run({ command: 'tablet.edit', payload: { operation, row: 0, column: 0, desired: operation !== 'revoke-takeover-pin' } })
+          }
+          return <Screen tone={effectiveLight && effectivePage !== 'host' ? 'lit' : 'dim'} className="over0">{() => <PairSheet
+            qr={tablet.qrCodeDataUrl ? <img src={tablet.qrCodeDataUrl} alt="平板扫码连接二维码" /> : pairAddress ? <QrCodeSvg value={pairAddress} /> : null}
+            code={formatRoomCode(pairAddress)}
+            copied={qrCopied}
+            onCopy={copyTabletLink}
+            joined={{ here: seatCount, all: pairTotalSeats }}
+            firewall={wall && (wall.state === 'BlockedOrMissing' || wall.state === 'Error') ? {
+              text: wall.state === 'BlockedOrMissing' ? '放行一次就行，以后不用再弄' : wall.statusText || '平板可能连不进来', busy: wall.isBusy,
+              onAllow: wall.canConfigure ? () => tabletEdit('configure-firewall') : undefined,
+              onSettings: () => { setQrOpen(false); setSettingsAt('tablet'); navigate('settings') },
+            } : undefined}
+            addresses={resolvePairAddressItems(tablet).map((item, k) => ({
+              url: item.url, kind: addressKindLabel(item.kind, k), host: p5AddressHost(item.url), note: item.adapterName || undefined, recommended: item.recommended,
+            }))}
+            address={pairAddress}
+            onAddress={(url, k) => {
+              const row = tablet.addresses?.indexOf(url) ?? -1
+              choosePairAddress(url, row >= 0 ? row : k)
+            }}
+            error={pairAddressError}
+            pin={pin ? { code: pin.isActive ? pin.activePin.replace(/^(\d{3})(\d{3})$/, '$1 $2') : null, left: pin.countdown, text: pin.statusText, locked: pin.isLockedOut } : undefined}
+            onPin={() => tabletEdit('generate-takeover-pin')}
+            onDropPin={() => tabletEdit('revoke-takeover-pin')}
+            onClose={() => setQrOpen(false)}
+          />}</Screen>
         })()}
       </div>
   )
@@ -4601,8 +3756,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   return (
     <OverlayRootProvider value={overlayHost}>
     <TooltipProvider>
-      {isV2PilotPage ? (
-        <div
+      <div
           className={'v2-viewport-frame' + (effectiveLight ? ' day' : '')}
           style={stageTone}
           data-theme={effectiveLight ? 'light' : 'dark'}
@@ -4610,7 +3764,6 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
         >
           {shellNode}
         </div>
-      ) : shellNode}
     </TooltipProvider>
     </OverlayRootProvider>
   )
