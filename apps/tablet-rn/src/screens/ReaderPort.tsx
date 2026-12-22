@@ -372,7 +372,9 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
     return () => { active = false; };
   }, [native, app.sessionId, app.myRoleId, app.pencilSessionKey, app.pencilRoleKey, b.jumpOpen, notes]);
 
-  const paging = useMemo(() => readerPaging(app, b.pageKind), [app, b.pageKind]);
+  // app 是同一个对象，正文晚到、换座都不会换引用，页码偏移要跟着这两样重算
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const paging = useMemo(() => readerPaging(app, b.pageKind), [app, app.book, app.rolePageCount, b.pageKind]);
   const opened = b.openedPages;
   const coverOffset = b.hasCover ? 1 : 0;
   const currentIndex = b.pageCount === 0 && !b.hasCover
@@ -550,6 +552,7 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
     b.hasCover,
     b.pageCount,
     b.pageKind,
+    b.scopeKey,
     bookmarksKey,
     contentBoxByPath,
     isRole,
@@ -745,12 +748,16 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
 
   const noteList: Note[] = Array.isArray(notes.entries)
     ? notes.entries.flatMap(entry => {
-        const displayNum = inkKeyToDisplayPage.get(entry.page);
+        // 截下来的图记的是显示页码，手写的便签记的是笔迹页码
+        const displayNum = entry.kind === 'capture'
+          ? (isRole && entry.page > 0 && entry.page <= opened ? entry.page : undefined)
+          : inkKeyToDisplayPage.get(entry.page);
         if (displayNum === undefined) return [];
         return [{
           id: entry.id,
           num: displayNum,
           text: entry.text,
+          image: entry.imageDataUri,
           phase: entry.phaseTitle,
         }];
       })

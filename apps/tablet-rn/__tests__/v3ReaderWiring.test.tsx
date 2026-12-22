@@ -519,9 +519,14 @@ describe('第三版平板读本接线（A3 + D3）', () => {
       const lastPrefetch = prefetchSpy.mock.calls[prefetchSpy.mock.calls.length - 1]!;
       expect(lastPrefetch[2]).toEqual([1, 2, 3, 4, 6, 7, 8]);
 
-      // 停在封页（index 0 -> num 0）不报给电脑
+      // 从后面跳到封面：进度退回第 1 页，画面停在封面
       act(() => { latestReader().onIndex(0); });
-      expect(setPage).not.toHaveBeenCalled();
+      expect(setPage).toHaveBeenLastCalledWith(1);
+      m.rerender(app);
+      expect(latestReader().index).toBe(0);
+      app.page = 5;
+      m.rerender(app);
+      setPage.mockClear();
 
       // 停在未拆封页（index 9 -> num 9 > opened 8）不报给电脑
       act(() => { latestReader().onIndex(9); });
@@ -532,6 +537,34 @@ describe('第三版平板读本接线（A3 + D3）', () => {
       expect(setPage).toHaveBeenCalledWith(6);
       m.rerender(app);
       expect(latestReader().leaves).toBe(initialLeaves);
+    } finally {
+      m.unmount();
+    }
+  });
+
+  test('4b. 正文晚到时页码偏移跟着变；荧光只亮跳到的那一页，翻页和重新进来不再亮；截图按显示页码列出', () => {
+    let bump = () => {};
+    const app = makeApp({ rolePageCount: 6, openedPages: 4, page: 3, subscribe: (f: () => void) => { bump = f; return () => {}; } });
+    const book = app.book as { coverPageOffset: number };
+    app.book = null;
+    const change = (f: () => void) => act(() => { f(); app.version = (app.version as number) + 1; bump(); });
+    const notes = app.readerNotes as ReaderNotes;
+    let m = mountReader(app);
+    try {
+      change(() => { app.book = { ...book, coverPageOffset: 1 }; });
+      const uri = (latestReader().leaves[1]!.source as { uri: string }).uri;
+      expect(uri).toContain('/tablet/role/source/2');
+
+      change(() => { notes.triggerNoteFlash(null); });
+      expect(latestReader().flash?.num).toBe(2);
+      change(() => { app.page = 2; });
+      expect(latestReader().flash?.num).toBe(2);
+      m.unmount();
+      m = mountReader(app);
+      expect(latestReader().flash).toBeNull();
+
+      act(() => { notes.addCaptureNote({ page: 3, imageDataUri: 'data:image/png;base64,AA' }); });
+      expect(latestReader().notes!.notes).toEqual([expect.objectContaining({ num: 3, image: 'data:image/png;base64,AA' })]);
     } finally {
       m.unmount();
     }

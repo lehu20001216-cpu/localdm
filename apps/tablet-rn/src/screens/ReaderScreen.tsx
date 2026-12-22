@@ -6,12 +6,16 @@ import { resolveImageSource } from '../data/fakeAssets';
 import { DEFAULT_PAGE_ASPECT } from '../data/inkGeometry';
 import { getMeteorPage } from '../data/meteorPage';
 import { PencilKitBridge } from '../data/nativeBridge';
+import type { ReaderNotes } from '../data/readerNotes';
 import { pageImageSource, prefetchAdjacentPages, roleIntroImageSource } from '../data/pageImages';
 import { readerPaging } from '../data/readerPaging';
 import { playOpenSfx, preloadUnsealSfx } from '../components/unseal/sfx';
 import { resolveInitialCoverState, setCoverPosition } from '../utils/readerLayout';
 import { playSfx } from '../utils/sfx';
 import type { ReaderBinding } from './ReaderPort';
+
+/** 已经描过荧光的那一次。读本会反复进出，不记住就每次进来都亮 */
+const flashed = new WeakMap<ReaderNotes, number>();
 
 function resolveSourceAspectRatio(src: ReturnType<typeof resolveImageSource>): number | null {
   if (!src) return null;
@@ -200,14 +204,15 @@ export function ReaderScreen({
   // 停在未拆封页只移动视口，绝不把没拆的页码报给电脑。
   const [sealVisit, setSealVisit] = useState<{ scope: string; at: number; n: number } | null>(null);
   const flashTick = app.readerNotes?.flashRimTick ?? 0;
-  const prevFlashTickRef = useRef(flashTick);
+  const [flash, setFlash] = useState<ReaderBinding['flash']>(null);
   useEffect(() => {
-    if (flashTick > prevFlashTickRef.current) {
-      prevFlashTickRef.current = flashTick;
-      setCoverVisible(false);
-      setSealVisit(null);
-    }
-  }, [flashTick, setCoverVisible]);
+    const notes = app.readerNotes;
+    if (!notes || flashTick <= (flashed.get(notes) ?? 0)) return;
+    flashed.set(notes, flashTick);
+    setCoverVisible(false);
+    setSealVisit(null);
+    setFlash({ num: Math.max(1, currentPage), tick: flashTick });
+  }, [app, currentPage, flashTick, setCoverVisible]);
 
   const effectiveShowingCover = Boolean(isRole && hasRoleCover && showingCover && currentPage <= 1);
   const nextSeal = isRole && sealVisit?.scope === coverScopeKey && sealVisit.at === currentPage
@@ -222,6 +227,8 @@ export function ReaderScreen({
   const handleNavigate = useCallback((target: number) => {
     if (target === 0 && hasRoleCover) {
       setSealVisit(null);
+      // 封面排在第 1 页前面，进度不退回第 1 页就会被当成还在后面，翻不过去
+      if (currentPage > 1) app.setPage(sourcePage(1));
       setCoverVisible(true);
       return;
     }
@@ -326,7 +333,8 @@ export function ReaderScreen({
   const firstBodyRaw = useMemo(() => {
     if (!firstBodyAvailable) return null;
     return resolveImageSource(pageImageSource(app, pageKind, sourcePage(1)));
-  }, [app, firstBodyAvailable, pageKind, sourcePage]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 换座换局时 app 不换引用
+  }, [app, firstBodyAvailable, pageKind, scopeKey, sourcePage]);
 
   useEffect(() => {
     if (!firstBodyRaw || typeof firstBodyRaw !== 'object' || !('uri' in firstBodyRaw) || typeof firstBodyRaw.uri !== 'string') {
@@ -400,8 +408,6 @@ export function ReaderScreen({
   const handleZoomChange = useCallback((p: boolean) => {
     handleOpenFullscreen(p);
   }, [handleOpenFullscreen]);
-
-  const flash = flashTick > 0 && displayPage > 0 ? { num: displayPage, tick: flashTick } : null;
 
   return (
     <>
