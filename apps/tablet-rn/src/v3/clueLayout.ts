@@ -70,17 +70,19 @@ export function fan(ratios: readonly number[], box: { width: number; height: num
   const half = tall && ratios.length > 2 ? Math.ceil(ratios.length / 2) : ratios.length;
   const rows = [ratios.slice(0, half), ratios.slice(half)].filter(row => row.length);
   const height = Math.min(460, box.height * (tall ? 0.92 / rows.length : 0.76), ...ratios.map(r => box.width * (tall ? 0.8 : 0.5) / r));
+  // 两头的卡是斜的，左右各留一点，角才不会被屏幕边切掉
+  const wide = box.width - 48;
   const loose = tall ? 1.1 : 0.71;
   const room = rows.map(row => {
     const steps = row.slice(1).reduce((sum, r, i) => sum + (r + row[i]!) / 2 * height, 0);
     return { steps, ends: (row[0]! + row.at(-1)!) / 2 * height };
   });
-  const fit = Math.min(loose, ...room.map(({ steps, ends }) => steps ? (box.width - ends) / steps : loose));
+  const fit = Math.min(loose, ...room.map(({ steps, ends }) => steps ? (wide - ends) / steps : loose));
   const step = fit < 0.44 ? 0.62 : fit;
   const lengths = room.map(({ steps, ends }) => ends + steps * step);
-  const max = Math.max(0, ...lengths.map(length => length - box.width));
+  const max = Math.max(0, ...lengths.map(length => length - wide));
   const spots = rows.flatMap((row, q) => {
-    let x = -(max ? box.width : lengths[q]!) / 2;
+    let x = -(max ? wide : lengths[q]!) / 2;
     return row.map((r, i) => {
       x += i ? (r + row[i - 1]!) / 2 * height * step : r * height / 2;
       return { x, y: (q - (rows.length - 1) / 2) * box.height / rows.length, w: r * height };
