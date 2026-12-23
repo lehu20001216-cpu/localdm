@@ -14,7 +14,7 @@ export interface HostStageProps {
   tools: {
     log: { on: boolean; onPress: () => void }
     tablets: { on?: boolean; onPress: () => void }
-    pause: { on: boolean; onPress: () => void }
+    pause: { on: boolean; disabled?: boolean; onPress: () => void }
     more: { on: boolean; onPress: () => void }
   }
   onWindow: (command: 'window.minimize' | 'window.maximize' | 'window.close') => void
@@ -196,7 +196,7 @@ export function HostStage(p: HostStageProps) {
     <TopBar onWindow={p.onWindow} tools={<>
       {!narrow && <IconButton icon="log" label="本局记录" on={tools.log.on} aria-expanded={tools.log.on} onClick={tools.log.onPress} />}
       {!narrow && <IconButton icon="tablet" label="连接平板" on={tools.tablets.on} onClick={tools.tablets.onPress} />}
-      <IconButton icon={tools.pause.on ? 'play' : 'pause'} label={tools.pause.on ? '继续本局' : '暂停本局'} onClick={tools.pause.onPress} />
+      <IconButton icon={tools.pause.on ? 'play' : 'pause'} label={tools.pause.on ? '继续本局' : '暂停本局'} disabled={tools.pause.disabled} onClick={tools.pause.onPress} />
       <IconButton icon="more" label="这一局" on={tools.more.on} aria-expanded={tools.more.on} onClick={tools.more.onPress} />
     </>}>
       <Track acts={p.acts} narrow={narrow} onOpen={p.onTrack} />
