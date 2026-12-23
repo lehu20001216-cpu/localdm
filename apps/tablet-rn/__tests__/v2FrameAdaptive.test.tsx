@@ -43,6 +43,7 @@ jest.mock('../src/data/storage', () => ({
 }));
 jest.mock('../src/data/fakeAssets', () => ({ resolveImageSource: (v: unknown) => v }));
 jest.mock('../src/data/pageImages', () => ({
+  seatArtImageSource: () => null,
   cardThumbImageSource: () => ({ kind: 'none', uri: null }),
   cardImageSource: () => ({ kind: 'none', uri: null }),
   pageImageSource: () => ({ kind: 'none', uri: null }),

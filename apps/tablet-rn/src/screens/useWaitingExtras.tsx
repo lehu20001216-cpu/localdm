@@ -2,8 +2,8 @@ import React, { useState } from 'react';
 import { MINIGAMES_WAITING_ENTRY_ENABLED } from '../features/minigames/featureFlags';
 import { useOptionalMiniGames } from '../features/minigames/host/MiniGameContext';
 import type { TopBarProps } from '../v3/Lobby';
-import { AdminTakeoverModal } from '../v2-pages/AdminTakeoverModal';
-import { DevicesModal } from '../v2-pages/DevicesModal';
+import { Devices } from '../v3/Devices';
+import { Takeover } from '../v3/Takeover';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { useAppState } from '../data/AppStateContext';
 import { useTabletControls } from './useTabletControls';
@@ -22,10 +22,10 @@ export function useWaitingExtras() {
     app, controls, bar,
     onGames: MINIGAMES_WAITING_ENTRY_ENABLED && games ? () => games.openMinigames() : undefined,
     layers: <>
-      {devices && <DevicesModal visible devices={controls.devices} isAdmin={app.isAdmin === true} onClose={() => setDevices(false)}
-        onRequestTakeover={onAdmin && (() => { setDevices(false); onAdmin(); })} />}
+      <Devices visible={devices} devices={controls.devices} onClose={() => setDevices(false)}
+        onTakeover={onAdmin && (() => { setDevices(false); onAdmin(); })} />
       <ReadingSettingsModal {...controls.settings} />
-      <AdminTakeoverModal {...controls.takeoverModal} />
+      <Takeover {...controls.takeoverModal} />
     </>,
   };
 }

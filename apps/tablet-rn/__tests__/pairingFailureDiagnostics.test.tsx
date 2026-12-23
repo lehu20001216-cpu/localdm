@@ -64,6 +64,8 @@ jest.mock('react-native-svg', () => {
 jest.mock('react-native-gesture-handler', () => {
   const chain = (): any => ({
     enabled: chain,
+    maxPointers: chain,
+    onEnd: chain,
     minDistance: chain,
     activeOffsetX: chain,
     failOffsetY: chain,

@@ -4,9 +4,9 @@ import { Shell } from '../src/screens/Shell';
 import { V2_LAYERS } from '../src/v2/layers';
 import { V2Provider } from '../src/v2/theme';
 import { Leave } from '../src/v3/Leave';
-import { DevicesModal } from '../src/v2-pages/DevicesModal';
+import { Devices } from '../src/v3/Devices';
 import { ReadingSettingsModal } from '../src/v2-pages/ReadingSettingsModal';
-import { StoryPickerModal } from '../src/v2-pages/StoryPickerModal';
+import { Swap } from '../src/v3/Swap';
 import { AdminNoticeBanner } from '../src/v2-pages/kitExtra';
 
 type ViewportSpec = {
@@ -651,7 +651,7 @@ describe('平板端遮挡与层级多视口回归测试', () => {
       mockSafeArea = { ...vp.insets };
     });
 
-    test('1. Shell 弹窗遮挡治理：DevicesModal 托管于 shell-v2-overlay-host 且浮条低于弹窗且不压顶栏', withDom(async (container, root) => {
+    test('1. Shell 弹窗遮挡治理：平板列表 托管于 shell-v2-overlay-host 且浮条低于弹窗且不压顶栏', withDom(async (container, root) => {
       mockApp = makeShellApp({ section: 'book', online: true });
       await act(async () => {
         root.render(
@@ -661,7 +661,7 @@ describe('平板端遮挡与层级多视口回归测试', () => {
         );
       });
 
-      // 点击顶栏「管理员」或「查看平板设备」按钮打开 DevicesModal
+      // 点击顶栏「管理员」或「查看平板设备」按钮打开 平板列表
       const devicesTrigger =
         container.querySelector<HTMLButtonElement>('[aria-label="管理员，查看平板设备"]') ??
         container.querySelector<HTMLButtonElement>('[aria-label="查看平板设备"]') ??
@@ -677,7 +677,7 @@ describe('平板端遮挡与层级多视口回归测试', () => {
 
       expect(overlayHost).not.toBeNull();
       expect(devicesModal).not.toBeNull();
-      // DevicesModal 必须位于 shell-v2-overlay-host 内部
+      // 平板列表 必须位于 shell-v2-overlay-host 内部
       expect(overlayHost!.contains(devicesModal)).toBe(true);
       // 弹窗打开时 Shell 管理员提示条自动避让隐藏（即使挂载时 zIndex 也严格低于弹窗）
       expect(adminNoticeHost).toBeNull();
@@ -686,7 +686,7 @@ describe('平板端遮挡与层级多视口回归测试', () => {
       const devicesZ = readStyle(devicesModal).zIndex;
 
       expect(hostZ).toBe(V2_LAYERS.overlayHost);
-      expect(devicesZ).toBe(V2_LAYERS.modal);
+      expect(devicesZ).toBe(V2_LAYERS.drawer);
       // 倒计时在顶栏里，不再另浮一条
       expect(container.querySelector('[data-testid="v3-now"] [data-testid="tablet-countdown-text"]')).not.toBeNull();
 
@@ -695,7 +695,7 @@ describe('平板端遮挡与层级多视口回归测试', () => {
         root.render(
           <SafeAreaInsetsContext.Provider value={vp.insets}>
             <V2Provider dark glass="regular" reduced>
-              <DevicesModal visible devices={[]} onClose={() => {}} />
+              <Devices visible devices={[]} onClose={() => {}} />
               <ReadingSettingsModal
                 visible
                 layout="orig"
@@ -711,7 +711,7 @@ describe('平板端遮挡与层级多视口回归测试', () => {
                 onClose={() => {}}
               />
               <Leave visible onLeave={() => {}} onStay={() => {}} />
-              <StoryPickerModal visible stories={[]} onSelectStory={() => {}} onClose={() => {}} />
+              <Swap books={[]} onPick={() => {}} onClose={() => {}} />
               <AdminNoticeBanner visible testID="standalone-admin-notice" />
             </V2Provider>
           </SafeAreaInsetsContext.Provider>,

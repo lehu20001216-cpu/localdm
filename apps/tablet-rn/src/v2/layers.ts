@@ -33,17 +33,17 @@ export const V2_LAYERS = {
   minigameHost: 58,
   /** 离线小游戏顶部提醒横幅（高于小游戏内容，严格低于抽屉与主局强制弹窗） */
   minigameBanner: 59,
-  /** 抽屉类浮层（PhaseDrawer、通用 Modal） */
+  /** 抽屉类浮层（带本面板、v3 的 Panel 和 Dialog） */
   drawer: 60,
   /** 底部附卡抽屉（clue-attach-sheet） */
   sheet: 61,
-  /** 标准居中弹窗（DevicesModal、ReadingSettingsModal、RoleSeatModal、PdfExportModal、AvatarPickerModal、Secret 等） */
+  /** 标准居中弹窗（线索放大、私密答案等） */
   modal: 62,
   /** 弹窗内悬浮关闭按钮 */
   modalClose: 63,
   /** 高优先级确认弹窗（换电脑、返回键的确认） */
   confirmModal: 64,
-  /** 顶层选择/二次确认弹窗（StoryPickerModal、phase-confirm-layer） */
+  /** 顶层选择/二次确认弹窗 */
   topModal: 65,
   /** Shell 顶层 V2 浮层宿主（高于所有常驻栏、倒计时、Toast、管理员提示条） */
   overlayHost: 80,

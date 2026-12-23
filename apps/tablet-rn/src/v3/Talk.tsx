@@ -11,7 +11,6 @@ import { matchesClue } from '../utils/clueIndex';
 import { FadeMask } from '../v2/FadeMask';
 import { Frame, type FrameProps } from '../v2/Frame';
 import { ScreenHeading, useLiveAnnouncement } from '../v2/kit';
-import { AvatarPickerModal, type AvatarPickerModalProps } from '../v2-pages/AvatarPickerModal';
 import { WaveBars, type ChatAvatarSource } from '../v2-pages/kitExtra';
 import type { Box } from './ClueFace';
 import type { Clue, ClueImage } from './clueLayout';
@@ -19,6 +18,7 @@ import { Hand } from './Clues';
 import { ClueViewer, type ClueActions } from './ClueViewer';
 import { Composer, type ComposerHandle, type ComposerProps } from './Composer';
 import { Hold, Icon, IconButton, Mark, Seg, T, Tap, TextTap } from './kit';
+import { Faces, type FacesProps } from './Faces';
 import { Field } from './ReaderTools';
 import { TalkRow, type MessageProps, type Said, type TalkMessage } from './TalkMessage';
 import { phaseGroups } from './talkText';
@@ -51,7 +51,7 @@ export interface TalkProps extends Pick<ComposerProps, Carried> {
   hostModelLabel?: string;
   onPressHostAvatar?: () => void;
   onPressMeAvatar?: () => void;
-  avatarPicker?: AvatarPickerModalProps | null;
+  avatarPicker?: FacesProps | null;
   isAdmin: boolean;
   /** 主持人在想 */
   hostBusy: boolean;
@@ -231,7 +231,7 @@ export function Talk(p: TalkProps) {
           </PageErrorBoundary>
         )}
         {p.question}
-        {p.avatarPicker && <AvatarPickerModal {...p.avatarPicker} />}
+        {p.avatarPicker && <Faces {...p.avatarPicker} />}
       </>}>
       {LiveRegion}
       <ScreenHeading level={1} visuallyHidden testID="chat-screen-heading">{secret ? '只给主持人' : '对话'}</ScreenHeading>

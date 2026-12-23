@@ -6,7 +6,7 @@ import { ClueCompare, ClueZoom } from '../src/v2/ClueZoom';
 import { type V2Clue } from '../src/v2/ClueCard';
 import { HoldDial } from '../src/v2/kit';
 import { V2Provider } from '../src/v2/theme';
-import { HoldIconButton, HoldRingInline, HoldUnderlineText, PageDots } from '../src/v2-pages/kitExtra';
+import { Hold } from '../src/v3/kit';
 
 const { createRoot } = require('react-dom/client');
 
@@ -133,7 +133,7 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, createAnimatedComponent: (C: any) => C },
-    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, ease: () => 0 },
+    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, out: () => () => 0, cubic: () => 0, ease: () => 0 },
     Extrapolation: { CLAMP: 'clamp' },
     ReduceMotion: { Never: 'never' },
     interpolate: (v: number) => v,
@@ -147,6 +147,7 @@ jest.mock('react-native-reanimated', () => {
       return ref.current;
     },
     useAnimatedStyle: () => ({}),
+    useDerivedValue: () => ({ value: 0 }),
     useAnimatedProps: () => ({}),
     useAnimatedReaction: () => {},
     withTiming: (toValue: unknown) => toValue,
@@ -158,6 +159,7 @@ jest.mock('react-native-reanimated', () => {
 jest.mock('react-native', () => {
   const React = require('react');
   return {
+    KeyboardAvoidingView: ({ children }: any) => children,
     Platform: { OS: 'web', select: (obj: Record<string, unknown>) => obj.web ?? obj.default },
     AccessibilityInfo: {
       announceForAccessibility: (...args: unknown[]) => mockAnnounce(...args),
@@ -335,7 +337,7 @@ afterEach(() => {
 });
 
 describe('Hold controls keyboard & single-pointer two-step parity', () => {
-  test('HoldDial, HoldRingInline, HoldUnderlineText, and HoldIconButton support Enter/Space two-step confirmation, Escape/blur/timeout cancel, and single-fire touch hold', () => {
+  test('HoldDial and Hold support Enter/Space two-step confirmation, Escape/blur/timeout cancel, and single-fire touch hold', () => {
     const onDial = jest.fn();
     const onRing = jest.fn();
     const onUnderline = jest.fn();
@@ -344,9 +346,9 @@ describe('Hold controls keyboard & single-pointer two-step parity', () => {
     const { container, unmount } = mount(
       <V2Provider dark glass="regular" reduced>
         <HoldDial testID="dial" label="按住认领" holdMs={500} onDone={onDial} />
-        <HoldRingInline testID="ring" text="按住推进" holdMs={500} onDone={onRing} />
-        <HoldUnderlineText testID="underline" text="退回上一环节" holdMs={500} onDone={onUnderline} />
-        <HoldIconButton testID="icon" icon="trash" label="清空笔迹" holdMs={500} onDone={onIcon} />
+        <Hold testID="ring" label="按住推进" holdMs={500} onDone={onRing} />
+        <Hold testID="underline" look="soft" label="退回上一环节" holdMs={500} onDone={onUnderline} />
+        <Hold testID="icon" look="line" label="清空笔迹" holdMs={500} onDone={onIcon} />
       </V2Provider>,
     );
 
@@ -369,16 +371,16 @@ describe('Hold controls keyboard & single-pointer two-step parity', () => {
     dispatchKey(dial, ' ');
     expect(onDial).toHaveBeenCalledTimes(1);
 
-    // 2) HoldRingInline: blur cancels armed state; timeout cancels armed state
+    // 2) Hold: blur cancels armed state; timeout cancels armed state
     act(() => { ring.focus(); ring.click(); });
     expect(onRing).not.toHaveBeenCalled();
-    expect(ring.textContent).toContain('再按确认');
+    expect(ring.textContent).toContain('再点一次确认');
     act(() => { ring.blur(); });
-    expect(ring.textContent).not.toContain('再按确认');
+    expect(ring.textContent).not.toContain('再点一次确认');
 
     act(() => { ring.click(); });
     act(() => { jest.advanceTimersByTime(4000); });
-    expect(ring.textContent).not.toContain('再按确认');
+    expect(ring.textContent).not.toContain('再点一次确认');
     expect(onRing).not.toHaveBeenCalled();
 
     // Two single-pointer clicks confirm
@@ -386,13 +388,13 @@ describe('Hold controls keyboard & single-pointer two-step parity', () => {
     act(() => { ring.click(); });
     expect(onRing).toHaveBeenCalledTimes(1);
 
-    // 3) HoldUnderlineText: keyboard Space twice confirms
+    // 3) keyboard Space twice confirms
     dispatchKey(underline, ' ');
     expect(onUnderline).not.toHaveBeenCalled();
     dispatchKey(underline, 'Enter');
     expect(onUnderline).toHaveBeenCalledTimes(1);
 
-    // 4) HoldIconButton: timed touch hold completes, followed by trailing click -> fires onDone ONCE
+    // 4) timed touch hold completes, followed by trailing click -> fires onDone ONCE
     act(() => { icon.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true })); });
     act(() => { jest.advanceTimersByTime(500); });
     act(() => { icon.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true })); });
@@ -451,55 +453,6 @@ describe('Hold controls keyboard & single-pointer two-step parity', () => {
       globalThis.requestAnimationFrame = origRaf;
       globalThis.cancelAnimationFrame = origCancel;
     }
-
-    unmount();
-  });
-});
-
-describe('PageDots keyboard and single-pointer parity', () => {
-  test('PageDots supports ArrowLeft, ArrowRight, Home, End and explicit prev/next buttons', () => {
-    const onSelectIndex = jest.fn();
-    const { container, rerender, unmount } = mount(
-      <V2Provider dark glass="regular" reduced>
-        <PageDots testID="dots" total={5} current={2} onSelectIndex={onSelectIndex} />
-      </V2Provider>,
-    );
-
-    const prevBtn = container.querySelector('[data-testid="dots-prev"]') as HTMLButtonElement;
-    const nextBtn = container.querySelector('[data-testid="dots-next"]') as HTMLButtonElement;
-    const dots = container.querySelector('[data-testid="dots"]') as HTMLButtonElement;
-
-    expect(dots.getAttribute('role')).toBe('adjustable');
-    expect(dots.getAttribute('aria-valuenow')).toBe('3');
-    expect(prevBtn.disabled).toBe(false);
-    expect(nextBtn.disabled).toBe(false);
-
-    act(() => { prevBtn.click(); });
-    expect(onSelectIndex).toHaveBeenLastCalledWith(1);
-
-    act(() => { nextBtn.click(); });
-    expect(onSelectIndex).toHaveBeenLastCalledWith(3);
-
-    dispatchKey(dots, 'ArrowLeft');
-    expect(onSelectIndex).toHaveBeenLastCalledWith(1);
-
-    dispatchKey(dots, 'ArrowRight');
-    expect(onSelectIndex).toHaveBeenLastCalledWith(3);
-
-    dispatchKey(dots, 'Home');
-    expect(onSelectIndex).toHaveBeenLastCalledWith(0);
-
-    dispatchKey(dots, 'End');
-    expect(onSelectIndex).toHaveBeenLastCalledWith(4);
-
-    // Boundary disables prev at 0
-    rerender(
-      <V2Provider dark glass="regular" reduced>
-        <PageDots testID="dots" total={5} current={0} onSelectIndex={onSelectIndex} />
-      </V2Provider>,
-    );
-    expect((container.querySelector('[data-testid="dots-prev"]') as HTMLButtonElement).disabled).toBe(true);
-    expect((container.querySelector('[data-testid="dots-next"]') as HTMLButtonElement).disabled).toBe(false);
 
     unmount();
   });

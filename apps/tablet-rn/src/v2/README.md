@@ -35,7 +35,7 @@
 | `released / onPickAgain` | `app.releasedSeatNotice` / `app.setReleasedNotice(null)` |
 | `offline / onRetry` | `!app.online && app.api` 时的 `app.linkFailureText` / `app.refreshNow()` |
 | `onChangePc` | `app.disconnect()` |
-| `onSeat / onSettings` | 打开 `RoleSeatModal` / `ReadingSettingsModal`（`src/v2-pages/`） |
+| `onSeat / onSettings` | 打开 `v3/Seat` / `v2-pages/ReadingSettingsModal` |
 
 按住计时、切到后台取消、没按满退回，都在 `HoldDial` 里。断线时要取消按住：`onHoldCancel` 之外，容器在 `onClaim` 里照旧检查 `app.online`。
 

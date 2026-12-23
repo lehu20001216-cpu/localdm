@@ -7,7 +7,8 @@ import { LobbyScreen } from '../src/screens/LobbyScreen';
 import { DownloadScreen } from '../src/screens/DownloadScreen';
 import { Shell } from '../src/screens/Shell';
 import { V2Screen } from '../src/screens/V2Screen';
-import { PhaseDrawer, type PhaseDrawerProps } from '../src/v2-pages/PhaseDrawer';
+import { Phase } from '../src/v3/Phase';
+import { phaseProps } from './helpers/phaseProps';
 
 let mockApp: Record<string, any>;
 let mockTheme: Record<string, any>;
@@ -572,13 +573,13 @@ beforeEach(() => {
   mockApp = makeApp();
 });
 
-describe('Wave 2：PhasePort + PhaseDrawer 真实业务容器接线与守卫', () => {
+describe('Wave 2：PhasePort + Phase 真实业务容器接线与守卫', () => {
   test('A2/A4：管理员按住主圆钮推进环节，提前松手不执行，工具栏带中文无障碍与禁用态', withDom(async (container, root) => {
     jest.useFakeTimers();
     try {
       await act(async () => root.render(<PhasePort visible onClose={jest.fn()} />));
 
-      expect(container.querySelector('[data-testid="phase-drawer-overlay"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="phase"]')).not.toBeNull();
       expect(container.textContent).toContain('第一幕 · 晚宴');
       expect(container.textContent).toContain('第二幕 · 搜证');
 
@@ -613,7 +614,7 @@ describe('Wave 2：PhasePort + PhaseDrawer 真实业务容器接线与守卫', (
       expect(pauseBtn.getAttribute('role')).toBe('button');
       expect(pauseBtn.getAttribute('aria-label')).toBe('暂停');
       expect(pauseBtn.getAttribute('aria-disabled')).toBe('false');
-      expect(replayBtn.getAttribute('aria-label')).toBe('重播');
+      expect(replayBtn.getAttribute('aria-label')).toBe('重念一遍');
     } finally {
       jest.useRealTimers();
     }
@@ -659,7 +660,7 @@ describe('Wave 2：PhasePort + PhaseDrawer 真实业务容器接线与守卫', (
     expect(mockApp.adminAction).toHaveBeenCalledWith('confirm-correction', undefined, expect.objectContaining({ expectedRevision: 3 }));
   }));
 
-  test('PhasePort 换剧本确认时离线、失权或局面过期均给出明确回音而非静默关闭', withDom(async (container, root) => {
+  test('PhasePort 换剧本时离线、失权或局面过期均给出明确回音而非静默关闭', withDom(async (container, root) => {
     const cases = [
       {
         mutate: () => { mockApp.online = false; },
@@ -679,22 +680,13 @@ describe('Wave 2：PhasePort + PhaseDrawer 真实业务容器接线与守卫', (
       mockApp = makeApp({ online: true, isAdmin: true, phaseSheetOpen: true });
       await act(async () => root.render(<PhasePort visible onClose={jest.fn()} />));
 
-      if (!container.querySelector('[data-testid="phase-more-swap"]')) {
-        const moreToggle = container.querySelector<HTMLButtonElement>('[data-testid="phase-tool-more"]')!;
-        expect(moreToggle).not.toBeNull();
-        await act(async () => moreToggle.click());
-      }
-      const swapBtn = container.querySelector<HTMLButtonElement>('[data-testid="phase-more-swap"]')!;
-      expect(swapBtn).not.toBeNull();
-      await act(async () => swapBtn.click());
+      const swapBtn = container.querySelector<HTMLButtonElement>('[data-testid="phase-tool-swap"]')!;
+      expect(swapBtn.disabled).toBe(false);
 
-      const okBtn = container.querySelector<HTMLButtonElement>('[data-testid="phase-confirm-ok"]')!;
-      expect(okBtn).not.toBeNull();
-
-      // 在确认前状态发生变化（网络断开 / 管理员被接管 / 局面 revision 更新）
+      // 点下去之前状态变了（网络断开 / 管理员被接管 / 局面 revision 更新）
       c.mutate();
       await act(async () => {
-        okBtn.click();
+        swapBtn.click();
         await Promise.resolve();
       });
 
@@ -703,36 +695,11 @@ describe('Wave 2：PhasePort + PhaseDrawer 真实业务容器接线与守卫', (
     }
   }));
 
-  test('PhaseDrawer 右滑手势开始时取消进行中的长按（手势互斥）', withDom(async (container, root) => {
+  test('带本面板右滑手势开始时取消进行中的长按（手势互斥）', withDom(async (container, root) => {
     jest.useFakeTimers();
     try {
       const onAdvancePhase = jest.fn();
-      const props: PhaseDrawerProps = {
-        visible: true,
-        onClose: jest.fn(),
-        phases: [{ title: '第一幕' }, { title: '第二幕' }],
-        currentPhaseIndex: 0,
-        mode: 'mid',
-        isAdmin: true,
-        adminName: '沈知微',
-        adminAvatar: { kind: 'initials', name: '沈知微' },
-        paused: false,
-        holdMs: 850,
-        devices: [],
-        stories: [],
-        onStartGame: jest.fn(),
-        onAdvancePhase,
-        onOverrideCheckpoint: jest.fn(),
-        onTogglePause: jest.fn(),
-        onReplay: jest.fn(),
-        onHostCommand: jest.fn(),
-        onRevertPhase: jest.fn(),
-        onRevealTruth: jest.fn(),
-        onSelectStory: jest.fn(),
-        onRestartGame: jest.fn(),
-        onEndGame: jest.fn(),
-      };
-      await act(async () => root.render(<V2Screen><PhaseDrawer {...props} /></V2Screen>));
+      await act(async () => root.render(<V2Screen><Phase {...phaseProps({ holdMs: 850, primary: { hint: '按住进入', label: '指认', onDone: onAdvancePhase } })} /></V2Screen>));
 
       const dial = container.querySelector<HTMLButtonElement>('[data-testid="phase-hold-dial"]')!;
       await act(async () => {
@@ -760,7 +727,7 @@ describe('Wave 2：Shell 消除 V1 弹层回退，全面接入 V2 弹窗与 Phas
 
     expect(container.querySelector('[data-testid="settings"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="role-seat-modal"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="phase-drawer-overlay"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="phase"]')).not.toBeNull();
   }));
 
   test('Shell 壁纸状态单一来源：仅实例化一次 useSeatWallpaper 且阅读设置更换/重置同步更新 AmbientBackdrop', withDom(async (container, root) => {
@@ -876,7 +843,7 @@ describe('Wave 2：Shell 消除 V1 弹层回退，全面接入 V2 弹窗与 Phas
       {
         label: 'phaseSheetOpen',
         flags: { roleSheetOpen: false, readingSheetOpen: false, phaseSheetOpen: true },
-        overlayTestId: 'phase-drawer-overlay',
+        overlayTestId: 'phase',
         expectBackdropDim: true,
       },
     ];
@@ -981,7 +948,7 @@ describe('Wave 2：Waiting / Lobby / Download / ReaderPort / ChatPort 容器接�
     expect(container.querySelector('[data-testid="settings"]')).not.toBeNull();
   }));
 
-  test('ReaderPort 离线点环节仍打开只读 PhaseDrawer 并触发 refreshNow，手册支持切换真相（V1）', withDom(async (container, root) => {
+  test('ReaderPort 离线点环节仍打开只读带本面板 并触发 refreshNow，手册支持切换真相（V1）', withDom(async (container, root) => {
     mockApp = makeApp({ online: false, phaseSheetOpen: false });
     const openPdf = jest.fn();
     await act(async () => root.render(

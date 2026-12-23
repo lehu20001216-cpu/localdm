@@ -3,12 +3,16 @@ import { useAppState } from '../data/AppStateContext';
 import type { AdminActionContext, PackageSummary, PhaseItem, UiControl } from '../data/models';
 import { HOLD_ACTION_MS } from '../components/usePhaseHold';
 import { playSfx } from '../utils/sfx';
-import { AdminTakeoverModal } from '../v2-pages/AdminTakeoverModal';
-import { PhaseDrawer } from '../v2-pages/PhaseDrawer';
+import { publicCoverRoute } from '../data/publicStoryCover';
+import { Phase, type PhaseCommand } from '../v3/Phase';
+import { Takeover } from '../v3/Takeover';
+import { usePublicStoryCovers } from './usePublicStoryCovers';
+import { useDevices } from './useDevices';
 import { V2Screen } from './V2Screen';
 
 interface PrimarySpec {
   key: string;
+  hint: string;
   label: string;
   disabled: boolean;
   onExecute: () => Promise<{ ok: boolean; message: string }>;
@@ -16,8 +20,7 @@ interface PrimarySpec {
 }
 
 /**
- * 控场抽屉 V2 业务容器：直接把真实会话状态、权限、并发锁与防过期校对接到 PhaseDrawer，
- * 不再依赖遗留 V1 PhaseSheet。
+ * 带本面板的数据：真实会话状态、权限、一次只跑一件事、局面变了就不执行。
  */
 export function PhasePort({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const app = useAppState();
@@ -82,6 +85,12 @@ export function PhasePort({ visible, onClose }: { visible: boolean; onClose: () 
       setTakeoverOpen(false);
     }
   }, [app.isAdmin]);
+
+  const devices = useDevices();
+  const generation = app.catalog.generation;
+  const covers = usePublicStoryCovers(app.online && packages ? app.api : null, generation, 'swap:' + sessionScopeKey,
+    (packages ?? []).map((pkg) => ({ route: pkg.publicCoverUrl, packageId: pkg.id })));
+  const closeSwap = () => { setPackages(null); setPackageContext(null); };
 
   if (!visible) return null;
 
@@ -179,7 +188,8 @@ export function PhasePort({ visible, onClose }: { visible: boolean; onClose: () 
     if (isPaused) {
       return {
         key: 'PauseResume',
-        label: '继续本局',
+        hint: '按住',
+        label: '接着玩',
         disabled: !pauseCtl?.enabled || submitting,
         onExecute: () => app.executeFlow('PauseResume', ctx),
       };
@@ -187,6 +197,7 @@ export function PhasePort({ visible, onClose }: { visible: boolean; onClose: () 
     if (startCtl?.visible) {
       return {
         key: 'Start',
+        hint: '按住',
         label: '开始这一局',
         disabled: !startCtl.enabled || submitting,
         onExecute: () => app.executeFlow('Start', ctx),
@@ -197,7 +208,8 @@ export function PhasePort({ visible, onClose }: { visible: boolean; onClose: () 
         const eligible = !!ui.canOverrideCheckpointGate && app.online && !app.hostBusy;
         return {
           key: 'OverrideCheckpoint',
-          label: '仍然进入\n' + (nextPhase?.title ?? '下一环节'),
+          hint: '先不等，按住进入',
+          label: nextPhase?.title ?? '下一环节',
           disabled: !eligible || submitting,
           onExecute: () => app.executeFlow('Advance', { ...ctx, overrideCheckpointGate: true }),
         };
@@ -205,6 +217,7 @@ export function PhasePort({ visible, onClose }: { visible: boolean; onClose: () 
       if (nextPhase) {
         return {
           key: 'Advance',
+          hint: '按住进入',
           label: nextPhase.title,
           disabled: !advanceCtl.enabled || !app.online || app.hostBusy || submitting,
           onExecute: () => app.executeFlow('Advance', ctx),
@@ -212,7 +225,8 @@ export function PhasePort({ visible, onClose }: { visible: boolean; onClose: () 
       }
       return {
         key: 'EndGame',
-        label: '结束本局',
+        hint: '按住',
+        label: '结束这一局',
         disabled: !advanceCtl.enabled || app.api == null || submitting,
         onExecute: () => app.adminAction('end', undefined, adminContext),
         closeOnSuccess: true,
@@ -221,6 +235,7 @@ export function PhasePort({ visible, onClose }: { visible: boolean; onClose: () 
     if (revealCtl?.visible) {
       return {
         key: 'Reveal',
+        hint: '按住',
         label: '公开真相',
         disabled: !revealCtl.enabled || submitting,
         onExecute: () => app.executeFlow('Reveal', ctx),
@@ -229,6 +244,7 @@ export function PhasePort({ visible, onClose }: { visible: boolean; onClose: () 
     if (completeCtl?.visible) {
       return {
         key: 'Complete',
+        hint: '按住',
         label: '进入复盘',
         disabled: !completeCtl.enabled || submitting,
         onExecute: () => app.executeFlow('Complete', ctx),
@@ -237,7 +253,8 @@ export function PhasePort({ visible, onClose }: { visible: boolean; onClose: () 
     if (isLastPhase) {
       return {
         key: 'EndGame',
-        label: '结束本局',
+        hint: '按住',
+        label: '结束这一局',
         disabled: app.api == null || submitting,
         onExecute: () => app.adminAction('end', undefined, adminContext),
         closeOnSuccess: true,
@@ -247,17 +264,6 @@ export function PhasePort({ visible, onClose }: { visible: boolean; onClose: () 
   };
 
   const primarySpec = getPrimarySpec();
-  const replayEnabled = app.api != null && app.online && ui.hostActions?.replay === true && !submitting;
-  const pauseBtnDisabled = !pauseCtl?.visible || !pauseCtl.enabled || submitting;
-  const revertHoldEnabled = Boolean(revertCtl?.visible && revertCtl.enabled) && !submitting;
-  const revealHoldEnabled = Boolean(revealCtl?.visible && revealCtl.enabled) && !submitting;
-
-  const hostMoreEnabled: Record<'opening' | 'ask-status' | 'ask-rules', boolean> = {
-    opening: app.api != null && app.online && ui.hostActions?.opening === true,
-    'ask-status': app.api != null && app.online && ui.hostActions?.askStatus === true,
-    'ask-rules': app.api != null && app.online && ui.hostActions?.askRules === true,
-  };
-
   const scope = [
     sessionScopeKey,
     roundScopeKey,
@@ -303,152 +309,105 @@ export function PhasePort({ visible, onClose }: { visible: boolean; onClose: () 
   const primary = primarySpec?.key;
   const prepared = app.catalog.sessionStarted === false ||
     (app.catalog.sessionStarted === undefined && Boolean(startCtl?.visible));
-  const executePrimary = () => {
-    if (primarySpec && primary !== 'EndGame') dispatch(!primarySpec.disabled, primarySpec.onExecute);
+  const host = ui.hostActions;
+  const flow = (kind: 'PauseResume' | 'RevertPhase' | 'Reveal') => () => app.executeFlow(kind, capturedFlowContext());
+  const admin = (action: 'replay' | 'opening' | 'ask-status' | 'ask-rules' | 'restart' | 'end') => () => app.adminAction(action, undefined, adminContext);
+  /** 每个动作：现在能不能做、怎么做、做完要不要收起 */
+  const commands: Record<Exclude<PhaseCommand, 'swap'>, { can: boolean; run: PrimarySpec['onExecute']; close?: boolean }> = {
+    pause: { can: !!pauseCtl?.visible && pauseCtl.enabled, run: flow('PauseResume') },
+    revert: { can: !!revertCtl?.visible && revertCtl.enabled, run: flow('RevertPhase') },
+    reveal: { can: !!revealCtl?.visible && revealCtl.enabled, run: flow('Reveal') },
+    replay: { can: host?.replay === true, run: admin('replay') },
+    opening: { can: host?.opening === true, run: admin('opening') },
+    'ask-status': { can: host?.askStatus === true, run: admin('ask-status') },
+    'ask-rules': { can: host?.askRules === true, run: admin('ask-rules') },
+    restart: { can: true, run: admin('restart'), close: true },
+    end: { can: true, run: admin('end'), close: true },
   };
-  const handleCorrection = (confirm: boolean) =>
-    dispatch(
-      Boolean(confirm ? ui.hostActions?.confirmCorrection : ui.hostActions?.dismissCorrection),
-      () => app.adminAction(confirm ? 'confirm-correction' : 'dismiss-correction', undefined, adminContext),
-    );
+  const correct = (action: 'confirm-correction' | 'dismiss-correction') => () => dispatch(true, () => app.adminAction(action, undefined, adminContext));
   const admins = ui.adminRoleNames?.length
     ? ui.adminRoleNames.join('、')
     : (app.catalog.devices ?? []).filter((d) => d.isAdmin).map((d) => d.label).join('、');
 
-  const handleSelectStory = (id: string) => {
+  const swapTo = (id: string) => {
     const pkg = packages?.find((row) => row.id === id);
     const ctx = packageContext;
     if (!pkg || !ctx || !valid() || ctx.expectedRevision !== app.ui.revision) {
       setFeedback('局面已更新，请重新确认');
       return;
     }
-    setPackages(null);
-    setPackageContext(null);
+    closeSwap();
     void runAsyncAction(() => app.adminAction('open', pkg.id, ctx), {
       closeOnSuccess: true,
       requireAdmin: true,
     });
   };
+  const askSwap = () => {
+    if (!app.online || !app.api) { setFeedback('没连上电脑，暂时不能换剧本'); return; }
+    if (!app.isAdmin) { setFeedback('当前不是管理员，无法换剧本'); return; }
+    if (!valid()) { setFeedback('局面已更新，请重新确认'); return; }
+    void runAsyncAction(
+      async () => {
+        const list = await app.fetchPackages(true);
+        return { ok: list.length > 0, message: list.length ? '' : '当前没有可选的剧本', list };
+      },
+      {
+        requireAdmin: true,
+        onSuccessData: (res) => {
+          if (roundScopeRef.current !== roundScopeKey) return;
+          setPackageContext(adminContext);
+          setPackages(res.list);
+        },
+      },
+    );
+  };
 
   return (
     <V2Screen>
-      <PhaseDrawer
-        key={scope}
-        visible={visible}
+      <Phase
+        visible
         onClose={onClose}
         scope={scope}
-        submitting={submitting}
-        feedback={feedback}
         isAdmin={app.isAdmin}
-        holdMs={HOLD_ACTION_MS}
-        phases={displayPhases.map((row, index) => ({
-          title: row.title,
-          description: index === currentPhaseIndex ? ui.hint ?? undefined : undefined,
-        }))}
-        currentPhaseIndex={currentPhaseIndex}
-        mode={
-          prepared
-            ? 'pre'
-            : (ui.remainingCheckpoints ?? 0) > 0
-              ? 'checkpoint'
-              : hasPendingCorrection
-                ? 'correction'
-                : isLastPhase
-                  ? 'last'
-                  : 'mid'
-        }
-        remainingCheckpoints={ui.remainingCheckpoints ?? 0}
-        showCorrection={hasPendingCorrection}
-        correctionText={ui.hostActions?.correctionText ?? '主持人提议调整当前进度或状态。'}
-        adminName={admins}
-        adminAvatar={{ kind: 'initials', name: admins || '未定' }}
+        admins={admins}
+        phases={displayPhases.map((row) => row.title)}
+        current={prepared ? -1 : currentPhaseIndex}
+        hint={ui.hint ?? undefined}
         paused={isPaused}
-        devices={(app.catalog.devices ?? []).map((d) => ({
-          id: d.id,
-          name: d.label,
-          isAdmin: d.isAdmin,
-          isSelf: d.isSelf,
-          online: d.online !== false,
-          avatar: { kind: 'initials', name: d.label },
-        }))}
-        primaryAction={{
-          label: primarySpec?.label ?? '等待主持',
-          disabled: locked || !primarySpec || primarySpec.disabled,
-          end: primary === 'EndGame',
-          onExecute: executePrimary,
+        checkpoints={ui.remainingCheckpoints ?? 0}
+        correction={hasPendingCorrection ? {
+          text: host?.correctionText ?? '主持人想调整一下现在的进度。',
+          onConfirm: !locked && host?.confirmCorrection ? correct('confirm-correction') : undefined,
+          onDismiss: !locked && host?.dismissCorrection ? correct('dismiss-correction') : undefined,
+        } : null}
+        feedback={feedback}
+        busy={submitting}
+        devices={devices}
+        primary={primarySpec && {
+          hint: primarySpec.hint, label: primarySpec.label, disabled: locked || primarySpec.disabled, end: primary === 'EndGame',
+          onDone: () => dispatch(!primarySpec.disabled, primarySpec.onExecute),
         }}
-        disabled={{
-          pause: locked || pauseBtnDisabled,
-          replay: locked || !replayEnabled,
-          revert: locked || !revertHoldEnabled,
-          reveal: locked || !revealHoldEnabled,
-          opening: locked || !ui.hostActions?.opening,
-          'ask-status': locked || !ui.hostActions?.askStatus,
-          'ask-rules': locked || !ui.hostActions?.askRules,
-          manage: locked,
-          confirm: locked || !ui.hostActions?.confirmCorrection,
-          ignore: locked || !ui.hostActions?.dismissCorrection,
-        }}
-        onStartGame={executePrimary}
-        onAdvancePhase={executePrimary}
-        onOverrideCheckpoint={executePrimary}
-        onTogglePause={() => dispatch(!pauseBtnDisabled, () => app.executeFlow('PauseResume', capturedFlowContext()))}
-        onReplay={() => dispatch(replayEnabled, () => app.adminAction('replay', undefined, adminContext))}
-        onConfirmCorrection={() => handleCorrection(true)}
-        onDismissCorrection={() => handleCorrection(false)}
-        onHostCommand={(action) =>
-          dispatch(hostMoreEnabled[action], () => app.adminAction(action, undefined, adminContext))
-        }
-        onRevertPhase={() => dispatch(revertHoldEnabled, () => app.executeFlow('RevertPhase', capturedFlowContext()))}
-        onRevealTruth={() => dispatch(revealHoldEnabled, () => app.executeFlow('Reveal', capturedFlowContext()))}
-        onRestartGame={() => dispatch(true, () => app.adminAction('restart', undefined, adminContext), true)}
-        onEndGame={() => dispatch(true, () => app.adminAction('end', undefined, adminContext), true)}
+        holdMs={HOLD_ACTION_MS}
+        speech={app.hostSpeaking || app.hostPaused ? { paused: app.hostPaused, onToggle: () => void runAsyncAction(async () => {
+          const res = await (app.hostPaused ? app.resumeSpeaking() : app.pauseSpeaking());
+          return { ok: res.ok, message: res.message ?? '' };
+        }) } : null}
+        off={(key) => locked || (key !== 'swap' && !commands[key].can)}
+        onCommand={(key) => dispatch(commands[key].can, commands[key].run, commands[key].close)}
+        onAskSwap={askSwap}
+        books={packages && packages.map((pkg) => {
+          const route = publicCoverRoute(pkg.publicCoverUrl, generation, pkg.id);
+          return { id: pkg.id, title: pkg.title, players: pkg.playerCount, cover: (route && covers.get(route)) || null };
+        })}
+        onSwap={swapTo}
+        onCloseSwap={closeSwap}
         onHoldSound={playSfx}
-        stories={(packages ?? []).map((p, index) => ({
-          id: p.id,
-          title: p.title,
-          playerCount: p.playerCount,
-          cover: null,
-          paletteIndex: index,
-        }))}
-        onRequestStories={async () => {
-          if (!app.online || !app.api) {
-            setFeedback('没连上电脑，暂时不能换剧本');
-            return false;
-          }
-          if (!app.isAdmin) {
-            setFeedback('当前不是管理员，无法换剧本');
-            return false;
-          }
-          if (!valid()) {
-            setFeedback('局面已更新，请重新确认');
-            return false;
-          }
-          let ready = false;
-          await runAsyncAction(
-            async () => {
-              const list = await app.fetchPackages(true);
-              return { ok: list.length > 0, message: list.length ? '' : '当前没有可选的剧本', list };
-            },
-            {
-              requireAdmin: true,
-              onSuccessData: (res) => {
-                if (roundScopeRef.current !== roundScopeKey) return;
-                setPackageContext(adminContext);
-                setPackages(res.list);
-                ready = true;
-              },
-            },
-          );
-          return ready;
-        }}
-        onSelectStory={handleSelectStory}
-        onRequestTakeover={!app.isAdmin ? () => {
+        onTakeover={!app.isAdmin ? () => {
           playSfx('tap');
           setTakeoverOpen(true);
         } : undefined}
       />
-      <AdminTakeoverModal
+      <Takeover
         visible={takeoverOpen}
         onClose={() => setTakeoverOpen(false)}
         onSubmit={async (pin) => {

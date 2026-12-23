@@ -435,9 +435,9 @@
           "description": "服务端提供平板管理员流程推进端点"
         },
         {
-          "file": "apps/tablet-rn/src/v2-pages/PhaseDrawer.tsx",
+          "file": "apps/tablet-rn/src/v3/Phase.tsx",
           "mustMatch": [
-            "PhaseHoldDial",
+            "phase-hold-dial",
             "isAdmin"
           ],
           "description": "平板控场面板支持管理员推进环节"
@@ -450,10 +450,10 @@
       "summary": "控场面板右滑或点空白关闭；主按钮按住才执行，提前松手不执行；非管理员只看到环节线",
       "probes": [
         {
-          "file": "apps/tablet-rn/src/v2-pages/PhaseDrawer.tsx",
+          "file": "apps/tablet-rn/src/v3/Phase.tsx",
           "mustMatch": [
             "onClose:",
-            "PhaseHoldDial",
+            "phase-hold-dial",
             "isAdmin:",
             "holdMs\\?"
           ],

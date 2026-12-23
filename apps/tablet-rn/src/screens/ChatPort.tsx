@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Image, Platform } from 'react-native';
+import { Platform } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { publicHostModelLabel } from '../../../hostModelName';
 import type { SecretSubmissionCard } from '../components/SecretSubmissionCard';
@@ -9,24 +9,21 @@ import { useAppState } from '../data/AppStateContext';
 import { useClueBookmarks } from '../data/clueBookmarks';
 import { hasPendingWhisperUserMessage, isPendingWhisperConfirmed } from '../data/appState';
 import { resolveImageSource } from '../data/fakeAssets';
-import { avatarImageSource, cardImageSource, cardThumbImageSource, isCardFaceVisible, seatImageSource } from '../data/pageImages';
-import { buildPublicMessagePresentations, computeWhisperShowHeaders, listBuiltinAvatarOptions, resolveHostAvatar, resolveMyAvatar, resolvePeerAvatar,
-  shouldUseSeatPhotos, type AvatarChoice, type AvatarTarget, type ResolvedAvatar } from '../data/chatAvatar';
-import { findMbtiAvatar, MBTI_AVATARS } from '../data/mbtiAvatars';
+import { cardImageSource, cardThumbImageSource, isCardFaceVisible } from '../data/pageImages';
+import { buildPublicMessagePresentations, computeWhisperShowHeaders, resolveHostAvatar, resolveMyAvatar, resolvePeerAvatar,
+  shouldUseSeatPhotos, type AvatarTarget } from '../data/chatAvatar';
 import { splitMentions } from '../data/mentions';
 import { cardFaceAspectRatio, type ChatMessageBlock, type ClueCard, type PublicMessage } from '../data/models';
 import { resolveClueGroupLabel } from '../utils/clueIndex';
 import { playSfx } from '../utils/sfx';
 import { useTheme } from '../theme/ThemeContext';
-import type { AvatarPickerModalProps, AvatarPickerOption } from '../v2-pages/AvatarPickerModal';
-import { inferModelVendor } from '../v2-pages/icons';
-import type { ChatAvatarSource } from '../v2-pages/kitExtra';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
-import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
+import { Seat } from '../v3/Seat';
 import type { Clue, ClueImage } from '../v3/clueLayout';
 import { Secret } from '../v3/Secret';
 import { Talk, type AdvanceProposal, type TalkMessage, type TalkProps } from '../v3/Talk';
 import type { Said } from '../v3/TalkMessage';
+import { asset, avatar, picker } from './avatars';
 import { clueBookmarkScope, comparisonScope, useRoleFaces } from './utils/clueBindings';
 import { useV3ClueActions } from './utils/useClueZoomCardActions';
 import { useSessionFrame } from './ReaderPort';
@@ -46,41 +43,6 @@ export type TalkBinding = {
   tip: string | null;
   onDismiss: () => void;
 };
-
-function asset(value: number | { uri?: string; headers?: Record<string, string> } | null | undefined) {
-  return (typeof value === 'number' ? Image.resolveAssetSource(value) : value) ?? null;
-}
-
-function avatar(app: Session, value: ResolvedAvatar): ChatAvatarSource {
-  if (value.kind === 'codex') return { kind: 'model', vendor: inferModelVendor(app.ui.hostModelLabel) };
-  if (value.kind === 'nameplate') return { kind: 'initials', name: value.label };
-  const entry = value.kind === 'mbti' ? findMbtiAvatar(value.id) : undefined;
-  const fallbackName = value.kind === 'mbti' ? entry?.label ?? value.id : value.fallbackLabel;
-  const source = asset(value.kind === 'mbti' ? entry?.source : value.kind === 'localPhoto' ? { uri: value.uri } :
-    value.kind === 'remotePhoto' ? avatarImageSource(app.api, value.sha256) : seatImageSource(app.api, value.key));
-  return source ? { kind: 'image', source, fallbackName } : { kind: 'initials', name: fallbackName };
-}
-
-function picker(app: Session, target: AvatarTarget, close: () => void): AvatarPickerModalProps {
-  const builtins = listBuiltinAvatarOptions({ target, roles: app.catalog.roles, generation: app.catalog.generation,
-    myRoleId: app.catalog.mine ?? app.myRoleId, sessionId: app.catalog.sessionId });
-  const selected = target === 'me' ? app.effectiveMeAvatar : app.effectiveHostAvatar;
-  const selectedId = selected.kind === 'role' ? 'role:' + selected.roleId :
-    selected.kind === 'mbti' ? selected.id : selected.kind === 'codex' ? 'codex' : '';
-  const pick = (choice?: AvatarChoice) => {
-    if (choice && !app.avatarBusy) void app.selectAvatarChoice(target, choice).then(ok => { if (ok) close(); });
-  };
-  return {
-    visible: true, target, selectedId, busy: app.avatarBusy, error: app.avatarError,
-    modelLabel: publicHostModelLabel(app.ui.hostModelLabel) ?? undefined,
-    featured: builtins.map(({ id, label, avatar: option }): AvatarPickerOption => ({ id, label, ...avatar(app, option) })),
-    mbti: MBTI_AVATARS.map(row => ({ id: row.id, label: row.label, kind: 'image', source: asset(row.source) })),
-    onSelect: id => pick(findMbtiAvatar(id) ? { kind: 'mbti', id } : builtins.find(x => x.id === id)?.choice),
-    onPickPhoto: () => { void app.pickAvatarFromLibrary(target).then(ok => { if (ok) close(); }); },
-    onReset: () => { void app.resetAvatar(target).then(ok => { if (ok) close(); }); },
-    onClose: close,
-  };
-}
 
 // 同一组可见性与背面判断用于线索页、附卡和大图。缩图、原图均走原会话和本座缓存。
 function useChatCards(app: Session, available: readonly ClueCard[], source: 'chat' | 'whisper') {
@@ -301,7 +263,7 @@ function useConversation(chrome: Chrome, available: readonly ClueCard[], source:
   const modals = (
     <>
       <ReadingSettingsModal {...controls.settings} />
-      <RoleSeatModal {...seatModal} />
+      <Seat {...seatModal} />
       <MessageBodyMenu
         target={messageMenuTarget}
         onFollowUp={handleFollowUpMessage}

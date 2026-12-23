@@ -57,10 +57,10 @@ export const PR_PAGE_FILE_RULES = Object.freeze([
 
   // 平板端（RN）页面
   { pattern: /^apps\/tablet-rn\/src\/(screens\/ConnectScreen|v3\/Connect)\./, pages: ['rn/connect'] },
-  { pattern: /^apps\/tablet-rn\/src\/(screens\/LobbyScreen|v3\/Lobby|v2-pages\/StoryPickerModal)\./, pages: ['rn/lobby'] },
+  { pattern: /^apps\/tablet-rn\/src\/(screens\/LobbyScreen|v3\/Lobby|v3\/Swap)\./, pages: ['rn/lobby'] },
   { pattern: /^apps\/tablet-rn\/src\/features\/minigames\/lobby\/MiniGameLobby\./, pages: ['rn/lobby'] },
-  { pattern: /^apps\/tablet-rn\/src\/(screens\/RolePickScreen|v2-pages\/RoleSeatModal)\./, pages: ['rn/pick'] },
-  { pattern: /^apps\/tablet-rn\/src\/(screens\/WaitingScreen|v3\/Lobby|v2-pages\/AdminTakeoverModal)\./, pages: ['rn/wait'] },
+  { pattern: /^apps\/tablet-rn\/src\/(screens\/RolePickScreen|v3\/Seat)\./, pages: ['rn/pick'] },
+  { pattern: /^apps\/tablet-rn\/src\/(screens\/WaitingScreen|v3\/Lobby|v3\/(Takeover|Keys))\./, pages: ['rn/wait'] },
   { pattern: /^apps\/tablet-rn\/src\/(screens\/DownloadScreen|v3\/Download)\./, pages: ['rn/download'] },
   { pattern: /^apps\/tablet-rn\/src\/(screens\/ReaderScreen|screens\/BookView|screens\/ReaderPort|v2-pages\/ReaderView|v2-pages\/PenToolbar|v2-pages\/ReadingSettingsModal|components\/PensBar|components\/StylusInkOverlay|components\/ReaderCaptureOverlay)\./, pages: ['rn/book'] },
   { pattern: /^apps\/tablet-rn\/src\/data\/(readerNotes|readerCapture|personalBoardStore)\./, pages: ['rn/book'] },
@@ -75,7 +75,7 @@ export const PR_PAGE_FILE_RULES = Object.freeze([
   { pattern: /^apps\/tablet-rn\/modules\/localdm-pencil-kit\//, pages: ['rn/board'] },
   { pattern: /^apps\/tablet-rn\/src\/screens\/TimelineScreen\./, pages: ['rn/timeline'] },
   { pattern: /^apps\/tablet-rn\/src\/data\/personalTimelineStore\./, pages: ['rn/timeline'] },
-  { pattern: /^apps\/tablet-rn\/src\/(screens\/Shell|screens\/PhasePort|v2-pages\/PhaseDrawer|v2-pages\/DevicesModal|v2\/Frame|v2\/kit)\./, pages: ['rn/talk', 'rn/board'] },
+  { pattern: /^apps\/tablet-rn\/src\/(screens\/Shell|screens\/PhasePort|v3\/Phase|v3\/Devices|v2\/Frame|v2\/kit)\./, pages: ['rn/talk', 'rn/board'] },
   { pattern: /^apps\/tablet-rn\/src\/features\/minigames\/host\/MiniGameHost\./, pages: ['rn/talk'] },
   { pattern: /^apps\/tablet-rn\/src\/features\/minigames\/shared\/palette\./, pages: ['rn/lobby', 'rn/board'] },
 

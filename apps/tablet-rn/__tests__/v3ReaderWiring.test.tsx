@@ -65,10 +65,13 @@ jest.mock('expo-file-system', () => ({
   Paths: { cache: {}, document: {} },
 }));
 
+jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
+jest.mock('expo-linear-gradient', () => ({ LinearGradient: () => null }));
 jest.mock('react-native-reanimated', () => ({
   __esModule: true,
   default: { View: 'div' },
   useReducedMotion: () => false,
+  Easing: { bezier: () => null },
 }));
 
 jest.mock('react-native-svg', () => ({
@@ -113,8 +116,8 @@ jest.mock('../src/v3/Settings', () => {
   };
 });
 
-jest.mock('../src/v2-pages/RoleSeatModal', () => ({
-  RoleSeatModal: () => null,
+jest.mock('../src/v3/Seat', () => ({
+  Seat: () => null,
 }));
 
 jest.mock('../src/components/RoundCountdown', () => ({

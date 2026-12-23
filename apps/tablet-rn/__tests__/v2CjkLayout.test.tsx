@@ -1,7 +1,6 @@
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
 import { V2Provider } from '../src/v2/theme';
-import { PhaseDrawer } from '../src/v2-pages/PhaseDrawer';
 import { ReadingSettingsModal } from '../src/v2-pages/ReadingSettingsModal';
 import { WaveBars, computeWaveBarCount } from '../src/v2-pages/kitExtra';
 
@@ -207,47 +206,6 @@ function mount(element: React.ReactElement) {
 }
 
 describe('Tablet v2 CJK layout & overflow fixes', () => {
-
-  test('PhaseDrawer phase-player-footer text wraps cleanly with flex, flexShrink, and explicit lineHeight', () => {
-    const view = mount(
-      <PhaseDrawer
-        visible
-        phases={[{ id: 'p1', title: '第一幕搜证' }]}
-        currentPhaseIndex={0}
-        mode="mid"
-        isAdmin={false}
-        adminName=""
-        adminAvatar={{ kind: 'initials', name: '管' }}
-        paused={false}
-        devices={[]}
-        stories={[]}
-        onClose={() => {}}
-        onStartGame={() => {}}
-        onAdvancePhase={() => {}}
-        onOverrideCheckpoint={() => {}}
-        onTogglePause={() => {}}
-        onReplay={() => {}}
-        onHostCommand={() => {}}
-        onRevertPhase={() => {}}
-        onRevealTruth={() => {}}
-        onSelectStory={() => {}}
-        onRestartGame={() => {}}
-        onEndGame={() => {}}
-      />,
-    );
-    try {
-      const footer = view.container.querySelector('[data-testid="phase-player-footer"]')!;
-      const spans = Array.from(footer.querySelectorAll('span'));
-      const noticeSpan = spans.find(s => s.textContent?.includes('还没有管理员'));
-      expect(noticeSpan).toBeDefined();
-      const style = JSON.parse(noticeSpan!.getAttribute('data-style')!);
-      expect(style.flex).toBe(1);
-      expect(style.flexShrink).toBe(1);
-      expect(style.lineHeight).toBeGreaterThan(style.fontSize);
-    } finally {
-      view.unmount();
-    }
-  });
 
   test('computeWaveBarCount and WaveBars keep fixed count backward compatible and avoid re-render loops', () => {
     expect(computeWaveBarCount(0, 5, 8, 46)).toBe(8);

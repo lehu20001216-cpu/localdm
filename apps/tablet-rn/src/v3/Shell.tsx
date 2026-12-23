@@ -83,7 +83,7 @@ function SkipLink({ onPress }: { onPress: () => void }) {
   const [shown, setShown] = React.useState(false);
   return (
     <Tap testID="skip-to-main" accessibilityRole="link" accessibilityLabel="跳到主内容" onPress={onPress}
-      onFocus={() => setShown(true)} onBlur={() => setShown(false)} style={[styles.abs, styles.skip, { opacity: shown ? 1 : 0 }]}>
+      onFocus={() => setShown(true)} onBlur={() => setShown(false)} style={[styles.abs, styles.skip, { opacity: shown ? 1 : 0, pointerEvents: shown ? 'auto' : 'none' }]}>
       <T bold style={{ color: INK }}>跳到主内容</T>
     </Tap>
   );

@@ -25,14 +25,15 @@ import { readerCacheProgress } from '../data/readerCacheProgress';
 import { AmbientBackdrop } from '../components/AmbientBackdrop';
 import { AppIcon, type IconName } from '../components/AppIcon';
 import { SpinningArc } from '../components/ChatPendingTag';
-import { DevicesModal } from '../v2-pages/DevicesModal';
+import { Devices } from '../v3/Devices';
 import { AdminNoticeBanner } from '../v2-pages/kitExtra';
 import { V2_LAYERS } from '../v2/layers';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
-import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
+import { Seat } from '../v3/Seat';
 import { GlassSurface } from '../components/GlassSurface';
 import { PhasePort } from './PhasePort';
 import { HoldToTalkProvider } from './HoldToTalk';
+import { useSeat } from './useSeat';
 import { useTabletControls } from './useTabletControls';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { exportRolePdf, shareRolePdfFile, verifyRolePdfAccess, type RolePdfExportErrorCode } from '../data/rolePdfExport';
@@ -136,6 +137,8 @@ function ShellBody({ adminNotice = false }: { adminNotice?: boolean }) {
   const palette = useTheme();
   const miniGames = useOptionalMiniGames();
   const shellControls = useTabletControls();
+  const seat = useSeat(shellControls);
+  const closeSeat = () => { app.roleSheetOpen = false; app.notify(); };
   const wallpaperUri = shellControls.settings.wallpaperUri ?? null;
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [mentionToast, setMentionToast] = useState<string | null>(null);
@@ -1270,40 +1273,13 @@ function ShellBody({ adminNotice = false }: { adminNotice?: boolean }) {
         />
         {app.roleSheetOpen && (
           <V2Screen>
-            <RoleSeatModal
-              visible
-              storyTitle={app.catalog.storyTitle}
-              roleName={roleName}
-              seatNumber={roleNum}
-              hostAddress={app.serverAddress ?? ''}
-              holdReleaseMs={1100}
-              avatar={{ kind: 'initials', name: roleName }}
-              onClose={() => {
-                app.roleSheetOpen = false;
-                app.notify();
-              }}
-              onChangeHost={() => {
-                app.roleSheetOpen = false;
-                app.notify();
-                shellControls.changePc();
-              }}
-              onReleaseRole={() => {
-                app.setReleasedNotice('已退回选角界面 · ' + roleNum + ' 号座现可重新认领', app.myRoleId);
-                app.roleSheetOpen = false;
-                app.notify();
-                void app.release();
-              }}
-            />
+            <Seat {...seat.modal} visible onClose={closeSeat} onChangePc={() => { closeSeat(); seat.modal.onChangePc(); }}
+              onSettings={() => { closeSeat(); app.readingSheetOpen = true; app.notify(); }} onRelease={() => { closeSeat(); seat.modal.onRelease(); }} />
           </V2Screen>
         )}
         {devicesOpen && app.isAdmin && !chromeHidden && (
           <V2Screen>
-            <DevicesModal visible onClose={() => setDevicesOpen(false)}
-              devices={(app.catalog.devices ?? []).map(d => ({
-                id: d.id, name: d.label, isAdmin: d.isAdmin, isSelf: d.isSelf, online: d.online !== false,
-                avatar: { kind: 'initials', name: d.label },
-              }))}
-            />
+            <Devices visible devices={shellControls.devices} onClose={() => setDevicesOpen(false)} />
           </V2Screen>
         )}
       </View>

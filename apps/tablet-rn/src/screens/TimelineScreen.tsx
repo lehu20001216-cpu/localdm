@@ -20,7 +20,7 @@ import { validateSourceJumpBack } from '../data/personalBoardStore';
 import type { TimelineEvent, TimelineRangeExport } from '../data/personalTimelineStore';
 import { resolveClueGroupLabel } from '../utils/clueIndex';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
-import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
+import { Seat } from '../v3/Seat';
 import { LiveStatusRegion } from '../v2/liveRegion';
 import { PersonNotes } from '../v3/ClueViewer';
 import type { Clue, ClueImage } from '../v3/clueLayout';
@@ -297,7 +297,7 @@ function TimelineScreenContent({
 
   const overlay = (
     <>
-      <RoleSeatModal {...seatModal} />
+      <Seat {...seatModal} />
       {notesRoleId && (
         <PersonNotes
           name={notesPersonName}

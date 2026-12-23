@@ -3,7 +3,7 @@ import { JSDOM } from 'jsdom';
 import { createRoot, type Root } from 'react-dom/client';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { V2Provider } from '../src/v2/theme';
-import { AdminTakeoverModal } from '../src/v2-pages/AdminTakeoverModal';
+import { Takeover } from '../src/v3/Takeover';
 import { MinesweeperGame } from '../src/features/minigames/games/minesweeper/ui/MinesweeperGame';
 import { createInitialMinesweeperState } from '../src/features/minigames/games/minesweeper/core/minesweeperCore';
 import { LobbyScreen } from '../src/screens/LobbyScreen';
@@ -166,12 +166,13 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, createAnimatedComponent: (C: unknown) => C },
-    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, ease: () => 0 },
+    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, out: () => () => 0, cubic: () => 0, ease: () => 0 },
     Extrapolation: { CLAMP: 'clamp' },
     ReduceMotion: { Never: 'never' },
     runOnJS: (fn: unknown) => fn,
     useSharedValue: (v: unknown) => ({ value: v }),
     useAnimatedStyle: () => ({}),
+    useDerivedValue: () => ({ value: 0 }),
     useAnimatedProps: () => ({}),
     withTiming: (v: unknown) => v,
     withSpring: (v: unknown) => v,
@@ -191,6 +192,7 @@ jest.mock('react-native', () => {
   };
 
   return {
+    KeyboardAvoidingView: ({ children }: any) => children,
     Platform: {
       OS: 'android',
       select: (spec: Record<string, unknown>) => spec.android ?? spec.default,
@@ -480,90 +482,19 @@ describe('Android tablet compatibility fixes', () => {
     makeLobbyAndWaitingMocks();
   });
 
-  it('AdminTakeoverModal wraps body in ScrollView with keyboardShouldPersistTaps="handled" and keeps header/PIN/error/footer reachable at 1280x440', async () => {
+  it('矮窗口里接管码的数字、按键和「算了」都在能滚的那块里', async () => {
     mockWindow = { width: 1280, height: 440 };
     const { container, root, cleanup } = createDom();
     const onClose = jest.fn();
-    const onSubmit = jest.fn(async () => ({
-      ok: false,
-      isAdmin: false,
-      code: 'INVALID_PIN' as const,
-      remainingAttempts: 4,
-      message: '接管码错误，剩余 4 次尝试机会。',
-    }));
-
     try {
       act(() => {
-        root.render(
-          <V2Provider dark glass="regular" reduced>
-            <AdminTakeoverModal visible onClose={onClose} onSubmit={onSubmit} />
-          </V2Provider>,
-        );
+        root.render(<V2Provider dark glass="regular" reduced><Takeover visible onClose={onClose} onSubmit={jest.fn()} /></V2Provider>);
       });
-
-      const scrollView = container.querySelector('[data-testid="admin-takeover-body-scroll"]');
-      expect(scrollView).not.toBeNull();
-      expect(scrollView?.getAttribute('data-rn-component')).toBe('ScrollView');
-      expect(scrollView?.getAttribute('data-keyboard-should-persist-taps')).toBe('handled');
-      expect(scrollView?.getAttribute('data-bounces')).toBe('false');
-      expect(scrollView?.getAttribute('data-shows-vertical-scroll-indicator')).toBe('false');
-
-      const scrollStyle = JSON.parse(scrollView?.getAttribute('data-style') ?? '{}');
-      expect(scrollStyle.flexShrink).toBe(1);
-
-      // Compact vertical padding applies when h < 520 (440 < 520)
-      const compactContentStyle = JSON.parse(scrollView?.getAttribute('data-content-style') ?? '{}');
-      expect(compactContentStyle.paddingVertical).toBe(14);
-
-      // Header, PIN slots, and footer are all present
-      expect(container.textContent).toContain('输入管理员接管码');
-      expect(container.querySelector('[data-testid="admin-takeover-pin-boxes"]')).not.toBeNull();
-      const cancelBtn = container.querySelector('[data-testid="admin-takeover-cancel-btn"]') as HTMLButtonElement | null;
-      const submitBtn = container.querySelector('[data-testid="admin-takeover-submit-btn"]') as HTMLButtonElement | null;
-      expect(cancelBtn).not.toBeNull();
-      expect(submitBtn).not.toBeNull();
-
-      // Enter 6-digit PIN and submit to show errorBanner inside the ScrollView
-      const input = container.querySelector('[data-testid="admin-takeover-pin-input"]') as HTMLInputElement;
-      const nativeValueSetter = Object.getOwnPropertyDescriptor(
-        (globalThis as unknown as { window: Window & typeof globalThis }).window.HTMLInputElement.prototype,
-        'value',
-      )?.set;
-      act(() => {
-        nativeValueSetter?.call(input, '123456');
-        input.dispatchEvent(new (globalThis as unknown as { window: Window & typeof globalThis }).window.Event('input', { bubbles: true }));
-      });
-
-      await act(async () => {
-        submitBtn!.click();
-      });
-
-      const errorBanner = container.querySelector('[data-testid="admin-takeover-error"]');
-      expect(errorBanner).not.toBeNull();
-      expect(errorBanner?.textContent).toContain('接管码错误');
-      expect(scrollView?.contains(errorBanner)).toBe(true);
-      const cancelBtnAfterError = container.querySelector('[data-testid="admin-takeover-cancel-btn"]') as HTMLButtonElement | null;
-      expect(cancelBtnAfterError).not.toBeNull();
-      expect(container.querySelector('[data-testid="admin-takeover-submit-btn"]')).not.toBeNull();
-
-      // Clicking Cancel at 1280x440 remains interactive and invokes onClose
-      act(() => {
-        cancelBtnAfterError!.click();
-      });
+      const at = (id: string) => container.querySelector(`[data-testid="admin-takeover-${id}"]`) as HTMLElement;
+      const scroll = at('modal').querySelector('[data-rn-component="ScrollView"]')!;
+      for (const id of ['pin', 'key-1', 'key-0', 'key-del', 'cancel-btn']) expect(scroll.contains(at(id))).toBe(true);
+      act(() => at('cancel-btn').click());
       expect(onClose).toHaveBeenCalledTimes(1);
-
-      // At standard iPad/desktop height (h >= 520), existing non-compact padding is preserved
-      mockWindow = { width: 1194, height: 834 };
-      act(() => {
-        root.render(
-          <V2Provider dark glass="regular" reduced>
-            <AdminTakeoverModal visible onClose={onClose} onSubmit={onSubmit} />
-          </V2Provider>,
-        );
-      });
-      const standardScrollView = container.querySelector('[data-testid="admin-takeover-body-scroll"]');
-      const standardContentStyle = JSON.parse(standardScrollView?.getAttribute('data-content-style') ?? '{}');
-      expect(standardContentStyle.paddingVertical).toBe(28);
     } finally {
       cleanup();
     }

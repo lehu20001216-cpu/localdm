@@ -203,7 +203,6 @@ jest.mock('react-native', () => {
 import { AndroidLiquidGlass as AndroidSkiaGlass, resolveAndroidGlassRecipe } from '../src/components/AndroidLiquidGlass.android';
 import { V2Provider } from '../src/v2/theme';
 import { Capsule } from '../src/v2/kit';
-import { BackdropBlur } from '../src/v2-pages/kitExtra';
 import { ClueZoom } from '../src/v2/ClueZoom';
 
 const { AndroidLiquidGlass: NoopGlass } = jest.requireActual('../src/components/AndroidLiquidGlass.tsx');
@@ -370,7 +369,7 @@ describe('Android Skia Liquid Glass (0kzh/glisse recipe)', () => {
     expect(container.innerHTML).toBe('');
   }));
 
-  test('v2 Capsule, BackdropBlur, and ClueZoom Veil use Skia glass on Android and never BlurView', withDom(async (container, root) => {
+  test('v2 Capsule and ClueZoom Veil use Skia glass on Android and never BlurView', withDom(async (container, root) => {
     mockPlatformOS = 'android';
     const sampleClue = {
       id: 'c1',
@@ -388,7 +387,6 @@ describe('Android Skia Liquid Glass (0kzh/glisse recipe)', () => {
       root.render(
         <V2Provider dark glass="regular" reduced={false}>
           <Capsule><span>cap</span></Capsule>
-          <BackdropBlur opacity={0.6} blurPx={12} />
           <ClueZoom
             album={[sampleClue]}
             index={0}
@@ -411,23 +409,21 @@ describe('Android Skia Liquid Glass (0kzh/glisse recipe)', () => {
     expect(container.querySelector('[data-testid="expo-blur-view"]')).toBeNull();
     expect(container.querySelector('[data-testid="skia-canvas"]')).toBeNull();
     await fireAllLayouts(320, 64);
-    expect(container.querySelectorAll('[data-testid="skia-canvas"]').length).toBeGreaterThanOrEqual(3);
+    expect(container.querySelectorAll('[data-testid="skia-canvas"]').length).toBeGreaterThanOrEqual(2);
   }));
 
-  test('iOS paths remain completely untouched (GlassView & BlurView)', withDom(async (container, root) => {
+  test('iOS paths remain completely untouched (GlassView)', withDom(async (container, root) => {
     mockPlatformOS = 'ios';
     mockLiquidGlassAvailable = true;
     await act(async () => {
       root.render(
         <V2Provider dark={false} glass="clear" reduced={false}>
           <Capsule><span>ios-cap</span></Capsule>
-          <BackdropBlur opacity={0.6} blurPx={12} />
         </V2Provider>,
       );
     });
 
     expect(container.querySelector('[data-testid="ios-glass-view"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="expo-blur-view"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="skia-canvas"]')).toBeNull();
   }));
 });
