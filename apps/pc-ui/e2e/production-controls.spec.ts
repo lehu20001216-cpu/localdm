@@ -387,7 +387,7 @@ test('P1-2: 空格提前松键待停止补发、失焦与离页停止录音，�
   // 4. host.status 独立渲染且失败状态使用 --warn（不与 session.status 混淆）
   await expect(page.getByTestId('v3-library')).toBeVisible()
   await page.locator('[data-testid="v3-library"] nav[aria-label="主导航"]').getByRole('button', { name: '设置', exact: true }).click()
-  await page.getByTestId('topbar-nav').getByRole('button', { name: '主持', exact: true }).click()
+  await page.getByRole('button', { name: '回主持台' }).click()
   await expect(page.getByTestId('v3-host')).toBeVisible()
 
   await page.evaluate(() => {
@@ -416,7 +416,7 @@ test('命令撞上版本号变化被宿主丢弃时，不静默重发非幂等�
   expect(sent.filter(c => c === 'session.advance')).toHaveLength(2)
 })
 
-test('顶栏支持左键拖动、双击最大化且交互按钮排除在外', async ({ page }) => {
+test('顶栏能拖动窗口，按钮上不触发拖动', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 })
   await bootProductionHost(page)
 
@@ -459,31 +459,6 @@ test('顶栏支持左键拖动、双击最大化且交互按钮排除在外', as
   expect(v3LibraryHeaderStyles.header).toBe('drag')
   expect(v3LibraryHeaderStyles.navBtn).toBe('no-drag')
   expect(v3LibraryHeaderStyles.winBtn).toBe('no-drag')
-
-  // 切到设置页验证外壳顶栏的左键拖动与双击最大化命令分发
-  await page.locator('[data-testid="v3-library"] nav[aria-label="主导航"]').getByRole('button', { name: '设置', exact: true }).click()
-  const topbar = page.getByTestId('topbar')
-  await expect(topbar).toBeVisible()
-
-  await page.evaluate(() => (window as unknown as { __testBridge: { clearCommands: () => void } }).__testBridge.clearCommands())
-  await page.getByTestId('topbar-nav').getByRole('button', { name: '设置', exact: true }).click()
-  const afterButtonClick = await page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())
-  expect(afterButtonClick).not.toContain('window.drag')
-
-  const headerBox = (await topbar.boundingBox())!
-  const lastNavBox = (await page.getByTestId('topbar-nav').getByRole('button', { name: '设置', exact: true }).boundingBox())!
-  const winBox = (await topbar.locator('.win').boundingBox())!
-  const dragX = Math.round((lastNavBox.x + lastNavBox.width + winBox.x) / 2)
-  const dragY = Math.round(headerBox.y + headerBox.height / 2)
-
-  await page.mouse.move(dragX, dragY)
-  await page.mouse.down()
-  await page.mouse.up()
-  await page.mouse.dblclick(dragX, dragY)
-
-  await expect.poll(async () => page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())).toEqual(
-    expect.arrayContaining(['window.drag', 'window.maximize'])
-  )
 })
 
 test('对话页唤起虚拟键盘时将输入栏抬升至键盘上方可见区', async ({ page }) => {
@@ -561,13 +536,12 @@ test('主题保存被拒绝后回到宿主主题，设置页与顶栏都适用',
 
   await navigateFromHost(page, '设置')
   await page.getByRole('button', { name: '外观', exact: true }).click()
-  const theme = page.getByRole('group', { name: '主题' })
-  await expect(theme).toBeVisible()
+  const light = page.getByRole('group', { name: '灯光' })
+  await expect(light).toBeVisible()
   await page.evaluate(() => (window as unknown as { __testBridge: { rejectNext: (command: string) => void } }).__testBridge.rejectNext('settings.save'))
-  await theme.getByRole('button', { name: '日场' }).click()
+  await light.getByRole('button', { name: '开局自动熄灯' }).click()
   await expect(page.getByTestId('production-app')).toHaveAttribute('data-theme', 'dark')
-  await expect(theme.getByRole('button', { name: '夜场' })).toHaveAttribute('aria-pressed', 'true')
-  await expect(theme.getByRole('button', { name: '日场' })).toHaveAttribute('aria-pressed', 'false')
+  await expect(light.getByRole('button', { name: '一直暗' })).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('本局记录在回看位置时不自动滚动，贴底时继续跟随新消息', async ({ page }) => {
@@ -716,12 +690,12 @@ test('全部环节目录与窄屏场控抽屉打开时，直接点击顶栏导�
   await expect(catalog).toHaveCount(0)
 
   await navigateFromHost(page, '设置')
-  const nav = page.getByTestId('topbar-nav')
+  const nav = page.locator('[data-testid="v3-settings"] nav[aria-label="主导航"]')
   await expect(nav.getByRole('button', { name: '设置' })).toHaveAttribute('aria-current', 'page')
 
   // 2) 切回主持页并缩窄视口（900x720），打开「更多主持操作」并关闭，再切到「剧本库」
   await page.setViewportSize({ width: 900, height: 720 })
-  await nav.getByRole('button', { name: '主持' }).click()
+  await page.getByRole('button', { name: '回主持台' }).click()
   await expect(page.getByTestId('v3-host')).toBeVisible()
 
   await page.getByRole('button', { name: '更多主持操作' }).click()

@@ -21,7 +21,7 @@ import { groupPhases } from './phase-groups'
 import { displayHostModel } from './HostModelMark'
 import { publicHostBackdropHash, setHostBackdropStrength, useHostBackdropStrength } from './HostBackdrop'
 import { HostStage, type HostGroup, type HostSeat } from './v3/HostStage'
-import { ClockStart, SmallClock, clockText, type ClockProps, type Reader, type ReadingProps } from './v3/HostClock'
+import { ClockStart, SmallClock, clockText, readNote, type ClockProps, type Reader, type ReadingProps } from './v3/HostClock'
 import {
   ClueWall, GrantList, KeyList, LogPanel, ModelPanel, MorePanel, MusicPanel, PauseScreen, PhaseIndex, SessionPanel, SidePanel,
   type IndexPhase, type LogLine, type MenuItem,
@@ -2535,7 +2535,7 @@ function ProductionHost({
         speechScale={NARRATION_SIZE_OPTIONS.find(option => option.value === narrationSize)?.scale}
         reading={hostReading}
         groups={hostGroups}
-        seats={hostSeats}
+        seats={hostProposal && hostReading ? hostSeats.map((seat, k) => ({ ...seat, note: seat.note ?? readNote(hostReading.readers[k]!) })) : hostSeats}
         onSeat={handleSeatPress}
         voice={hostVoice}
         music={{
@@ -3523,6 +3523,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   const seatCount = roster.length ? roster.filter(s=>s.joined).length : state.tablet?.joinedRoles.length ?? 0
   const pageTop: React.ComponentProps<typeof P5Settings>['top'] = {
     onPage: page => navigate(page),
+    onHost: state.session.hasSession ? () => navigate('host') : undefined,
     onTablets: () => {
       if (tabletDialogAvailable) openQrModal()
       else fireShellLocked('tablet.toggle', () => run({ command: 'tablet.toggle', payload: {} }))

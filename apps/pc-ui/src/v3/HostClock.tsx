@@ -26,6 +26,9 @@ export interface Reader {
   done: boolean
   offline?: boolean
 }
+/** 座位下面那行小字：谁读完了、谁还差几页 */
+export const readNote = (reader: Reader) => reader.done ? '读完了' : reader.page && reader.total ? `还差 ${reader.total - reader.page} 页` : reader.total ? '还没翻' : undefined
+
 export interface ReadingProps { title: string; clock: ClockProps; readers: readonly Reader[] }
 
 export function clockText(seconds: number) {

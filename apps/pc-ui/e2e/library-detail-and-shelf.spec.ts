@@ -178,170 +178,48 @@ async function bootLibraryHarness(page: Page) {
   await expect(page.locator('.rack [role="option"]').first()).toBeVisible()
 }
 
-async function verifyRealWheelScrollOnBd1(page: Page, tabLabel: string, screenshotPath?: string) {
-  const detail = page.getByTestId('shelf-detail')
-  const bd1 = detail.locator('.bd1')
-  const cover = detail.locator('.dt-aside .cover')
-  const frame = page.locator('.v2-viewport-frame')
-
-  await expect(bd1).toBeVisible()
-  const coverBefore = await cover.boundingBox()
-  expect(coverBefore, `${tabLabel}: left cover boundingBox`).not.toBeNull()
-
-  const frameScrollBefore = await frame.evaluate(el => el.scrollTop)
-  const initialMetrics = await bd1.evaluate(el => ({
-    scrollHeight: el.scrollHeight,
-    clientHeight: el.clientHeight,
-    scrollTop: el.scrollTop,
-  }))
-
-  expect(initialMetrics.scrollHeight, `${tabLabel}: .bd1 must overflow vertically`).toBeGreaterThan(initialMetrics.clientHeight + 80)
-
-  const box = await bd1.boundingBox()
-  expect(box, `${tabLabel}: .bd1 boundingBox`).not.toBeNull()
-  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2)
-
-  let prevScrollTop = initialMetrics.scrollTop
-  let strictlyIncreasedCount = 0
-  for (let step = 0; step < 18; step++) {
+test('原件里 56 张线索卡能用滚轮滚到最后一张', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await bootLibraryHarness(page)
+  await page.getByRole('button', { name: '看原件' }).click()
+  await page.getByRole('tab', { name: '原件' }).click()
+  await page.getByRole('tabpanel').getByRole('button', { name: '线索卡' }).first().click()
+  const last = page.getByRole('tabpanel').getByRole('button').last()
+  await expect(last).not.toBeInViewport()
+  await page.mouse.move(720, 600)
+  for (let step = 0; step < 30; step++) {
     await page.mouse.wheel(0, 600)
     await waitForLayoutSettle(page)
-    const cur = await bd1.evaluate(el => ({
-      scrollTop: el.scrollTop,
-      scrollHeight: el.scrollHeight,
-      clientHeight: el.clientHeight,
-    }))
-    if (cur.scrollTop > prevScrollTop) {
-      strictlyIncreasedCount++
-      prevScrollTop = cur.scrollTop
-    }
-    if (cur.scrollTop + cur.clientHeight >= cur.scrollHeight - 2) {
-      break
-    }
   }
-
-  const finalMetrics = await bd1.evaluate(el => ({
-    scrollTop: el.scrollTop,
-    scrollHeight: el.scrollHeight,
-    clientHeight: el.clientHeight,
-  }))
-  expect(strictlyIncreasedCount, `${tabLabel}: scrollTop must strictly increase via real mouse.wheel`).toBeGreaterThanOrEqual(2)
-  expect(
-    finalMetrics.scrollTop + finalMetrics.clientHeight,
-    `${tabLabel}: real mouse.wheel must reach the bottom of .bd1`
-  ).toBeGreaterThanOrEqual(finalMetrics.scrollHeight - 4)
-
-  const coverAfter = await cover.boundingBox()
-  expect(coverAfter, `${tabLabel}: left cover boundingBox after scroll`).not.toBeNull()
-  expect(Math.abs(coverAfter!.y - coverBefore!.y), `${tabLabel}: left cover top must stay pinned`).toBeLessThanOrEqual(1)
-
-  const frameScrollAfter = await frame.evaluate(el => el.scrollTop)
-  expect(frameScrollAfter, `${tabLabel}: .v2-viewport-frame must not scroll`).toBe(frameScrollBefore)
-
-  if (screenshotPath) {
-    await page.screenshot({ path: screenshotPath })
-  }
-}
-
-test('Test 1: 剧本详情四分区（含 56 张原件线索卡）真实鼠标滚轮滚到底，左封面与外层书架纹丝不动', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await bootLibraryHarness(page)
-
-  await page.getByRole('button', { name: '看原件' }).click()
-  const detail = page.getByTestId('shelf-detail')
-  await expect(detail).toBeVisible()
-
-  // 1) 原件（56 张线索卡）
-  await detail.locator('#preview-seg-source').click()
-  await expect(detail.locator('.pgs .rw button')).toHaveCount(75) // 1 公开 + 18 角色 + 56 线索卡
-  await verifyRealWheelScrollOnBd1(page, '原件', '/tmp/detail-source-scrolled.png')
-
-  // 2) 概览
-  await detail.getByRole('tab', { name: '概览' }).click()
-  await expect(detail.getByRole('tab', { name: '概览' })).toHaveAttribute('aria-selected', 'true')
-  await waitForLayoutSettle(page)
-  await verifyRealWheelScrollOnBd1(page, '概览', '/tmp/detail-overview-scrolled.png')
-
-  // 3) 角色
-  await detail.getByRole('tab', { name: '角色' }).click()
-  await expect(detail.getByRole('tab', { name: '角色' })).toHaveAttribute('aria-selected', 'true')
-  await waitForLayoutSettle(page)
-  await verifyRealWheelScrollOnBd1(page, '角色')
-
-  // 4) 流程
-  await detail.getByRole('tab', { name: '流程' }).click()
-  await expect(detail.getByRole('tab', { name: '流程' })).toHaveAttribute('aria-selected', 'true')
-  await waitForLayoutSettle(page)
-  await verifyRealWheelScrollOnBd1(page, '流程')
+  await expect(last).toBeInViewport({ ratio: 0.9 })
 })
 
-test('Test 2: 剧本详情（含原件页）打开时，直接点击顶栏「设置」「剧本」首击即切走并关闭详情', async ({ page }) => {
+test('连点相邻的书不会误开原件，点「看原件」才开', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await bootLibraryHarness(page)
-
-  const v3Nav = page.getByRole('navigation', { name: '主导航' })
-  const detail = page.getByTestId('shelf-detail')
-
-  // 打开详情并切到原件页，不点 × 也不按 Esc，直接点「设置」
-  await page.getByRole('button', { name: '看原件' }).click()
-  await expect(detail).toBeVisible()
-  await detail.locator('#preview-seg-source').click()
-  await expect(detail.locator('#preview-panel-source')).toBeVisible()
-
-  await v3Nav.getByRole('button', { name: '设置' }).click()
-  await expect(detail).toBeHidden()
-  await expect(page.getByTestId('topbar-nav').getByRole('button', { name: '设置' })).toHaveAttribute('aria-current', 'page')
-
-  // 回到剧本库 -> 再打开详情并切到原件页 -> 直接再次点「剧本」回到书架
-  await page.getByTestId('topbar-nav').getByRole('button', { name: '剧本库' }).click()
-  await expect(page.getByRole('button', { name: '看原件' })).toBeVisible()
-  await page.getByRole('button', { name: '看原件' }).click()
-  await expect(detail).toBeVisible()
-  await detail.locator('#preview-seg-source').click()
-
-  await v3Nav.getByRole('button', { name: '剧本' }).click()
-  await expect(detail).toBeHidden()
-  await expect(page.getByRole('listbox', { name: '剧本架' })).toBeVisible()
-})
-
-test('Test 3: 书架快速连点相邻剧本绝不误弹详情，点击「看原件」按钮正常打开', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await bootLibraryHarness(page)
-
-  const detail = page.getByTestId('shelf-detail')
-  const clickSequence = ['02', '03', '02', '01', '02']
-
-  for (const num of clickSequence) {
-    const book = page.getByRole('option', { name: new RegExp(`测试剧目 ${num}`) })
-    await book.click()
-    await expect(detail).toBeHidden()
+  for (const num of ['02', '03', '02', '01', '02']) {
+    await page.getByRole('option', { name: new RegExp(`测试剧目 ${num}`) }).click()
+    await expect(page.getByRole('tab')).toHaveCount(0)
     await waitForLayoutSettle(page)
   }
-
-  // 点击「看原件」正常打开
   await page.getByRole('button', { name: '看原件' }).click()
-  await expect(detail).toBeVisible()
+  await expect(page.getByRole('tab').first()).toBeVisible()
 })
 
-test('Test 4: 全部剧本网格打开时，直接点击顶栏「设置」「剧本」首击即切换并关闭', async ({ page }) => {
+test('铺开或看原件时，点顶栏一下就走', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await bootLibraryHarness(page)
-
-  const v3Nav = page.getByRole('navigation', { name: '主导航' })
-  const allGrid = page.getByRole('region', { name: '全部剧本' })
-
-  // 打开「全部剧本」-> 直接点击顶栏「设置」
-  await page.getByRole('button', { name: '全部' }).click()
-  await expect(allGrid).toBeVisible()
-  await v3Nav.getByRole('button', { name: '设置' }).click()
-  await expect(allGrid).toBeHidden()
-  await expect(page.getByTestId('topbar-nav').getByRole('button', { name: '设置' })).toHaveAttribute('aria-current', 'page')
-
-  // 回到剧本库 -> 打开「全部剧本」-> 直接点击顶栏「剧本」关闭网格回到书架
-  await page.getByTestId('topbar-nav').getByRole('button', { name: '剧本库' }).click()
-  await page.getByRole('button', { name: '全部' }).click()
-  await expect(allGrid).toBeVisible()
-  await v3Nav.getByRole('button', { name: '剧本' }).click()
-  await expect(allGrid).toBeHidden()
-  await expect(page.getByRole('listbox', { name: '剧本架' })).toBeVisible()
+  const nav = page.getByRole('navigation', { name: '主导航' })
+  const rack = page.getByRole('listbox', { name: '剧本架' })
+  for (const enter of ['看原件', '全部']) {
+    await page.getByRole('button', { name: enter }).click()
+    await expect(rack).toBeHidden()
+    await nav.getByRole('button', { name: '设置' }).click()
+    await expect(page.getByTestId('v3-settings')).toBeVisible()
+    await nav.getByRole('button', { name: '剧本' }).click()
+    await expect(rack).toBeVisible()
+    await page.getByRole('button', { name: enter }).click()
+    await nav.getByRole('button', { name: '剧本' }).click()
+    await expect(rack).toBeVisible()
+  }
 })

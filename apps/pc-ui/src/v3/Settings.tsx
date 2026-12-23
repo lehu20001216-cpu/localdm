@@ -114,7 +114,7 @@ export function ModelSheet({ models, current, loading, refreshing, effort, onRef
           <ModelMark name={model.name} size={22} />{model.id === current ? <Mark>{model.name}</Mark> : <span>{model.name}</span>}{model.disabled && <small>现在用不了</small>}</button>)}</div>)}
       {!groups.length && <p className="none" role="status">{query ? '没有叫这个名字的模型' : loading ? '正在找能用的模型' : '没有找到模型，点右上角再找一次'}</p>}
     </div>
-    <div className="ef"><span>想多久再开口</span><Seg label="想多久再开口" {...effort} /></div>
+    {effort.options.length > 1 && <div className="ef"><span>想多久再开口</span><Seg label="想多久再开口" {...effort} /></div>}
   </div></Pop>
 }
 

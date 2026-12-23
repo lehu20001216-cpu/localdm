@@ -242,7 +242,8 @@ const demoGroup = (key: string) => GROUPS.find(g => g[0] === key)?.[1] ?? key;
 // ---------- 黑板 ----------
 const wave = (id: string, author: string, color: string, points: readonly (readonly [number, number])[]): SharedBoardStroke => ({
   id, authorRoleId: author, color, width: 3.2, highlighter: false, boundElementId: null,
-  points: points.slice(1).flatMap(([x, y], i) => Array.from({ length: 12 }, (_, k) => { const [a, b] = points[i]!, t = k / 12, e = t * t * (3 - 2 * t); return { x: 5600 + a + (x - a) * t, y: 5700 + b + (y - b) * e, timeOffset: 0 }; })),
+  // 过三个点的一段弧
+  points: Array.from({ length: 25 }, (_, k) => { const t = k / 24, at = (n: 0 | 1) => { const [p, q, r] = points.map(x => x[n]) as [number, number, number]; return (1 - t) ** 2 * p + 2 * t * (1 - t) * (2 * q - (p + r) / 2) + t * t * r; }; return { x: 5600 + at(0), y: 5700 + at(1), timeOffset: 0 }; }),
 }) as SharedBoardStroke;
 const boards = { shared: new SharedBoardStore(), mine: new SharedBoardStore() };
 const theirs = new Set<string>();

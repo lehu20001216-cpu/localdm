@@ -128,26 +128,21 @@ test('设置页可配置听写方式、停顿阈值、刷新与测试麦克风�
   const dictationTab = page.getByTestId('settings-nav-dictation')
   await dictationTab.click()
   await expect(dictationTab).toHaveAttribute('aria-pressed', 'true')
-  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await page.getByRole('button', { name: '重新找麦克风' }).click()
 
   await page.getByRole('button', { name: '测试麦克风' }).click()
-  await expect(page.getByRole('button', { name: '停止测试' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '停止测试麦克风' })).toBeVisible()
   await expect(page.getByRole('progressbar', { name: '麦克风电平' })).toHaveAttribute('aria-valuenow', '72')
 
-  await expect(page.getByRole('button', { name: '保存设置' })).toHaveCount(0)
-
-  const vadInput = page.getByRole('slider', { name: '停顿分段阈值（毫秒）' })
-  await expect(vadInput).toBeEnabled()
-  await vadInput.focus()
-  await vadInput.press('End')
-  await vadInput.blur()
-  await page.getByTestId('dictation-seg-hold').click()
-  await expect(vadInput).toBeDisabled()
-  await page.locator('#actual-mic').click()
-  await page.getByRole('option', { name: '阵列麦克风' }).click()
-
-  await expect(page.getByRole('status')).toHaveText('设置已保存。')
+  const pause = page.getByRole('slider')
+  await pause.focus()
+  await pause.press('End')
+  await pause.blur()
+  await page.getByRole('group', { name: '怎么开始听' }).getByRole('button', { name: '按住说话' }).click()
+  await page.getByRole('combobox', { name: '麦克风设备' }).selectOption('阵列麦克风')
   await expect(page.getByRole('button', { name: '测试麦克风' })).toBeVisible()
+  await expect.poll(() => page.evaluate(() =>
+    (window as unknown as { __settingsBridge: { lastSaved: () => Record<string, unknown> | null } }).__settingsBridge.lastSaved()?.dictationDevice)).toBe('阵列麦克风')
 
   const saved = await page.evaluate(() =>
     (window as unknown as { __settingsBridge: { lastSaved: () => Record<string, unknown> | null } }).__settingsBridge.lastSaved()

@@ -33,9 +33,11 @@ export function Cover({ book, width, height }: { book: Book; width: number; heig
 }
 
 /** 亮灯页面共用的顶栏：剧本、设置，或一个返回。 */
-export function PageTop({ page, onPage, back, onTablets, onLight, onWindow }: {
+export function PageTop({ page, onPage, onHost, back, onTablets, onLight, onWindow }: {
   page?: 'library' | 'settings'
   onPage: (page: 'library' | 'settings') => void
+  /** 有一局开着才给，一下回主持台 */
+  onHost?: () => void
   back?: ReactNode
   onTablets: () => void
   onLight: () => void
@@ -46,7 +48,8 @@ export function PageTop({ page, onPage, back, onTablets, onLight, onWindow }: {
     <IconButton icon="light" label="切换日夜" onClick={onLight} />
   </>}>
     {back ?? <nav aria-label="主导航">{([['library', '剧本'], ['settings', '设置']] as const).map(([id, name]) =>
-      <button key={id} type="button" className={`nv${page === id ? ' on' : ''}`} aria-current={page === id ? 'page' : undefined} onClick={() => onPage(id)}>{name}</button>)}</nav>}
+      <button key={id} type="button" className={`nv${page === id ? ' on' : ''}`} aria-current={page === id ? 'page' : undefined} onClick={() => onPage(id)}>{name}</button>)}
+      {onHost && <button type="button" className="nv" onClick={onHost}>回主持台</button>}</nav>}
   </TopBar>
 }
 

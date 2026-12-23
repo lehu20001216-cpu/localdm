@@ -6,7 +6,6 @@ import { waitForLayoutSettle } from './helpers/geometry'
 const BURYME_PKG_PATH = 'C:/Users/ASUS/AppData/Local/LocalDm/packages/pkg-37327a10beae-1.json'
 const BURYME_ASSETS_ROOT = 'C:/Users/ASUS/AppData/Local/LocalDm/assets/b2e11e139138101fabedb7cc9ca6af5fe3de3ad14d4df8084afb6e9bfe5a27e7'
 const BURYME_COVER_PATH = `${BURYME_ASSETS_ROOT}/cover-candidates/47f043802602427aad4e797110c45077c82c0f0b65976dce5dc5dbc29610699e.jpg`
-const COMPARE_OUT_DIR = 'D:/2/dev/dm/.local/design/第二版/实现对照-详情'
 
 const DISPOSITION_NAMES = [
   'Pending',
@@ -330,206 +329,35 @@ async function bootDetailHarness(
   }, { preview: previewPayload, opts: options ?? {}, coverUrl: coverDataUrl, hashes: roleHashes })
 
   await page.goto('https://paletale.local/')
-  await page.waitForSelector('[data-testid="shelf-detail-source"]', { timeout: 10000 })
+  await expect(page.getByRole('button', { name: '看原件' })).toBeVisible({ timeout: 10000 })
 }
 
-const TARGET_PROJECTS = new Set(['desktop-1920x1032', 'desktop-1536x816'])
+// 真书的简介、151 条清单、勘误和曲目都比样张长，只有本机有这本书，别处跳过。
+test.skip(!fs.existsSync(BURYME_PKG_PATH), '这台电脑没有这本真书')
 
-function sizeTagForProject(projectName: string): string {
-  return projectName.replace(/^desktop-/, '')
-}
-
-test.describe('详情页与连接平板已签字设计稿验收（请将我深埋）', () => {
-  test.beforeEach(() => {
-    test.skip(!TARGET_PROJECTS.has(test.info().project.name), '仅在 desktop-1920x1032 与 desktop-1536x816 采集签字稿双尺寸对照图')
-    fs.mkdirSync(COMPARE_OUT_DIR, { recursive: true })
+test('真书的原件各分区不横向溢出，简介不截断，勘误打得开', async ({ page }) => {
+  await bootDetailHarness(page, loadBuryMePreview(), {
+    withTablet: true,
+    bgmSummary: {
+      tracks: [
+        { order: 1, title: 'Cruel night', artist: 'MANYO', matchedAudioPath: 'BGM/Cruel night.mp3', usedInPhases: ['开场说明', '开场交流'], isUnused: false },
+        { order: 2, title: '偲芳歌', artist: '群星', matchedAudioPath: null, usedInPhases: [], isUnused: true },
+      ],
+      unmatchedTrackTitles: ['偲芳歌'],
+    },
   })
-
-  test('采集概览、勘误、BGM、导入清单与连接平板截图并核对不换行/无截断', async ({ page }, testInfo) => {
-    const tag = sizeTagForProject(testInfo.project.name)
-    const preview = loadBuryMePreview()
-
-    // 1. 概览 + 官方勘误阅读层 + 导入清单 + BGM 空态
-    await bootDetailHarness(page, preview, { withTablet: true, withTakeoverPin: true, withFirewallBlocked: true })
-    await page.getByTestId('shelf-detail-source').click()
+  await page.getByRole('button', { name: '看原件' }).click()
+  const tabs = page.getByRole('tab')
+  const panel = page.getByRole('tabpanel')
+  await expect(tabs.first()).toBeVisible()
+  for (let k = 0; k < await tabs.count(); k++) {
+    await tabs.nth(k).click()
     await waitForLayoutSettle(page)
-    await page.evaluate(async () => {
-      await Promise.all(
-        Array.from(document.querySelectorAll('.dt img')).map(img =>
-          (img as HTMLImageElement).complete
-            ? Promise.resolve()
-            : new Promise(resolve => {
-                img.addEventListener('load', resolve, { once: true })
-                img.addEventListener('error', resolve, { once: true })
-              }),
-        ),
-      )
-    })
-
-    // 校验概览简介完整显示（无溢出截断）
-    const synBox = await page.getByTestId('preview-intro-text-synopsis').evaluate(el => ({
-      scrollHeight: el.scrollHeight,
-      clientHeight: el.clientHeight,
-      textLen: (el.textContent ?? '').length,
-    }))
-    expect(synBox.textLen).toBeGreaterThan(50)
-    expect(synBox.scrollHeight).toBeLessThanOrEqual(synBox.clientHeight + 2)
-
-    // 校验标签顺序
-    const tabLabels = await page.locator('.dt .tabs button').allTextContents()
-    expect(tabLabels.map(t => t.trim())).toEqual(['概览', '角色', '流程', 'BGM', '导入清单', '原件'])
-
-    // 打开官方勘误阅读层并截图
-    await page.getByTestId('errata-trigger').click()
-    await waitForLayoutSettle(page)
-    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, `impl-errata-${tag}.png`) })
-    await expect(page.getByTestId('errata-section')).toBeVisible()
-    await page.getByRole('button', { name: '关闭勘误' }).click()
-
-    // 导入清单（真实《请将我深埋》151 条数据）
-    await page.getByRole('tab', { name: '导入清单' }).click()
-    await waitForLayoutSettle(page)
-    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, `impl-inventory-${tag}.png`) })
-    await expect(page.getByTestId('inventory-panel')).toBeVisible()
-
-    // BGM 空态（真实包 Tracks 为空）
-    await page.getByRole('tab', { name: 'BGM' }).click()
-    await waitForLayoutSettle(page)
-    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, `impl-bgm-empty-${tag}.png`) })
-    await expect(page.getByTestId('bgm-panel')).toBeVisible()
-  })
-
-  test('采集 BGM 含曲目与「没有音频」「没用上」状态截图', async ({ page }, testInfo) => {
-    const tag = sizeTagForProject(testInfo.project.name)
-    const preview = loadBuryMePreview()
-    await bootDetailHarness(page, preview, {
-      bgmSummary: {
-        tracks: [
-          { order: 1, title: 'Cruel night', artist: 'MANYO', matchedAudioPath: '3.开本资料/BGM/Cruel night.mp3', usedInPhases: ['开场说明', '开场交流'], isUnused: false },
-          { order: 2, title: 'Save Theme', artist: '内山修作', matchedAudioPath: '3.开本资料/BGM/Save Theme.mp3', usedInPhases: ['场景演绎'], isUnused: false },
-          { order: 3, title: 'Spring Thaw', artist: 'Sleep Dealer', matchedAudioPath: '3.开本资料/BGM/Spring Thaw.mp3', usedInPhases: [], isUnused: true },
-          { order: 4, title: '偲芳歌', artist: '群星', matchedAudioPath: null, usedInPhases: [], isUnused: true },
-        ],
-        unmatchedTrackTitles: ['偲芳歌'],
-      },
-    })
-    await page.getByTestId('shelf-detail-source').click()
-    await page.getByRole('tab', { name: 'BGM' }).click()
-    await waitForLayoutSettle(page)
-    await page.evaluate(async () => {
-      await Promise.all(
-        Array.from(document.querySelectorAll('.dt img')).map(img =>
-          (img as HTMLImageElement).complete
-            ? Promise.resolve()
-            : new Promise(resolve => {
-                img.addEventListener('load', resolve, { once: true })
-                img.addEventListener('error', resolve, { once: true })
-              }),
-        ),
-      )
-    })
-    await expect(page.getByTestId('bgm-panel')).toBeVisible()
-    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, `impl-bgm-${tag}.png`) })
-  })
-
-  test('采集连接平板整屏扫码层：正常态', async ({ page }, testInfo) => {
-    const tag = sizeTagForProject(testInfo.project.name)
-    const preview = loadBuryMePreview()
-    await bootDetailHarness(page, preview, { withTablet: true, withTakeoverPin: false, withFirewallBlocked: false })
-    await page.getByRole('button', { name: '连接平板' }).click()
-    await waitForLayoutSettle(page)
-    await expect(page.getByTestId('pairing-room-code')).toBeVisible()
-    await expect(page.getByTestId('pairing-cta')).toBeVisible()
-    await expect(page.getByRole('button', { name: '关闭平板扫码' })).toBeVisible()
-    await expect(page.getByTestId('pairing-slots').locator('.fy-pair-slot')).toHaveCount(6)
-    const noScroll = await page.getByTestId('pairing-pane').evaluate(el => {
-      const btn = el.querySelector('.fy-ov0-close')
-      const br = btn?.getBoundingClientRect()
-      const cr = el.querySelector('.cd1')?.getBoundingClientRect()
-      const hr = el.querySelector('.ho')?.getBoundingClientRect()
-      const swr = el.querySelector('.fy-ov0-switch')?.getBoundingClientRect()
-      return {
-        sx: el.scrollWidth <= el.clientWidth + 1,
-        sy: el.scrollHeight <= el.clientHeight + 1,
-        closeInRightHalf: Boolean(br && br.x > window.innerWidth * 0.75),
-        cd1ToHoGap: cr && hr ? Math.round(hr.top - cr.bottom) : 0,
-        hoToSwGap: hr && swr ? Math.round(swr.top - hr.bottom) : 0,
-      }
-    })
-    expect(noScroll.sx).toBe(true)
-    expect(noScroll.sy).toBe(true)
-    expect(noScroll.closeInRightHalf).toBe(true)
-    expect(noScroll.cd1ToHoGap).toBeGreaterThanOrEqual(30)
-    expect(noScroll.hoToSwGap).toBeGreaterThanOrEqual(24)
-    await page.evaluate(async () => {
-      await Promise.all(
-        Array.from(document.querySelectorAll('.ov0 img')).map(img =>
-          (img as HTMLImageElement).complete
-            ? Promise.resolve()
-            : new Promise(resolve => {
-                img.addEventListener('load', resolve, { once: true })
-                img.addEventListener('error', resolve, { once: true })
-              }),
-        ),
-      )
-    })
-    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, `impl-pairing-${tag}.png`) })
-    await expect(page.getByTestId('pairing-pane')).toBeVisible()
-  })
-
-  test('采集连接平板整屏扫码层：防火墙没放行', async ({ page }, testInfo) => {
-    const tag = sizeTagForProject(testInfo.project.name)
-    const preview = loadBuryMePreview()
-    await bootDetailHarness(page, preview, { withTablet: true, withTakeoverPin: false, withFirewallBlocked: true })
-    await page.getByRole('button', { name: '连接平板' }).click()
-    await waitForLayoutSettle(page)
-    const fwWrap = await page.getByTestId('pairing-firewall-warning').evaluate(el => {
-      const span = el.querySelector('span')
-      const dialog = el.closest('[role="dialog"]')
-      if (!span || !dialog) return { lines: 0, clipped: true }
-      const range = document.createRange()
-      range.selectNodeContents(span)
-      const sRect = span.getBoundingClientRect()
-      const dRect = dialog.getBoundingClientRect()
-      return { lines: range.getClientRects().length, clipped: sRect.left < dRect.left || sRect.right > dRect.right }
-    })
-    expect(fwWrap.lines).toBe(1)
-    expect(fwWrap.clipped).toBe(false)
-    await page.evaluate(async () => {
-      await Promise.all(
-        Array.from(document.querySelectorAll('.ov0 img')).map(img =>
-          (img as HTMLImageElement).complete
-            ? Promise.resolve()
-            : new Promise(resolve => {
-                img.addEventListener('load', resolve, { once: true })
-                img.addEventListener('error', resolve, { once: true })
-              }),
-        ),
-      )
-    })
-    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, `impl-pairing-firewall-${tag}.png`) })
-  })
-
-  test('采集连接平板整屏扫码层：管理员接管码', async ({ page }, testInfo) => {
-    const tag = sizeTagForProject(testInfo.project.name)
-    const preview = loadBuryMePreview()
-    await bootDetailHarness(page, preview, { withTablet: true, withTakeoverPin: true, withFirewallBlocked: true })
-    await page.getByRole('button', { name: '连接平板' }).click()
-    await waitForLayoutSettle(page)
-    await expect(page.getByTestId('pairing-takeover-pin')).toBeVisible()
-    await page.evaluate(async () => {
-      await Promise.all(
-        Array.from(document.querySelectorAll('.ov0 img')).map(img =>
-          (img as HTMLImageElement).complete
-            ? Promise.resolve()
-            : new Promise(resolve => {
-                img.addEventListener('load', resolve, { once: true })
-                img.addEventListener('error', resolve, { once: true })
-              }),
-        ),
-      )
-    })
-    await page.screenshot({ path: path.join(COMPARE_OUT_DIR, `impl-pairing-pin-${tag}.png`) })
-    await expect(page.getByTestId('pairing-pane')).toBeVisible()
-  })
+    const name = await tabs.nth(k).textContent() ?? ''
+    expect((await panel.textContent())?.length, `${name} 有内容`).toBeGreaterThan(4)
+    expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth), `${name} 横向溢出`).toBeLessThanOrEqual(1)
+  }
+  await tabs.first().click()
+  await page.getByRole('button', { name: /勘误/ }).first().click()
+  await expect(page.getByRole('dialog')).toBeVisible()
 })

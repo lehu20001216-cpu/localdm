@@ -139,7 +139,7 @@ const truth = (over: Partial<Parameters<typeof TruthScene>[0]> = {}) => <TruthSc
 const guide = '先发人物线索、校园走访、案发现场与地图，再讲规矩。 每人三次行动点，不能查自己那张人物卡，抽到的必须公开。 有人搜到地图，地图也给这个人。'.split(' ').map(text => ({ text }))
 const secrets = CLUES.map((clue, k) => ({ ...clue, group: k < 4 ? '案发现场' : '第二幕', owner: k === 2 ? NAMES[1] : null }))
 Object.assign(SCENES, {
-  p32: { art: { src: art('画-4.webp'), strength: 1 }, proposal: <Proposal text="有两位还没读完，先「退回下篇阅本」，再给五分钟？" yes={{ label: '好，退回去', onDone: noop }} no={{ label: '不用，继续搜证', onPress: noop }} /> },
+  p32: { art: { src: art('画-4.webp'), strength: 1 }, proposal: <Proposal text="有两位还没读完，先「退回下篇阅本」，再给五分钟？" yes={{ label: '好，退回去', onDone: noop }} no={{ label: '不用，继续搜证', onPress: noop }} />, seats: seats('小野可可 森田木果 藤原子蛟 酒井艺 高木折浩 高海敏', '脸').map((seat, k) => ({ ...seat, active: false, note: k === 3 ? '还差 4 页' : k === 4 ? '还差 5 页' : '读完了' })) },
   p32gate: { proposal: <Proposal text="推进到下一环节？" note="这一环还有必过的没推出来，同意就直接跳过。" yes={{ label: '跳过去', onDone: noop, hold: true }} no={{ label: '不用', onPress: noop }} /> },
   p36: { children: <GuidePanel lines={guide} audio={{ label: '播放这一环的声音', onPress: noop }} onClose={noop} /> }, p36none: { children: <GuidePanel lines={[]} onClose={noop} /> },
   p37: { children: <ProgressPanel goals={goals()} onClose={noop} /> }, p37end: { children: <ProgressPanel goals={goals(k => ({ solved: k !== 4, hint: { given: 3, max: 3, onAsk: noop } }))} onClose={noop} /> },
@@ -283,7 +283,7 @@ function Setup({ scene }: { scene: string }) {
   const packs = presetPacks.map(pack => JSON.stringify(pack))
   const state = {
     page: 'settings', wizard: null,
-    session: { hasSession: false, sessionId: null, revision: 1, state: 'None', label: '', title: '', phaseTitle: '', guidance: '', status: '', statusIsSuccess: true, phases: [], conditions: [], pendingMaterials: [], releasedMaterials: [], revealedText: null, restartWarning: null, actions: [] },
+    session: { publicCoverHash: 'a'.repeat(64), hasSession: false, sessionId: null, revision: 1, state: 'None', label: '', title: '', phaseTitle: '', guidance: '', status: '', statusIsSuccess: true, phases: [], conditions: [], pendingMaterials: [], releasedMaterials: [], revealedText: null, restartWarning: null, actions: [] },
     host: { isBusy: false, isGenerating: false, isSpeaking: false, canSend: false, dictationAvailable: true, isListening: false, dictationHint: '', inputText: '', status: '', contextUsage: '', pendingCorrection: null, messages: [], actions: [], dictationPartial: '', dictationLevel: 0, dictationProcessing: false },
     setup: {
       modelId: is('none') ? '' : is('gone') ? 'x' : 'claude/opus', voiceId: is('none') ? '' : 'v0', autoRead: true, lightTheme: !is('dim'), zoom: 1.25, contextTokens: 1000000, busy: is('work'), discovering: false, status: '就绪', feedback: true, speechSpeed: 1,
@@ -310,7 +310,7 @@ function Setup({ scene }: { scene: string }) {
     if (id === 'p48') setTimeout(() => document.getElementById('actual-model')?.click())
     if (id === 'p49') setTimeout(() => document.querySelector<HTMLElement>('[aria-label$=自己的声音]')?.click())
   }, [scene])
-  return <ProductionSettings state={state} run={async () => true} onOpenQr={noop} />
+  return <ProductionSettings state={state} run={async () => true} onOpenQr={noop} onSelectEffort={noop} />
 }
 function Seats({ scene }: { scene: string }) {
   const is = (name: string) => scene.endsWith(name)
