@@ -1,0 +1,15 @@
+{
+  "requirement": "REQ-0670",
+  "claims": [
+    {
+      "statement": "平板端 t04（开本了）已换成第三版界面并接上原有数据和操作；和设计稿同尺寸并排图由未参与施工的审查者看过，核实的问题已修。真机没有验。",
+      "status": "待真机",
+      "evidence": [
+        "apps/tablet-rn/src/v3/Lobby.tsx"
+      ],
+      "commit": "16431be03e4ffc00b46d4d952bd4d25a34bee473",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}

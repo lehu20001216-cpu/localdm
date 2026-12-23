@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0663",
+  "claims": [
+    {
+      "statement": "电脑端 p53（指认）已换成第三版界面并接上原有数据和操作；和设计稿同尺寸并排图由未参与施工的审查者看过，核实的问题已修。真机没有验。",
+      "status": "待真机",
+      "evidence": [
+        "apps/pc-ui/src/v3/HostMoments.tsx",
+        "apps/pc-ui/src/ProductionShell.tsx",
+        "apps/pc-ui/src/production-p4.test.tsx"
+      ],
+      "commit": "16431be03e4ffc00b46d4d952bd4d25a34bee473",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}
