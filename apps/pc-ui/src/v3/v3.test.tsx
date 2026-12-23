@@ -10,7 +10,7 @@ import { arrange, Boot, Library, type Book, type LibraryProps } from './Library'
 import { AnswersScene, GuidePanel, ProgressPanel, Proposal, SendCluePanel, TruthScene, WhisperScene, type Answers, type Whisper } from './HostScenes'
 import { Listening, PointScene } from './HostMoments'
 import { LogPanel, MorePanel, PhaseIndex, type LogLine } from './HostPanels'
-import { clauses, HostStage, speechLayout, type HostStageProps } from './HostStage'
+import { clauses, HostStage, speechLayout, spokenScale, type HostStageProps } from './HostStage'
 
 beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { cleanup(); vi.useRealTimers() })
@@ -55,6 +55,8 @@ test('话按逗号断行、不丢字，太长就换成长话排法', () => {
   expect(clauses(text).join('')).toBe(text)
   expect(speechLayout([text, '抽到的线索必须公开。'])).toEqual({ long: false, size: 64 })
   expect(speechLayout(Array(7).fill(text)).long).toBe(true)
+  expect(spokenScale(text)).toBe(1)
+  expect(spokenScale('等所有人都完成听音和复述，就请管理员某某某某按住进入下一环节，搜证发卡。', 1.3)).toBeCloseTo(.975)
 })
 
 const props = (over: Partial<HostStageProps> = {}): HostStageProps => ({

@@ -552,8 +552,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         Add(hostActions, host.ShowSuggestions, host.AskRulesCommand.CanExecute(null), "host.ask-rules", "询问规则");
         Add(hostActions, host.CanRequestHint, host.RequestHintCommand.CanExecute(null), "host.request-hint", "要一条提示");
         Add(hostActions, true, host.CanCompact, "host.compact", "整理上下文");
-        Add(hostActions, host.HasPendingCorrection, host.ConfirmCorrectionCommand.CanExecute(null), "host.confirm-correction", "确认更正");
-        Add(hostActions, host.HasPendingCorrection, host.DismissCorrectionCommand.CanExecute(null), "host.dismiss-correction", "取消更正");
+        Add(hostActions, host.HasPendingCorrection, host.ConfirmCorrectionCommand.CanExecute(null), "host.confirm-correction", "就这么办");
+        Add(hostActions, host.HasPendingCorrection, host.DismissCorrectionCommand.CanExecute(null), "host.dismiss-correction", "不用");
         var diagnostics = Volatile.Read(ref _diagnostics);
         PcWizardState? wizardState = null;
         if (wizard is not null)
@@ -830,12 +830,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
     private static (int? ReadPage, int? TotalPages, bool? StopPointReady) ProjectSeatReadingProgress(
         LocalDm.Tablet.TabletSpikeState seats, string roleId)
     {
-        var (stages, _, allowedMaxPage) = seats.GetReadingStageBoundary(roleId);
-        if (allowedMaxPage <= 0) return default;
-        var totalPages = stages.Count > 0 ? stages[^1].EndPage : allowedMaxPage;
-        if (totalPages <= 0) return default;
-        var stopReady = stages.Count == 0 || allowedMaxPage >= totalPages;
-        return (allowedMaxPage, totalPages, stopReady);
+        var (opened, stopPage, totalPages) = seats.GetReadingProgress(roleId);
+        return totalPages <= 0 ? default : (opened, totalPages, opened >= stopPage);
     }
 
     private static string FormatElapsed(long elapsedSeconds) =>

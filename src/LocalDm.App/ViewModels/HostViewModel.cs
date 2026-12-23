@@ -135,11 +135,38 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         { Kind: HostProposalKind.AdvancePhase } when _session.CheckpointGateBlocked => "DM 提议：推进到下一环节。本环节还有必过卡点没完成，确认后会直接跳过。",
         { Kind: HostProposalKind.AdvancePhase } => "DM 提议：推进到下一环节。",
         { Kind: HostProposalKind.StartCountdown, Minutes: { } minutes } => $"DM 提议：开始 {minutes} 分钟倒计时。",
-        { Kind: HostProposalKind.PlaySpoilerCue, CueId: { } cueId } => $"DM 提议：播放剧透音频「{cueId}」。",
-        { Kind: HostProposalKind.SendPrivateCue, CueId: { } privateCue, RoleId: { } cueRole } => $"DM 提议：把音频「{privateCue}」私发给 {cueRole}。",
-        { Kind: HostProposalKind.SendPrivateClue, CardId: { } clueCard, RoleId: { } clueRole } => $"DM 提议：把线索「{clueCard}」私发给 {clueRole}。",
+        { Kind: HostProposalKind.PlaySpoilerCue, CueId: { } cueId } => $"DM 提议：播放「{ProposalCueName(cueId)}」。",
+        { Kind: HostProposalKind.SendPrivateCue, CueId: { } privateCue, RoleId: { } cueRole } => $"DM 提议：把专属音频私发给{cueRole}。",
+        { Kind: HostProposalKind.SendPrivateClue, CardId: { } clueCard, RoleId: { } clueRole } => $"DM 提议：把线索「{ProposalCardName(clueCard)}」私发给{clueRole}。",
         _ => string.Empty,
     };
+
+    // 提议会上大屏和平板，编号换成人看得懂的名字；含剧透的音频不报文件名。
+    private string ProposalCueName(string cueId)
+    {
+        var phase = _session.Package?.Phases.FirstOrDefault(p => p.PhaseId == _session.Session?.CurrentPhaseId);
+        var cue = phase?.AudioCues?.FirstOrDefault(c => string.Equals(c.CueId, cueId, StringComparison.Ordinal));
+        return cue is null || cue.IsSpoilerCue ? "这一环的音频" : FormatBgmDisplayName(cue, phase!.Title);
+    }
+
+    private ActionCardChatBlock ProposalCard(HostProposal proposal)
+    {
+        var card = HostReplyProtocol.ToActionCardBlock(proposal);
+        return proposal switch
+        {
+            { Kind: HostProposalKind.PlaySpoilerCue, CueId: { } cueId } => card with { Label = $"播放「{ProposalCueName(cueId)}」" },
+            { Kind: HostProposalKind.SendPrivateCue, RoleId: { } cueRole } => card with { Label = $"把专属音频私发给{cueRole}" },
+            { Kind: HostProposalKind.SendPrivateClue, CardId: { } cardId, RoleId: { } clueRole } => card with { Label = $"把线索「{ProposalCardName(cardId)}」私发给{clueRole}" },
+            _ => card,
+        };
+    }
+
+    private string ProposalCardName(string cardId) =>
+        _session.Package is { } package
+        && EffectiveTabletContent(package)?.Cards.FirstOrDefault(c => string.Equals(c.CardId, cardId, StringComparison.Ordinal)) is { } card
+            ? AuthoritativeCardLabel(card)
+            : cardId;
+
     public string CountdownStatus
     {
         get => _countdownStatus;
@@ -5228,7 +5255,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 var rawRichBlocks = new List<ChatMessageBlock>(extraction.Blocks);
                 if (proposal is not null && proposalAccepted)
                 {
-                    rawRichBlocks.Add(HostReplyProtocol.ToActionCardBlock(proposal));
+                    rawRichBlocks.Add(ProposalCard(proposal));
                 }
 
                 var blocks = tabletContent is null

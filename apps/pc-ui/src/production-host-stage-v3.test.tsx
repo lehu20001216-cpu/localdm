@@ -402,6 +402,7 @@ describe('v3 HostStage 完整接线与五态验证（REQ-0635 / 0645 / 0664 / 06
 
   it('B1 倒计时减 5 分钟、读本进度（p26）与本局记录分段导出（p29）', () => {
     const snap = makeHostSnapshot({
+      session: { phaseTitle: '上篇阅本' },
       host: {
         countdown: { status: 'Running', totalSeconds: 900, remainingSeconds: 600, targetUtc: null, version: 1 },
         messages: [
@@ -422,9 +423,22 @@ describe('v3 HostStage 完整接线与五态验证（REQ-0635 / 0645 / 0664 / 06
         ],
       },
     })
-    const { sent } = renderHost(snap)
-    // p26 读本计时
+    const { sent, pushSnapshot } = renderHost(snap)
+    // p26 读本计时：只在读本环节、主持人没在说话时出现
     expect(screen.getByLabelText('读本计时')).toBeVisible()
+    const other = structuredClone(snap)
+    other.session.phaseTitle = '第一轮搜证'
+    pushSnapshot(other)
+    expect(screen.queryByLabelText('读本计时')).toBeNull()
+    const talking = structuredClone(snap)
+    talking.host.isSpeaking = true
+    pushSnapshot(talking)
+    expect(screen.queryByLabelText('读本计时')).toBeNull()
+    const silent = structuredClone(snap)
+    silent.host.messages.push({ id: 'm3', author: 'DM', text: '读到第七页先停。', speechState: 'Ready', speechNote: '自动朗读已关闭', canReplay: true, phaseTitle: '上篇阅本' })
+    pushSnapshot(silent)
+    expect(screen.getByLabelText('主持人的话')).toHaveTextContent('读到第七页先停。')
+    pushSnapshot(snap)
     expect(screen.getByRole('timer')).toHaveTextContent('10:00')
     fireEvent.click(screen.getByRole('button', { name: '减 5 分钟' }))
     expect(sent).toContainEqual({ command: 'host.countdown-reduce', payload: { minutes: 5 } })

@@ -29,7 +29,13 @@ export interface Reader {
 /** 座位下面那行小字：谁读完了、谁还差几页 */
 export const readNote = (reader: Reader) => reader.done ? '读完了' : reader.page && reader.total ? `还差 ${reader.total - reader.page} 页` : reader.total ? '还没翻' : undefined
 
-export interface ReadingProps { title: string; clock: ClockProps; readers: readonly Reader[] }
+export interface ReadingProps {
+  title: string
+  clock: ClockProps
+  readers: readonly Reader[]
+  /** 主持人这一环说了、但没有念出声的话 */
+  said?: string
+}
 
 export function clockText(seconds: number) {
   const left = Math.max(0, Math.ceil(seconds))
@@ -80,7 +86,7 @@ function progress(reader: Reader) {
 }
 
 /** 读本计时（p26）：只留一个大钟和每个人的进度条，谁还在读一眼看见。 */
-export function Reading({ title, clock, readers, notice }: ReadingProps & { notice?: ReactNode }) {
+export function Reading({ title, clock, readers, said, notice }: ReadingProps & { notice?: ReactNode }) {
   const text = clockText(clock.seconds)
   return <>
     <section className="read" aria-label="读本计时">
@@ -92,6 +98,7 @@ export function Reading({ title, clock, readers, notice }: ReadingProps & { noti
         </div>
         <ClockActions clock={clock} />
       </>}
+      {said && <p className="s said" role="region" aria-label="主持人的话" tabIndex={0}>{said}</p>}
       {notice}
     </section>
     <ul className={`bars${readers.length > 7 ? ' many' : ''}`} aria-label="每个人读到哪">{readers.map(reader => {

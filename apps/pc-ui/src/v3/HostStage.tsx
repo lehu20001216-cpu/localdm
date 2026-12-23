@@ -92,6 +92,12 @@ function plainLayout(sentences: readonly string[]) {
   return { long: false, size: lines.length > 3 || longest > 13 ? 56 : 64 }
 }
 
+/** 长话排法里，正念的这句超过四行就缩小，不然最后一行会被底下的渐隐盖住。 */
+export function spokenScale(sentence: string, scale = 1) {
+  const rows = clauses(sentence).reduce((sum, line) => sum + Math.ceil([...line].length * 52 * scale / 800), 0)
+  return rows > 4 ? scale * .75 : scale
+}
+
 function Speech({ before, sentences, current, reading, notice, narrow, scale }: HostStageProps['speech'] & { notice?: ReactNode; narrow: boolean; scale?: number }) {
   const layout = speechLayout(sentences, scale)
   const now = useRef<HTMLParagraphElement>(null)
@@ -105,7 +111,7 @@ function Speech({ before, sentences, current, reading, notice, narrow, scale }: 
   if (layout.long) {
     return <><div className="stage long" ref={box} tabIndex={0} role="region" aria-label="主持人的话" style={{ ['--sz' as string]: scale ?? 1 }}>
       {current > 0 && <p className="s rest">{sentences.slice(0, current).join('')}</p>}
-      <p className="say" ref={now} aria-current={reading || undefined}>
+      <p className="say" ref={now} aria-current={reading || undefined} style={{ ['--sz' as string]: spokenScale(sentences[current] ?? '', scale) }}>
         {clauses(sentences[current] ?? '').map((line, n) => <span key={n} className="ln">{line}</span>)}
       </p>
       {current < sentences.length - 1 && <p className="s rest">{sentences.slice(current + 1).join('')}</p>}
