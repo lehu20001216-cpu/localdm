@@ -1,0 +1,17 @@
+{
+  "requirement": "REQ-0654",
+  "claims": [
+    {
+      "statement": "电脑端 p44（设置 · 预设）已换成第三版界面并接上原有数据和操作；和设计稿同尺寸并排图由未参与施工的审查者看过，核实的问题已修。真机没有验。",
+      "status": "待真机",
+      "evidence": [
+        "apps/pc-ui/src/v3/Settings.tsx",
+        "apps/pc-ui/src/P5Settings.tsx",
+        "apps/pc-ui/e2e/v3-layout.spec.ts"
+      ],
+      "commit": "16431be03e4ffc00b46d4d952bd4d25a34bee473",
+      "environment": "沙盒",
+      "book_source": "合成"
+    }
+  ]
+}
