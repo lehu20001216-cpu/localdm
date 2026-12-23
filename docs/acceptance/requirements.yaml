@@ -1528,7 +1528,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0618
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1549,7 +1549,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0619
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1570,7 +1570,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0620
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1591,7 +1591,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0621
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1614,7 +1614,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0622
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1635,7 +1635,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0623
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1656,7 +1656,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0624
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1677,7 +1677,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0625
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1698,7 +1698,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0626
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1720,7 +1720,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0627
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1742,7 +1742,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0628
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1764,7 +1764,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0629
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1786,7 +1786,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0630
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1808,7 +1808,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0631
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1830,7 +1830,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0632
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1852,7 +1852,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0633
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -1867,7 +1867,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0634
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -1882,7 +1882,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0635
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -1898,7 +1898,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0636
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2010,7 +2010,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0643
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2054,7 +2054,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0646
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2068,7 +2068,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0647
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2082,7 +2082,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0648
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2096,7 +2096,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0649
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2116,7 +2116,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0650
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2130,7 +2130,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0651
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2143,7 +2143,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0652
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2156,7 +2156,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0653
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2169,7 +2169,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0654
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2182,7 +2182,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0655
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2195,7 +2195,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0656
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2208,7 +2208,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0657
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2221,7 +2221,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0658
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2235,7 +2235,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0659
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2248,7 +2248,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0660
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2262,7 +2262,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0661
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2276,7 +2276,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0662
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2290,7 +2290,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0663
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2304,7 +2304,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0664
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2318,7 +2318,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0665
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2332,7 +2332,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0666
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2347,7 +2347,7 @@ requirements:
     - apps/pc-ui/src/**/*.test.tsx
     - apps/pc-ui/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0667
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2360,7 +2360,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0668
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2373,7 +2373,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0669
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2386,7 +2386,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0670
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2399,7 +2399,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0671
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2413,7 +2413,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0672
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2426,7 +2426,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0673
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2439,7 +2439,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0674
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2452,7 +2452,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0675
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2465,7 +2465,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0676
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2483,7 +2483,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0677
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2500,7 +2500,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0678
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2520,7 +2520,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0679
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2537,7 +2537,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0680
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2554,7 +2554,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0681
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2575,7 +2575,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0682
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2593,7 +2593,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0683
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2609,7 +2609,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0684
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2625,7 +2625,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0685
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2779,7 +2779,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0693
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2794,7 +2794,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0694
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2809,7 +2809,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0695
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2823,7 +2823,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0696
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2836,7 +2836,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0697
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2854,7 +2854,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0698
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2869,7 +2869,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0699
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2882,7 +2882,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0700
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2895,7 +2895,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0701
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2909,7 +2909,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0702
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2922,7 +2922,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0703
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2938,7 +2938,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0704
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -2980,7 +2980,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0707
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -2992,7 +2992,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0708
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -3005,7 +3005,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0709
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -3023,7 +3023,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0710
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -3035,7 +3035,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0711
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -3047,7 +3047,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0712
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -3060,7 +3060,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0713
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -3073,7 +3073,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0714
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -3085,7 +3085,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0715
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -3103,7 +3103,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0716
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -3137,7 +3137,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0718
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -3151,7 +3151,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0719
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
@@ -3178,7 +3178,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0721
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -3191,7 +3191,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0722
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -3204,7 +3204,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0723
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -3218,7 +3218,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0724
     quote: 我的意思是按照你的第三版设计稿全做
     signed: false
@@ -3232,7 +3232,7 @@ requirements:
     - apps/tablet-rn/__tests__/**
     - apps/tablet-rn/e2e/**
     verify: screenshot
-    status: 未完成
+    status: 待真机
   - id: REQ-0725
     quote: 我的意思是按照你的第三版设计稿全做
     signed: true
