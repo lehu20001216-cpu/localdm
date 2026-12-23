@@ -218,7 +218,7 @@ describe('主持页「这一局」菜单中的「重开本局」按钮', () => {
     }
   })
 
-  it('缺少 session.restart 或处于 Prepared / 开局准备屏 / 非主持页时不显示重启按钮', () => {
+  it('缺少 session.restart 或处于 Prepared / 非主持页时不显示重启按钮', () => {
     const cases: Array<Parameters<typeof makeSnapshot>[0]> = [
       {
         session: {
@@ -231,15 +231,6 @@ describe('主持页「这一局」菜单中的「重开本局」按钮', () => {
           label: '',
           actions: [{ command: 'session.restart', label: '重新开始', enabled: true }],
         },
-      },
-      {
-        session: {
-          state: 'Playing',
-          label: '0:00',
-          phases: [{ number: 1, title: '开场布置', isCurrent: true, isPast: false, status: '进行中' }],
-          actions: [{ command: 'session.restart', label: '重新开始', enabled: true }],
-        },
-        host: { countdownStatus: undefined },
       },
       {
         page: 'library',

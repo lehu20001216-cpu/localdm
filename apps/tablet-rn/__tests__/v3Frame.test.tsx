@@ -98,7 +98,7 @@ test('别的组有新内容亮在导航上，同组的亮在子标签上', async
 
 test('断线时能重连，换页和设置照常', async () => {
   await show({ network: 'offline' });
-  expect(at('nav-phase')!.getAttribute('aria-label')).toBe('和电脑断开了，搜证，看全部环节');
+  expect(at('nav-phase')!.getAttribute('aria-label')).toBe('和电脑断开了，正在重连，搜证，看全部环节');
   await click('nav-phase');
   expect(calls.phase).toHaveBeenCalledTimes(1);
   await click('nav-reconnect');

@@ -82,7 +82,7 @@ export function Frame({ tools, hideNav = false, hideChrome = false, fit = false,
       onSeat={p.onSeat}
       mic={p.mic}
       now={{ text: p.phase?.name ?? '等待开局', time: p.time, onPress: p.onPhase }}
-      offline={p.network === 'offline' ? { text: '和电脑断开了', onReconnect: p.onReconnect, onChangePc: p.onChangePc }
+      offline={p.network === 'offline' ? { text: '和电脑断开了，正在重连', onReconnect: p.onReconnect, onChangePc: p.onChangePc }
         : p.network === 'reconnecting' ? { text: '正在重连' } : p.network === 'back' ? { text: '重新连上了' } : null}
       // 说只有一页，说给谁在输入条左边换
       subs={tab === 'say' ? undefined : subsOf(tab).map(x => ({ ...x, fresh: (p.fresh as readonly string[]).includes(x.key) }))}

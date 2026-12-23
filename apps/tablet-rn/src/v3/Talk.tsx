@@ -297,9 +297,9 @@ function Now({ look, onGroup, groupName, playback, onTogglePlayback, onStopPlayb
       {section === 'talk' && next && !hostBusy && playback === 'idle' && (
         <View testID="chat-proposal-status" accessibilityLiveRegion="polite" style={{ marginTop: 26 }}>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }}>
-            <T song size={w < 600 ? 22 : 28}>{isAdmin ? '可以进' : `等${next.adminName || '管理员'}带大家进`}</T>
-            <Mark size={w < 600 ? 22 : 28}>{next.phaseName}</Mark>
-            {isAdmin && <T song size={w < 600 ? 22 : 28}>吗？</T>}
+            <T song size={w < 600 ? 26 : 36}>{isAdmin ? '可以进' : `等${next.adminName || '管理员'}带大家进`}</T>
+            <Mark size={w < 600 ? 26 : 36}>{next.phaseName}</Mark>
+            {isAdmin && <T song size={w < 600 ? 26 : 36}>吗？</T>}
           </View>
           <View style={[styles.lines, { marginTop: isAdmin ? 18 : 4 }]}>
             {isAdmin && <Hold key={next.scope} testID="proposal-confirm-btn" hint="按住进入" label={next.phaseName} holdMs={next.holdMs} disabled={next.disabled} onDone={next.onConfirm} />}

@@ -53,7 +53,7 @@ export const PR_PAGE_FILE_RULES = Object.freeze([
   { pattern: /^apps\/pc-ui\/src\/P5Settings\./, pages: ['pc/settings', 'pc/voice'] },
   { pattern: /^apps\/pc-ui\/e2e\/library-bookshelf\.spec\.ts$/, pages: ['pc/library'] },
   { pattern: /^apps\/pc-ui\/e2e\/detail-signed-drafts\.spec\.ts$/, pages: ['pc/detail'] },
-  { pattern: /^apps\/pc-ui\/e2e\/host-chat-viewport\.spec\.ts$/, pages: ['pc/host'] },
+  { pattern: /^apps\/pc-ui\/e2e\/production-controls\.spec\.ts$/, pages: ['pc/host'] },
 
   // 平板端（RN）页面
   { pattern: /^apps\/tablet-rn\/src\/(screens\/ConnectScreen|v3\/Connect)\./, pages: ['rn/connect'] },

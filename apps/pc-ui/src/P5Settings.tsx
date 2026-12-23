@@ -515,7 +515,7 @@ export function P5Settings({
     aside={section === 'tablet' && onOpenQr ? <button type="button" className="bt q" onClick={onOpenQr}>{devices.length ? '再连一台' : '连一台'}</button>
       : section === 'diagnostics' ? <button type="button" className={measured ? 'bt q' : 'bt'} data-testid="diagnostics-rerun" disabled={activeChecking} onClick={() => void runDiagnostics()}>{activeChecking ? '检查中' : measured ? '重新检查' : '全部检查'}</button> : undefined}
     sheet={modelOpen && <ModelSheet models={models} current={picked} loading={setup.discovering} refreshing={setup.busy || setup.discovering || isPending('settings.refresh-models')}
-      effort={{ options: (Object.keys(LEVELS) as Effort[]).map(id => ({ id, label: LEVELS[id], disabled: !onSelectEffort || (id !== 'default' && !currentModel?.supportedReasoningEfforts?.includes(id)) })), value: effort ?? 'default', onPick: id => onSelectEffort?.(id as Effort) }}
+      effort={{ options: (Object.keys(LEVELS) as Effort[]).filter(id => id === 'default' || currentModel?.supportedReasoningEfforts?.includes(id)).map(id => ({ id, label: LEVELS[id], disabled: !onSelectEffort })), value: effort ?? 'default', onPick: id => onSelectEffort?.(id as Effort) }}
       onRefresh={once('settings.refresh-models').onClick} onPick={id => { commitImmediate('modelId', id); setModelOpen(false) }} onClose={() => setModelOpen(false)} />}>
     {section === 'preset' && <ExperiencePanel setup={setup} run={run} />}
 

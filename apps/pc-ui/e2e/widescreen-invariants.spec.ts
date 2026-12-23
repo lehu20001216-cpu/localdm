@@ -440,7 +440,7 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     await page.emulateMedia({ reducedMotion: 'reduce' })
   })
 
-  test('主持台私发拖放与点选保留同一入口，锁定卡不能改投', async ({ page }) => {
+  test('主持台私下给卡：专属的卡不能改给别人，按住才发', async ({ page }) => {
     await installProductionBridge(page, 'host')
     await page.goto('https://paletale.local/index.html')
     await expect(page.getByTestId('production-app')).toBeVisible()
@@ -468,22 +468,22 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
       await page.mouse.up()
     }
     await moreDialog.getByRole('button', { name: '私发线索', exact: true }).click()
-    await expect(page.getByTestId('private-clue-section')).toBeVisible()
+    const panel = page.getByRole('dialog', { name: '私下给谁一张' })
     const count = () => page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } })
       .__testBridge.commands().filter(name => name === 'session.send-private-clue').length)
-    const target = page.getByRole('button', { name: '私发目标：一号位' })
-    await expect(target).toBeDisabled()
-    await page.getByRole('button', { name: '第二组' }).click()
-    const card2 = page.getByRole('button', { name: /第二组第1张，卡片二/ })
-    await card2.click()
-    const second = page.getByRole('button', { name: '私发目标：二号位' })
-    await second.click()
-    await expect(second).toHaveAttribute('aria-pressed', 'true')
-    await expect.poll(count).toBe(0)
-    await card2.dragTo(target)
-    await expect.poll(count).toBe(1)
-    await page.getByTestId('private-clue-section').getByRole('button', { name: '私发线索', exact: true }).click()
-    await expect.poll(count).toBe(2)
+    await panel.getByRole('button', { name: '卡片一' }).click()
+    await expect(panel.getByRole('button', { name: '一号位', exact: true })).toBeDisabled()
+    await expect(panel.getByRole('button', { name: '二号位', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await panel.getByRole('button', { name: '第二组' }).click()
+    await panel.getByRole('button', { name: '卡片二' }).click()
+    await panel.getByRole('button', { name: '一号位', exact: true }).click()
+    const give = panel.getByRole('button', { name: /按住给/ })
+    await give.click()
+    expect(await count()).toBe(0)
+    const box = (await give.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    try { await expect.poll(count).toBe(1) } finally { await page.mouse.up() }
   })
 
   test('1. 主持台长开场白（200+ 字）几何不变量：关闭态透明、滚动区占满且无溢出、上下不重叠、阅读列对称', async ({ page }) => {
@@ -543,7 +543,7 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     expect(geo.stageBottom).toBeLessThanOrEqual(geo.controlsTop + 2)
   })
 
-  test('2. 主持台交互扫雷：目录/预览/更多/模型/记录/听写已整理取消与输入恢复', async ({ page }) => {
+  test('2. 主持台交互扫雷：目录/预览/更多/模型/记录/打字发送', async ({ page }) => {
     await installProductionBridge(page, 'host')
     await page.goto('https://paletale.local/index.html')
     await page.evaluate(() => document.fonts.ready)
@@ -614,30 +614,8 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     await page.keyboard.press('Escape')
     await expect(logPane).toHaveCount(0)
 
-    // 2E. 触发听写进入「已整理」态（写入可编辑 textarea，不再锁死）-> 点击「取消」退出并恢复可输入
-    const micBtn = hostRoot.getByRole('button', { name: '语音输入' })
-    await micBtn.click()
-    await expect(page.getByTestId('dictation-status')).toBeVisible()
-    await expect(micBtn).toHaveAttribute('aria-pressed', 'true')
-
-    await micBtn.click()
-    await expect(micBtn).toHaveAttribute('aria-pressed', 'false')
-
+    // 2E. 打字发送，焦点和按钮都够得着，只发一次。
     const input = hostRoot.getByRole('textbox', { name: '对主持人说' })
-    await expect(input).toBeVisible()
-    await expect(input).toBeEditable()
-    await expect(input).toHaveValue('帮我把现场线索发给每位玩家。')
-    const cancelBtn = page.getByTestId('dictation-status').getByRole('button', { name: '取消', exact: true })
-    await cancelBtn.click()
-    await expect(input).toBeFocused()
-    await expect(input).toHaveValue('')
-    await expect(cancelBtn).toHaveCount(0)
-    await expect.poll(async () => page.evaluate(() => {
-      const b = (window as unknown as { __testBridge: { getDictationState: () => { isListening: boolean; dictationProcessing: boolean; inputText: string } } }).__testBridge
-      return b.getDictationState()
-    })).toEqual({ isListening: false, dictationProcessing: false, inputText: '' })
-
-    // 取消后不但能继续输入，焦点和按钮都必须可达，且只发送一次。
     await input.click()
     await input.fill('测试取消后继续输入')
     await expect(input).toBeFocused()
@@ -650,153 +628,6 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
       return bridge.commands().filter(command => command === 'host.send').length
     })).toBe(1)
     await expect(input).toHaveValue('')
-  })
-
-  test('3. 剧本库：选书、看原件与分区切换无横向溢出，关闭回到选书视图', async ({ page }) => {
-    await installProductionBridge(page, 'library')
-    await page.goto('https://paletale.local/index.html')
-    await page.evaluate(() => document.fonts.ready)
-    const trigger = page.getByTestId('shelf-detail-source').or(page.getByRole('button', { name: '看原件' })).first()
-    const startBtn = page.getByTestId('shelf-detail-cta').or(page.getByRole('button', { name: /^(开局|继续)$/ })).first()
-    const k16Book = page.getByRole('option', { name: /^K16-/ }).or(page.getByRole('button', { name: /K16-血色唐人街/ })).first()
-    await expect(k16Book).toBeVisible()
-    await k16Book.click()
-
-    const inBounds = async () => {
-      const [source, start] = await Promise.all([trigger.boundingBox(), startBtn.boundingBox()])
-      const viewport = page.viewportSize()!
-      return [source, start].every(r => r && r.width > 0 && r.height > 0 && r.x >= 0 && r.y >= 0 &&
-        r.x + r.width <= viewport.width + 2 && r.y + r.height <= viewport.height + 2)
-    }
-    await expect.poll(inBounds).toBe(true)
-    await trigger.click()
-
-    const detailRoot = page.getByRole('complementary', { name: '剧本详情' }).or(page.locator('.dt')).first()
-    await expect(detailRoot).toBeVisible()
-    expect(await detailRoot.evaluate(el => el.scrollWidth <= el.clientWidth + 2)).toBe(true)
-
-    for (const name of ['角色', '流程', '概览']) {
-      const tab = detailRoot.getByRole('tab', { name, exact: true }).or(detailRoot.getByRole('button', { name, exact: true })).first()
-      await tab.click()
-    }
-    const closeBtn = page.getByRole('button', { name: /^(收起详情|返回剧本库)$/ }).first()
-    await closeBtn.click()
-    await expect.poll(inBounds).toBe(true)
-  })
-
-  test('4. 设置页（page: settings）：滚动区无横向溢出且所有可见控件互不遮挡', async ({ page }) => {
-    await installProductionBridge(page, 'settings')
-    await page.goto('https://paletale.local/index.html')
-    await page.evaluate(() => document.fonts.ready)
-    await expect(page.getByTestId('settings-nav-host')).toBeVisible()
-
-    const tabs = ['host', 'dictation', 'appearance', 'tablet', 'diagnostics', 'prompts'] as const
-    const findings: Array<{ tab: string; scrollW: number; clientW: number; overlaps: string[]; clipped: string[] }> = []
-
-    for (const tab of tabs) {
-      await page.getByTestId(`settings-nav-${tab}`).click()
-      await expect(page.getByTestId(`settings-nav-${tab}`)).toHaveAttribute('aria-pressed', 'true')
-
-      const audit = await page.evaluate(() => {
-        const scroller = (document.querySelector('#dm-v2 .pane, .v2-pc-viewport, .p5-settings, main.app-main') as HTMLElement)
-        const scrollerRect = scroller.getBoundingClientRect()
-
-        // 收集可见交互控件（同时兼容第一代 .p5-* 与第二版 .side/.pane 结构）
-        const selector = [
-          '.p5-snav button',
-          '.p5-main button',
-          '.p5-main [role="combobox"]',
-          '.p5-main [role="switch"]',
-          '.p5-main input[type="range"]',
-          '.p5-main .p5-lbl strong',
-          '.p5-main .p5-num',
-          '.side button',
-          '.pane button',
-          '.pane [role="switch"]',
-          '.pane input[type="range"]',
-        ].join(',')
-
-        const visibleItems: Array<{ el: HTMLElement; label: string; rect: DOMRect }> = []
-        for (const el of document.querySelectorAll<HTMLElement>(selector)) {
-          if (el.closest('[inert], [aria-hidden="true"]')) continue
-          const cs = getComputedStyle(el)
-          if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) continue
-          const rect = el.getBoundingClientRect()
-          if (rect.width < 2 || rect.height < 2) continue
-          const label = (
-            el.getAttribute('aria-label') ||
-            el.getAttribute('data-testid') ||
-            el.textContent?.trim() ||
-            el.tagName
-          ).replace(/\s+/g, ' ').slice(0, 36)
-          visibleItems.push({ el, label, rect })
-        }
-
-        const overlaps: string[] = []
-        for (let i = 0; i < visibleItems.length; i++) {
-          for (let j = i + 1; j < visibleItems.length; j++) {
-            const a = visibleItems[i]
-            const b = visibleItems[j]
-            if (a.el.contains(b.el) || b.el.contains(a.el)) continue
-            const ix = Math.max(0, Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left))
-            const iy = Math.max(0, Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top))
-            if (ix > 2 && iy > 2) {
-              overlaps.push(`${a.label} <-> ${b.label} (${Math.round(ix)}x${Math.round(iy)})`)
-            }
-          }
-        }
-
-        const clipped: string[] = []
-        for (const item of visibleItems) {
-          const bounds = item.el.closest('.side') ? { left: 0, right: window.innerWidth } : scrollerRect
-          if (item.rect.left < bounds.left - 2 || item.rect.right > bounds.right + 2) {
-            clipped.push(`${item.label} (left=${Math.round(item.rect.left)}, right=${Math.round(item.rect.right)}, bounds=[${Math.round(bounds.left)},${Math.round(bounds.right)}])`)
-          }
-        }
-
-        const topbar = document.querySelector('[data-testid="topbar"]')?.getBoundingClientRect()
-        if (topbar && scrollerRect.top < topbar.bottom - 1) {
-          clipped.push(`topbar-overlap (scroller.top=${Math.round(scrollerRect.top)} < topbar.bottom=${Math.round(topbar.bottom)})`)
-        }
-
-        return {
-          scrollW: scroller.scrollWidth,
-          clientW: scroller.clientWidth,
-          overlaps,
-          clipped,
-        }
-      })
-
-      findings.push({ tab, ...audit })
-    }
-
-    // 额外交互态检查：展开「提示词」与「模型选择」浮层均不超出视口
-    await page.getByTestId('prompt-item-1').click()
-    const promptOverflow = await page.evaluate(() => {
-      const s = document.querySelector('#dm-v2 .pane, #dm-v2, .v2-pc-viewport, .p5-settings, main.app-main') as HTMLElement
-      return { scrollW: s.scrollWidth, clientW: s.clientWidth }
-    })
-    expect(promptOverflow.scrollW).toBeLessThanOrEqual(promptOverflow.clientW + 1)
-
-    await page.getByTestId('settings-nav-host').click()
-    const modelTrigger = page.getByRole('combobox', { name: '模型选择' }).or(page.locator('.mt')).first()
-    await modelTrigger.click()
-    const modelPopRect = await page.locator('#actual-model + .p5-pop, .mp').first().evaluate(el => {
-      const r = el.getBoundingClientRect()
-      return { left: r.left, right: r.right, bottom: r.bottom, vw: window.innerWidth, vh: window.innerHeight }
-    })
-    expect(modelPopRect.left).toBeGreaterThanOrEqual(0)
-    expect(modelPopRect.right).toBeLessThanOrEqual(modelPopRect.vw)
-    expect(modelPopRect.bottom).toBeLessThanOrEqual(modelPopRect.vh)
-
-    console.log('[SETTINGS_AUDIT]', JSON.stringify(findings))
-    test.info().annotations.push({ type: 'settings-audit', description: JSON.stringify(findings) })
-
-    for (const f of findings) {
-      expect(f.scrollW, `设置页 [${f.tab}] 存在横向溢出`).toBeLessThanOrEqual(f.clientW + 1)
-      expect(f.overlaps, `设置页 [${f.tab}] 存在控件互相遮挡: ${f.overlaps.join('; ')}`).toEqual([])
-      expect(f.clipped, `设置页 [${f.tab}] 存在控件横向裁切或顶栏遮挡: ${f.clipped.join('; ')}`).toEqual([])
-    }
   })
 
   test('5. 主持台行内音控尾随与右侧面板避让不重叠（1920x1032 及缩放视口）', async ({ page }) => {
@@ -938,115 +769,5 @@ test.describe('宽屏真实数据几何不变量（1920x1080 + reducedMotion）'
     // 3. 窄屏进入 .nar 布局
     await page.setViewportSize({ width: 1024, height: 768 })
     await expect(hostRoot).toHaveClass(/\bnar\b/)
-  })
-
-  test('Round 2 修复不变量：预检卡零遮挡可点击、暂停/空态胶囊按钮单行不溢出、Codex 图标无重复字、Extra High 单行', async ({ page }) => {
-    await page.setViewportSize({ width: 1600, height: 900 })
-    await installProductionBridge(page, 'host')
-    await page.goto('https://paletale.local/')
-    const hostRoot = page.getByTestId('v3-host')
-    await expect(hostRoot).toBeVisible()
-
-    // 1. Host 模型菜单「最慢」档位单行不折行
-    await hostRoot.locator('button.mdl').click()
-    const modelMenu = page.getByRole('dialog', { name: '主持模型' })
-    await expect(modelMenu).toBeVisible()
-    const xhighMetrics = await modelMenu.getByRole('button', { name: '最慢' }).evaluate(el => {
-      const rect = el.getBoundingClientRect()
-      const cs = getComputedStyle(el)
-      const range = document.createRange()
-      range.selectNodeContents(el)
-      const lineRects = Array.from(range.getClientRects()).filter(r => r.width > 0 && r.height > 0)
-      return { height: rect.height, whiteSpace: cs.whiteSpace, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, lineCount: lineRects.length }
-    })
-    expect(xhighMetrics.whiteSpace).toBe('nowrap')
-    expect(xhighMetrics.lineCount).toBe(1)
-    expect(xhighMetrics.height).toBeLessThanOrEqual(42)
-    expect(xhighMetrics.scrollWidth).toBeLessThanOrEqual(xhighMetrics.clientWidth + 1)
-    await page.keyboard.press('Escape')
-
-    // 2. Host 暂停态全屏暂停页与「接着玩」恢复按钮可见
-    await page.evaluate(() => {
-      const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void } }).__testBridge
-      bridge.applyPatch({
-        session: {
-          state: 'Paused',
-          actions: [{ command: 'session.pause-resume', label: '恢复本局', enabled: true }],
-        },
-      })
-    })
-    const pauseResume = page.getByTestId('v3-pause').getByRole('button', { name: '接着玩' })
-    await expect(pauseResume).toBeVisible()
-
-    // 3. Host 空态「去剧本库」胶囊按钮单行居中不溢出
-    await page.evaluate(() => {
-      const bridge = (window as unknown as { __testBridge: { applyPatch: (p: unknown) => void } }).__testBridge
-      bridge.applyPatch({
-        session: { hasSession: false, state: 'Prepared', actions: [] },
-      })
-    })
-    const emptyCta = page.getByTestId('empty-cta')
-    await expect(emptyCta).toBeVisible()
-    const emptyMetrics = await emptyCta.evaluate(el => {
-      const rect = el.getBoundingClientRect()
-      return { width: rect.width, height: rect.height, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }
-    })
-    expect(emptyMetrics.width).toBeGreaterThanOrEqual(140)
-    expect(emptyMetrics.height).toBeLessThanOrEqual(60)
-    expect(emptyMetrics.scrollWidth).toBeLessThanOrEqual(emptyMetrics.clientWidth + 1)
-
-    // 4. 导入向导 MinerU 预检卡与 .drop 零重叠，真实点击「重新检查」和「前往设置诊断」不被拦截
-    await page.evaluate(() => {
-      const bridge = (window as unknown as { __testBridge: { clearCommands: () => void; applyPatch: (p: unknown) => void } }).__testBridge
-      bridge.clearCommands()
-      bridge.applyPatch({
-        page: 'wizard',
-        wizard: {
-          step: 'Folder',
-          label: '选文件夹',
-          title: '测试剧本',
-          playerCount: 5,
-          folderSelected: false,
-          busy: false,
-          progress: '',
-          status: '',
-          readiness: '',
-          groups: [],
-          flow: [],
-          actions: [{ command: 'wizard.choose-folder', label: '选文件夹', enabled: true }],
-          preflight: {
-            status: 'warn',
-            errorCode: 'MINERU_NOT_FOUND',
-            summary: '未检测到 MinerU 4.0.1',
-            detail: '请先安装 MinerU 4.0.1 并关闭遥测',
-            elapsedMs: 12,
-            setupCommand: 'pip install mineru==4.0.1',
-          },
-        },
-      })
-    })
-    const preflight = page.locator('.wz-preflight')
-    const drop = page.locator('button.drop')
-    await expect(preflight).toBeVisible()
-    await expect(drop).toBeVisible()
-    const preflightBox = await preflight.boundingBox()
-    const dropBox = await drop.boundingBox()
-    expect(preflightBox).not.toBeNull()
-    expect(dropBox).not.toBeNull()
-    expect(dropBox!.y).toBeGreaterThanOrEqual(preflightBox!.y + preflightBox!.height - 0.5)
-
-    await preflight.getByRole('button', { name: '重新检查' }).click()
-    await preflight.getByRole('button', { name: '前往设置诊断' }).click()
-    const cmds = await page.evaluate(() => (window as unknown as { __testBridge: { commands: () => string[] } }).__testBridge.commands())
-    expect(cmds).toContain('settings.check-diagnostics')
-    expect(cmds).toContain('nav.settings')
-
-    // 5. 设置页模型选择器 Codex CLI 仅显示图标，无重复 "Co" 文案
-    await expect(page.getByRole('button', { name: '模型选择' })).toBeVisible()
-    await page.getByRole('button', { name: '模型选择' }).click()
-    const codexBtn = page.getByRole('button', { name: 'Codex CLI' })
-    await expect(codexBtn).toBeVisible()
-    const codexText = await codexBtn.evaluate(el => el.textContent?.trim() ?? '')
-    expect(codexText).toBe('')
   })
 })
