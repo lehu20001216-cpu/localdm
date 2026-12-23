@@ -66,11 +66,16 @@ public sealed class TabletStageUnsealTests
         var state = new TabletSpikeState(new MultiStageTabletContent());
         Assert.True(state.TryClaim("dev-1", "role-a"));
 
+        // 电脑读本计时屏看的是真正翻开的页数，不是停读边界
+        Assert.Equal((0, 3, 6), state.GetReadingProgress("role-a"));
+
         // 1. 一键拆封第 1 阶段（1..3 页）
         var batch1 = await state.CommitStageUnsealAsync("dev-1", "role-a", requestedTargetPage: null, _ => Task.FromResult(true), ct);
         Assert.Equal(TabletSpikeState.RoleBookPageCommitResult.Committed, batch1.Result);
         Assert.Equal(3, batch1.OpenedPages);
         Assert.Equal(3, batch1.AllowedMaxPage);
+
+        Assert.Equal((3, 3, 6), state.GetReadingProgress("role-a"));
 
         // 2. 12-19 用户定：再点一键拆封直接拆到下一个停读点（第 2 阶段，至第 5 页），不用等放行
         var batch2 = await state.CommitStageUnsealAsync("dev-1", "role-a", requestedTargetPage: null, _ => Task.FromResult(true), ct);

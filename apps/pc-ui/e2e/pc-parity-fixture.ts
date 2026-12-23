@@ -111,8 +111,8 @@ export function installPcParityFixture({ sourceDataUrl, qrCodeDataUrl }: PcParit
         ] as HostMessage[],
         actions: [
           { command: 'host.request-hint', label: '要一条提示', enabled: true },
-          { command: 'host.confirm-correction', label: '确认更正', enabled: true },
-          { command: 'host.dismiss-correction', label: '取消更正', enabled: true }
+          { command: 'host.confirm-correction', label: '就这么办', enabled: true },
+          { command: 'host.dismiss-correction', label: '不用', enabled: true }
         ],
         dictationPartial: '',
         dictationLevel: 0,

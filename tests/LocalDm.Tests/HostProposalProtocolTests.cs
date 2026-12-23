@@ -157,6 +157,24 @@ public sealed class HostProposalProtocolTests
         Assert.NotEqual(revision, host.Session.Revision);
     }
 
+    [Theory]
+    [InlineData("bgm", "Cruel Night")]
+    [InlineData("spoiler", "这一环的音频")]
+    public async Task Audio_proposal_shows_a_readable_name_and_never_the_cue_id(string kind, string shown)
+    {
+        using var fixture = await CreateHostAsync();
+        var host = fixture.Host;
+        var package = SyntheticPackage.Create();
+        var phase = package.Phases[0] with { AudioCues = [new PhaseAudioCue("cue-x-1", kind, "audio/01-Cruel Night.mp3")] };
+        await host.LoadPackageAsync(package with { Phases = [phase, .. package.Phases.Skip(1)] });
+        await ExecuteAndWaitAsync(host, GameCommandType.Start);
+
+        fixture.Gateway.NextReply = "放一段音乐。\n〔提议：播音频|id=cue-x-1〕";
+        await SendAndWaitAsync(host, "可以放音乐了");
+
+        Assert.Equal($"DM 提议：播放「{shown}」。", host.PendingCorrectionText);
+    }
+
     [Fact]
     public async Task Advance_proposal_stays_confirmable_when_required_checkpoint_is_unsolved()
     {

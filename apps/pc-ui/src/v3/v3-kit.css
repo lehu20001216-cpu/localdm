@@ -129,6 +129,8 @@
 .v3 .read .big.end{font-size:168px;font-weight:600;line-height:1.5;letter-spacing:0;color:var(--mark)}
 .v3 .read [data-last],.v3 .clk2 [data-last]{color:var(--mark)}
 .v3 .read [data-off]{opacity:.42}
+.v3 .read .said{margin-top:26px;font-size:22px;line-height:1.75;color:var(--fg2);max-height:clamp(77px,calc(100vh - 660px),310px);overflow:auto;scrollbar-width:none;overflow-wrap:anywhere;user-select:text}
+.v3.nar .read .said{margin-top:14px;font-size:18px;max-height:64px}
 .v3 .clk1{gap:26px;flex-wrap:wrap}
 .v3 .clk1 .tx{font-size:17px}
 .v3 .clk2{gap:26px;margin-top:34px}

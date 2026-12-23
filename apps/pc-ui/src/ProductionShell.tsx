@@ -1720,10 +1720,15 @@ function ProductionHost({
       },
     }
 
+    // 角色本整局都有页数，所以只有读本环节才让出主画面给大钟；主持人正说话或在想时先看他的话。
+    // shortcut: 剧本包没存环节类别，按标题认；现有实本全认得出，遇到认不出的再把类别存进包里
+    const isReadingPhase = /阅|读本|读剧本/.test(session.phaseTitle || currentPhase?.title || '')
     const hasReadingProgress = seats.some(seat => seat.joined && ('totalPages' in seat ? (seat.totalPages ?? 0) : 0) > 0)
-    const hostReading: ReadingProps | undefined = hasReadingProgress ? {
+    const hostReading: ReadingProps | undefined = isReadingPhase && hasReadingProgress && !host.isGenerating && !host.isSpeaking ? {
       title: phaseDisplayTitle(session.phaseTitle || currentPhase?.title || '阅读剧本'),
       clock: clockProps,
+      // 自动朗读关了或没念成时，回话只剩文字，不能跟着大画面一起消失
+      said: latestNarrationMsg && latestNarrationMsg.phaseTitle === session.phaseTitle && /Ready|Failed/.test(latestNarrationMsg.speechState) ? latestNarrationMsg.text.trim() : undefined,
       readers: liveSeatEntries.map<Reader>(entry => {
         const seat = entry.seat
         const page = seat && 'readPage' in seat ? (seat.readPage ?? null) : null

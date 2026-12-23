@@ -1121,6 +1121,7 @@ public static partial class TabletWebHost
                     async target => source is not IEpistemicLedgerWriter ledgerWriter
                         || await ledgerWriter.SetRoleBookPageProgressAsync(liveId, role.RoleId, target, CancellationToken.None),
                     context.RequestAborted);
+                if (result == TabletSpikeState.RoleBookPageCommitResult.Committed) TabletSessions.RaiseChanged(); // 电脑读本计时屏的进度条跟着走
 
                 return result switch
                 {
@@ -1225,6 +1226,7 @@ public static partial class TabletWebHost
                 var liveId = await InvokeWithAuthoritativeSessionAsync(source, id => id, context.RequestAborted);
                 var (result, openedPages, allowedMaxPage) = await state.CommitReviewedRoundAsync(
                     key, identity, liveId, roundId, request.Binding, source as IEpistemicLedgerWriter, context.RequestAborted);
+                if (result == TabletSpikeState.RoleBookPageCommitResult.Committed) TabletSessions.RaiseChanged(); // 电脑读本计时屏的进度条跟着走
                 return result switch
                 {
                     TabletSpikeState.RoleBookPageCommitResult.Committed => Results.Json(new { opened = true, openedPages }),
@@ -1291,6 +1293,7 @@ public static partial class TabletWebHost
                         async () => source is not IEpistemicLedgerWriter ledgerWriter
                             || await ledgerWriter.SetRoleBookPageProgressAsync(liveId, role.RoleId, page, CancellationToken.None),
                         context.RequestAborted);
+                    if (commitResult == TabletSpikeState.RoleBookPageCommitResult.Committed) TabletSessions.RaiseChanged(); // 电脑读本计时屏的进度条跟着走
 
                     return commitResult switch
                     {
