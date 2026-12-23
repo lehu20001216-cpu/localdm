@@ -44,7 +44,7 @@
 | #22 | `11-16 15:41` (`claude:2eba8eec`) | 主持人台词包含 `**` 星号被语音念出来，影响听感 | 已实现 | `src/LocalDm.Core/Text/MarkdownText.cs`（`ParseSpans(..., spoken: true)`） | 无 |
 | #23 | `11-16 15:41` (`claude:2eba8eec`) | 角色本实时编辑做笔记（Notability 风格：高亮、画线、橡皮擦） | 部分实现 | `PenToolbar.tsx`、`StylusInkOverlay.tsx`、`PencilKitBridge` | V2 缺按住变直线与双指撤销（见 #90、#98） |
 | #24 | `11-16 15:41` (`claude:2eba8eec`) | 线索卡翻看关闭后自动翻回背面，分不清哪些已翻开 | 已实现 | `apps/tablet-rn/src/data/appState.ts`（`CardInspectedByRole`） | 无 |
-| #25 | `11-16 15:41` (`claude:2eba8eec`) | 开局设管理员、可选择不带角色名代全体对话、平板直接控制流程推进 | 已实现 | `PhaseDrawer.tsx`、`TabletAdministrationBridge.cs` | 12-13 拍板：需在 PC 先授权管理员 |
+| #25 | `11-16 15:41` (`claude:2eba8eec`) | 开局设管理员、可选择不带角色名代全体对话、平板直接控制流程推进 | 已实现 | `v3/Phase.tsx`、`TabletAdministrationBridge.cs` | 12-13 拍板：需在 PC 先授权管理员 |
 | #26 | `11-16 15:41` (`claude:2eba8eec`) | 需要每个角色指认凶手的投票按钮 | 已被新决定取代 | V2 页面已移除投票入口 | **12-13 用户取消**：线下直接口头/手指投票 |
 | #27 | `11-16 15:41` (`claude:2eba8eec`) | 区分「组织者手册」和「真相复盘」按钮 | 已实现 | `ReaderView.tsx`（`hasTruth` / `manualTab`） | 无 |
 | #28 | `11-16 15:41` (`claude:2eba8eec`) | 线索横屏无法点开放大；《盛京公寓》放大后无法拖动 | 已实现 | `apps/tablet-rn/src/v2/ClueZoom.tsx` | 无 |
@@ -103,7 +103,7 @@
 | #67 | `12-02 17:07` (`antigravity_3:c225d9e7`) | 淘汰旧 Windows/微软音色，升级年轻向 DM 真人音色与克隆「胡磊」音色 | 部分实现 | 百炼 CosyVoice 克隆已通；本地免费替换见 #106 | 端到端语音延迟仍待压低 |
 | #68 | `12-02 22:54` (`antigravity_3:cde5bbfa`) | 《请将我深埋》剧情详览无内容；离线下载中途只报「和电脑断开了」不报原因 | 已实现 | `TabletWebHost.cs`、网络诊断与断线提示逻辑 | 无 |
 | #69 | `12-02 22:56` (`antigravity_3:cde5bbfa`) | 线索缺背面占位图；线索分组名乱（`2.线索/上 15/人物线索6`） | 已实现 | `ClueGroupOrganizer.cs`（PR #107 清洗重排）、`ClueCard.tsx` | 无 |
-| #70 | `12-02 23:11` (`antigravity_3:cde5bbfa`) | 进度/控场弹窗上方横条无法像笔记那样滑动关闭 | 已实现 | `apps/tablet-rn/src/v2-pages/PhaseDrawer.tsx`（`Gesture.Pan()`） | 无 |
+| #70 | `12-02 23:11` (`antigravity_3:cde5bbfa`) | 进度/控场弹窗上方横条无法像笔记那样滑动关闭 | 已实现 | `apps/tablet-rn/src/v3/kit.tsx`（`Panel` 往右滑收起） | 无 |
 | #71 | `12-03 20:08` (`antigravity:997cce45`) | 主持请求输入 Token 激增至 25 万 | 已实现 | 分阶段上下文裁剪 | 无 |
 
 ---
@@ -136,7 +136,7 @@
 | #86 | `12-12 11:28` (`claudeAgent:b364a037`) | 公屏 `@主持人` 仍认成单人私聊；私聊发送后等半天才发出去 | 已实现 | `TabletMentions.cs`、T3 | 无 |
 | #87 | `12-12 11:30` (`claudeAgent:b364a037`) | 设置/分类弹窗打开后透明度太高看不清 | 已实现 | `docs/INVARIANTS.md`（V4） | 无 |
 | #88 | `12-12 12:04` (`claudeAgent:b364a037`) | 导出 PDF 不知道下载到哪且每次进 Expo 都重复下载剧本 | 已实现 | `PdfExportModal.tsx`、`DownloadView.tsx` | 无 |
-| #89 | `12-12 15:05` (`claudeAgent:b364a037`) | 对话与私聊加自定义头像（相册/内置）功能 | 已实现 | `AvatarPickerModal.tsx` | 无 |
+| #89 | `12-12 15:05` (`claudeAgent:b364a037`) | 对话与私聊加自定义头像（相册/内置）功能 | 已实现 | `v3/Faces.tsx` | 无 |
 | #90 | `12-12 16:37` (`claudeAgent:b364a037`) | PC 圆桌入座未显示《年轮》角色头像 | 已实现 | `ReviewedArtwork.cs` | 无 |
 | #91 | `12-12 19:49` (`claudeAgent:b364a037`) | 点线索卡闪退（`UIViewController __supportedInterfaceOrientations`） | 已实现 | `apps/tablet-rn/src/utils/modalOrientations.ts`（12-13 已确认修复） | 全量弹窗横竖屏旋转复核 |
 | #92 | `12-13 00:08` (`9e4a0fe1` #1) | 双指撤销没了 | 已实现（代码层） | V2 `PenToolbar.tsx`（`InkCanvasOverlay`）与 `ReaderView.tsx` 已接回双指撤销/三指重做（`maxDistance: 8`、`maxDuration: 250ms`），苹果笔落笔屏蔽误触 | 真机实测普通页/全屏页双指撤销、三指重做与苹果笔落笔防误触 |

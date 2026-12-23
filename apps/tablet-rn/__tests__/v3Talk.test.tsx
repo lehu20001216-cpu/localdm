@@ -31,7 +31,7 @@ jest.mock('../src/v2/FadeMask', () => ({ FadeMask: ({ children }: any) => childr
 jest.mock('../src/v2/Frame', () => ({ Frame: (p: any) => mockEl('div', { 'data-testid': 'frame', 'data-hide': String(!!p.hideNav) }, p.tools, p.children, p.overlay) }));
 jest.mock('../src/v2/kit', () => ({ Capsule: ({ children }: any) => mockEl('div', {}, children), ScreenHeading: ({ children }: any) => mockEl('h1', {}, children), useLiveAnnouncement: () => ({ announce: mockSay, LiveRegion: null }),
   V2TextInput: (p: any) => { mockSeen[p.testID] = p; return mockEl('input', { 'data-testid': p.testID, value: p.value, placeholder: p.placeholder, disabled: p.editable === false, readOnly: true }); } }));
-jest.mock('../src/v2-pages/AvatarPickerModal', () => ({ AvatarPickerModal: () => null }));
+jest.mock('../src/v3/Faces', () => ({ Faces: () => null }));
 jest.mock('../src/v2-pages/kitExtra', () => ({ WaveBars: () => null, ChatAvatarThumb: () => null }));
 jest.mock('../src/v2-pages/icons', () => ({ ...jest.requireActual('../../hostModelName'), ModelLogo: () => null, inferModelVendor: () => 'gpt', formatModelName: (x: string) => x }));
 jest.mock('../src/v3/ClueFace', () => ({ COVER: '', ClueFace: () => null, ClueThumb: ({ clue, onOpen, onPeek }: any) => mockEl('button', { 'data-testid': `thumb-${clue.id}`, onClick: () => onOpen(clue, null), onContextMenu: () => onPeek?.(clue, null) }) }));

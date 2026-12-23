@@ -130,6 +130,7 @@ jest.mock('../src/components/androidSystemUi', () => ({ useAndroidBack: () => {}
 jest.mock('../src/components/AmbientBackdrop', () => ({ AmbientBackdrop: () => null }));
 jest.mock('../src/data/fakeAssets', () => ({ resolveImageSource: () => null }));
 jest.mock('../src/data/pageImages', () => ({
+  seatArtImageSource: () => null,
   cardImageSource: () => ({ uri: null }),
   pageImageSource: () => ({ uri: null }),
 }));
@@ -275,7 +276,7 @@ test.each([true, false])('桌面对局顶栏仅对管理员显示设备按钮并
       await act(async () => {
         adminBtn.click();
       });
-      expect(container.textContent).toContain('平板 B');
+      expect(container.textContent).toContain('顾言');
       expect(container.textContent).not.toContain('设为管理员');
     }
   } finally {

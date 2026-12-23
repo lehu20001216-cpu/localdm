@@ -5,9 +5,10 @@ import { TabletApi, type AdminTakeoverResult, type FetchLike, type HttpResponseL
 import { AppState } from '../src/data/appState';
 import { AndroidSystemUi } from '../src/components/androidSystemUi';
 import { V2Provider } from '../src/v2/theme';
-import { AdminTakeoverModal } from '../src/v2-pages/AdminTakeoverModal';
-import { DevicesModal } from '../src/v2-pages/DevicesModal';
-import { PhaseDrawer } from '../src/v2-pages/PhaseDrawer';
+import { Devices } from '../src/v3/Devices';
+import { Phase } from '../src/v3/Phase';
+import { Takeover } from '../src/v3/Takeover';
+import { phaseProps } from './helpers/phaseProps';
 
 const { createRoot } = require('react-dom/client');
 
@@ -75,11 +76,12 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, createAnimatedComponent: (C: any) => C },
-    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, ease: () => 0 },
+    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, out: () => () => 0, cubic: () => 0, ease: () => 0 },
     ReduceMotion: { Never: 'never' },
     runOnJS: (fn: any) => fn,
     useSharedValue: (v: any) => ({ value: v }),
     useAnimatedStyle: () => ({}),
+    useDerivedValue: () => ({ value: 0 }),
     useAnimatedProps: () => ({}),
     withTiming: (v: any) => v,
     withSpring: (v: any) => v,
@@ -96,6 +98,7 @@ jest.mock('react-native', () => {
     select: (spec) => spec[platform.OS] ?? spec.default,
   };
   return {
+    KeyboardAvoidingView: ({ children }: any) => children,
     Platform: platform,
     BackHandler: {
       addEventListener: (_event: string, cb: () => boolean) => {
@@ -249,228 +252,78 @@ describe('TabletApi.takeoverAdmin & AppState.takeoverAdmin', () => {
   });
 });
 
-describe('AdminTakeoverModal & non-admin entry points', () => {
-  it('validates 6-digit numeric entry, displays error with remaining attempts, and closes on success', async () => {
-    const onClose = jest.fn();
-    const onSubmit = jest
-      .fn()
-      .mockResolvedValueOnce({
-        ok: false,
-        isAdmin: false,
-        code: 'INVALID_PIN',
-        remainingAttempts: 4,
-        message: '接管码错误，还可再试 4 次。',
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        isAdmin: true,
-        code: 'OK',
-        message: '已接管管理员权限。',
-      });
+const typePin = (container: HTMLElement, pin: string) => {
+  for (const digit of pin) act(() => (container.querySelector(`[data-testid="admin-takeover-key-${digit}"]`) as HTMLButtonElement).click());
+};
+const typed = (container: HTMLElement) => container.querySelector('[data-testid="admin-takeover-pin"]')!.textContent;
+const WRONG = { ok: false, isAdmin: false, code: 'INVALID_PIN' as const, remainingAttempts: 4, message: '接管码错误，还可再试 4 次。' };
+const RIGHT = { ok: true, isAdmin: true, code: 'OK' as const, message: '已接管管理员权限。' };
 
-    const { container, unmount } = mountWithV2(
-      <AdminTakeoverModal visible onClose={onClose} onSubmit={onSubmit} />,
-    );
+describe('接管码和不是管理员时的入口', () => {
+  it('输满六位自动去试；不对就清空、说还能试几次；对了就关掉', async () => {
+    const onClose = jest.fn(), onSubmit = jest.fn().mockResolvedValueOnce(WRONG).mockResolvedValueOnce(RIGHT);
+    const { container, unmount } = mountWithV2(<Takeover visible onClose={onClose} onSubmit={onSubmit} />);
+    typePin(container, '48291');
+    act(() => (container.querySelector('[data-testid="admin-takeover-key-del"]') as HTMLButtonElement).click());
+    expect(typed(container)).toBe('4829');
+    expect(onSubmit).not.toHaveBeenCalled();
 
-    const submitBtn = container.querySelector('[data-testid="admin-takeover-submit-btn"]') as HTMLButtonElement;
-    const input = container.querySelector('[data-testid="admin-takeover-pin-input"]') as HTMLInputElement;
-    expect(submitBtn.disabled).toBe(true);
-
-    // Non-digits are stripped and only 6 digits are accepted.
-    const nativeInputSetter = Object.getOwnPropertyDescriptor(
-      (global as any).window.HTMLInputElement.prototype,
-      'value',
-    )!.set!;
-    act(() => {
-      nativeInputSetter.call(input, '48a29b1099');
-      input.dispatchEvent(new (global as any).window.Event('input', { bubbles: true }));
-    });
-    expect(input.value).toBe('482910');
-    expect(submitBtn.disabled).toBe(false);
-
-    // First submit returns INVALID_PIN -> inline error banner displays remaining attempts and stays open.
-    await act(async () => {
-      submitBtn.click();
-    });
+    typePin(container, '10');
+    await act(async () => {});
     expect(onSubmit).toHaveBeenCalledWith('482910');
     expect(onClose).not.toHaveBeenCalled();
     expect(container.querySelector('[data-testid="admin-takeover-error"]')?.textContent).toContain('还可再试 4 次');
+    expect(typed(container)).toBe('');
 
-    // Second submit succeeds -> closes modal.
-    await act(async () => {
-      submitBtn.click();
-    });
+    typePin(container, '482911');
+    await act(async () => {});
+    expect(onSubmit).toHaveBeenLastCalledWith('482911');
     expect(onClose).toHaveBeenCalledTimes(1);
     unmount();
   });
 
-  it('pasting formatted PIN like "482 910" is not truncated by maxLength and yields "482910"', async () => {
-    const onClose = jest.fn();
-    const onSubmit = jest.fn().mockResolvedValue({
-      ok: true,
-      isAdmin: true,
-      code: 'OK',
-      message: '已接管管理员权限。',
-    });
-
-    const { container, unmount } = mountWithV2(
-      <AdminTakeoverModal visible onClose={onClose} onSubmit={onSubmit} />,
-    );
-
-    const input = container.querySelector('[data-testid="admin-takeover-pin-input"]') as HTMLInputElement;
-    const submitBtn = container.querySelector('[data-testid="admin-takeover-submit-btn"]') as HTMLButtonElement;
-    expect(input.getAttribute('maxlength')).toBeNull();
-
-    const nativeInputSetter = Object.getOwnPropertyDescriptor(
-      (global as any).window.HTMLInputElement.prototype,
-      'value',
-    )!.set!;
-    act(() => {
-      nativeInputSetter.call(input, '482 910');
-      input.dispatchEvent(new (global as any).window.Event('input', { bubbles: true }));
-    });
-    expect(input.value).toBe('482910');
-    expect(submitBtn.disabled).toBe(false);
-
-    await act(async () => {
-      submitBtn.click();
-    });
-    expect(onSubmit).toHaveBeenCalledWith('482910');
-    expect(onClose).toHaveBeenCalledTimes(1);
+  it('电脑没回应时说清楚，还能再输', async () => {
+    const onSubmit = jest.fn().mockRejectedValue(new Error('network'));
+    const { container, unmount } = mountWithV2(<Takeover visible onClose={jest.fn()} onSubmit={onSubmit} />);
+    typePin(container, '482910');
+    await act(async () => {});
+    expect(container.querySelector('[data-testid="admin-takeover-error"]')?.textContent).toContain('电脑没回应');
+    typePin(container, '1');
+    expect(typed(container)).toBe('1');
     unmount();
   });
 
-  it('guards against rapid double-submit while a takeover request is in flight', async () => {
-    const onClose = jest.fn();
-    let resolveFirst!: (value: { ok: boolean; isAdmin: boolean; code: string; remainingAttempts?: number; message: string }) => void;
-    const onSubmit = jest
-      .fn()
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolveFirst = resolve;
-          }),
-      )
-      .mockResolvedValueOnce({
-        ok: true,
-        isAdmin: true,
-        code: 'OK',
-        message: '已接管管理员权限。',
-      });
-
-    const { container, unmount } = mountWithV2(
-      <AdminTakeoverModal visible onClose={onClose} onSubmit={onSubmit} />,
-    );
-
-    const input = container.querySelector('[data-testid="admin-takeover-pin-input"]') as HTMLInputElement;
-    const submitBtn = container.querySelector('[data-testid="admin-takeover-submit-btn"]') as HTMLButtonElement;
-
-    const nativeInputSetter = Object.getOwnPropertyDescriptor(
-      (global as any).window.HTMLInputElement.prototype,
-      'value',
-    )!.set!;
-    act(() => {
-      nativeInputSetter.call(input, '482910');
-      input.dispatchEvent(new (global as any).window.Event('input', { bubbles: true }));
-    });
-
-    // Rapid double-tap + Enter in the same tick before React re-renders disabled state.
-    act(() => {
-      submitBtn.click();
-      submitBtn.click();
-      input.dispatchEvent(new (global as any).window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    });
+  it('同一下连点第六位只提交一次', async () => {
+    const onSubmit = jest.fn(() => new Promise<AdminTakeoverResult>(() => {}));
+    const { container, unmount } = mountWithV2(<Takeover visible onClose={jest.fn()} onSubmit={onSubmit} />);
+    typePin(container, '48291');
+    const zero = container.querySelector('[data-testid="admin-takeover-key-0"]') as HTMLButtonElement;
+    act(() => { zero.click(); zero.click(); });
     expect(onSubmit).toHaveBeenCalledTimes(1);
-
-    // Resolve first request with an error, then verify a subsequent submit works.
-    await act(async () => {
-      resolveFirst({
-        ok: false,
-        isAdmin: false,
-        code: 'INVALID_PIN',
-        remainingAttempts: 4,
-        message: '接管码错误，还可再试 4 次。',
-      });
-    });
-    expect(onClose).not.toHaveBeenCalled();
-
-    await act(async () => {
-      submitBtn.click();
-    });
-    expect(onSubmit).toHaveBeenCalledTimes(2);
-    expect(onClose).toHaveBeenCalledTimes(1);
     unmount();
   });
 
-  it('renders 接管管理员 button in DevicesModal only for non-admin tablets', () => {
+  it('平板列表和带本面板里，不是管理员才有「换我来当管理员」', () => {
     const onTakeover = jest.fn();
-    const { container, unmount } = mountWithV2(
-      <DevicesModal
-        visible
-        isAdmin={false}
-        onRequestTakeover={onTakeover}
-        onClose={() => {}}
-        devices={[{ id: 'd1', name: '1号平板', avatar: { kind: 'initials', name: '1' }, online: true, isAdmin: true }]}
-      />,
-    );
-    const btn = container.querySelector('[data-testid="devices-takeover-admin-btn"]') as HTMLButtonElement;
-    expect(btn).not.toBeNull();
-    act(() => btn.click());
+    const one = [{ id: 'd1', name: '沈知微', face: null, online: true, isAdmin: true }];
+    const list = mountWithV2(<Devices visible devices={one} onClose={() => {}} onTakeover={onTakeover} />);
+    act(() => (list.container.querySelector('[data-testid="devices-takeover-admin-btn"]') as HTMLButtonElement).click());
     expect(onTakeover).toHaveBeenCalledTimes(1);
-    unmount();
+    list.unmount();
 
-    const adminRender = mountWithV2(
-      <DevicesModal
-        visible
-        isAdmin={true}
-        onRequestTakeover={onTakeover}
-        onClose={() => {}}
-        devices={[]}
-      />,
-    );
-    expect(adminRender.container.querySelector('[data-testid="devices-takeover-admin-btn"]')).toBeNull();
-    adminRender.unmount();
+    const mine = mountWithV2(<Devices visible devices={one} onClose={() => {}} />);
+    expect(mine.container.querySelector('[data-testid="devices-takeover-admin-btn"]')).toBeNull();
+    mine.unmount();
+
+    const phase = mountWithV2(<Phase {...phaseProps({ isAdmin: false, admins: '张三', onTakeover })} />);
+    const footer = phase.container.querySelector('[data-testid="phase-player-footer"]')!;
+    expect(footer.textContent).toContain('管理员是张三');
+    act(() => (footer.querySelector('[data-testid="phase-takeover-admin-btn"]') as HTMLButtonElement).click());
+    expect(onTakeover).toHaveBeenCalledTimes(2);
+    phase.unmount();
   });
 
-  it('renders 接管管理员 action inside phase-player-footer in PhaseDrawer for non-admin tablets', () => {
-    const onTakeover = jest.fn();
-    const { container, unmount } = mountWithV2(
-      <PhaseDrawer
-        visible
-        onClose={() => {}}
-        phases={[{ title: '第一幕' }]}
-        currentPhaseIndex={0}
-        mode="mid"
-        isAdmin={false}
-        adminName="张三"
-        adminAvatar={{ kind: 'initials', name: '张' }}
-        paused={false}
-        devices={[]}
-        stories={[]}
-        onStartGame={() => {}}
-        onAdvancePhase={() => {}}
-        onOverrideCheckpoint={() => {}}
-        onTogglePause={() => {}}
-        onReplay={() => {}}
-        onHostCommand={() => {}}
-        onRevertPhase={() => {}}
-        onRevealTruth={() => {}}
-        onSelectStory={() => {}}
-        onRestartGame={() => {}}
-        onEndGame={() => {}}
-        onRequestTakeover={onTakeover}
-      />,
-    );
-    const footer = container.querySelector('[data-testid="phase-player-footer"]');
-    expect(footer).not.toBeNull();
-    const btn = footer?.querySelector('[data-testid="phase-takeover-admin-btn"]') as HTMLButtonElement;
-    expect(btn).not.toBeNull();
-    act(() => btn.click());
-    expect(onTakeover).toHaveBeenCalledTimes(1);
-    unmount();
-  });
-
-  it('intercepts Android hardware Back ahead of PhaseDrawer and blocks dismissal while submitting', async () => {
+  it('intercepts Android hardware Back ahead of Phase and blocks dismissal while submitting', async () => {
     const prevOS = Platform.OS;
     (Platform as { OS: string }).OS = 'android';
     const onCloseDrawer = jest.fn();
@@ -486,37 +339,13 @@ describe('AdminTakeoverModal & non-admin entry points', () => {
     const { container, unmount } = mountWithV2(
       <>
         <AndroidSystemUi />
-        <PhaseDrawer
-          visible
-          onClose={onCloseDrawer}
-          phases={[{ title: '第一幕' }]}
-          currentPhaseIndex={0}
-          mode="mid"
-          isAdmin={false}
-          adminName="张三"
-          adminAvatar={{ kind: 'initials', name: '张' }}
-          paused={false}
-          devices={[]}
-          stories={[]}
-          onStartGame={() => {}}
-          onAdvancePhase={() => {}}
-          onOverrideCheckpoint={() => {}}
-          onTogglePause={() => {}}
-          onReplay={() => {}}
-          onHostCommand={() => {}}
-          onRevertPhase={() => {}}
-          onRevealTruth={() => {}}
-          onSelectStory={() => {}}
-          onRestartGame={() => {}}
-          onEndGame={() => {}}
-          onRequestTakeover={() => {}}
-        />
-        <AdminTakeoverModal visible onClose={onCloseModal} onSubmit={onSubmit} />
+        <Phase {...phaseProps({ onClose: onCloseDrawer, isAdmin: false, onTakeover: () => {} })} />
+        <Takeover visible onClose={onCloseModal} onSubmit={onSubmit} />
       </>,
     );
 
     try {
-      // Idle: Android Back closes AdminTakeoverModal and does NOT close PhaseDrawer.
+      // Idle: Android Back closes Takeover and does NOT close Phase.
       let handled = false;
       act(() => {
         handled = dispatchAndroidBack();
@@ -526,22 +355,10 @@ describe('AdminTakeoverModal & non-admin entry points', () => {
       expect(onCloseDrawer).not.toHaveBeenCalled();
 
       // Enter 6-digit PIN and start submitting.
-      const input = container.querySelector('[data-testid="admin-takeover-pin-input"]') as HTMLInputElement;
-      const submitBtn = container.querySelector('[data-testid="admin-takeover-submit-btn"]') as HTMLButtonElement;
-      const nativeInputSetter = Object.getOwnPropertyDescriptor(
-        (global as any).window.HTMLInputElement.prototype,
-        'value',
-      )!.set!;
-      act(() => {
-        nativeInputSetter.call(input, '482910');
-        input.dispatchEvent(new (global as any).window.Event('input', { bubbles: true }));
-      });
-      act(() => {
-        submitBtn.click();
-      });
+      typePin(container, '482910');
       expect(onSubmit).toHaveBeenCalledTimes(1);
 
-      // While submitting: Android Back closes neither AdminTakeoverModal nor PhaseDrawer.
+      // While submitting: Android Back closes neither Takeover nor Phase.
       act(() => {
         handled = dispatchAndroidBack();
       });
@@ -549,15 +366,9 @@ describe('AdminTakeoverModal & non-admin entry points', () => {
       expect(onCloseModal).toHaveBeenCalledTimes(1);
       expect(onCloseDrawer).not.toHaveBeenCalled();
 
-      // Once submission finishes with an error, Android Back can close AdminTakeoverModal again.
+      // Once submission finishes with an error, Android Back can close Takeover again.
       await act(async () => {
-        resolveSubmit({
-          ok: false,
-          isAdmin: false,
-          code: 'INVALID_PIN',
-          remainingAttempts: 4,
-          message: '接管码错误，还可再试 4 次。',
-        });
+        resolveSubmit(WRONG);
       });
       act(() => {
         handled = dispatchAndroidBack();

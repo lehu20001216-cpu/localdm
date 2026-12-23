@@ -10,7 +10,7 @@ import { shareBoardImage } from '../data/boardImage';
 import { resolveClueGroupLabel } from '../utils/clueIndex';
 import { LiveStatusRegion } from '../v2/liveRegion';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
-import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
+import { Seat } from '../v3/Seat';
 import { Board, type BoardProps, type BoardTab } from '../v3/Board';
 import type { BoardCardDisplay, BoardItem } from '../v3/BoardItems';
 import type { Clue, ClueImage } from '../v3/clueLayout';
@@ -234,7 +234,7 @@ function BoardScreenContent({ justReconnected = false, onDevices = noDevices, in
       page={app.page}
       overlay={<>
         <LiveStatusRegion visuallyHidden disableNativeLiveRegion><Text>{tip?.text}</Text></LiveStatusRegion>
-        <RoleSeatModal {...seatModal} />
+        <Seat {...seatModal} />
         <ReadingSettingsModal {...controls.settings} />
       </>}
     />

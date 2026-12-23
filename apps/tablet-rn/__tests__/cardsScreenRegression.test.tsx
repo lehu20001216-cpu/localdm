@@ -114,6 +114,7 @@ jest.mock('../src/data/storage', () => ({
   }),
 }));
 jest.mock('../src/data/pageImages', () => ({
+  seatArtImageSource: () => null,
   cardThumbImageSource: jest.fn((_app: unknown, cardId: string, side: string) => ({
     kind: 'fake',
     fakeKey: `thumb_${cardId}_${side}`,

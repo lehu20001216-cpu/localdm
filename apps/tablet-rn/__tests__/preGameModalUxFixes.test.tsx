@@ -6,7 +6,6 @@ import { HoldDial } from '../src/v2/kit';
 import { PickView, type PickRole, type PickViewProps } from '../src/v3/Pick';
 import { MOTION } from '../src/v2/motion';
 import { V2Provider } from '../src/v2/theme';
-import { StoryCoverArt } from '../src/v2-pages/kitExtra';
 import { Export, type ExportProps } from '../src/v3/ReaderTools';
 import { ReadingSettingsModal, type ReadingSettingsModalProps } from '../src/v2-pages/ReadingSettingsModal';
 import { RootRouter } from '../App';
@@ -143,6 +142,7 @@ jest.mock('react-native-svg', () => {
 jest.mock('react-native-gesture-handler', () => {
   const chain = (): any => ({
     enabled: () => chain(),
+    maxPointers: () => chain(),
     minDistance: () => chain(),
     activeOffsetX: () => chain(),
     failOffsetY: () => chain(),
@@ -540,46 +540,6 @@ describe('Fix 1: Android Back disconnect confirmation dialog & typed modal contr
 
 describe('Fix 2: Lobby layout overlap & vertical cover title scaling', () => {
 
-  test('StoryCoverArt clamps vertical CJK title size inside compact bounds at s=0.75 and s=0.6', () => {
-    for (const [cardW, cardH, title, titleSize, titleTop, titleRight] of [
-      [215, 315, '雨停之前老宅', 52, 30, 28],
-      [215, 315, '暴雨封山老宅里的秘密信件', 52, 30, 28],
-      [172, 252, '雨停之前老宅', 52, 30, 28],
-      [172, 252, '暴雨封山老宅里的秘密信件', 52, 30, 28],
-    ] as const) {
-      mockCapturedLayoutHandlers.clear();
-      const { container, unmount } = mount(
-        <V2Provider dark glass="regular" reduced={false}>
-          <StoryCoverArt
-            title={title}
-            source={null}
-            publicCover
-            titleSize={titleSize}
-            titleTop={titleTop}
-            titleRight={titleRight}
-          />
-        </V2Provider>,
-      );
-
-      const onLayout = mockCapturedLayoutHandlers.get('story-cover-title-fallback');
-      expect(onLayout).toBeDefined();
-      act(() => {
-        onLayout!({ nativeEvent: { layout: { width: cardW, height: cardH } } });
-      });
-
-      const chars = Array.from(container.querySelectorAll('span'));
-      expect(chars.length).toBe([...title].length);
-      const charStyle = JSON.parse(chars[0]!.getAttribute('data-style') || '{}');
-      const effSize = Number(charStyle.fontSize);
-      const colCount = Math.ceil([...title].length / 6);
-      const maxColChars = Math.min(6, [...title].length);
-      expect(effSize).toBeGreaterThanOrEqual(12);
-      expect(Math.min(titleTop, Math.floor(cardH * 0.14)) + maxColChars * effSize * 1.06).toBeLessThanOrEqual(cardH);
-      expect(Math.min(titleRight, Math.floor(cardW * 0.14)) + colCount * effSize * 1.15).toBeLessThanOrEqual(cardW);
-
-      unmount();
-    }
-  });
 });
 
 describe('Fix 3: Hold confirmation ring flicker & lobby busy state conflation', () => {

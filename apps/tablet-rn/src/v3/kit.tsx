@@ -1,7 +1,8 @@
 import { Image, type ImageSource } from 'expo-image';
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View, type PressableProps, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
-import Animated, { Easing, useAnimatedStyle, useDerivedValue, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { Easing, runOnJS, useAnimatedStyle, useDerivedValue, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { normalizeButtonA11yProps } from '../components/webAria';
@@ -33,6 +34,8 @@ const OWN = {
   play: 'M7 4.5v15l12-7.5z',
   pause: 'M7 4h3v16H7zM14 4h3v16h-3z',
   stop: 'M6 6h12v12H6z',
+  mute: 'M11 5 6 9H2v6h4l5 4zM22 9l-6 6M16 9l6 6',
+  books: 'M16 6l4 14M12 6v14M8 8v12M4 4v16',
   dig: 'M2 22v-5l5-5 5 5-5 5zM9.5 14.5 16 8M17 2l5 5-.5.5a3.5 3.5 0 0 1-5 0 3.5 3.5 0 0 1 0-5z',
 } as const;
 const BASE = ['grid', 'x', 'more', 'set', 'dev', 'find', 'undo', 'redo', 'star', 'starFill', 'cols', 're', 'flip', 'pc', 'seat', 'lasso'] as const satisfies readonly V2Icon[];
@@ -89,7 +92,7 @@ export function T({ song, bold, size = 16, dim, lines, style, testID, children }
 /** 荧光笔划过的一句话，两头略歪。 */
 export function Mark({ children, size = 18, testID }: { children: string; size?: number; testID?: string }) {
   const [{ w, h }, setBox] = useState({ w: 0, h: 0 });
-  const e = size * 0.24;
+  const e = Math.min(6, size * 0.24);
   return (
     <View onLayout={({ nativeEvent: { layout } }) => setBox({ w: layout.width, h: layout.height })}
       style={{ paddingHorizontal: size * 0.36, flexShrink: 1 }}>
@@ -103,7 +106,7 @@ export function Mark({ children, size = 18, testID }: { children: string; size?:
 
 export function Face({ source, name, size }: { source: ImageSource | null; name: string; size: number }) {
   const { c } = useV3();
-  const shape = { width: size, height: size, borderRadius: size / 2, backgroundColor: c.sf };
+  const shape = { width: size, height: size, borderRadius: size / 2, backgroundColor: c.ln };
   return source ? <Image source={source} contentFit="cover" style={shape} />
     : <View style={[shape, styles.center]}><T song size={size * 0.4}>{name.slice(0, 1)}</T></View>;
 }
@@ -162,35 +165,44 @@ export function Switch({ label, on, onChange, disabled, compact, testID }: {
 // ---------- 弹窗和侧边面板 ----------
 interface LayerProps { visible: boolean; title: string; onClose: () => void; /** 正在处理时点外面关不掉 */ locked?: boolean; testID?: string; children: React.ReactNode }
 
-/** 从右边推出来的一块，头上是标题和关闭，内容自己能滚。 */
-export function Panel({ visible, title, onClose, testID, footer, children }: Omit<LayerProps, 'locked'> & { footer?: React.ReactNode }) {
+/** 从右边推出来的一块，头上是标题和关闭，内容自己能滚，往右滑也能收起。 */
+interface PanelProps extends Omit<LayerProps, 'locked'> { wide?: number; /** 换掉头上的大标题，读屏仍念 title */ head?: React.ReactNode; /** 开始往右滑了，按住的都该作废 */ onSwipe?: () => void; footer?: React.ReactNode }
+export function Panel(p: PanelProps) { return p.visible ? <OpenPanel {...p} /> : null; }
+function OpenPanel({ title, onClose, testID, wide = 526, head, onSwipe, footer, children }: PanelProps) {
   const { c, w, top, bottom, right, reduced } = useV3();
-  const id = useId(), width = Math.min(526, w * 0.9);
+  const id = useId(), width = Math.min(wide, w * 0.9);
   const x = useSharedValue(1);
   useEffect(() => {
-    x.value = visible ? withTiming(0, { duration: reduced ? 1 : 300, easing: Easing.out(Easing.cubic) }) : 1;
-  }, [reduced, visible, x]);
+    x.value = withTiming(0, { duration: reduced ? 1 : 300, easing: Easing.out(Easing.cubic) });
+  }, [reduced, x]);
   const slide = useAnimatedStyle(() => ({ transform: [{ translateX: x.value * width }] }), [width]);
-  useAndroidBack(62, visible, () => { onClose(); return true; });
-  if (!visible) return null;
+  const swipe = useMemo(() => Gesture.Pan().maxPointers(1).activeOffsetX(18).failOffsetY([-14, 14])
+    .onStart(() => { if (onSwipe) runOnJS(onSwipe)(); })
+    .onUpdate(e => { x.value = Math.max(0, e.translationX / width); })
+    .onEnd(e => {
+      if (e.translationX > 64 || e.velocityX > 500) x.value = withTiming(1, { duration: reduced ? 1 : 180 }, ok => { if (ok) runOnJS(onClose)(); });
+    })
+    .onFinalize((e, ok) => { if (!ok || (e.translationX <= 64 && e.velocityX <= 500)) x.value = withTiming(0, { duration: reduced ? 1 : 180 }); }),
+  [onClose, onSwipe, reduced, width, x]);
+  useAndroidBack(62, true, () => { onClose(); return true; });
   return (
-    <WebDialogContainer visible onClose={onClose} labelledBy={id} accessibilityLabel={title} testID={testID} accessibilityViewIsModal style={[StyleSheet.absoluteFill, { zIndex: 60 }]}>
+    <WebDialogContainer visible onClose={onClose} labelledBy={head ? undefined : id} accessibilityLabel={title} testID={testID} accessibilityViewIsModal style={[StyleSheet.absoluteFill, { zIndex: 60 }]}>
       <Pressable accessibilityLabel={`关闭${title}`} onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: c.veil }]} />
-      <Animated.View style={[styles.panel, { width, backgroundColor: c.sf, paddingTop: 22 + top, paddingBottom: 18 + bottom, paddingRight: 34 + right }, slide]}>
+      <GestureDetector gesture={swipe}><Animated.View style={[styles.panel, { width, backgroundColor: c.sf, paddingTop: 22 + top, paddingBottom: 18 + bottom, paddingRight: 34 + right }, slide]}>
         <View style={styles.head}>
-          <Text id={id} nativeID={id} accessibilityRole="header" style={{ flex: 1, fontFamily: SONG, fontWeight: '700', fontSize: 30, lineHeight: 40, color: c.fg }}>{title}</Text>
+          {head ? <View style={{ flex: 1 }}>{head}</View> : <Text id={id} nativeID={id} accessibilityRole="header" style={{ flex: 1, fontFamily: SONG, fontWeight: '700', fontSize: 30, lineHeight: 40, color: c.fg }}>{title}</Text>}
           <IconButton testID={testID && `${testID}-close`} icon="x" label="关闭" onPress={onClose} />
         </View>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flex: 1 }}>{children}</ScrollView>
+          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={[{ flex: 1 }, Platform.OS === 'web' && ({ touchAction: 'pan-y' } as object)]}>{children}</ScrollView>
           {footer}
         </KeyboardAvoidingView>
-      </Animated.View>
+      </Animated.View></GestureDetector>
     </WebDialogContainer>
   );
 }
 
-export function Dialog({ visible, title, onClose, locked, testID, width = 640, children }: LayerProps & { width?: number }) {
+export function Dialog({ visible, title, onClose, locked, testID, width = 640, flush, children }: LayerProps & { width?: number; /** 里面的图要贴到边 */ flush?: boolean }) {
   const { c, w, h, reduced } = useV3();
   const p = useSharedValue(0);
   useEffect(() => { p.value = visible ? withTiming(1, { duration: reduced ? 1 : 240, easing: Easing.out(Easing.cubic) }) : 0; }, [p, reduced, visible]);
@@ -201,7 +213,7 @@ export function Dialog({ visible, title, onClose, locked, testID, width = 640, c
     <WebDialogContainer visible onClose={onClose} dismissible={!locked} accessibilityLabel={title} testID={testID} accessibilityViewIsModal
       style={[StyleSheet.absoluteFill, styles.center, { zIndex: 60 }]}>
       <Pressable accessibilityLabel={`关闭${title}`} disabled={locked} onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: c.veil }]} />
-      <Animated.View style={[styles.dialog, { width: Math.min(width, w - 48), maxHeight: h * 0.9, backgroundColor: c.sf }, rise]}>{children}</Animated.View>
+      <Animated.View style={[styles.dialog, { width: Math.min(width, w - 48), maxHeight: h * 0.9, backgroundColor: c.sf }, flush && { padding: 0, overflow: 'hidden' }, rise]}>{children}</Animated.View>
     </WebDialogContainer>
   );
 }
@@ -217,19 +229,20 @@ export interface HoldProps {
   holdMs?: number;
   disabled?: boolean;
   busy?: boolean;
-  /** paper 印在书页上，line 是只描边的次要动作 */
-  look?: 'solid' | 'paper' | 'line';
+  /** paper 印在书页上，line 是只描边的次要动作，soft 是面板里的次要动作 */
+  look?: 'solid' | 'paper' | 'line' | 'soft';
+  style?: StyleProp<ViewStyle>;
   /** 把按住的进度也写到这里，给封页上的大页码一起用 */
   progress?: SharedValue<number>;
   testID?: string;
 }
-export function Hold({ hint, label, onDone, onStart, onCancel, holdMs = 900, disabled, busy, look = 'solid', progress: shared, testID }: HoldProps) {
+export function Hold({ hint, label, onDone, onStart, onCancel, holdMs = 900, disabled, busy, look = 'solid', style, progress: shared, testID }: HoldProps) {
   const { c } = useV3();
   const { progress, armed, statusMessage, start, release, press, onBlur, onKeyDown } = useHoldGesture({ holdMs, disabled, busy, onStart, onCancel, onDone });
   useDerivedValue(() => { if (shared) shared.value = progress.value; });
   const [width, setWidth] = useState(0);
-  const small = look === 'line', size = small ? 17 : 22;
-  const text = small ? INK : look === 'paper' ? '#f3f5ef' : c.btnf;
+  const small = look === 'line', size = small ? 17 : look === 'soft' ? 19 : 22;
+  const text = small ? INK : look === 'paper' ? '#f3f5ef' : look === 'soft' ? c.fg : c.btnf;
   // 荧光笔从左漫过来：填充层里再叠一份深色的字，漫到哪字都看得清
   const fill = useAnimatedStyle(() => ({ transform: [{ translateX: (progress.value - 1) * width }] }), [width]);
   const still = useAnimatedStyle(() => ({ transform: [{ translateX: (1 - progress.value) * width }] }), [width]);
@@ -244,7 +257,7 @@ export function Hold({ hint, label, onDone, onStart, onCancel, holdMs = 900, dis
       accessibilityHint="按住执行，或点两次确认" {...normalizeButtonA11yProps('button', { disabled: !!disabled, busy: !!busy }, undefined)}
       disabled={disabled || busy} onPressIn={start} onPressOut={release} onPress={press} onBlur={onBlur} {...webKeyProps(onKeyDown)}
       onLayout={e => setWidth(e.nativeEvent.layout.width)}
-      style={[styles.hold, small ? styles.holdSmall : { backgroundColor: look === 'paper' ? INK : c.btn }, disabled && { opacity: 0.38 }]}>
+      style={[styles.hold, small ? styles.holdSmall : { backgroundColor: look === 'paper' ? INK : look === 'soft' ? c.ln : c.btn }, style, disabled && { opacity: 0.38 }]}>
       <View style={styles.words}>{words(text)}</View>
       <Animated.View pointerEvents="none" aria-hidden style={[StyleSheet.absoluteFill, { backgroundColor: MARK, overflow: 'hidden' }, fill]}>
         <Animated.View style={[StyleSheet.absoluteFill, styles.words, still]}>{words(INK)}</Animated.View>

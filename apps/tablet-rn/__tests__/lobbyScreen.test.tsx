@@ -53,7 +53,7 @@ jest.mock('react-native-gesture-handler', () => ({
   Gesture: {
     Pan: () => {
       const chain: Record<string, unknown> = {};
-      for (const key of ['enabled', 'minDistance', 'activeOffsetX', 'failOffsetY', 'onStart', 'onUpdate', 'onEnd', 'onFinalize']) {
+      for (const key of ['enabled', 'maxPointers', 'minDistance', 'activeOffsetX', 'failOffsetY', 'onStart', 'onUpdate', 'onEnd', 'onFinalize']) {
         chain[key] = (fn: any) => {
           if (typeof fn === 'function') mockPan[key] = fn;
           return chain;
@@ -269,7 +269,7 @@ test.each([true, false])('大厅的公开预览、设备气泡及管理员按钮
       devicesBtn!.click();
     });
 
-    expect(container.textContent).toContain('平板 B');
+    expect(container.textContent).toContain('角色甲');
     const grantBtn = Array.from(
       container.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,
     ).find((b) => b.textContent === '设为管理员');

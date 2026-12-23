@@ -158,6 +158,7 @@ jest.mock('../src/components/androidSystemUi', () => ({ useAndroidBack: () => {}
 jest.mock('../src/components/AmbientBackdrop', () => ({ AmbientBackdrop: () => null }));
 jest.mock('../src/data/fakeAssets', () => ({ resolveImageSource: () => null }));
 jest.mock('../src/data/pageImages', () => ({
+  seatArtImageSource: () => null,
   cardImageSource: () => ({ uri: null }),
   pageImageSource: () => ({ uri: null }),
 }));

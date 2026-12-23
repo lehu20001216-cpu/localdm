@@ -102,7 +102,7 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, createAnimatedComponent: (C: any) => C },
-    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, ease: () => 0 },
+    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, out: () => () => 0, cubic: () => 0, ease: () => 0 },
     Extrapolation: { CLAMP: 'clamp' },
     ReduceMotion: { Never: 'never' },
     runOnJS: (fn: any) => fn,
@@ -147,6 +147,7 @@ jest.mock('react-native', () => {
     return out;
   };
   return {
+    KeyboardAvoidingView: ({ children }: any) => children,
     Platform: {
       get OS() {
         return mockPlatformOS;
@@ -222,8 +223,8 @@ import { Frame } from '../src/v2/Frame';
 import { ClueFace } from '../src/v2/ClueCard';
 import { PickView } from '../src/v3/Pick';
 import { CluesView } from '../src/v2/CluesView';
-import { PhaseDrawer } from '../src/v2-pages/PhaseDrawer';
-import { PageDots, StoryCoverArt } from '../src/v2-pages/kitExtra';
+import { Phase } from '../src/v3/Phase';
+import { phaseProps } from './helpers/phaseProps';
 import { AmbientBackdrop } from '../src/components/AmbientBackdrop';
 import { NightFilterImage } from '../src/components/NightFilterImage';
 
@@ -343,7 +344,6 @@ describe('Tablet RN 7 accessibility fixes', () => {
             image={() => ({ uri: 'https://example.com/c1.jpg' })}
             height={180}
           />
-          <StoryCoverArt source={{ uri: 'https://example.com/cover.jpg' }} title="雾夜庄园" publicCover />
           <NightFilterImage source={{ uri: 'https://example.com/page.jpg' }} nightMode="off" alt="第 1 页" style={{ width: 100, height: 140 }} />
           <AmbientBackdrop wallpaperUri="https://example.com/bg.jpg" />
         </V2Provider>,
@@ -353,10 +353,6 @@ describe('Tablet RN 7 accessibility fixes', () => {
     const imgs = Array.from(container.querySelectorAll('img'));
     expect(imgs.some((img) => img.getAttribute('alt') === '沈知微的头像')).toBe(true);
     expect(imgs.some((img) => img.getAttribute('alt') === '书房 线索卡第 1 张')).toBe(true);
-    // 用户 12-19 决定书架一律用书名占位、不显示封面图（StoryCoverArt 走竖排书名占位）
-    const coverFallback = container.querySelector('[data-testid="story-cover-title-fallback"]');
-    expect(coverFallback).not.toBeNull();
-    expect(coverFallback?.textContent).toContain('雾夜庄园');
     expect(imgs.some((img) => img.getAttribute('alt') === '第 1 页')).toBe(true);
 
     // Decorative Avatar + AmbientBackdrop layers must have alt="" and aria-hidden="true"
@@ -397,20 +393,6 @@ describe('Tablet RN 7 accessibility fixes', () => {
       'aria-valuetext': '播放进度 40%',
     });
 
-    await act(async () => {
-      root.render(
-        <V2Provider dark glass="regular" reduced={false}>
-          <PageDots total={5} current={2} onSelectIndex={() => {}} />
-        </V2Provider>,
-      );
-    });
-    const slider = container.querySelector('[role="slider"]');
-    expect(slider).not.toBeNull();
-    expect(slider?.getAttribute('aria-valuemin')).toBe('1');
-    expect(slider?.getAttribute('aria-valuemax')).toBe('5');
-    expect(slider?.getAttribute('aria-valuenow')).toBe('3');
-    expect(slider?.getAttribute('aria-valuetext')).toBe('第 3 项，共 5 项');
-
     // Native preserves RN accessibility props without web-only ARIA attributes
     mockPlatformOS = 'ios';
     expect(Platform.OS).toBe('ios');
@@ -430,7 +412,7 @@ describe('Tablet RN 7 accessibility fixes', () => {
     expect(dom.window.document.documentElement.lang).toBe('zh-CN');
   }));
 
-  test('Fix 5: PickView & CluesView expose main landmark and h1; non-admin PhaseDrawer exposes focusable close control', withDom(async (container, root) => {
+  test('Fix 5: PickView & CluesView expose main landmark and h1; non-admin Phase exposes focusable close control', withDom(async (container, root) => {
     const onClose = jest.fn();
     await act(async () => {
       root.render(
@@ -470,81 +452,20 @@ describe('Tablet RN 7 accessibility fixes', () => {
     await act(async () => {
       root.render(
         <V2Provider dark glass="regular" reduced={false}>
-          <PhaseDrawer
-            visible
-            onClose={onClose}
-            isAdmin={false}
-            adminName="沈知微"
-            adminAvatar={{ kind: 'initials', name: '沈知微' }}
-            paused={false}
-            mode="mid"
-            currentPhaseIndex={1}
-            phases={[
-              { id: 'p1', title: '阅读本子' },
-              { id: 'p2', title: '第一轮搜证' },
-            ]}
-            devices={[]}
-            stories={[]}
-            onStartGame={() => {}}
-            onAdvancePhase={() => {}}
-            onOverrideCheckpoint={() => {}}
-            onTogglePause={() => {}}
-            onReplay={() => {}}
-            onHostCommand={() => {}}
-            onRevertPhase={() => {}}
-            onRevealTruth={() => {}}
-            onSelectStory={() => {}}
-            onRestartGame={() => {}}
-            onEndGame={() => {}}
-          />
+          <Phase {...phaseProps({ onClose, isAdmin: false })} />
         </V2Provider>,
       );
     });
     const dialog = container.querySelector('[role="dialog"]');
     expect(dialog).not.toBeNull();
     expect(dialog?.getAttribute('aria-modal')).toBe('true');
-    const closeBtn = container.querySelector<HTMLButtonElement>('[data-testid="phase-drawer-close"]');
+    const closeBtn = container.querySelector<HTMLButtonElement>('[data-testid="phase-close"]');
     expect(closeBtn).not.toBeNull();
-    expect(closeBtn?.getAttribute('aria-label')).toBe('关闭环节进度');
+    expect(closeBtn?.getAttribute('aria-label')).toBe('关闭');
     await act(async () => {
       closeBtn?.click();
     });
     expect(onClose).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      root.render(
-        <V2Provider dark glass="regular" reduced={false}>
-          <PhaseDrawer
-            visible
-            onClose={onClose}
-            isAdmin
-            adminName="沈知微"
-            adminAvatar={{ kind: 'initials', name: '沈知微' }}
-            paused={false}
-            mode="mid"
-            currentPhaseIndex={1}
-            phases={[
-              { id: 'p1', title: '阅读本子' },
-              { id: 'p2', title: '第一轮搜证' },
-            ]}
-            devices={[]}
-            stories={[]}
-            onStartGame={() => {}}
-            onAdvancePhase={() => {}}
-            onOverrideCheckpoint={() => {}}
-            onTogglePause={() => {}}
-            onReplay={() => {}}
-            onHostCommand={() => {}}
-            onRevertPhase={() => {}}
-            onRevealTruth={() => {}}
-            onSelectStory={() => {}}
-            onRestartGame={() => {}}
-            onEndGame={() => {}}
-          />
-        </V2Provider>,
-      );
-    });
-    expect(container.querySelector('[data-testid="phase-drawer-close"]')?.getAttribute('aria-label')).toBe('关闭控场');
   }));
 
   test('Fix 6 & 7: Label in Name matches visible text and CluesView unselected filter chips use controlBorder (>= 3:1)', withDom(async (container, root) => {

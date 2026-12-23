@@ -34,11 +34,8 @@ describe('Phase 2 V2 视觉母版统一与日夜双主题守卫', () => {
     expect(shared).not.toMatch(/#ff8a7a/i);
   });
 
-  it('AdminTakeoverModal 移除 Material 刺红并统一为 V2 语义警示色', () => {
-    const src = readSrc('v2-pages/AdminTakeoverModal.tsx');
-    expect(src).not.toMatch(/rgba\(\s*147\s*,\s*0\s*,\s*10/i);
-    expect(src).not.toMatch(/#ffb4ab/i);
-    expect(src).not.toMatch(/#9c2419/i);
+  it('接管码页不写死颜色', () => {
+    expect(readSrc('v3/Takeover.tsx')).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
   });
 
   it('MessageBodyMenu / CardRelatedRecordsSheet / FullscreenCardViewer 接入 resolveV2Colors 适配日夜双主题', () => {

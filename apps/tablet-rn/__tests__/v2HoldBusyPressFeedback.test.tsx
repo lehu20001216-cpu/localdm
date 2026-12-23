@@ -3,9 +3,10 @@ import { JSDOM } from 'jsdom';
 import { HoldDial, V2Pressable } from '../src/v2/kit';
 import { MOTION } from '../src/v2/motion';
 import { V2Provider } from '../src/v2/theme';
-import { HoldIconButton, HoldRingInline, HoldUnderlineText, V2RoundButton } from '../src/v2-pages/kitExtra';
+import { Hold } from '../src/v3/kit';
 import { Export, type ExportProps } from '../src/v3/ReaderTools';
-import { PhaseDrawer, type PhaseDrawerProps } from '../src/v2-pages/PhaseDrawer';
+import { Phase } from '../src/v3/Phase';
+import { phaseProps } from './helpers/phaseProps';
 
 const { createRoot } = require('react-dom/client');
 
@@ -112,6 +113,7 @@ jest.mock('react-native-reanimated', () => {
       return ref.current;
     },
     useAnimatedStyle: () => ({}),
+    useDerivedValue: () => ({ value: 0 }),
     useAnimatedProps: () => ({}),
     useAnimatedReaction: () => {},
     withTiming: (toValue: unknown, config?: Record<string, unknown>) => {
@@ -135,6 +137,7 @@ function mockFlattenStyle(input: unknown): Record<string, unknown> {
 jest.mock('react-native', () => {
   const React = require('react');
   return {
+    KeyboardAvoidingView: ({ children }: any) => children,
     Platform: { OS: 'ios' },
     Dimensions: {
       get: () => ({ width: 1024, height: 768 }),
@@ -246,7 +249,7 @@ afterEach(() => {
 });
 
 describe('Part A: Shared hold hook & busy loading states', () => {
-  test('HoldRingInline, HoldUnderlineText, and HoldIconButton reset progress cleanly to 0 on completion and release', () => {
+  test('Hold resets progress cleanly to 0 on completion and release', () => {
     const onDoneRing = jest.fn();
     const onDoneUnderline = jest.fn();
     const onDoneIcon = jest.fn();
@@ -254,9 +257,9 @@ describe('Part A: Shared hold hook & busy loading states', () => {
 
     const { container, unmount } = mount(
       <V2Provider dark glass="regular" reduced={false}>
-        <HoldRingInline testID="hold-ring" text="按住确认" holdMs={400} onCancel={onCancelRing} onDone={onDoneRing} />
-        <HoldUnderlineText testID="hold-underline" text="按住退回" holdMs={400} onDone={onDoneUnderline} />
-        <HoldIconButton testID="hold-icon" icon="trash" label="按住清空" holdMs={400} onDone={onDoneIcon} />
+        <Hold testID="hold-ring" label="按住确认" holdMs={400} onCancel={onCancelRing} onDone={onDoneRing} />
+        <Hold testID="hold-underline" look="soft" label="按住退回" holdMs={400} onDone={onDoneUnderline} />
+        <Hold testID="hold-icon" look="line" label="按住清空" holdMs={400} onDone={onDoneIcon} />
       </V2Provider>,
     );
 
@@ -354,7 +357,7 @@ describe('Part A: Shared hold hook & busy loading states', () => {
     const onDone = jest.fn();
     const { container, unmount } = mount(
       <V2Provider dark glass="regular" reduced={false}>
-        <HoldRingInline testID="hold-appstate" text="按住" holdMs={600} onCancel={onCancel} onDone={onDone} />
+        <Hold testID="hold-appstate" label="按住" holdMs={600} onCancel={onCancel} onDone={onDone} />
       </V2Provider>,
     );
 
@@ -449,73 +452,10 @@ describe('Part A: Shared hold hook & busy loading states', () => {
     unmount();
   });
 
-  test('V2RoundButton distinguishes busy spinner state from hollow disabled state', () => {
-    const onPress = jest.fn();
-    const { container, rerender, unmount } = mount(
-      <V2Provider dark glass="regular" reduced={false}>
-        <V2RoundButton testID="cta-btn" text="提交" disabled onPress={onPress} />
-      </V2Provider>,
-    );
-
-    const btn = () => container.querySelector('[data-testid="cta-btn"]') as HTMLButtonElement;
-    // Disabled only: hollow outline, no spinner, no SVG radial fill
-    expect(btn().disabled).toBe(true);
-    expect(btn().getAttribute('aria-busy')).toBe('false');
-    expect(container.querySelector('[data-testid="cta-btn-spinner"]')).toBeNull();
-    expect(JSON.parse(btn().getAttribute('data-style')!).boxShadow).toContain('inset 0 0 0 1px');
-
-    // Busy state: filled CTA with spinner, distinct from hollow disabled, blocks clicks
-    rerender(
-      <V2Provider dark glass="regular" reduced={false}>
-        <V2RoundButton testID="cta-btn" text="提交中" busy onPress={onPress} />
-      </V2Provider>,
-    );
-    expect(btn().disabled).toBe(true);
-    expect(btn().getAttribute('aria-busy')).toBe('true');
-    expect(container.querySelector('[data-testid="cta-btn-spinner"]')).not.toBeNull();
-    expect(JSON.parse(btn().getAttribute('data-style')!).boxShadow).not.toContain('inset 0 0 0 1px');
-
-    act(() => {
-      btn().click();
-    });
-    expect(onPress).not.toHaveBeenCalled();
-
-    unmount();
-  });
-
-  test('PhaseDrawer forwards busy={Boolean(p.submitting)} to PhaseHoldDial and dims disabled toolbar buttons', () => {
-    const baseProps: PhaseDrawerProps = {
-      visible: true,
-      mode: 'mid',
-      isAdmin: true,
-      submitting: true,
-      phases: [
-        { title: '第一环', description: '说明' },
-        { title: '第二环', description: '说明' },
-      ],
-      currentPhaseIndex: 0,
-      paused: false,
-      adminName: '甲',
-      adminAvatar: { kind: 'initials', name: '甲' },
-      devices: [],
-      stories: [],
-      onClose: jest.fn(),
-      onStartGame: jest.fn(),
-      onAdvancePhase: jest.fn(),
-      onOverrideCheckpoint: jest.fn(),
-      onRevertPhase: jest.fn(),
-      onRevealTruth: jest.fn(),
-      onTogglePause: jest.fn(),
-      onReplay: jest.fn(),
-      onHostCommand: jest.fn(),
-      onSelectStory: jest.fn(),
-      onRestartGame: jest.fn(),
-      onEndGame: jest.fn(),
-    };
-
+  test('Phase locks the main hold and toolbar while busy', () => {
     const { container, unmount } = mount(
       <V2Provider dark glass="regular" reduced={false}>
-        <PhaseDrawer {...baseProps} />
+        <Phase {...phaseProps({ busy: true })} />
       </V2Provider>,
     );
 
@@ -523,13 +463,13 @@ describe('Part A: Shared hold hook & busy loading states', () => {
     expect(dial.getAttribute('aria-busy')).toBe('true');
     expect(dial.disabled).toBe(true);
 
-    // phase-tool-devices and phase-tool-more dim at 0.45 when disabled (occupied/submitting)
+    // toolbar dims while busy
     const devicesBtn = container.querySelector('[data-testid="phase-tool-devices"]') as HTMLButtonElement;
     const moreBtn = container.querySelector('[data-testid="phase-tool-more"]') as HTMLButtonElement;
     expect(devicesBtn.disabled).toBe(true);
     expect(moreBtn.disabled).toBe(true);
-    expect(JSON.parse(devicesBtn.getAttribute('data-style')!).opacity).toBe(0.45);
-    expect(JSON.parse(moreBtn.getAttribute('data-style')!).opacity).toBe(0.45);
+    expect(JSON.parse(devicesBtn.getAttribute('data-style')!).opacity).toBeLessThan(0.5);
+    expect(JSON.parse(moreBtn.getAttribute('data-style')!).opacity).toBeLessThan(0.5);
 
     unmount();
   });

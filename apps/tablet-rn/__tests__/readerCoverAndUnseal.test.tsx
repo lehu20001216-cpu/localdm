@@ -240,6 +240,7 @@ jest.mock('../src/components/unseal/sfx', () => ({ preloadUnsealSfx: () => {}, p
 jest.mock('../src/components/unseal/UnsealFx', () => ({ UnsealFx: () => null }));
 jest.mock('../src/data/meteorPage', () => ({ getMeteorPage: async () => null }));
 jest.mock('../src/data/pageImages', () => ({
+  seatArtImageSource: () => null,
   pageImageSource: (app: any, kind: string, p: number) =>
     app?.api ? { kind: 'uri', uri: `http://localhost/${kind}/${p}.png` } : { kind: 'fake', fakeKey: `${kind}_${p}` },
   pageImageUri: (_app: unknown, kind: string, p: number) => `http://localhost/${kind}/${p}.png`,

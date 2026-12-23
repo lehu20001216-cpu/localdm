@@ -9,7 +9,7 @@ import { useAppState } from '../data/AppStateContext';
 import { resolveImageSource } from '../data/fakeAssets';
 import { DEFAULT_PAGE_ASPECT } from '../data/inkGeometry';
 import { isNativePencilKitAvailable, PencilKitBridge } from '../data/nativeBridge';
-import { pageImageSource, seatImageSource } from '../data/pageImages';
+import { pageImageSource } from '../data/pageImages';
 import { executeReaderCaptureAction, type ReaderCaptureAction } from '../data/readerCapture';
 import type { InkStroke, ReaderNotes } from '../data/readerNotes';
 import { readerPaging } from '../data/readerPaging';
@@ -17,12 +17,13 @@ import { parseNativeInkPageKey, readerInkPage } from '../utils/readerLayout';
 import { playSfx } from '../utils/sfx';
 import { useNativePencilHistory } from '../utils/useNativePencilHistory';
 import type { FrameProps, V2Section } from '../v2/Frame';
-import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
+import { Seat } from '../v3/Seat';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { firstPageOf, spreadOf, type ContentBox } from '../v3/pageFlip';
 import { ReaderPage, type ReaderLeaf } from '../v3/ReaderPage';
 import type { Chapter, Note } from '../v3/ReaderTools';
 import { useHoldMic } from '../v3/mic';
+import { useSeat } from './useSeat';
 import { useTabletControls } from './useTabletControls';
 
 export type ReaderBinding = {
@@ -262,22 +263,12 @@ export function useSessionFrame(justReconnected: boolean, onDevices: () => void)
   const app = useAppState();
   const controls = useTabletControls();
   const mic = useHoldMic();
-  const [seatOpen, showSeat] = useState(false);
-  const role = app.myRole;
+  const seat = useSeat(controls);
   const fresh: V2Section[] = [];
   if (app.hasNewCards) fresh.push('cards');
   if (app.unreadTalk) fresh.push('talk');
   if (app.unreadWhisper && app.myRoleId) fresh.push('whisper');
   if (app.sharedBoard?.hasUnread) fresh.push('board');
-  // 头像按内容命名。仅复用本局本座同一凭据的请求描述，避免每次轮询/退场又请求旧座图片。
-  const { api, readerAuthorizationPending, networkImageVersion, taskIdentityEpoch, online } = app;
-  const face = role?.seatImage && app.catalog.roles.every(r => !!r.seatImage) ? role.seatImage : null;
-  const avatar = React.useMemo(() => {
-    void networkImageVersion;
-    void taskIdentityEpoch;
-    void online;
-    return face && !readerAuthorizationPending ? seatImageSource(api, face) ?? null : null;
-  }, [api, face, readerAuthorizationPending, networkImageVersion, taskIdentityEpoch, online]);
   const hasManual = app.handbookPageCount > 0 || (app.truthUnlocked && app.truthPageCount > 0);
   const availableSections: V2Section[] = hasManual
     ? ['book', 'cards', 'manual', 'talk', 'whisper', 'board', 'timeline']
@@ -290,8 +281,8 @@ export function useSessionFrame(justReconnected: boolean, onDevices: () => void)
       playSfx('tap');
       app.select(s);
     },
-    seat: { name: role?.displayName ?? '未选角色', avatar, admin: app.isAdmin },
-    onSeat: () => { playSfx('tap'); showSeat(true); },
+    seat: { name: seat.name, avatar: seat.face, admin: app.isAdmin },
+    onSeat: seat.open,
     onDevices: () => { if (app.isAdmin) { playSfx('tap'); onDevices(); } },
     phase: app.ui?.phaseIndex > 0
       ? { number: app.ui.phaseIndex, name: app.ui.phaseTitle }
@@ -312,21 +303,7 @@ export function useSessionFrame(justReconnected: boolean, onDevices: () => void)
     onSettings: controls.openSettings,
     mic,
   };
-  const seatNumber = Math.max(1, app.catalog.roles.findIndex(r => r.roleId === app.myRoleId) + 1);
-  const seatModal = {
-    visible: seatOpen, storyTitle: app.catalog.storyTitle, roleName: frame.seat.name, seatNumber,
-    hostAddress: app.serverAddress ?? '', holdReleaseMs: 1100,
-    avatar: avatar ? { kind: 'image' as const, source: avatar, fallbackName: frame.seat.name }
-      : { kind: 'initials' as const, name: frame.seat.name },
-    onClose: () => showSeat(false),
-    onChangeHost: () => { showSeat(false); controls.changePc(); },
-    onReleaseRole: () => {
-      app.setReleasedNotice('已退回选角界面 · ' + seatNumber + ' 号座现可重新认领', app.myRoleId);
-      showSeat(false);
-      void app.release();
-    },
-  };
-  return { frame, seatModal, controls };
+  return { frame, seatModal: seat.modal, controls };
 }
 
 /** 第三版读本接线层：把真实数据与命令接到 src/v3/ReaderPage.tsx。 */
@@ -897,7 +874,7 @@ export function ReaderPort({ status, pages: b, justReconnected, onDevices, openP
       overlay={
         <>
           <ReadingSettingsModal {...controls.settings} />
-          <RoleSeatModal {...seatModal} />
+          <Seat {...seatModal} />
         </>
       }
     />

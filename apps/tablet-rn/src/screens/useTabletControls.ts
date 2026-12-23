@@ -9,9 +9,9 @@ import { useOptionalMiniGames } from '../features/minigames/host/MiniGameContext
 import { useAppReducedMotion, useSystemReducedMotion } from '../theme/motion';
 import { useTheme } from '../theme/ThemeContext';
 import { playSfx } from '../utils/sfx';
-import type { AdminTakeoverModalProps } from '../v2-pages/AdminTakeoverModal';
-import type { DeviceItem } from '../v2-pages/DevicesModal';
 import type { ReadingSettingsModalProps } from '../v2-pages/ReadingSettingsModal';
+import type { TakeoverProps } from '../v3/Takeover';
+import { useDevices } from './useDevices';
 
 /** 设置值映射只放在接线层；设备标签、权限和在线状态来自主机。 */
 export function useTabletControls() {
@@ -25,10 +25,7 @@ export function useTabletControls() {
   const exporting = useRef(false);
   const [sharing, setSharing] = useState(false);
   const [resetting, setResetting] = useState(false);
-  const devices: DeviceItem[] = (app.catalog.devices ?? []).map(d => ({
-    id: d.id, name: d.label, isAdmin: d.isAdmin, isSelf: d.isSelf, online: d.online !== false,
-    avatar: { kind: 'initials', name: d.label },
-  }));
+  const devices = useDevices();
   const peers = formatDevicePeers(devices.filter(d => d.online));
   const share = async (format: 'md' | 'json') => {
     if (exporting.current) return;
@@ -120,7 +117,7 @@ export function useTabletControls() {
         ? () => miniGames.openMinigames()
         : undefined,
   };
-  const takeoverModal: AdminTakeoverModalProps = {
+  const takeoverModal: TakeoverProps = {
     visible: takeoverVisible,
     onClose: () => setTakeoverVisible(false),
     onSubmit: async (pin) => {

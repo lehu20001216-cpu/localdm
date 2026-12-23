@@ -60,7 +60,7 @@
 
 | 项目 | 现状与实现 | 分类 | 说明 |
 |---|---|---|---|
-| 返回键（`useAndroidBack` / `AndroidBackRegistry`） | 已在 `App.tsx`、弹窗（`GlassModal`、`AdminTakeoverModal`、`PhaseDrawer` 等）、看大图（`ClueZoom`、`FullscreenCardViewer`）、阅读器（`ReaderScreen`、`ReaderView`）、聊天页、小游戏等 30+ 处按显式优先级注册 | 同等实现 | 优先级：弹窗 > 看图 > 抽屉 > 沉浸 > 局部工具 > 根路由；需在真机复核手势返回体验 |
+| 返回键（`useAndroidBack` / `AndroidBackRegistry`） | 已在 `App.tsx`、弹窗（`GlassModal`、`v3/kit` 的 `Panel`、`Dialog` 等）、看大图（`ClueZoom`、`FullscreenCardViewer`）、阅读器（`ReaderScreen`、`ReaderView`）、聊天页、小游戏等 30+ 处按显式优先级注册 | 同等实现 | 优先级：弹窗 > 看图 > 抽屉 > 沉浸 > 局部工具 > 根路由；需在真机复核手势返回体验 |
 | 状态栏和导航栏（`AndroidBars` / `AndroidBars.android.tsx`） | `app.json` 配置 `androidStatusBar.hidden: true, translucent: true` 与 `expo-navigation-bar` 插件 `hidden: true`；运行时 `<AndroidBars />` 隐藏状态栏和导航栏 | 同等实现 | 仅安卓加载 `expo-navigation-bar`，不影响 iOS/Web |
 | 息屏后断线与常亮保活 | `AndroidSystemUi` 调用 `useOptionalKeepAwake()`，`Shell` 亦调用 `useKeepAwake()`；断线重连走 `appState.ts` 退避重试 + `liveEvents.ts` 流重连 + `AppState` 回前台触发刷新 | 同等实现（弱网/息屏需真机复核） | 安卓厂商省电策略可能杀死后台连接，已列入真机 HIL 盲区 |
 | 局域网明文 HTTP 权限 | `app.json` 中 `expo-build-properties` 已配置 `android.usesCleartextTraffic: true`，并声明 `INTERNET`、`CAMERA`、`RECORD_AUDIO` 权限 | 同等实现 | 允许连接同局域网 `http://<PC-IP>:<port>` 主持端 |

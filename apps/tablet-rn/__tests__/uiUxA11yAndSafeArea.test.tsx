@@ -314,6 +314,7 @@ jest.mock('../src/data/storage', () => ({
 }));
 jest.mock('../src/data/fakeAssets', () => ({ resolveImageSource: () => null }));
 jest.mock('../src/data/pageImages', () => ({
+  seatArtImageSource: () => null,
   cardThumbImageSource: () => ({ kind:'none',uri:null }),
   cardImageSource: () => ({ kind: 'none', uri: null }),
   isCardFaceVisible: () => true,

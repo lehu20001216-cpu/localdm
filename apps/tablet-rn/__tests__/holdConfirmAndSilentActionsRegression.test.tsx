@@ -2,7 +2,8 @@ import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
 import { V2Provider } from '../src/v2/theme';
 import { PickView, type PickRole } from '../src/v3/Pick';
-import { PhaseDrawer, type PhaseDrawerProps } from '../src/v2-pages/PhaseDrawer';
+import { Phase } from '../src/v3/Phase';
+import { phaseProps } from './helpers/phaseProps';
 
 const { createRoot } = require('react-dom/client');
 
@@ -79,7 +80,7 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, createAnimatedComponent: (C: any) => C },
-    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, ease: () => 0 },
+    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, out: () => () => 0, cubic: () => 0, ease: () => 0 },
     Extrapolation: { CLAMP: 'clamp' },
     ReduceMotion: { Never: 'never' },
     interpolate: (v: number) => v,
@@ -104,6 +105,7 @@ jest.mock('react-native-reanimated', () => {
 jest.mock('react-native', () => {
   const React = require('react');
   return {
+    KeyboardAvoidingView: ({ children }: any) => children,
     Platform: { OS: 'web', select: (obj: Record<string, unknown>) => obj.web ?? obj.default },
     AccessibilityInfo: {
       announceForAccessibility: (...args: unknown[]) => mockAnnounce(...args),
@@ -184,35 +186,6 @@ const ROLES: PickRole[] = [
   { id: 'r1', name: '甲', intro: '角色甲简介', face: null, art: null, page: null, state: 'free' },
   { id: 'r2', name: '乙', intro: '角色乙简介', face: null, art: null, page: null, state: 'free' },
 ];
-
-function makePhaseProps(overrides: Partial<PhaseDrawerProps> = {}): PhaseDrawerProps {
-  return {
-    visible: true,
-    onClose: jest.fn(),
-    phases: [{ title: '开场' }, { title: '第一轮搜证' }, { title: '指认' }],
-    currentPhaseIndex: 1,
-    mode: 'mid',
-    isAdmin: true,
-    adminName: '甲',
-    adminAvatar: { kind: 'initials', name: '甲' },
-    paused: false,
-    holdMs: 120,
-    devices: [{ id: 'd1', name: '甲', avatar: { kind: 'initials', name: '甲' }, isSelf: true, isAdmin: true, online: true }],
-    stories: [{ id: 's1', title: '合成剧本', playerCount: 6, cover: null, paletteIndex: 0 }],
-    onStartGame: jest.fn(),
-    onAdvancePhase: jest.fn(),
-    onOverrideCheckpoint: jest.fn(),
-    onTogglePause: jest.fn(),
-    onReplay: jest.fn(),
-    onHostCommand: jest.fn(),
-    onRevertPhase: jest.fn(),
-    onRevealTruth: jest.fn(),
-    onSelectStory: jest.fn(),
-    onRestartGame: jest.fn(),
-    onEndGame: jest.fn(),
-    ...overrides,
-  };
-}
 
 describe('按住确认三模式等价（长按 / 两步轻点 / 键盘）与无静默吞操作回归', () => {
   beforeEach(() => {
@@ -298,7 +271,7 @@ describe('按住确认三模式等价（长按 / 两步轻点 / 键盘）与无�
     act(() => root.unmount());
   });
 
-  it('PhaseDrawer：推进阶段按钮在两步轻点、键盘 Enter 与长按三种方式下均可靠触发', () => {
+  it('带本面板：推进阶段按钮在两步轻点、键盘 Enter 与长按三种方式下均可靠触发', () => {
     const dom = setupDom();
     const container = dom.window.document.getElementById('root')!;
     const root = createRoot(container);
@@ -307,7 +280,7 @@ describe('按住确认三模式等价（长按 / 两步轻点 / 键盘）与无�
     act(() => {
       root.render(
         <V2Provider dark glass="regular" reduced={false}>
-          <PhaseDrawer {...makePhaseProps({ onAdvancePhase })} />
+          <Phase {...phaseProps({ primary: { hint: '按住进入', label: '指认', onDone: onAdvancePhase } })} />
         </V2Provider>,
       );
     });

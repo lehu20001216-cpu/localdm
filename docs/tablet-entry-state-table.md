@@ -90,7 +90,7 @@ routeFor(电脑快照, 本机, 缓存) -> 状态
 | 按授权身份记住「不下载」 | downloadDisabled 偏好 | 保留 |
 | 成为管理员提示（3.5 秒） | `App.tsx` adminNotice | 保留 |
 | 大厅、等待页的小游戏入口 | `LobbyScreen`、`WaitingScreen` | 保留 |
-| 控场：切换剧本、重新开始、结束本局 | `PhaseDrawer` | 保留（只发请求） |
+| 控场：切换剧本、重新开始、结束本局 | `v3/Phase` | 保留（只发请求） |
 | 离线快照冷启动直接进书 | `restoreReaderSnapshot` | 保留（第 20 行） |
 | 预览参数 `?stage=` 与 demo | `App.tsx` | 保留 |
 | 安卓返回键在开局页弹「断开」确认 | `App.tsx` | 保留 |

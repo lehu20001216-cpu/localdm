@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Keyboard, Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { LiveStatusRegion, MainRegion, ScreenHeading } from '../v2/kit';
-import { Icon, IconButton, Mark, T, Tap, TextTap } from './kit';
+import { IconButton, Mark, T, Tap, TextTap } from './kit';
+import { Keys } from './Keys';
 import { HEI, SONG, useV3 } from './theme';
 
 export interface ConnectProps {
@@ -34,7 +35,7 @@ export function Connect(p: ConnectProps) {
   const s = Math.max(0.6, Math.min(1.2, tall ? Math.min(w / 820, h / 1180) : Math.min(w / 1194, h / 834)));
   const camW = tall ? w : Math.round(w * 0.469), camH = tall ? Math.round(h * 0.4) : h;
   const frame = Math.round(Math.min(300 * s, camW * 0.7, camH * 0.6));
-  const keyW = 104 * s, keyH = 76 * s, title = 36 * Math.max(0.8, s);
+  const title = 36 * Math.max(0.8, s);
 
   // 键盘弹起来时把地址那一行顶上去
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -46,24 +47,6 @@ export function Connect(p: ConnectProps) {
   }, []);
   useEffect(() => { if (keyboard) scroll.current?.scrollToEnd({ animated: true }); }, [keyboard]);
 
-  // 接了键盘的平板和网页上，直接敲数字也行
-  const latest = useRef(p);
-  useEffect(() => { latest.current = p; });
-  useEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
-    const down = (e: KeyboardEvent) => {
-      const { mode, busy, code, onCode } = latest.current;
-      if (mode !== 'code' || busy || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement | null)?.tagName === 'INPUT') return;
-      if (/^\d$/.test(e.key) && code.length < 4) onCode(code + e.key);
-      else if (e.key === 'Backspace') onCode(code.slice(0, -1));
-    };
-    window.addEventListener('keydown', down);
-    return () => window.removeEventListener('keydown', down);
-  }, []);
-  const key = (k: string) => {
-    if (k === 'del') p.onCode(p.code.slice(0, -1));
-    else if (p.code.length < 4) p.onCode(p.code + k);
-  };
   const retype = () => { p.onCode(''); p.onMode('code'); };
 
   const boxes = (
@@ -118,14 +101,7 @@ export function Connect(p: ConnectProps) {
             </LiveStatusRegion>
             {p.mode === 'code' ? <>
               <View testID="connect-code" accessible accessibilityLabel={`4 位房间码，已输入 ${p.code || '空'}`} accessibilityLiveRegion="polite">{boxes}</View>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 * s, width: Math.ceil(keyW * 3 + 24 * s) + 1, marginTop: 30 * s }}>
-                {['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].map((k, i) => k ? (
-                  <Tap key={i} testID={`connect-key-${k}`} accessibilityLabel={k === 'del' ? '删掉一位' : k} disabled={p.busy} onPress={() => key(k)}
-                    style={[styles.key, { width: keyW, height: keyH, backgroundColor: c.sf }]}>
-                    {k === 'del' ? <Icon name="del" color={c.fg} /> : <T size={30 * s} style={{ fontWeight: '600' }}>{k}</T>}
-                  </Tap>
-                ) : <View key={i} style={{ width: keyW }} />)}
-              </View>
+              <View style={{ marginTop: 30 * s }}><Keys testID="connect" value={p.code} max={4} onChange={p.onCode} disabled={p.busy} color={c.sf} width={104 * s} s={s} /></View>
               <View style={styles.links}><TextTap testID="connect-use-address" label="改用 IP 地址" onPress={() => p.onMode('address')} /></View>
             </> : <>
               {!!p.code && <Tap testID="connect-code" accessibilityLabel={`刚才输的房间码 ${p.code}，点一下重输`} onPress={retype} style={{ alignSelf: 'flex-start' }}>{boxes}</Tap>}
@@ -159,7 +135,6 @@ const styles = StyleSheet.create({
   finding: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
   open: { height: 56, paddingHorizontal: 32, borderRadius: 16, justifyContent: 'center', backgroundColor: '#eceee6' },
   again: { minHeight: 46, paddingHorizontal: 14, justifyContent: 'center' },
-  key: { borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   links: { flexDirection: 'row', marginTop: 14, marginLeft: -10 },
   input: { height: 64, borderRadius: 16, borderWidth: 1, flexDirection: 'row', alignItems: 'center', paddingLeft: 20, paddingRight: 8, gap: 8 },
   text: { flex: 1, minWidth: 0, height: 60, fontFamily: HEI, fontSize: 20 },

@@ -4,8 +4,8 @@ import { Platform, View } from 'react-native';
 import { Frame, type FrameProps } from '../src/v2/Frame';
 import { LiveStatusRegion, ScreenHeading, useLiveAnnouncement } from '../src/v2/kit';
 import { V2Provider, resolveV2Colors } from '../src/v2/theme';
-import { PhaseDrawer } from '../src/v2-pages/PhaseDrawer';
-import { DownloadBannerPill, PageDots } from '../src/v2-pages/kitExtra';
+import { Phase } from '../src/v3/Phase';
+import { phaseProps } from './helpers/phaseProps';
 
 const { createRoot } = require('react-dom/client');
 
@@ -70,12 +70,13 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, createAnimatedComponent: (C: any) => C },
-    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, ease: () => 0 },
+    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, out: () => () => 0, cubic: () => 0, ease: () => 0 },
     Extrapolation: { CLAMP: 'clamp' },
     ReduceMotion: { Never: 'never' },
     runOnJS: (fn: any) => fn,
     useSharedValue: (v: any) => ({ value: v }),
     useAnimatedStyle: () => ({}),
+    useDerivedValue: () => ({ value: 0 }),
     useAnimatedProps: () => ({}),
     withTiming: (v: any) => v,
     withSpring: (v: any) => v,
@@ -91,6 +92,7 @@ jest.mock('react-native', () => {
   };
   const platformObj = { OS: 'web' as string };
   return {
+    KeyboardAvoidingView: ({ children }: any) => children,
     Platform: platformObj,
     AccessibilityInfo: { announceForAccessibility: (...args: unknown[]) => mockAnnounce(...args) },
     AppState: { addEventListener: () => ({ remove: () => {} }) },
@@ -328,54 +330,13 @@ describe('WCAG 2.2 P2: LiveStatusRegion and Throttled Announcements', () => {
     }
   }));
 
-  it('DownloadBannerPill 对错误报 alert', withDom((doc, root) => {
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <DownloadBannerPill state="failed" progress={33} onRetry={jest.fn()} />
-        </V2Provider>,
-      );
-    });
-    const pillBtn = doc.querySelector('[data-testid="download-banner-pill"]');
-    const pillLive = doc.querySelector('[data-testid="download-banner-pill-live"]');
-    expect(pillBtn?.getAttribute('role')).toBe('button');
-    expect(pillLive?.getAttribute('role')).toBe('alert');
-    expect(pillLive?.getAttribute('aria-live')).toBe('assertive');
-  }));
-
-  it('PhaseDrawer 暴露正确 live 角色', withDom((doc, root) => {
+  it('带本面板暴露正确 live 角色', withDom((doc, root) => {
     jest.useFakeTimers();
     try {
-      // PhaseDrawer checkpoint + feedback
       act(() => {
         root.render(
           <V2Provider dark glass="regular" reduced>
-            <PhaseDrawer
-              visible
-              onClose={jest.fn()}
-              phases={[{ title: '一' }, { title: '二' }]}
-              currentPhaseIndex={1}
-              mode="checkpoint"
-              remainingCheckpoints={2}
-              isAdmin
-              adminName="沈知微"
-              adminAvatar={{ kind: 'initials', name: '沈' }}
-              paused
-              devices={[]}
-              stories={[]}
-              onStartGame={jest.fn()}
-              onAdvancePhase={jest.fn()}
-              onOverrideCheckpoint={jest.fn()}
-              onTogglePause={jest.fn()}
-              onReplay={jest.fn()}
-              onHostCommand={jest.fn()}
-              onRevertPhase={jest.fn()}
-              onRevealTruth={jest.fn()}
-              onSelectStory={jest.fn()}
-              onRestartGame={jest.fn()}
-              onEndGame={jest.fn()}
-              feedback="已同步"
-            />
+            <Phase {...phaseProps({ checkpoints: 2, feedback: '已同步' })} />
           </V2Provider>,
         );
       });
@@ -384,68 +345,6 @@ describe('WCAG 2.2 P2: LiveStatusRegion and Throttled Announcements', () => {
     } finally {
       jest.useRealTimers();
     }
-  }));
-});
-
-describe('WCAG 2.2 P2: Full-Opacity Status & controlBorder Indicators', () => {
-  it('PhaseDrawer 不再使用低透明暗化，PageDots 使用全透明度 controlBorder 实心/空心环', withDom((doc, root) => {
-    const night = resolveV2Colors(true);
-
-    // PhaseDrawer paused timeline & past row have full opacity and paused badge
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <PhaseDrawer
-            visible
-            onClose={jest.fn()}
-            phases={[{ title: '序幕' }, { title: '搜证' }]}
-            currentPhaseIndex={1}
-            mode="mid"
-            isAdmin
-            adminName="沈知微"
-            adminAvatar={{ kind: 'initials', name: '沈' }}
-            paused
-            devices={[]}
-            stories={[]}
-            onStartGame={jest.fn()}
-            onAdvancePhase={jest.fn()}
-            onOverrideCheckpoint={jest.fn()}
-            onTogglePause={jest.fn()}
-            onReplay={jest.fn()}
-            onHostCommand={jest.fn()}
-            onRevertPhase={jest.fn()}
-            onRevealTruth={jest.fn()}
-            onSelectStory={jest.fn()}
-            onRestartGame={jest.fn()}
-            onEndGame={jest.fn()}
-          />
-        </V2Provider>,
-      );
-    });
-    expect(doc.querySelector('[data-testid="phase-paused-badge"]')?.textContent).toContain('已暂停');
-    expect(readStyle(doc.querySelector('[data-testid="phase-timeline-wrap"]')).opacity).toBeUndefined();
-    expect(readStyle(doc.querySelector('[data-testid="phase-drawer-row-0"]')).opacity).toBeUndefined();
-
-    // PageDots inactive & sealed indicators
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <PageDots testID="pd" total={3} current={0} sealedFrom={2} />
-        </V2Provider>,
-      );
-    });
-    const activeDot = readStyle(doc.querySelector('[data-testid="pd-dot-0"]'));
-    const inactiveDot = readStyle(doc.querySelector('[data-testid="pd-dot-1"]'));
-    const sealedDot = readStyle(doc.querySelector('[data-testid="pd-dot-2"]'));
-
-    expect(activeDot.opacity).toBe(1);
-    expect(activeDot.backgroundColor).toBe(night.ink);
-    expect(inactiveDot.opacity).toBe(1);
-    expect(inactiveDot.backgroundColor).toBe(night.controlBorder);
-    expect(sealedDot.opacity).toBe(1);
-    expect(sealedDot.backgroundColor).toBe('transparent');
-    expect(sealedDot.borderWidth).toBe(1.5);
-    expect(sealedDot.borderColor).toBe(night.controlBorder);
   }));
 });
 

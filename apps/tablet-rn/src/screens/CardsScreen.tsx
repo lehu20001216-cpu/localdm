@@ -11,7 +11,7 @@ import { useAppReducedMotion } from '../theme/motion';
 import { matchesClue, resolveClueGroupLabel } from '../utils/clueIndex';
 import { playSfx } from '../utils/sfx';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
-import { RoleSeatModal } from '../v2-pages/RoleSeatModal';
+import { Seat } from '../v3/Seat';
 import type { Clue, ClueImage } from '../v3/clueLayout';
 import { Clues, type CluesProps } from '../v3/Clues';
 import { useSessionFrame } from './ReaderPort';
@@ -249,7 +249,7 @@ function TableCards({ scope, justReconnected, onDevices, status }: Options & { s
       overlay={
         <>
           <ReadingSettingsModal {...controls.settings} />
-          <RoleSeatModal {...seatModal} />
+          <Seat {...seatModal} />
         </>
       }
     />
