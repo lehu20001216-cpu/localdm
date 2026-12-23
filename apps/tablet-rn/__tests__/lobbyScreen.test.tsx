@@ -71,7 +71,8 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, createAnimatedComponent: (C: unknown) => C },
-    Easing: { linear: (x: number) => x, bezier: () => (x: number) => x, inOut: () => (x: number) => x, ease: (x: number) => x },
+    useDerivedValue: () => ({ value: 0 }),
+    Easing: { out: () => (x: number) => x, cubic: (x: number) => x, linear: (x: number) => x, bezier: () => (x: number) => x, inOut: () => (x: number) => x, ease: (x: number) => x },
     Extrapolation: { CLAMP: 'clamp' },
     ReduceMotion: { Never: 'never' },
     useSharedValue: (value: number) => require('react').useRef({ value }).current,
@@ -108,6 +109,7 @@ jest.mock('react-native', () => {
       React.createElement('div', { 'data-testid': testID, 'aria-label': accessibilityLabel }, children),
     Text: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
       React.createElement('span', { 'data-testid': testID }, children),
+    KeyboardAvoidingView: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
     ScrollView: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
       React.createElement('div', { 'data-testid': testID }, children),
     Pressable: ({
@@ -240,8 +242,8 @@ test.each([true, false])('大厅的公开预览、设备气泡及管理员按钮
     expect(container.textContent).toContain('合成公开简介');
 
     await act(async () => {
-      const flick = { translationX: -64, velocityX: -850 };
-      mockPan.onEnd!(flick);
+      mockPan.onStart!({ translationX: 0, velocityX: 0 });
+      mockPan.onEnd!({ translationX: -64, velocityX: -850 });
     });
     expect(container.textContent).toContain('第二段简介');
 
@@ -249,14 +251,13 @@ test.each([true, false])('大厅的公开预览、设备气泡及管理员按钮
     expect(endCover).not.toBeNull();
     await act(async () => endCover!.click());
     expect(container.textContent).toContain('公开长简介'.repeat(48) + '24');
-    expect(container.textContent).toContain('第12位');
     expect(container.textContent).not.toContain('第二段简介');
     expect(adminAction).not.toHaveBeenCalled();
 
-    const holdBtn = container.querySelector('[data-testid="lobby-hold-select"]') as HTMLButtonElement | null;
+    const holdBtn = container.querySelector('[data-testid="lobby-pick"]') as HTMLButtonElement | null;
     expect(holdBtn !== null).toBe(isAdmin);
     if (isAdmin) {
-      expect(holdBtn?.getAttribute('aria-label')).toBe('按住选定，开始选角');
+      expect(holdBtn?.getAttribute('aria-label')).toBe('按住就玩这本');
     } else {
       expect(container.textContent).toContain('请在电脑上选剧本');
     }
@@ -324,8 +325,9 @@ test('A1 连上后所有人都能看剧本和角色介绍，但只有管理员�
     });
     expect(container.textContent).toContain('合成测试剧本');
     expect(container.textContent).toContain('一段公开剧情简介');
-    expect(container.textContent).toContain('角色甲');
-    expect(container.querySelector('[data-testid="lobby-hold-select"]')).toBeNull();
+    await act(async () => (container.querySelector('[data-testid="lobby-roles-btn"]') as HTMLButtonElement).click());
+    expect(container.textContent).toContain('角色甲简介');
+    expect(container.querySelector('[data-testid="lobby-pick"]')).toBeNull();
     expect(adminAction).not.toHaveBeenCalled();
 
     // 管理员：可以看到并按住选开剧本
@@ -334,7 +336,7 @@ test('A1 连上后所有人都能看剧本和角色介绍，但只有管理员�
       root.render(<LobbyScreen />);
       await Promise.resolve();
     });
-    const openBtn = container.querySelector('[data-testid="lobby-hold-select"]') as HTMLButtonElement | null;
+    const openBtn = container.querySelector('[data-testid="lobby-pick"]') as HTMLButtonElement | null;
     expect(openBtn).not.toBeNull();
     await act(async () => {
       openBtn!.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true }));
@@ -374,9 +376,44 @@ test('已连电脑但没有剧本时显示大厅空态和刷新入口', async ()
   const root = createRoot(container);
   try {
     await act(async () => root.render(<LobbyScreen />));
-    expect(container.textContent).toContain('已连 192.168.1.25');
-    expect(container.textContent).toContain('电脑上还没有导入剧本');
-    expect(container.querySelector('button[aria-label="刷新剧本列表"]')).not.toBeNull();
+    expect(container.textContent).toContain('书架上还没有剧本');
+    expect(container.querySelector('[data-testid="lobby-reload"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    globalThis.window = originalWindow;
+    globalThis.document = originalDocument;
+    actGlobal.IS_REACT_ACT_ENVIRONMENT = previousAct;
+  }
+});
+
+test('断线时书架留着，换了连接也不丢，连回来自动再读一遍', async () => {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>');
+  const originalWindow = globalThis.window;
+  const originalDocument = globalThis.document;
+  const actGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previousAct = actGlobal.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  actGlobal.IS_REACT_ACT_ENVIRONMENT = true;
+  const fetchPackages = jest.fn(async () => [{ id: 'p', title: '原来那本', playerCount: 5, synopsis: '', roles: [] }]);
+  const base = { online: true, stage: 'lobby', isAdmin: false, catalog: { generation: 1, devices: [] }, fetchPackages };
+  const container = dom.window.document.getElementById('root')!;
+  const root = createRoot(container);
+  const show = (part: object) => act(async () => { mockApp = { ...base, ...part }; root.render(<LobbyScreen />); });
+  try {
+    await show({ api: { base: 'pc-a' } });
+    expect(container.textContent).toContain('原来那本');
+    const before = fetchPackages.mock.calls.length;
+    await show({ api: { base: 'pc-a' }, online: false });
+    expect(container.textContent).toContain('原来那本');
+    expect(container.textContent).toContain('和电脑断开了');
+    expect(fetchPackages).toHaveBeenCalledTimes(before);
+    fetchPackages.mockResolvedValue([{ id: 'n', title: '新导入的', playerCount: 5, synopsis: '', roles: [] }]);
+    await show({ api: { base: 'pc-a' } });
+    expect(container.textContent).toContain('新导入的');
+    expect(container.textContent).not.toContain('和电脑断开了');
+    await show({ api: { base: 'pc-b' }, online: false });
+    expect(container.textContent).not.toContain('新导入的');
   } finally {
     await act(async () => root.unmount());
     globalThis.window = originalWindow;

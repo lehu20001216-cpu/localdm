@@ -7,7 +7,6 @@ import { AndroidSystemUi } from '../src/components/androidSystemUi';
 import { V2Provider } from '../src/v2/theme';
 import { AdminTakeoverModal } from '../src/v2-pages/AdminTakeoverModal';
 import { DevicesModal } from '../src/v2-pages/DevicesModal';
-import { LobbyView } from '../src/v2-pages/LobbyView';
 import { PhaseDrawer } from '../src/v2-pages/PhaseDrawer';
 
 const { createRoot } = require('react-dom/client');
@@ -431,30 +430,6 @@ describe('AdminTakeoverModal & non-admin entry points', () => {
     );
     expect(adminRender.container.querySelector('[data-testid="devices-takeover-admin-btn"]')).toBeNull();
     adminRender.unmount();
-  });
-
-  it('renders 接管管理员 action below lobby-wait-admin in both landscape and portrait without blocking swipe', () => {
-    const stories = [{ id: 's1', title: '测试剧本', playerCount: 6, cover: null, roles: [] }];
-    for (const dims of [{ width: 1194, height: 834 }, { width: 834, height: 1194 }]) {
-      mockWindowSize = dims;
-      const onTakeover = jest.fn();
-      const { container, unmount } = mountWithV2(
-        <LobbyView
-          stories={stories}
-          isAdmin={false}
-          hasAdmin={true}
-          onRequestTakeover={onTakeover}
-        />,
-      );
-      const waitWrap = container.querySelector('[data-testid="lobby-wait-admin"]');
-      expect(waitWrap?.getAttribute('data-pointer-events')).toBe('box-none');
-      const btn = container.querySelector('[data-testid="lobby-takeover-admin-btn"]') as HTMLButtonElement;
-      expect(btn).not.toBeNull();
-      act(() => btn.click());
-      expect(onTakeover).toHaveBeenCalledTimes(1);
-      unmount();
-    }
-    mockWindowSize = { width: 1194, height: 834 };
   });
 
   it('renders 接管管理员 action inside phase-player-footer in PhaseDrawer for non-admin tablets', () => {

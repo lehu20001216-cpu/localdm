@@ -1,7 +1,6 @@
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
 import { V2Provider } from '../src/v2/theme';
-import { DownloadView, type DownloadStackItem } from '../src/v2-pages/DownloadView';
 import { DownloadScreen } from '../src/screens/DownloadScreen';
 
 const { createRoot } = require('react-dom/client');
@@ -100,7 +99,7 @@ jest.mock('react-native-reanimated', () => {
   return {
     __esModule: true,
     default: { View: AnimatedView, createAnimatedComponent: (C: unknown) => C },
-    Easing: { bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, ease: () => 0 },
+    Easing: { out: () => () => 0, bezier: () => () => 0, linear: () => 0, inOut: () => () => 0, ease: () => 0 },
     ReduceMotion: { Never: 'never' },
     useSharedValue: (v: unknown) => ({ value: v }),
     useAnimatedStyle: () => ({}),
@@ -127,6 +126,7 @@ jest.mock('react-native', () => {
       React.createElement('div', { 'data-testid': testID }, children),
     Text: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
       React.createElement('span', { 'data-testid': testID }, children),
+    ScrollView: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
     Pressable: ({ children, testID, onPress, disabled, accessibilityLabel }: any) =>
       React.createElement(
         'button',
@@ -167,59 +167,6 @@ function withDom(run: (ctx: { container: HTMLElement; root: { render: (n: React.
 }
 
 describe('Tablet broken-cover anti-flicker & fallback resilience', () => {
-  it('DownloadView tracks failed covers by stable URI key across fresh object literals without retry loop', withDom(({ container, root }) => {
-    const makeStacks = (uri: string): DownloadStackItem[] => [
-      { key: 'role', label: '角色本', progress: 50, image: { uri, headers: { Authorization: 'Bearer tok' } } },
-      { key: 'handbook', label: '流程手册', progress: 0, image: null },
-      { key: 'truth', label: '真相复盘', progress: 0, image: null },
-      { key: 'cards', label: '线索卡', progress: 0, image: null },
-    ];
-
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced={false}>
-          <DownloadView status="downloading" percent={50} stacks={makeStacks('https://host/role-broken.jpg')} />
-        </V2Provider>,
-      );
-    });
-
-    expect(container.querySelectorAll('[data-testid="mock-expo-image"]').length).toBe(2);
-    expect(container.querySelector('[data-testid="download-material-thumb-role"]')).toBeNull();
-
-    // Trigger onError once
-    const firstOnError = renderedImages[0]?.onError;
-    expect(firstOnError).toBeDefined();
-    act(() => {
-      firstOnError?.();
-    });
-
-    // Falls back immediately to placeholder thumbnail
-    expect(container.querySelectorAll('[data-testid="mock-expo-image"]').length).toBe(0);
-    expect(container.querySelector('[data-testid="download-material-thumb-role"]')).not.toBeNull();
-
-    // Re-render with a brand-new object literal having the SAME URI -> must stay fallen back (no retry loop / flicker)
-    const countBeforeRerender = renderedImages.length;
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced={false}>
-          <DownloadView status="downloading" percent={75} stacks={makeStacks('https://host/role-broken.jpg')} />
-        </V2Provider>,
-      );
-    });
-    expect(renderedImages.length).toBe(countBeforeRerender);
-    expect(container.querySelectorAll('[data-testid="mock-expo-image"]').length).toBe(0);
-    expect(container.querySelector('[data-testid="download-material-thumb-role"]')).not.toBeNull();
-
-    // Changing to a DIFFERENT URI recovers and renders the new image
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced={false}>
-          <DownloadView status="downloading" percent={80} stacks={makeStacks('https://host/role-fixed.jpg')} />
-        </V2Provider>,
-      );
-    });
-    expect(container.querySelectorAll('[data-testid="mock-expo-image"]').length).toBe(2);
-  }));
 
   it('DownloadScreen memoizes roleCover source across re-renders so broken role covers trigger onError once', withDom(({ container, root }) => {
     const cache = {
@@ -283,6 +230,6 @@ describe('Tablet broken-cover anti-flicker & fallback resilience', () => {
     mockApp = makeApp(65);
     act(() => { root.render(<DownloadScreen />); });
     expect(renderedImages.length).toBe(imagesAfterError);
-    expect(container.querySelector('[data-testid="download-material-thumb-role"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="download-book-role"]')).not.toBeNull();
   }));
 });

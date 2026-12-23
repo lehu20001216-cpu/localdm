@@ -24,6 +24,7 @@ import type { ExportProps, Note, PenColor, PenKind } from '../ReaderTools';
 import { Settings } from '../Settings';
 import { Timeline, type TimelineProps } from '../Timeline';
 import { DemoHold } from './DemoHold';
+import { DemoDoor, isDoor } from './DemoDoor';
 import { DemoTalk } from './DemoTalk';
 import { useHoldMic } from '../mic';
 import { useV3 } from '../theme';
@@ -35,6 +36,7 @@ import { useV3 } from '../theme';
  * 线索：t20、t21、t22、t23、t24、t25、t26、t55 换一本，clue-many 一组很多，clue-none 没有卡。
  * 时间线：t39、t40 写一格、line-none 刚开局、line-many 列多人多，打字、连格、挂线索都有。
  * 黑板：t36、t37，t38 点「更多」，board-none 空的，board-many 贴了很多，board-off 没传上去。
+ * 开局前：见 DemoDoor。
  * 选角：t05、t06、t07、t54 换一本，pick-taken 有人了，pick-off 可接管，pick-back 被请回来，pick-many 人多，pick-bare 什么图都没有，pick-full 人齐了。
  * 说：见 DemoTalk。按住说：见 DemoHold。
  * 小游戏：t48、t48-in 开本以后，t49 或 play-sudoku、play-minesweeper、play-match3、play-spider。
@@ -59,7 +61,7 @@ export default function Demo() {
   useEffect(() => { void ensureLocalFonts().finally(() => setReady(true)); }, []);
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <SafeAreaProvider>{ready && <V2Provider dark={query.get('day') !== '1'} glass={/^(t27|t28|t29|t3[013-5]|t5[23]|talk|secret|hint)/.test(state) ? 'regular' : 'solid'} reduced={query.get('still') === '1'} rail><DemoHold state={state} face={file('脸-3')}>{/^(t27|t28|t29|t3[013-5]|t5[23]|talk|secret|hint)/.test(state) ? <DemoTalk state={state} on={key => query.get(key)} clues={CLUES} people={CAST} image={demoImage} groupName={demoGroup} file={file} /> : /^(t3[678]|board)/.test(state) ? <Slate /> : /^(t0[567]|t54|pick)/.test(state) ? <Pick /> : /^(t2[0-6]|t32|t55|clue|hold)/.test(state) ? <Look /> : /^(t39|t40|line)/.test(state) ? <Line /> : /^(t48|t49|play)/.test(state) ? <Play /> : <Read />}</DemoHold></V2Provider>}</SafeAreaProvider>
+      <SafeAreaProvider>{ready && <V2Provider dark={query.get('day') !== '1' && !/^(t0[1-4]|door-(?!dl))/.test(state)} glass={/^(t27|t28|t29|t3[013-5]|t5[23]|talk|secret|hint)/.test(state) ? 'regular' : 'solid'} reduced={query.get('still') === '1'} rail><DemoHold state={state} face={file('脸-3')}>{/^(t27|t28|t29|t3[013-5]|t5[23]|talk|secret|hint)/.test(state) ? <DemoTalk state={state} on={key => query.get(key)} clues={CLUES} people={CAST} image={demoImage} groupName={demoGroup} file={file} /> : /^(t3[678]|board)/.test(state) ? <Slate /> : isDoor(state) ? <DemoDoor state={state} file={file} /> : /^(t0[567]|t54|pick)/.test(state) ? <Pick /> : /^(t2[0-6]|t32|t55|clue|hold)/.test(state) ? <Look /> : /^(t39|t40|line)/.test(state) ? <Line /> : /^(t48|t49|play)/.test(state) ? <Play /> : <Read />}</DemoHold></V2Provider>}</SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }

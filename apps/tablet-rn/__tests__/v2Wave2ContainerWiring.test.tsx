@@ -938,13 +938,13 @@ describe('Wave 2：Waiting / Lobby / Download / ReaderPort / ChatPort 容器接�
       },
     });
     await act(async () => root.render(<WaitingScreen />));
-    expect(container.querySelector('[data-testid="waiting-opened-title"]')?.textContent).toBe('雨停之前');
+    expect(container.querySelector('[data-testid="waiting-status"]')?.textContent).toContain('雨停之前');
 
-    const pickBtn = container.querySelector<HTMLButtonElement>('[data-testid="waiting-pick-btn"]')!;
+    const pickBtn = container.querySelector<HTMLButtonElement>('[data-testid="waiting-enter-pick"]')!;
     await act(async () => pickBtn.click());
     expect(mockApp.enterRolePick).toHaveBeenCalledTimes(1);
 
-    const setBtn = container.querySelector<HTMLButtonElement>('[data-testid="waiting-settings-btn"]')!;
+    const setBtn = container.querySelector<HTMLButtonElement>('[data-testid="lobby-settings-btn"]')!;
     await act(async () => setBtn.click());
     expect(container.querySelector('[data-testid="settings"]')).not.toBeNull();
   }));
@@ -952,24 +952,30 @@ describe('Wave 2：Waiting / Lobby / Download / ReaderPort / ChatPort 容器接�
   test('LobbyScreen A1 权限区分：非管理员隐藏按住选定圆钮，管理员按住选定触发开本', withDom(async (container, root) => {
     mockApp = makeApp({ stage: 'waitingStory', isAdmin: false });
     await act(async () => root.render(<LobbyScreen />));
-    expect(container.querySelector('[data-testid="lobby-hold-select"]')).toBeNull();
+    expect(container.querySelector('[data-testid="lobby-pick"]')).toBeNull();
     expect(container.textContent).toContain('等管理员选剧本');
 
     mockApp = makeApp({ stage: 'waitingStory', isAdmin: true });
     await act(async () => root.render(<LobbyScreen />));
-    expect(container.querySelector('[data-testid="lobby-hold-select"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="lobby-pick"]')).not.toBeNull();
   }));
 
   test('DownloadScreen 诚实展示空间不足缺口与 V2 设置入口', withDom(async (container, root) => {
     mockApp = makeApp({
       stage: 'inGame',
-      downloadSpaceShortage: { availableBytes: 10 * 1024 * 1024, requiredBytes: 42 * 1024 * 1024 },
+      downloadSpaceShortage: { availableBytes: 10 * 1024 * 1024, requiredBytes: 42 * 1024 * 1024, staleBytes: 50 * 1024 * 1024 },
+      clearOldStories: jest.fn(async () => {}),
     });
     await act(async () => root.render(<DownloadScreen />));
     expect(container.textContent).toContain('还差 32 MB');
 
-    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="download-enter-btn"]')!.click());
-    expect(mockApp.skipDownload).not.toHaveBeenCalled();
+    const clean = container.querySelector<HTMLButtonElement>('[data-testid="download-clean"]')!;
+    expect(clean.textContent).toContain('腾出 50 MB');
+    await act(async () => clean.click());
+    expect(mockApp.clearOldStories).toHaveBeenCalledTimes(1);
+    // 不清也能先看本
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="download-enter"]')!.click());
+    expect(mockApp.skipDownload).toHaveBeenCalledTimes(1);
 
     await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="download-settings-btn"]')!.click());
     expect(container.querySelector('[data-testid="settings"]')).not.toBeNull();

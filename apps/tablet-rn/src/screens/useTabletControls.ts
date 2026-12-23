@@ -135,6 +135,6 @@ export function useTabletControls() {
     devices, peers, settings, takeoverModal, address: app.serverAddress?.replace(/:\d+$/, ''),
     openSettings: () => { playSfx('tap'); setVisible(true); },
     openTakeover: () => { playSfx('tap'); setTakeoverVisible(true); },
-    changePc: () => { playSfx('tap'); void app.disconnect(); },
+    changePc: () => { playSfx('tap'); app.askLeave(); },
   };
 }

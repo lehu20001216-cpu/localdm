@@ -7,7 +7,6 @@ import { PickView, type PickRole, type PickViewProps } from '../src/v3/Pick';
 import { MOTION } from '../src/v2/motion';
 import { V2Provider } from '../src/v2/theme';
 import { StoryCoverArt } from '../src/v2-pages/kitExtra';
-import { LobbyView, type LobbyStoryItem, type LobbyViewProps } from '../src/v2-pages/LobbyView';
 import { Export, type ExportProps } from '../src/v3/ReaderTools';
 import { ReadingSettingsModal, type ReadingSettingsModalProps } from '../src/v2-pages/ReadingSettingsModal';
 import { RootRouter } from '../App';
@@ -56,6 +55,8 @@ type MockAppState = {
   enterRolePick: () => void;
   select: (s: string) => void;
   disconnect: jest.Mock<Promise<void>, []>;
+  leaveAsked?: boolean;
+  askLeave?: (asked?: boolean) => void;
 };
 
 let mockApp: MockAppState;
@@ -355,28 +356,6 @@ function makeBaseApp(overrides: Partial<MockAppState> = {}): MockAppState {
   };
 }
 
-const STORIES: LobbyStoryItem[] = [
-  {
-    id: 's0',
-    title: '雨停之前老宅',
-    playerCount: 6,
-    durationLabel: '约 240 分钟',
-    cover: null,
-    synopsis: '暴雨封山的老宅里，每个人都有一句不能在天亮前说出口的话。',
-    roles: [
-      { id: 'r0', name: '沈知微', intro: '茶庄大小姐' },
-      { id: 'r1', name: '顾言', intro: '住店画师' },
-    ],
-  },
-  {
-    id: 's1',
-    title: '暴雨封山老宅里的秘密信件',
-    playerCount: 7,
-    cover: null,
-    roles: [{ id: 'r2', name: '陆明' }],
-  },
-];
-
 beforeEach(() => {
   jest.useFakeTimers();
   mockWindowDims = { width: 1194, height: 834 };
@@ -398,70 +377,54 @@ describe('Fix 1: Android Back disconnect confirmation dialog & typed modal contr
   test.each<Stage>(['lobby', 'waitingStory', 'opened', 'pickRole'])(
     'Android Back in %s opens confirmation dialog, second Back / stay dismisses, leave calls disconnect',
     stage => {
-      mockApp = makeBaseApp({ stage });
-      const { container, unmount } = mount(<RootRouter forceCameraUnavailable={false} />);
+      mockApp = makeBaseApp({ stage, leaveAsked: false });
+      const show = () => rerender(<RootRouter forceCameraUnavailable={false} />);
+      mockApp.askLeave = (asked = true) => { mockApp.leaveAsked = asked; };
+      mockApp.disconnect = jest.fn(async () => { mockApp.leaveAsked = false; });
+      const { container, rerender, unmount } = mount(<RootRouter forceCameraUnavailable={false} />);
 
       // First Back opens confirmation dialog without disconnecting
       act(() => {
         expect(mockBackRegistry.dispatch()).toBe(true);
       });
+      show();
       expect(mockApp.disconnect).not.toHaveBeenCalled();
       expect(container.querySelector('[data-testid="disconnect-confirm-modal"]')).not.toBeNull();
-      expect(container.textContent).toContain('断开主持电脑？');
-      expect(container.textContent).toContain('取消');
-      expect(container.textContent).toContain('断开');
+      expect(container.textContent).toContain('离开这台主持电脑？');
 
       // Second Back dismisses dialog (higher priority) without disconnecting
       act(() => {
         expect(mockBackRegistry.dispatch()).toBe(true);
       });
+      show();
       expect(mockApp.disconnect).not.toHaveBeenCalled();
       expect(container.querySelector('[data-testid="disconnect-confirm-modal"]')).toBeNull();
 
-      // Open again and tap 继续等待
+      // Open again and tap 留下
       act(() => {
         mockBackRegistry.dispatch();
       });
+      show();
       const stayBtn = container.querySelector('[data-testid="disconnect-confirm-stay"]') as HTMLButtonElement;
       act(() => stayBtn.click());
+      show();
       expect(mockApp.disconnect).not.toHaveBeenCalled();
       expect(container.querySelector('[data-testid="disconnect-confirm-modal"]')).toBeNull();
 
-      // Open again and tap 断开连接
+      // Open again and tap 离开
       act(() => {
         mockBackRegistry.dispatch();
       });
+      show();
       const leaveBtn = container.querySelector('[data-testid="disconnect-confirm-leave"]') as HTMLButtonElement;
       act(() => leaveBtn.click());
+      show();
       expect(mockApp.disconnect).toHaveBeenCalledTimes(1);
       expect(container.querySelector('[data-testid="disconnect-confirm-modal"]')).toBeNull();
 
       unmount();
     },
   );
-
-  test('disconnect confirmation auto-dismisses when app.stage leaves setup', () => {
-    mockApp = makeBaseApp({ stage: 'waitingStory' });
-    const { container, rerender, unmount } = mount(<RootRouter forceCameraUnavailable={false} />);
-
-    act(() => {
-      mockBackRegistry.dispatch();
-    });
-    expect(container.querySelector('[data-testid="disconnect-confirm-modal"]')).not.toBeNull();
-
-    mockApp = makeBaseApp({ stage: 'inGame', section: 'talk', downloadSkipped: true });
-    rerender(<RootRouter forceCameraUnavailable={false} />);
-    expect(container.querySelector('[data-testid="disconnect-confirm-modal"]')).toBeNull();
-
-    // In-game Back behavior remains unchanged
-    act(() => {
-      mockBackRegistry.dispatch();
-    });
-    expect(mockApp.select).toHaveBeenCalledWith('book');
-    expect(mockApp.disconnect).not.toHaveBeenCalled();
-
-    unmount();
-  });
 
   test('rolePdfExport.web and rolePdfExport (web) return typed NATIVE_ONLY error without iPad copy', async () => {
     const webMod = require('../src/data/rolePdfExport.web');
@@ -576,58 +539,6 @@ describe('Fix 1: Android Back disconnect confirmation dialog & typed modal contr
 });
 
 describe('Fix 2: Lobby layout overlap & vertical cover title scaling', () => {
-  test('4:3 portrait (768x1024, insets top=24 bottom=20) uses flow layout with zero overlap and topBar clearance', () => {
-    mockWindowDims = { width: 768, height: 1024 };
-    mockInsets = { top: 24, right: 0, bottom: 20, left: 0 };
-
-    const { container, unmount } = mount(
-      <V2Provider dark glass="regular" reduced={false}>
-        <LobbyView stories={STORIES} hostAddress="192.168.1.20" />
-      </V2Provider>,
-    );
-
-    const stageStyle = mockCapturedStyles.get('lobby-stage');
-    const carouselStyle = mockCapturedStyles.get('lobby-carousel');
-    const infoStyle = mockCapturedStyles.get('lobby-info');
-    const pickStyle = mockCapturedStyles.get('lobby-pick-wrap');
-
-    expect(stageStyle).toBeDefined();
-    // topBar bottom is 14 + 24 + 52 = 90
-    expect(Number(stageStyle?.paddingTop)).toBeGreaterThan(90);
-    // All sections participate in vertical flow (not overlapping via independent absolute top/bottom)
-    expect(carouselStyle?.position).not.toBe('absolute');
-    expect(infoStyle?.position).not.toBe('absolute');
-    expect(pickStyle?.position).not.toBe('absolute');
-    // Carousel scales down to fit 768x1024 comfortably above lobby-info + 136px HoldDial + dots
-    expect(Number(carouselStyle?.height)).toBeLessThan(Math.round(600 * (1024 / 1194)));
-    // First-frame cover vertical title scales with s * carouselScale (no pre-onLayout size jump)
-    const firstCover = container.querySelector('[data-testid="lobby-cover-s0"]') as HTMLElement;
-    const firstCoverChar = firstCover.querySelector('span') as HTMLElement;
-    const firstCoverCharStyle = JSON.parse(firstCoverChar.getAttribute('data-style') || '{}');
-    expect(Number(firstCoverCharStyle.fontSize)).toBeGreaterThanOrEqual(12);
-    expect(Number(firstCoverCharStyle.fontSize)).toBeLessThan(Math.round(60 * (1024 / 1194)));
-    expect(container.querySelector('[data-testid="lobby-synopsis"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="lobby-dots"]')).not.toBeNull();
-
-    unmount();
-  });
-
-  test('Android landscape with tall status bar (insets.top=36, s=0.85) starts carousel strictly below topBar', () => {
-    mockWindowDims = { width: 1015, height: 709 };
-    mockInsets = { top: 36, right: 0, bottom: 0, left: 0 };
-
-    const { unmount } = mount(
-      <V2Provider dark glass="regular" reduced={false}>
-        <LobbyView stories={STORIES} hostAddress="192.168.1.20" />
-      </V2Provider>,
-    );
-
-    const stageStyle = mockCapturedStyles.get('lobby-stage');
-    const topBarBottom = 14 + 36 + 52; // 102
-    expect(Number(stageStyle?.paddingTop)).toBeGreaterThan(topBarBottom);
-
-    unmount();
-  });
 
   test('StoryCoverArt clamps vertical CJK title size inside compact bounds at s=0.75 and s=0.6', () => {
     for (const [cardW, cardH, title, titleSize, titleTop, titleRight] of [
@@ -719,51 +630,6 @@ describe('Fix 3: Hold confirmation ring flicker & lobby busy state conflation', 
     unmount();
   });
 
-  test('LobbyView separates settings modal lock from HoldDial busy and disables covers without dimming', () => {
-    const settingsProps: ReadingSettingsModalProps = {
-      visible: true,
-      layout: 'fit',
-      onChangeLayout: jest.fn(),
-      themeMode: 'night',
-      onChangeThemeMode: jest.fn(),
-      paperTone: 'orig',
-      onChangePaperTone: jest.fn(),
-      flipMode: 'swipe',
-      onChangeFlipMode: jest.fn(),
-      glass: 'regular',
-      onChangeGlass: jest.fn(),
-      onClose: jest.fn(),
-    };
-    const renderLobby = (extra: Partial<LobbyViewProps> = {}) => (
-      <V2Provider dark glass="regular" reduced={false}>
-        <LobbyView stories={STORIES} hostAddress="192.168.1.20" {...extra} />
-      </V2Provider>
-    );
-
-    const { container, rerender, unmount } = mount(
-      renderLobby({ busy: false, settingsModal: settingsProps }),
-    );
-
-    const holdBtn = container.querySelector('[data-testid="lobby-hold-select"]') as HTMLButtonElement;
-    expect(holdBtn.disabled).toBe(true);
-    expect(holdBtn.getAttribute('aria-busy')).toBe('false');
-    expect((container.querySelector('[data-testid="lobby-change-pc-btn"]') as HTMLButtonElement).disabled).toBe(true);
-    expect((container.querySelector('[data-testid="lobby-devices-btn"]') as HTMLButtonElement).disabled).toBe(true);
-    expect((container.querySelector('[data-testid="lobby-settings-btn"]') as HTMLButtonElement).disabled).toBe(true);
-
-    const cover1 = container.querySelector('[data-testid="lobby-cover-s1"]') as HTMLButtonElement;
-    expect(cover1.disabled).toBe(true);
-    expect(cover1.getAttribute('aria-disabled')).toBe('true');
-    expect(mockCapturedStyles.get('lobby-cover-s1')?.opacity).not.toBe(0.45);
-
-    // Also verify when busy=true without settings modal
-    rerender(renderLobby({ busy: true, settingsModal: null }));
-    const cover1Busy = container.querySelector('[data-testid="lobby-cover-s1"]') as HTMLButtonElement;
-    expect(cover1Busy.disabled).toBe(true);
-    expect(mockCapturedStyles.get('lobby-cover-s1')?.opacity).not.toBe(0.45);
-
-    unmount();
-  });
 });
 
 describe('Fix 4: Seat takeover countdown overlap & intro modal omission', () => {

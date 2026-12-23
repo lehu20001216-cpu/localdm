@@ -29,6 +29,7 @@ const OWN = {
   paste: 'M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2M9 2h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1M12 10.5v6.5M9 14l3 3 3-3',
   flag: 'M5 22V3M5 4h14l-3.5 5L19 14H5',
   up: 'M12 19V5M5 12l7-7 7 7',
+  del: 'M20 5H9l-7 7 7 7h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zM18 9l-6 6M12 9l6 6',
   play: 'M7 4.5v15l12-7.5z',
   pause: 'M7 4h3v16H7zM14 4h3v16h-3z',
   stop: 'M6 6h12v12H6z',
@@ -113,9 +114,9 @@ export function TextTap({ label, dim = 2, bold, size = 17, ...rest }: Omit<TapPr
 }
 
 /** 主要动作，一块面板里只有一个。 */
-export function Button({ label, ...rest }: Omit<TapProps, 'style' | 'children'> & { label: string }) {
+export function Button({ label, big, ...rest }: Omit<TapProps, 'style' | 'children'> & { label: string; big?: boolean }) {
   const { c } = useV3();
-  return <Tap accessibilityLabel={label} {...rest} style={[styles.button, { backgroundColor: c.btn }]}><T bold size={18} style={{ color: c.btnf }}>{label}</T></Tap>;
+  return <Tap accessibilityLabel={label} {...rest} style={[styles.button, big && styles.big, { backgroundColor: c.btn }]}><T bold size={big ? 20 : 18} style={{ color: c.btnf }}>{label}</T></Tap>;
 }
 
 /** 几个里面选一个。 */
@@ -271,6 +272,7 @@ export function Shade({ stops, color = '#0c110f' }: { stops: readonly (readonly 
 const styles = StyleSheet.create({
   textTap: { minHeight: 46, paddingHorizontal: 10, justifyContent: 'center' },
   button: { height: 56, paddingHorizontal: 28, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  big: { height: 72, paddingHorizontal: 42, borderRadius: 18 },
   seg: { flexDirection: 'row', padding: 4, borderRadius: 14, alignSelf: 'flex-start' },
   segDot: { position: 'absolute', top: 6, right: 6, width: 8, height: 8, borderRadius: 4, backgroundColor: MARK },
   segItem: { height: 38, paddingHorizontal: 18, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },

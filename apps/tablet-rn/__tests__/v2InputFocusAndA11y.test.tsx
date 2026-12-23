@@ -3,7 +3,6 @@ import { JSDOM } from 'jsdom';
 import { V2CodeInput, V2TextInput } from '../src/v2/kit';
 import { V2Provider, resolveV2Colors } from '../src/v2/theme';
 import { CluesView, type CluesViewProps } from '../src/v2/CluesView';
-import { ConnectView } from '../src/v2-pages/ConnectView';
 import { Clues, type CluesProps } from '../src/v3/Clues';
 import { MARK } from '../src/v3/theme';
 
@@ -481,40 +480,6 @@ describe('V2TextInput & V2CodeInput WCAG 2.2 focus indicators and semantics', ()
 });
 
 describe('Migrated screens preserve WCAG 2.2 focus rings, roles, and existing behaviors', () => {
-  test('ConnectView: connect-room-code-box 无 button 嵌套，聚焦 connect-room-code-input 显示焦点环并失焦清除', () => {
-    const { dom, createRoot } = setupDom();
-    const root = createRoot(dom.window.document.getElementById('root'));
-
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <ConnectView status="not-found" roomCode="12" />
-        </V2Provider>,
-      );
-    });
-
-    const box = dom.window.document.querySelector('[data-testid="connect-room-code-box"]')!;
-    const input = dom.window.document.querySelector<HTMLInputElement>('[data-testid="connect-room-code-input"]')!;
-    expect(box.tagName).toBe('DIV');
-    expect(box.getAttribute('role')).toBeNull();
-    expect(hasButtonAncestor(input)).toBe(false);
-    expect(input.maxLength).toBe(4);
-    expect(input.getAttribute('data-keyboard-type')).toBe('number-pad');
-
-    act(() => fireFocus(input));
-    const night = resolveV2Colors(true);
-    const focused = parseStyle(box);
-    expect(focused.outlineStyle).toBe('solid');
-    expect(focused.outlineWidth).toBe(2);
-    expect(focused.outlineOffset).toBe(-2);
-    expect(focused.outlineColor).toBe(night.acc);
-
-    act(() => fireBlur(input));
-    expect(parseStyle(box).outlineStyle).toBeUndefined();
-
-    act(() => root.unmount());
-    dom.window.close();
-  });
 
   test('CluesView: v2 cards-search-input 聚焦显示 2px 焦点环、联动边框并保留清空按钮', () => {
     const { dom, createRoot } = setupDom();

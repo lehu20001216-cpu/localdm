@@ -319,7 +319,7 @@ describe('单路缓存、统一取图、动态上限与卡面状态同步', () =
     for (let i = 0; i < 80 && state.readerCacheBusy; i++) await new Promise((r) => setTimeout(r, 10));
 
     // 空间不足（需要 2048，可用 500）时直接停在空间不足状态且不下载
-    expect(state.downloadSpaceShortage).toEqual({ requiredBytes: 2048, availableBytes: 500 });
+    expect(state.downloadSpaceShortage).toEqual({ requiredBytes: 2048, availableBytes: 500, staleBytes: 0 });
     expect(state.readerCache.ready).toBe(0);
     expect(state.readerCache.maxBytes).toBe(Math.ceil(2048 * 1.2));
 
@@ -442,6 +442,32 @@ describe('单路缓存、统一取图、动态上限与卡面状态同步', () =
     await reopened.activate(scope, new Set([p2]));
     expect(reopened.has(p2)).toBe(false);
     expect(reopened.ready).toBe(0);
+  });
+
+  test('清掉旧剧本只删这一局用不到的，这一局的还在', async () => {
+    const inner = new NodeFsReaderCacheStorage(tmpDir);
+    const storage = {
+      read: (k: string) => inner.read(k), write: (k: string, b: Uint8Array, d: string) => inner.write(k, b, d), remove: (k: string) => inner.remove(k),
+      clearAll: () => inner.clearAll(), fileUrl: () => null, size: async (k: string) => (await inner.read(k))?.bytes.length ?? 0,
+    };
+    const at = (pkg: string, role: string) => new ReaderCacheScope({ server: 'http://pc/', device: 'd', pkg, session: pkg, role, generation: 1 });
+    const page = '/tablet/role/source/1', shared = '/tablet/handbook/source/1', card = '/tablet/cards/old/front';
+    const cache = new OfflineReaderCache({ storage });
+    await cache.activate(at('old', 'a'), new Set([page, shared, card]), { versions: new Map([[page, 'v1'], [shared, 'v1'], [card, 'v1']]) });
+    await cache.prepare(async () => new Uint8Array(10));
+    // 新的一局：手册换了版本会自己替掉旧的；旧角色本和旧卡没人管
+    const now = new Map([[page, 'v2'], [shared, 'v2']]);
+    await cache.activate(at('new', 'b'), new Set(now.keys()), { versions: now });
+    await cache.prepare(async () => new Uint8Array([7]));
+    expect(await cache.staleBytes()).toBe(20);
+
+    await cache.removeStale();
+    expect(await cache.staleBytes()).toBe(0);
+    const again = new OfflineReaderCache({ storage });
+    await again.activate(at('new', 'b'), new Set(now.keys()), { versions: now });
+    expect(again.ready).toBe(2);
+    await again.activate(at('old', 'a'), new Set([page, card]), { versions: new Map([[page, 'v1'], [card, 'v1']]) });
+    expect(again.ready).toBe(0);
   });
 
   test('清除同时删除旧修订版和当前修订版文件', async () => {

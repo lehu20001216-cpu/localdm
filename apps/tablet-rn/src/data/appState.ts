@@ -1116,7 +1116,7 @@ export class AppState {
   downloadDisabled = false;
   downloadStartedAt = 0;
   downloadTotalBytes = 0;
-  downloadSpaceShortage: { requiredBytes: number; availableBytes: number } | null = null;
+  downloadSpaceShortage: { requiredBytes: number; availableBytes: number; staleBytes: number } | null = null;
   downloadFailed = false;
   private downloadPathSizes = new Map<string, number>();
   private downloadPreferenceIdentity: string | null = null;
@@ -1247,6 +1247,12 @@ export class AppState {
     this.notify();
   }
 
+  /** 清掉以前的剧本腾地方，然后接着下这一本。 */
+  async clearOldStories(): Promise<void> {
+    await this.readerCache.removeStale();
+    await this.restartReaderDownload();
+  }
+
   async restartReaderDownload(): Promise<void> {
     this.inGameLatchedRoleKey = null;
     this.downloadDisabled = false;
@@ -1291,6 +1297,7 @@ export class AppState {
       this.downloadSpaceShortage = {
         requiredBytes: 84 * 1024 * 1024,
         availableBytes: 38 * 1024 * 1024,
+        staleBytes: 380 * 1024 * 1024,
       };
     } else if (mode === 'offline') {
       this.online = false;
@@ -1635,7 +1642,7 @@ export class AppState {
       case 'timeout':
         return '电脑 6 秒没回应（可能正忙或 Wi-Fi 不稳），正在自动重试。一直这样：看电脑上软件是否还开着。';
       case 'refused':
-        return `${at} 上的平板服务没开。请确认电脑上软件开着；电脑左下角平板入口显示的地址和 ${at} 不一样时，点「重新扫码」。`;
+        return `${at} 上的平板服务没开。请确认电脑上软件开着；电脑左下角平板入口显示的地址和 ${at} 不一样时，点「换电脑」重新扫码。`;
       case 'unreachable':
         return isIos
           ? `找不到 ${at}。请确认平板和电脑连同一个 Wi-Fi，并在 iPad「设置 · 隐私与安全性 · 本地网络」里打开本地网络权限。`
@@ -2619,7 +2626,15 @@ export class AppState {
     live.start();
   }
 
+  /** 正在问「离开这台主持电脑？」，由最外层统一弹出 */
+  leaveAsked = false;
+  askLeave(asked = true): void {
+    this.leaveAsked = asked;
+    this.notify();
+  }
+
   async disconnect(preserveAddress = false): Promise<void> {
+    this.leaveAsked = false;
     void friction.snapshot();
     this.closeReaderModes();
     this.clearWaitingSeats();
@@ -5999,7 +6014,9 @@ export class AppState {
         const available = getAvailableDiskSpace();
         const needed = Math.max(0, this.downloadTotalBytes - this.readerCache.usedBytes);
         if (available !== null && available < needed) {
-          this.downloadSpaceShortage = { requiredBytes: needed, availableBytes: available };
+          const staleBytes = await this.readerCache.staleBytes().catch(() => 0);
+          if (!current()) return;
+          this.downloadSpaceShortage = { requiredBytes: needed, availableBytes: available, staleBytes };
           return;
         }
       }

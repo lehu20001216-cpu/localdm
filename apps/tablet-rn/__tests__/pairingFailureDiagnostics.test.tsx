@@ -164,6 +164,7 @@ describe('Pairing failure diagnostics (AppState.connect -> WaitingScreen)', () =
       expect(app.linkFailure).toBe('refused');
       expect(app.linkFailureText).toContain('192.168.1.99:5188');
 
+      jest.useFakeTimers();
       await act(async () => {
         root.render(
           <AppStateProvider state={app}>
@@ -172,28 +173,34 @@ describe('Pairing failure diagnostics (AppState.connect -> WaitingScreen)', () =
         );
       });
 
-      const hint = dom.window.document.querySelector('[data-testid="waiting-reconnect-hint"]');
-      expect(hint?.textContent).toBe(app.linkFailureText);
+      const hint = dom.window.document.querySelector('[data-testid="waiting-status"]');
+      expect(hint?.textContent).toContain(app.linkFailureText);
 
+      // 断开超过 8 秒才给「再连一次」
+      expect(dom.window.document.querySelector('[data-testid="waiting-retry"]')).toBeNull();
+      await act(async () => { jest.advanceTimersByTime(8000); });
       const refreshSpy = jest.spyOn(app, 'refreshNow');
-      const retryBtn = dom.window.document.querySelector('[data-testid="waiting-retry-reconnect-btn"]') as HTMLButtonElement;
+      const retryBtn = dom.window.document.querySelector('[data-testid="waiting-retry"]') as HTMLButtonElement;
       expect(retryBtn).not.toBeNull();
-      expect(retryBtn.textContent).toBe('重试');
+      expect(retryBtn.textContent).toBe('再连一次');
       await act(async () => {
         retryBtn.click();
       });
       expect(refreshSpy).toHaveBeenCalledTimes(1);
 
       const disconnectSpy = jest.spyOn(app, 'disconnect');
-      const switchBtn = dom.window.document.querySelector('[data-testid="waiting-reconnect-change-pc-btn"]') as HTMLButtonElement;
+      const switchBtn = dom.window.document.querySelector('[data-testid="lobby-change-pc-btn"]') as HTMLButtonElement;
       expect(switchBtn).not.toBeNull();
-      expect(switchBtn.textContent).toBe('更换主机/重新连接');
+      expect(switchBtn.textContent).toBe('换电脑');
       await act(async () => {
         switchBtn.click();
       });
-      expect(disconnectSpy).toHaveBeenCalledTimes(1);
+      // 先问一句再断
+      expect(disconnectSpy).not.toHaveBeenCalled();
+      expect(app.leaveAsked).toBe(true);
       expect(app.stage).toBe('connect');
     } finally {
+      jest.useRealTimers();
       await act(async () => root.unmount());
       app.dispose();
       dom.window.close();

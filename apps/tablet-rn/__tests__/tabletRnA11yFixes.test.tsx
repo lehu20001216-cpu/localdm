@@ -223,9 +223,6 @@ import { ClueFace } from '../src/v2/ClueCard';
 import { PickView } from '../src/v3/Pick';
 import { CluesView } from '../src/v2/CluesView';
 import { PhaseDrawer } from '../src/v2-pages/PhaseDrawer';
-import { LobbyView } from '../src/v2-pages/LobbyView';
-import { WaitingView } from '../src/v2-pages/WaitingView';
-import { ConnectView } from '../src/v2-pages/ConnectView';
 import { PageDots, StoryCoverArt } from '../src/v2-pages/kitExtra';
 import { AmbientBackdrop } from '../src/components/AmbientBackdrop';
 import { NightFilterImage } from '../src/components/NightFilterImage';
@@ -570,21 +567,6 @@ describe('Tablet RN 7 accessibility fixes', () => {
           <Frame section="cards" {...baseFrame}>
             <View />
           </Frame>
-          <LobbyView
-            stories={[{ id: 's1', title: '雾夜庄园', playerCount: 6, cover: { uri: 'https://example.com/s1.jpg' }, roles: [] }]}
-            deviceCount={4}
-            isAdmin
-            hostAddress="127.0.0.1"
-            onOpenDevices={() => {}}
-            onOpenSettings={() => {}}
-          />
-          <WaitingView
-            openedStory={{ title: '雾夜庄园', playerCount: 6, cover: { uri: 'https://example.com/s1.jpg' } }}
-            mode="opened"
-            peers={[]}
-            onEnterRolePick={() => {}}
-            onOpenSettings={() => {}}
-          />
         </V2Provider>,
       );
     });
@@ -593,42 +575,6 @@ describe('Tablet RN 7 accessibility fixes', () => {
     expect(navSeat.getAttribute('aria-label')).toContain('沈知微');
     const navPhase = container.querySelector('[data-testid="nav-phase"]')!;
     expect(navPhase.getAttribute('aria-label')).toContain('一搜');
-    const lobbyDevices = container.querySelector('[data-testid="lobby-devices-btn"]')!;
-    expect(lobbyDevices.getAttribute('aria-label')).toContain('4 台平板');
-    const waitingPick = container.querySelector('[data-testid="waiting-pick-btn"]')!;
-    expect(waitingPick.getAttribute('aria-label')).toContain('选角');
-    const waitingDevices = container.querySelector('[data-testid="waiting-devices-btn"]')!;
-    expect(waitingDevices.getAttribute('aria-label')).toBe('0 台平板，查看已连平板');
-    expect(waitingDevices.getAttribute('aria-label')).toContain('0 台平板');
-
-    // WaitingView reconnecting retry button, ConnectView open settings button
-    await act(async () => {
-      root.render(
-        <V2Provider dark glass="regular" reduced={false}>
-          <WaitingView
-            mode="reconnecting"
-            linkFailureText="连接超时"
-            peers={[{ id: 'p1', label: '甲' }, { id: 'p2', label: '乙' }]}
-            onRetryReconnect={() => {}}
-            onChangePc={() => {}}
-            onOpenSettings={() => {}}
-          />
-          <ConnectView
-            status="no-camera"
-            noCamera
-            webManual={false}
-            onOpenSystemSettings={() => {}}
-          />
-        </V2Provider>,
-      );
-    });
-
-    const waitingDevicesMulti = container.querySelector('[data-testid="waiting-devices-btn"]')!;
-    expect(waitingDevicesMulti.getAttribute('aria-label')).toBe('2 台平板，查看已连平板');
-    const retryBtn = container.querySelector('[data-testid="waiting-retry-reconnect-btn"]')!;
-    expect(retryBtn.getAttribute('aria-label')).toBe('重试，重新连接主持电脑');
-    const openSettingsBtn = container.querySelector('[data-testid="connect-open-settings-btn"]')!;
-    expect(openSettingsBtn.getAttribute('aria-label')).toBe('打开系统设置，配置相机权限');
 
     // Fix 7: CluesView unselected bookmark/round/person filter chips use controlBorder
     await act(async () => {

@@ -217,7 +217,7 @@ export function RolePickScreen() {
   return (
     <V2Screen>
       <PickView key={prompt.id} title={app.catalog.storyTitle} roles={seats}
-        selectedId={selectedId} onSelect={choose} phase={phase} joined={joined} admins={adminCaption(app.ui)}
+        selectedId={selectedId} onSelect={choose} phase={phase} joined={joined} admins={adminCaption(app.catalog.devices)}
         holdMs={holdMs} onHoldStart={begin}
         onHoldCancel={() => { if (held.current) friction.tap('claim', false); stop(); }}
         onClaim={id => void submit(id)}
@@ -234,7 +234,7 @@ export function RolePickScreen() {
         onPickAgain={() => { setPicked(selectedId); app.setReleasedNotice(null); }}
         offline={!online && api ? app.linkFailureText : undefined}
         onRetry={() => { playSfx('tap'); void app.refreshNow(); }}
-        onChangePc={() => { stop(); playSfx('tap'); void app.disconnect(); }}
+        onChangePc={() => { stop(); controls.changePc(); }}
         onSeat={() => { stop(); playSfx('tap'); setMySeat(true); }}
         onSettings={() => { stop(); controls.openSettings(); }} />
       <ReadingSettingsModal {...controls.settings} />

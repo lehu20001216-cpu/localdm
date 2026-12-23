@@ -14,7 +14,7 @@
 | 编号 | 提出时间与来源 | 完整问题原意 | 当前状态 | `main` 代码依据 | 剩余缺口 / 真机待验点 |
 | --- | --- | --- | --- | --- | --- |
 | #1 | `10-23 08:06` (`claude:abfd4e2f`) | PC 界面只应显示剧本名字，不应显示 `v1/v2/v3` 半成品标识 | 已实现 | `apps/pc-ui/src/ProductionLibraryScreen.tsx` | 无 |
-| #2 | `10-23 08:06` (`claude:abfd4e2f`) | 平板连接不管有没有选剧本都要有二维码和网站入口 | 已实现 | `apps/pc-ui/src/ProductionShell.tsx`、`apps/tablet-rn/src/v2-pages/ConnectView.tsx` | 无 |
+| #2 | `10-23 08:06` (`claude:abfd4e2f`) | 平板连接不管有没有选剧本都要有二维码和网站入口 | 已实现 | `apps/pc-ui/src/ProductionShell.tsx`、`apps/tablet-rn/src/v3/Connect.tsx` | 无 |
 | #3 | `10-23 08:21` (`claude:abfd4e2f`) | 网页端要放置原 PDF 或图片，不能是演示文字 | 已实现 | `apps/tablet-rn/src/v2-pages/ReaderView.tsx`（`PagePaperImage`） | 无 |
 | #4 | `10-23 09:26` (`claude:abfd4e2f`) | 玩家输入框加本地语音转文字按钮（参考 OpenLess，快捷键右 Alt） | 已实现 | `apps/tablet-rn/src/screens/TalkScreen.tsx`、`useVoiceRecorderController.ts`（PR #113 补强熄屏停麦） | 真机长局识别准确率待验 |
 | #5 | `10-23 19:14` (`claude:15d2f282`) | 平板网页端加完整「组织者手册」Tab，模型不好时玩家可自己翻看继续 | 已实现 | `apps/tablet-rn/src/v2-pages/ReaderView.tsx`（`section="manual"`） | 无 |

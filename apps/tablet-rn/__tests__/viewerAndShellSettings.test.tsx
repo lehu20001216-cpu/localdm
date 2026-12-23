@@ -546,15 +546,14 @@ test.each([
       Object.assign(app.readerCache, { busy: true, ready: 1, total: 4, usedBytes: 100, lastError: null, complete: false });
       mockApp = app;
       for (const state of [{ online: true }, { online: false },
-        { online: true, downloadSpaceShortage: { availableBytes: 5, requiredBytes: 100 } }]) {
+        { online: true, downloadSpaceShortage: { availableBytes: 5, requiredBytes: 100, staleBytes: 0 } }]) {
         Object.assign(app, state);
         await act(async () => root.render(React.createElement(DownloadScreen)));
-        expect(container.textContent).toContain('downloadSpaceShortage' in state ? '还差' : '25%');
-        const skip = container.querySelector<HTMLButtonElement>('[data-testid="download-enter-btn"]')!;
-        expect(skip.getAttribute('aria-label')).toBe('等待下载完成');
-        await act(async () => skip.click());
+        expect(container.textContent).toContain('downloadSpaceShortage' in state ? '还差' : state.online ? '角色本能看了' : '和电脑断开了');
+        // 角色本齐了，断线、装不下都不拦着先看
+        await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="download-enter"]')!.click());
       }
-      expect(app.skipDownload).not.toHaveBeenCalled();
+      expect(app.skipDownload).toHaveBeenCalledTimes(3);
       await act(async () => root.render(React.createElement(Shell)));
       expect(container.textContent).toContain('主持人正在说');
       expect(container.textContent).toContain('正在下载剧本 25%');

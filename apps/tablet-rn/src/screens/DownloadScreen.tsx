@@ -1,21 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, View } from 'react-native';
+import { Platform } from 'react-native';
 import { useAppState } from '../data/AppStateContext';
 import { roleIntroImageSource } from '../data/pageImages';
 import { readerCacheProgress, type ReaderCacheCategory } from '../data/readerCacheProgress';
-import { MotionView } from '../theme/cssMotion';
-import { designAnimation } from '../theme/designAnimation';
-import { useAppReducedMotion } from '../theme/motion';
 import { playSfx } from '../utils/sfx';
-import { Capsule, IconButton } from '../v2/kit';
-import { useV2 } from '../v2/theme';
-import { DownloadView, type DownloadStackItem, type DownloadViewStatus } from '../v2-pages/DownloadView';
+import { Download, type DownloadBook, type DownloadProps } from '../v3/Download';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { useTabletControls } from './useTabletControls';
 import { V2Screen } from './V2Screen';
 
 const labels: ReadonlyArray<[ReaderCacheCategory, string]> = [
-  ['role', '角色本'], ['handbook', '流程手册'], ['truth', '真相复盘'], ['cards', '线索卡'],
+  ['role', '角色本'], ['cards', '线索卡'], ['handbook', '手册'], ['truth', '真相'],
 ];
 const MB = 1024 * 1024;
 
@@ -45,20 +40,19 @@ function resolveCachedCover(
   return uri ? { uri } : null;
 }
 
-function DownloadPanel() {
+export function DownloadScreen() {
   const app = useAppState();
   const controls = useTabletControls();
-  const { insets, c } = useV2();
-  const reducedMotion = useAppReducedMotion();
   const [tip, setTip] = useState('');
+  const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const cache = app.readerCache;
   const { generation, sessionId, mine, roles } = app.catalog;
   const shortage = app.downloadSpaceShortage;
   const low = !!shortage && shortage.availableBytes < shortage.requiredBytes;
   const failed = !cache.busy && (app.downloadFailed || cache.lastError !== null);
-  const status: DownloadViewStatus = low ? 'shortage' : cache.complete ? 'done'
-    : !app.online || failed ? 'disconnected' : 'downloading';
+  const state: DownloadProps['state'] = low ? 'shortage' : cache.complete ? 'done'
+    : !app.online ? 'offline' : failed ? 'failed' : 'downloading';
   const canShow = !!mine && mine === app.myRoleId && !app.readerAuthorizationPending;
   const role = canShow ? roles.find(r => r.roleId === mine) : undefined;
   const roleCover = role?.publicImageUrl && app.api && app.online
@@ -100,73 +94,52 @@ function DownloadPanel() {
     return resolveCachedCover(cache, cardsPath);
   }, [cache, cardsPath, version, generation, mine, sessionId]);
   const covers = { handbook: handbookCover, truth: truthCover, cards: cardsCover };
-  const stacks: DownloadStackItem[] = labels.map(([key, label]) => {
+  const books: DownloadBook[] = labels.map(([key, label]) => {
     const { ready, total } = group[key];
-    return { key, label, empty: !total && cache.total > 0,
-      progress: !total || ready <= 0 ? 0 : ready >= total ? 100 : Math.max(1, Math.min(99, Math.round(100 * ready / total))),
+    return { key, label, none: !total && cache.total > 0,
+      percent: !total || ready <= 0 ? 0 : ready >= total ? 100 : Math.max(1, Math.min(99, Math.round(100 * ready / total))),
       image: key !== 'role' ? covers[key] : memoizedRoleCover };
   });
   const sessionIsCurrent = () => (app.stage === 'downloading' || app.stage === 'inGame') && app.catalog.generation === generation &&
     app.catalog.sessionId === sessionId && app.catalog.mine === mine;
-  const restart = async () => {
-    if (controls.settings.visible) return;
-    if (pending.current) {
-      setTip('正在重新下载，请稍候');
-      return;
-    }
+  const again = async (work: () => Promise<void>) => {
+    if (controls.settings.visible || pending.current) return;
     if (!sessionIsCurrent()) {
-      setTip('对局状态已变化，请稍候');
+      setTip('电脑上刚换了局，等一下');
       return;
     }
     pending.current = true;
+    setBusy(true);
     setTip('');
     playSfx('tap');
     try {
-      await app.restartReaderDownload();
-      if (sessionIsCurrent() && !app.online) setTip('还没连上电脑，请稍后再试');
-    } catch { if (sessionIsCurrent()) setTip('未能重新下载，请重试'); }
-    finally { pending.current = false; }
+      await work();
+      if (sessionIsCurrent() && !app.online) setTip('还没连上电脑，等一下再试');
+    } catch { if (sessionIsCurrent()) setTip('没成，再试一次'); }
+    finally { pending.current = false; setBusy(false); }
   };
   useEffect(() => {
-    if (status === 'done' || status === 'downloading') setTip('');
-  }, [status]);
+    if (state === 'done' || state === 'downloading') setTip('');
+  }, [state]);
 
-  const pulse = designAnimation('t2_warnpulse', '#t2s4 .need .over', { reducedMotion });
-  const spin = designAnimation('t2_spin', '#t2s5 .status .arc svg', { reducedMotion });
   return (
-    <View testID="download-panel" style={{ flex: 1 }}>
-      <DownloadView status={status} percent={app.downloadPercent} stacks={stacks}
-        availableMb={shortage ? Math.floor(shortage.availableBytes / MB) : undefined}
-        requiredMb={shortage ? Math.ceil(shortage.requiredBytes / MB) : undefined}
-        localOnly={Platform.OS === 'web'}
-        interruptedOnline={app.online && failed}
-        onRecheck={() => void restart()} onRetry={() => void restart()}
-        onEnter={() => {
-          if (status !== 'done') return;
+    <V2Screen>
+      <Download state={state} books={books} webOnly={Platform.OS === 'web'}
+        shortMb={shortage ? Math.ceil((shortage.requiredBytes - shortage.availableBytes) / MB) : undefined}
+        freeMb={shortage ? Math.floor(shortage.staleBytes / MB) : undefined}
+        canRead={group.role.total > 0 && group.role.ready >= group.role.total}
+        onRead={() => {
           if (controls.settings.visible) return;
           if (!sessionIsCurrent()) {
-            setTip('对局状态已变化，请稍候');
+            setTip('电脑上刚换了局，等一下');
             return;
           }
           playSfx('tap');
           app.skipDownload();
         }}
-        tip={tip} onDismissTip={() => setTip('')}
-        marker={low || status === 'disconnected' ? (
-          <MotionView pointerEvents="none" style={[{ width: 16, height: 16, borderRadius: 8,
-            borderWidth: 2, borderColor: c.acc, borderTopColor: low ? c.acc : 'transparent' },
-            low ? pulse : spin]} />
-        ) : null} />
-      <View style={{ position: 'absolute', top: 14 + insets.top, right: 26 + insets.right }}>
-        <Capsule>
-          <IconButton testID="download-settings-btn" icon="set" label="设置" onPress={controls.openSettings} />
-        </Capsule>
-      </View>
+        onRetry={() => void again(() => app.restartReaderDownload())} onClean={() => void again(() => app.clearOldStories())}
+        busy={busy} tip={tip} onDismissTip={() => setTip('')} onSettings={controls.openSettings} />
       <ReadingSettingsModal {...controls.settings} />
-    </View>
+    </V2Screen>
   );
-}
-
-export function DownloadScreen() {
-  return <V2Screen><DownloadPanel /></V2Screen>;
 }

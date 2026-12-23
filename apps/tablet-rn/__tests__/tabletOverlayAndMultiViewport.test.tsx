@@ -1,13 +1,11 @@
 import React, { act } from 'react';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { Shell } from '../src/screens/Shell';
-import { ConnectScreen } from '../src/screens/ConnectScreen';
 import { V2_LAYERS } from '../src/v2/layers';
 import { V2Provider } from '../src/v2/theme';
-import { ConnectView } from '../src/v2-pages/ConnectView';
+import { Leave } from '../src/v3/Leave';
 import { DevicesModal } from '../src/v2-pages/DevicesModal';
 import { ReadingSettingsModal } from '../src/v2-pages/ReadingSettingsModal';
-import { DisconnectConfirmModal } from '../src/v2-pages/DisconnectConfirmModal';
 import { StoryPickerModal } from '../src/v2-pages/StoryPickerModal';
 import { AdminNoticeBanner } from '../src/v2-pages/kitExtra';
 
@@ -712,7 +710,7 @@ describe('平板端遮挡与层级多视口回归测试', () => {
                 onChangeGlass={() => {}}
                 onClose={() => {}}
               />
-              <DisconnectConfirmModal visible onCancel={() => {}} onConfirm={() => {}} />
+              <Leave visible onLeave={() => {}} onStay={() => {}} />
               <StoryPickerModal visible stories={[]} onSelectStory={() => {}} onClose={() => {}} />
               <AdminNoticeBanner visible testID="standalone-admin-notice" />
             </V2Provider>
@@ -728,72 +726,5 @@ describe('平板端遮挡与层级多视口回归测试', () => {
       }
     }));
 
-    test('4. ConnectView 流式 Flex 居中防裁剪 & ConnectScreen panelShift 键盘抬升不压 connect-tbar', withDom(async (container, root) => {
-      // 4a. ConnectView 房间码模式与 IP 模式均无绝对定位裁剪
-      for (const mode of ['code', 'ip'] as const) {
-        await act(async () => {
-          root.render(
-            <SafeAreaInsetsContext.Provider value={vp.insets}>
-              <V2Provider dark glass="regular" reduced>
-                <ConnectView status="searching" inputMode={mode} />
-              </V2Provider>
-            </SafeAreaInsetsContext.Provider>,
-          );
-        });
-
-        const layout = container.querySelector('[data-testid="connect-layout"]');
-        const vf = container.querySelector('[data-testid="connect-viewfinder"]');
-        const panel = container.querySelector('[data-testid="connect-panel"]');
-
-        const layoutStyle = readStyle(layout);
-        const vfStyle = readStyle(vf);
-        const panelStyle = readStyle(panel);
-
-        expect(layoutStyle.alignItems).toBe('center');
-        expect(layoutStyle.justifyContent).toBe('center');
-        expect(vfStyle.position).toBeUndefined();
-        expect(panelStyle.position).toBeUndefined();
-        expect(vfStyle.width).toBeLessThanOrEqual(vp.width - vp.insets.left - vp.insets.right - 32);
-        expect(vfStyle.height).toBeLessThanOrEqual(vp.height);
-        expect(panelStyle.maxWidth).toBeLessThanOrEqual(vp.width - vp.insets.left - vp.insets.right - 32);
-
-        if (mode === 'ip') {
-          const ipInputs = Array.from(container.querySelectorAll('input[data-testid^="connect-ip-"]'));
-          expect(ipInputs.length).toBe(5);
-          const totalInputWidth = ipInputs.reduce((sum, el) => sum + Number(readStyle(el).width ?? 0), 0);
-          expect(totalInputWidth).toBeLessThanOrEqual(panelStyle.maxWidth);
-        }
-      }
-
-      // 4b. ConnectScreen 软键盘抬升时预留 connect-tbar 高度与安全边距，绝不压住顶部栏
-      mockApp = makeShellApp({ stage: 'connect', online: false, api: null });
-      mockKeyboardInset.value = vp.keyboardHeight;
-      await act(async () => {
-        root.render(
-          <SafeAreaInsetsContext.Provider value={vp.insets}>
-            <ConnectScreen />
-          </SafeAreaInsetsContext.Provider>,
-        );
-      });
-
-      const tbar = container.querySelector('[data-testid="connect-tbar"]');
-      const tbarTop = readStyle(tbar).top as number;
-      const tbarBottom = tbarTop + 52;
-      const minSafePanelTop = tbarBottom + 12;
-
-      // 模拟 connect-panel 真实 onLayout 上报位置
-      const simulatedPanelTop = Math.max(minSafePanelTop + 30, Math.round(vp.height * 0.45));
-      const simulatedPanelHeight = 320;
-      expect(mockPanelOnLayout).not.toBeNull();
-      await act(async () => {
-        mockPanelOnLayout!({ nativeEvent: { layout: { y: simulatedPanelTop, height: simulatedPanelHeight } } });
-      });
-
-      const panelStyle = readStyle(container.querySelector('[data-testid="connect-panel"]'));
-      const translateY = (panelStyle.transform as Array<{ translateY?: number }> | undefined)?.[0]?.translateY ?? 0;
-      expect(translateY).toBeLessThanOrEqual(0);
-      expect(simulatedPanelTop + translateY).toBeGreaterThanOrEqual(minSafePanelTop);
-      expect(simulatedPanelTop + translateY).toBeGreaterThan(tbarBottom);
-    }));
   });
 });

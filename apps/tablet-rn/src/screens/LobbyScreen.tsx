@@ -1,70 +1,57 @@
-import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
-import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
-import { useAppState } from '../data/AppStateContext';
-import { MINIGAMES_WAITING_ENTRY_ENABLED } from '../features/minigames/featureFlags';
-import { useOptionalMiniGames } from '../features/minigames/host/MiniGameContext';
-import { MinigameEntryButton } from '../features/minigames/shared/MinigameEntryButton';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { AdminActionContext, PackageSummary } from '../data/models';
-import { playSfx } from '../utils/sfx';
-import { AdminTakeoverModal } from '../v2-pages/AdminTakeoverModal';
-import { LobbyView, circularOffset, type LobbyStoryItem } from '../v2-pages/LobbyView';
-import { V2_LAYERS } from '../v2/layers';
 import { publicCoverRoute } from '../data/publicStoryCover';
+import { playSfx } from '../utils/sfx';
+import { offsetOf, Shelf, type ShelfBook } from '../v3/Lobby';
 import { usePublicStoryCovers } from './usePublicStoryCovers';
-import { useTabletControls } from './useTabletControls';
+import { useWaitingExtras } from './useWaitingExtras';
 import { V2Screen } from './V2Screen';
 
-// 列表的原始数据仍无图；只有获批、版本匹配的公开 JPEG 可以替换卡面。
-export function publicStories(list: PackageSummary[]): LobbyStoryItem[] {
-  return list.map((p, index) => ({
-    id: p.id, title: p.title, playerCount: p.playerCount || p.roles?.length || 0,
-    durationLabel: p.durationMinutes && p.durationMinutes > 0 ? '约 ' + p.durationMinutes + ' 分钟' : undefined,
-    cover: null, paletteIndex: index, synopsis: p.synopsis || undefined,
-    roles: (p.roles ?? []).map(r => ({ name: r.name, intro: r.description })),
-  }));
-}
+const NONE: PackageSummary[] = [];
+const playersOf = (p: PackageSummary) => p.playerCount || p.roles?.length || 0;
 
-const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
-
-export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } = {}) {
-  const app = useAppState();
-  const controls = useTabletControls();
-  const miniGames = useOptionalMiniGames();
-  const insets = useContext(SafeAreaInsetsContext) ?? ZERO_INSETS;
-  const [view, setView] = useState<{ api: typeof app.api; generation: number; instance?: string; packages: PackageSummary[] } | null>(null);
+export function LobbyScreen() {
+  const { app, controls, bar, onGames, layers } = useWaitingExtras();
+  const [view, setView] = useState<{ host?: string; generation: number; instance?: string; packages: PackageSummary[] } | null>(null);
   const api = app.api;
+  // 断线重连会换一条新连接，认电脑只认地址，读到的书才不会丢
+  const host = api?.base;
   const { generation, sessionId } = app.catalog;
   const instance = app.catalog.taskIdentity?.instanceId;
-  const packages = useMemo(
-    () => (view && view.api === api && view.generation === generation && view.instance === instance ? view.packages : []),
-    [view, api, generation, instance],
-  );
-  const [index, setIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [unavailable, setUnavailable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [tip, setTip] = useState('');
   const [selected, setSelected] = useState(false);
+  // 定下来到进等待页之间代次会先变，这时书架照旧，不闪空
+  const current = view?.host === host && ((view?.generation === generation && view?.instance === instance) || busy || selected);
+  const all = view && current ? view.packages : NONE;
+  const shown = view && current ? view.generation : generation;
+  const [size, setSize] = useState<number | null>(null);
+  const sizes = useMemo(() => [...new Set(all.map(playersOf))].filter(n => n > 0).sort((a, b) => a - b), [all]);
+  const packages = useMemo(() => (size && sizes.includes(size) ? all.filter(p => playersOf(p) === size) : all), [all, size, sizes]);
+  const [wanted, setIndex] = useState(0);
+  const index = Math.max(0, Math.min(packages.length - 1, wanted));
   const action = useRef<{ id: string; ctx: AdminActionContext } | null>(null);
   const opening = useRef(false);
   const epoch = useRef({ value: 0 });
-  const visible = packages.filter((_, n) =>
-    Math.abs(circularOffset(n, index, packages.length)) <= (selected ? 0 : 3));
-  const images = usePublicStoryCovers(app.online && !unavailable ? api : null, generation,
-    'lobby:' + JSON.stringify([instance, sessionId]), visible.map(book => ({route: book.publicCoverUrl, packageId: book.id})));
-  const stories = useMemo(() => publicStories(packages).map((story, n) => {
-    const route = publicCoverRoute(packages[n]?.publicCoverUrl, generation, story.id);
-    // 轮到当前或可见相邻位才显示，旧位置异步回包不会串图。
-    const visibleNow = Math.abs(circularOffset(n, index, packages.length)) <= (selected ? 0 : 3);
-    return route && visibleNow ? {...story, cover: images.get(route) ?? null} : story;
-  }), [packages, generation, index, images, selected]);
+  // 只取看得见的和左右下一本，轮到了才显示，旧位置晚到的图不会串
+  const near = packages.filter((_, n) => Math.abs(offsetOf(n, index, packages.length)) <= 2);
+  const live = usePublicStoryCovers(app.online ? api : null, shown,
+    'lobby:' + JSON.stringify([instance, sessionId]), near.map(book => ({route: book.publicCoverUrl, packageId: book.id})));
+  const [kept, setKept] = useState(live);
+  if (app.online && kept !== live) setKept(live);
+  const images = app.online ? live : kept;
+  const books = useMemo(() => packages.map((p): ShelfBook => {
+    const route = publicCoverRoute(p.publicCoverUrl, shown, p.id);
+    return {
+      id: p.id, title: p.title, players: playersOf(p), minutes: p.durationMinutes || undefined, synopsis: p.synopsis || undefined,
+      cover: (route && images.get(route)) || null, roles: (p.roles ?? []).map(r => ({ name: r.name, intro: r.description })),
+    };
+  }), [packages, shown, images]);
 
   async function refresh(initial = false) {
-    if (!initial && (loading || busy)) {
-      setTip('操作进行中，请稍候');
-      return;
-    }
+    if (!initial && (loading || busy)) return;
     const token = ++epoch.current.value;
     const api = app.api;
     const generation = app.catalog.generation;
@@ -76,50 +63,49 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
       const list = await app.fetchPackages(true);
       if (token !== epoch.current.value || api !== app.api || generation !== app.catalog.generation ||
           instance !== app.catalog.taskIdentity?.instanceId) return;
-      setView({api, generation, instance, packages: list});
-      setIndex(i => !list.length ? 0 : list.length === 3 && i === 0 ? 1 : Math.min(list.length - 1, i));
+      setView({host: api?.base, generation, instance, packages: list});
       if (!initial) playSfx('land');
     } catch {
       if (token === epoch.current.value) {
         setUnavailable(true);
-        setTip('未能读取剧本，请刷新重试');
+        if (all.length) setTip('书架没读出来，再试一次');
       }
     } finally {
       if (token === epoch.current.value) setLoading(false);
     }
   }
   useEffect(() => {
-    if (opening.current) return;
+    if (opening.current || !app.online) return;
     const epochState = epoch.current;
     void refresh(true);
     return () => { ++epochState.value; action.current = null; };
     // 不因画面重渲染重复读库；换主机或目录代次后重新确认。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [app, api, generation, instance]);
+  }, [app, api, generation, instance, app.online]);
 
-  const open = async (story: LobbyStoryItem) => {
+  const open = async (book: ShelfBook) => {
     const held = action.current;
     action.current = null;
     if (opening.current || selected || controls.settings.visible) return;
     if (!app.isAdmin) {
-      setTip('仅管理员可选定剧本');
+      setTip('只有管理员能定剧本');
       return;
     }
-    if (held && held.id !== story.id) {
-      setTip('当前选中的剧本已切换，请重新确认');
+    if (held && held.id !== book.id) {
+      setTip('刚换了一本，看清楚再按');
       return;
     }
-    if (!packages.some(p => p.id === story.id) && !app.showDemoMode) {
-      setTip('剧本列表已更新，请重新选择');
+    if (!packages.some(p => p.id === book.id) && !app.showDemoMode) {
+      setTip('书架刚更新过，再选一次');
       return;
     }
     if (app.showDemoMode) { setSelected(true); return; }
     if (!app.online || !app.api) {
-      setTip('当前离线，请连上电脑后再选定');
+      setTip('和电脑断开了，连上再定');
       return;
     }
     if (app.stage !== 'lobby' && app.stage !== 'waitingStory') {
-      setTip('房间状态已变化，请稍候');
+      setTip('电脑上刚换了状态，等一下');
       return;
     }
     const ctx = app.adminActionContext();
@@ -128,73 +114,35 @@ export function LobbyScreen({ adminNotice = false }: { adminNotice?: boolean } =
     setBusy(true);
     setTip('');
     try {
-      const result = await app.adminAction('open', story.id, ctx);
+      const result = await app.adminAction('open', book.id, ctx);
       if (token !== epoch.current) return;
       setSelected(result.ok);
-      if (!result.ok) setTip(result.message || '未能选定，请重试');
+      if (!result.ok) setTip(result.message || '没定下来，再按一次');
       else playSfx('done');
     } catch {
-      if (token === epoch.current) setTip('未收到结果，请查看主机状态');
+      if (token === epoch.current) setTip('没等到电脑回话，看一眼电脑上开了没有');
     } finally {
       opening.current = false;
       if (token === epoch.current) setBusy(false);
     }
   };
 
-  const showMinigameEntry =
-    MINIGAMES_WAITING_ENTRY_ENABLED &&
-    Boolean(miniGames) &&
-    !controls.settings.visible &&
-    !controls.takeoverModal.visible;
-
   return (
     <V2Screen>
-      <LobbyView adminNotice={adminNotice} stories={stories} activeIndex={index}
-        onChangeIndex={i => { if (!busy && i !== index) { action.current = null; playSfx('tap'); setIndex(i); } }}
-        selected={selected} peers={controls.peers} isAdmin={app.isAdmin === true} hasAdmin={app.catalog.hasAdmin === true}
-        loading={loading} unavailable={unavailable} busy={busy} holdMs={900}
-        hostAddress={controls.address} deviceCount={controls.peers.length} modalDevices={controls.devices}
-        onChangePc={controls.changePc} onRefresh={() => void refresh()}
-        onHoldStart={story => {
+      <Shelf bar={{ ...bar, onRefresh: () => void refresh() }} books={books} index={index}
+        onIndex={i => { if (!busy && i !== index) { action.current = null; playSfx('tap'); setIndex(i); } }}
+        sizes={sizes} size={size && sizes.includes(size) ? size : null} onSize={n => { action.current = null; playSfx('tap'); setSize(n); setIndex(0); }}
+        here={controls.peers.length} state={loading || (view && !current) ? 'loading' : unavailable ? 'failed' : 'ready'} onReload={() => void refresh()}
+        canPick={app.isAdmin === true} waitFor={app.catalog.hasAdmin ? '等管理员选剧本' : '请在电脑上选剧本'}
+        picked={selected} busy={busy} holdMs={900}
+        onHoldStart={book => {
           if (!app.isAdmin || busy || opening.current || selected) return;
-          action.current = { id: story.id, ctx: app.adminActionContext() };
+          action.current = { id: book.id, ctx: app.adminActionContext() };
           playSfx('down');
         }}
         onHoldCancel={() => { action.current = null; }}
-        onSelectStory={story => void open(story)}
-        onOpenSettings={controls.openSettings}
-        onRequestTakeover={!app.isAdmin ? controls.openTakeover : undefined}
-        settingsModal={controls.settings}
-        tip={tip} onDismissTip={() => setTip('')}
-        floatingOverlay={
-          showMinigameEntry && miniGames ? (
-            <View
-              pointerEvents="box-none"
-              testID="lobby-minigame-entry-wrap"
-              style={[
-                lobbyStyles.entryWrap,
-                {
-                  left: Math.max(24, insets.left + 16),
-                  bottom: Math.max(24, insets.bottom + 16),
-                },
-              ]}
-            >
-              <MinigameEntryButton
-                variant="capsule"
-                testID="lobby-minigame-entry-btn"
-                onPress={() => miniGames.openMinigames()}
-              />
-            </View>
-          ) : null
-        } />
-      <AdminTakeoverModal {...controls.takeoverModal} />
+        onPick={book => void open(book)} onGames={onGames} tip={app.online ? tip : '和电脑断开了，正在接回来'} onDismissTip={() => setTip('')} />
+      {layers}
     </V2Screen>
   );
 }
-
-const lobbyStyles = StyleSheet.create({
-  entryWrap: {
-    position: 'absolute',
-    zIndex: V2_LAYERS.floatingControl,
-  },
-});
