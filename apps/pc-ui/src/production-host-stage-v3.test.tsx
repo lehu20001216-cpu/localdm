@@ -171,6 +171,11 @@ describe('v3 HostStage 完整接线与五态验证（REQ-0635 / 0645 / 0664 / 06
     expect(sent).toContainEqual({ command: 'session.pause-resume', payload: {} })
   })
 
+  it('主持人正在组织话、后台不许暂停时，暂停按钮变灰，不让人点了没反应', () => {
+    renderHost(makeHostSnapshot({ session: { actions: [{ command: 'session.pause-resume', label: '暂停本局', enabled: false }] } }))
+    expect(screen.getByRole('button', { name: '暂停本局' })).toBeDisabled()
+  })
+
   it('空态：无消息、无线索组、无入座角色时不崩溃并显示当前环节引导', () => {
     const snap = makeHostSnapshot({
       session: { releasedMaterials: [], actions: [] },

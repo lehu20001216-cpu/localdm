@@ -2515,11 +2515,8 @@ function ProductionHost({
           tablets: { on: Boolean(qrOpen), onPress: onToggleTablets },
           pause: {
             on: shellPaused,
-            onPress: () => {
-              if (pauseResumeAction?.enabled && !isShellPending('session.pause-resume')) {
-                fireShellLocked('session.pause-resume', () => run({ command: 'session.pause-resume', payload: {} }))
-              }
-            },
+            disabled: !pauseResumeAction?.enabled || isShellPending('session.pause-resume'),
+            onPress: () => fireShellLocked('session.pause-resume', () => run({ command: 'session.pause-resume', payload: {} })),
           },
           more: {
             on: sessionMenuOpen,
