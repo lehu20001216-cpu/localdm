@@ -2,7 +2,6 @@ import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
 import { V2Provider } from '../src/v2/theme';
 import { PickView, type PickRole } from '../src/v3/Pick';
-import { LobbyView, type LobbyStoryItem } from '../src/v2-pages/LobbyView';
 import { PhaseDrawer, type PhaseDrawerProps } from '../src/v2-pages/PhaseDrawer';
 
 const { createRoot } = require('react-dom/client');
@@ -181,10 +180,6 @@ function setupDom() {
   return dom;
 }
 
-const STORIES: LobbyStoryItem[] = [
-  { id: 's1', title: '合成剧本', playerCount: 6, cover: null, synopsis: '简介', roles: [{ id: 'r1', name: '甲' }] },
-];
-
 const ROLES: PickRole[] = [
   { id: 'r1', name: '甲', intro: '角色甲简介', face: null, art: null, page: null, state: 'free' },
   { id: 'r2', name: '乙', intro: '角色乙简介', face: null, art: null, page: null, state: 'free' },
@@ -228,71 +223,6 @@ describe('按住确认三模式等价（长按 / 两步轻点 / 键盘）与无�
   afterEach(() => {
     jest.clearAllTimers();
     jest.useRealTimers();
-  });
-
-  it('LobbyView：选本按住圆钮在长按、两步轻点、Enter/Space 三种方式下均可靠触发且不误触发 onCancel', () => {
-    const dom = setupDom();
-    const container = dom.window.document.getElementById('root')!;
-    const root = createRoot(container);
-    const onSelectStory = jest.fn();
-    const onHoldStart = jest.fn();
-    const onHoldCancel = jest.fn();
-
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced={false}>
-          <LobbyView
-            stories={STORIES}
-            hostAddress="192.168.1.20"
-            isAdmin
-            holdMs={120}
-            onSelectStory={onSelectStory}
-            onHoldStart={onHoldStart}
-            onHoldCancel={onHoldCancel}
-          />
-        </V2Provider>,
-      );
-    });
-
-    const btn = container.querySelector('[data-testid="lobby-hold-select"]') as HTMLButtonElement;
-
-    // 1. 两步轻点（tap 1 arm -> tap 2 confirm）
-    act(() => {
-      btn.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
-      btn.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true }));
-      btn.click();
-    });
-    expect(onHoldStart).toHaveBeenCalled();
-    expect(onSelectStory).toHaveBeenCalledTimes(0);
-    onHoldCancel.mockClear();
-
-    act(() => {
-      btn.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
-      btn.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true }));
-      btn.click();
-    });
-    expect(onSelectStory).toHaveBeenCalledTimes(1);
-    expect(onHoldCancel).toHaveBeenCalledTimes(0);
-
-    // 2. 键盘 Enter 两步确认
-    act(() => {
-      btn.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    });
-    expect(onSelectStory).toHaveBeenCalledTimes(1);
-    act(() => {
-      btn.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    });
-    expect(onSelectStory).toHaveBeenCalledTimes(2);
-
-    // 3. 长按
-    act(() => {
-      btn.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
-      jest.advanceTimersByTime(150);
-      btn.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true }));
-    });
-    expect(onSelectStory).toHaveBeenCalledTimes(3);
-
-    act(() => root.unmount());
   });
 
   it('PickView：认领角色在长按、两步轻点、Space 键三种方式下均可靠触发', () => {

@@ -527,8 +527,8 @@ export function applyParitySceneQuery(
       }
       if (parityId === 't2s4') {
         app.downloadSpaceShortage = settled
-          ? { requiredBytes: 84 * 1024 * 1024, availableBytes: 120 * 1024 * 1024 }
-          : { requiredBytes: 84 * 1024 * 1024, availableBytes: 38 * 1024 * 1024 };
+          ? { requiredBytes: 84 * 1024 * 1024, availableBytes: 120 * 1024 * 1024, staleBytes: 0 }
+          : { requiredBytes: 84 * 1024 * 1024, availableBytes: 38 * 1024 * 1024, staleBytes: 0 };
       }
       break;
     }

@@ -1,7 +1,6 @@
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
 import { V2Provider } from '../src/v2/theme';
-import { ConnectView } from '../src/v2-pages/ConnectView';
 import { PhaseDrawer } from '../src/v2-pages/PhaseDrawer';
 import { ReadingSettingsModal } from '../src/v2-pages/ReadingSettingsModal';
 import { WaveBars, computeWaveBarCount } from '../src/v2-pages/kitExtra';
@@ -208,31 +207,6 @@ function mount(element: React.ReactElement) {
 }
 
 describe('Tablet v2 CJK layout & overflow fixes', () => {
-  test('ConnectView uses minHeight and explicit lineHeight on connect-error-text for multi-line CJK alerts', () => {
-    const longError = '当前局域网内未能发现主持电脑，请核对主机是否已开启同一无线网络并重新核对房间码';
-    const view = mount(
-      <ConnectView
-        status="not-found"
-        roomCode="1234"
-        onChangeRoomCode={() => {}}
-        errorMessage={longError}
-        onConnect={() => {}}
-      />,
-    );
-    try {
-      const errNode = view.container.querySelector('[data-testid="connect-error-text"]');
-      expect(errNode?.textContent).toBe(longError);
-      expect(errNode?.getAttribute('role')).toBe('alert');
-      const style = mockCapturedStyles.get('connect-error-text')!;
-      expect(style.height).toBeUndefined();
-      expect(typeof style.minHeight).toBe('number');
-      expect(style.minHeight as number).toBeGreaterThan(0);
-      expect(typeof style.lineHeight).toBe('number');
-      expect(style.lineHeight as number).toBeGreaterThan(style.fontSize as number);
-    } finally {
-      view.unmount();
-    }
-  });
 
   test('PhaseDrawer phase-player-footer text wraps cleanly with flex, flexShrink, and explicit lineHeight', () => {
     const view = mount(

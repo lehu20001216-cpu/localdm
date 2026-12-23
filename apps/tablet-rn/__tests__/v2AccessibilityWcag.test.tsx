@@ -4,11 +4,7 @@ import { Platform, View } from 'react-native';
 import { Frame, type FrameProps } from '../src/v2/Frame';
 import { LiveStatusRegion, ScreenHeading, useLiveAnnouncement } from '../src/v2/kit';
 import { V2Provider, resolveV2Colors } from '../src/v2/theme';
-import { ConnectView } from '../src/v2-pages/ConnectView';
-import { DownloadView } from '../src/v2-pages/DownloadView';
-import { LobbyView } from '../src/v2-pages/LobbyView';
 import { PhaseDrawer } from '../src/v2-pages/PhaseDrawer';
-import { WaitingView, RECONNECT_STALL_MS } from '../src/v2-pages/WaitingView';
 import { DownloadBannerPill, PageDots } from '../src/v2-pages/kitExtra';
 
 const { createRoot } = require('react-dom/client');
@@ -278,57 +274,6 @@ describe('WCAG 2.2 P2: Landmarks, Skip Link, and ScreenHeading', () => {
     expect(doc.querySelector('[data-testid="skip-to-main"]')).toBeNull();
   }));
 
-  it('六大主视图均具备 main 地标与一级 ScreenHeading，ReaderView 浮层具备二级标题', withDom((doc, root) => {
-    // 1. ConnectView
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <ConnectView status="not-found" />
-        </V2Provider>,
-      );
-    });
-    expect(doc.querySelector('[data-testid="connect-view"]')?.getAttribute('role')).toBe('main');
-    const connectH1 = doc.querySelector('[data-testid="connect-heading"]');
-    expect(connectH1?.getAttribute('role')).toBe('heading');
-    expect(connectH1?.getAttribute('aria-level')).toBe('1');
-
-    // 2. WaitingView
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <WaitingView mode="waiting" peers={[]} />
-        </V2Provider>,
-      );
-    });
-    expect(doc.querySelector('[data-testid="waiting-topbar"]')?.getAttribute('role')).toBe('banner');
-    expect(doc.querySelector('[data-testid="waiting-main"]')?.getAttribute('role')).toBe('main');
-    expect(doc.querySelector('[data-testid="waiting-headline"]')?.getAttribute('aria-level')).toBe('1');
-
-    // 3. DownloadView
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <DownloadView status="downloading" percent={40} stacks={[]} />
-        </V2Provider>,
-      );
-    });
-    expect(doc.querySelector('[data-testid="download-view"]')?.getAttribute('role')).toBe('main');
-    expect(doc.querySelector('[data-testid="download-hero-title"]')?.getAttribute('aria-level')).toBe('1');
-
-    // 4. LobbyView
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <LobbyView
-            stories={[{ id: 's1', title: '雨停之前', playerCount: 6, cover: null, roles: [] }]}
-          />
-        </V2Provider>,
-      );
-    });
-    expect(doc.querySelector('[data-testid="lobby-tbar"]')?.getAttribute('role')).toBe('banner');
-    expect(doc.querySelector('[data-testid="lobby-main"]')?.getAttribute('role')).toBe('main');
-    expect(doc.querySelector('[data-testid="lobby-story-title"]')?.getAttribute('aria-level')).toBe('1');
-  }));
 });
 
 describe('WCAG 2.2 P2: LiveStatusRegion and Throttled Announcements', () => {
@@ -383,7 +328,7 @@ describe('WCAG 2.2 P2: LiveStatusRegion and Throttled Announcements', () => {
     }
   }));
 
-  it('DownloadBannerPill 与 DownloadView 对错误报 alert、对下载进度按 25% 整档节流', withDom((doc, root) => {
+  it('DownloadBannerPill 对错误报 alert', withDom((doc, root) => {
     act(() => {
       root.render(
         <V2Provider dark glass="regular" reduced>
@@ -396,54 +341,11 @@ describe('WCAG 2.2 P2: LiveStatusRegion and Throttled Announcements', () => {
     expect(pillBtn?.getAttribute('role')).toBe('button');
     expect(pillLive?.getAttribute('role')).toBe('alert');
     expect(pillLive?.getAttribute('aria-live')).toBe('assertive');
-
-    // DownloadView: downloading 10% -> 11% -> 12% 不重报，到 25% 才更新，disconnected 报 alert
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <DownloadView status="downloading" percent={10} stacks={[]} />
-        </V2Provider>,
-      );
-    });
-    const statusLive = doc.querySelector('[data-testid="download-live-status"]')!;
-    const alertLive = doc.querySelector('[data-testid="download-live-alert"]')!;
-    expect(statusLive.textContent).toBe('正在下载剧本 0%');
-
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <DownloadView status="downloading" percent={15} stacks={[]} />
-        </V2Provider>,
-      );
-    });
-    expect(statusLive.textContent).toBe('正在下载剧本 0%');
-
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <DownloadView status="disconnected" percent={15} stacks={[]} />
-        </V2Provider>,
-      );
-    });
-    expect(alertLive.getAttribute('role')).toBe('alert');
-    expect(alertLive.textContent).toContain('15%');
   }));
 
-  it('WaitingView / ChatCore / PhaseDrawer / LobbyView 暴露正确 live 角色且不按秒/按分片刷屏', withDom((doc, root) => {
+  it('PhaseDrawer 暴露正确 live 角色', withDom((doc, root) => {
     jest.useFakeTimers();
     try {
-      // WaitingView reconnect stall alert + readiness status
-      act(() => {
-        root.render(
-          <V2Provider dark glass="regular" reduced>
-            <WaitingView mode="reconnecting" peers={[]} />
-          </V2Provider>,
-        );
-      });
-      act(() => jest.advanceTimersByTime(RECONNECT_STALL_MS));
-      expect(doc.querySelector('[data-testid="waiting-reconnect-recovery"]')?.getAttribute('role')).toBe('alert');
-      expect(doc.querySelector('[data-testid="waiting-readiness-row"]')?.getAttribute('role')).toBe('status');
-
       // PhaseDrawer checkpoint + feedback
       act(() => {
         root.render(
@@ -479,28 +381,6 @@ describe('WCAG 2.2 P2: LiveStatusRegion and Throttled Announcements', () => {
       });
       expect(doc.querySelector('[data-testid="phase-checkpoint-live"]')?.getAttribute('role')).toBe('status');
       expect(doc.querySelector('[data-testid="phase-feedback-live"]')?.getAttribute('role')).toBe('status');
-
-      // LobbyView failure alert & selected status
-      act(() => {
-        root.render(
-          <V2Provider dark glass="regular" reduced>
-            <LobbyView stories={[]} unavailable />
-          </V2Provider>,
-        );
-      });
-      expect(doc.querySelector('[data-testid="lobby-empty-status"]')?.getAttribute('role')).toBe('alert');
-
-      act(() => {
-        root.render(
-          <V2Provider dark glass="regular" reduced>
-            <LobbyView
-              stories={[{ id: 's1', title: '雨停之前', playerCount: 6, cover: null, roles: [] }]}
-              selected
-            />
-          </V2Provider>,
-        );
-      });
-      expect(doc.querySelector('[data-testid="lobby-selected-state"]')?.getAttribute('role')).toBe('status');
     } finally {
       jest.useRealTimers();
     }
@@ -508,24 +388,8 @@ describe('WCAG 2.2 P2: LiveStatusRegion and Throttled Announcements', () => {
 });
 
 describe('WCAG 2.2 P2: Full-Opacity Status & controlBorder Indicators', () => {
-  it('WaitingView 与 PhaseDrawer 不再使用低透明暗化，PageDots 使用全透明度 controlBorder 实心/空心环', withDom((doc, root) => {
+  it('PhaseDrawer 不再使用低透明暗化，PageDots 使用全透明度 controlBorder 实心/空心环', withDom((doc, root) => {
     const night = resolveV2Colors(true);
-
-    // WaitingView unready item has no opacity: 0.6
-    act(() => {
-      root.render(
-        <V2Provider dark glass="regular" reduced>
-          <WaitingView
-            mode="waiting"
-            peers={[]}
-            readiness={{ role: true, cards: false, handbook: false, truth: false }}
-          />
-        </V2Provider>,
-      );
-    });
-    const unreadyItem = doc.querySelector('[data-testid="waiting-readiness-item-cards"]')!;
-    const unreadyText = unreadyItem.querySelector('span')!;
-    expect(readStyle(unreadyText).opacity).toBeUndefined();
 
     // PhaseDrawer paused timeline & past row have full opacity and paused badge
     act(() => {

@@ -1,10 +1,9 @@
 import React, { act } from 'react';
-import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
-import { ConnectScreen } from '../src/screens/ConnectScreen';
+import * as discovery from '../src/data/discovery';
+import { offsetOf } from '../src/v3/Lobby';
+import { ConnectScreen, typedAddress } from '../src/screens/ConnectScreen';
 import { LobbyScreen } from '../src/screens/LobbyScreen';
-import { DownloadScreen } from '../src/screens/DownloadScreen';
 import { RolePickScreen } from '../src/screens/RolePickScreen';
-import { WaitingScreen } from '../src/screens/WaitingScreen';
 import { CardsScreen } from '../src/screens/CardsScreen';
 jest.mock('../src/screens/CardTitle', () => require('../src/screens/CardTitle.web'));
 import { OverlaySecretPanel } from '../src/components/OverlaySecretPanel';
@@ -160,7 +159,7 @@ jest.mock('react-native', () => {
     },
     Alert: { alert: jest.fn() },
     AppState: { addEventListener: () => ({remove(){}}) },
-    Keyboard: { addListener: () => ({ remove: jest.fn() }) },
+    Keyboard: { addListener: () => ({ remove: jest.fn() }), dismiss: jest.fn() },
     PanResponder: { create: () => ({ panHandlers: {} }) },
     useWindowDimensions: () => mockWindow,
     View: ({ children, style, testID }: { children?: React.ReactNode; style?: unknown; testID?: string }) =>
@@ -437,11 +436,6 @@ function makeBaseApp(overrides: Record<string, unknown> = {}): Record<string, un
   };
 }
 
-function readStyle(el: HTMLElement | null): Record<string, unknown> {
-  if (!el) throw new Error('目标节点不存在');
-  return JSON.parse(el.getAttribute('data-style') ?? '{}') as Record<string, unknown>;
-}
-
 describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
   beforeEach(() => {
     mockWindow = { width: 1180, height: 820 };
@@ -450,66 +444,55 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
     mockRequestCameraPermission.mockClear();
   });
 
-  test('ConnectScreen 接入 SafeAreaInsets、ScrollView 键盘避让与无障碍语义', withDom(async (container, root) => {
-    mockApp = makeBaseApp();
-    mockKeyboardInset = { value: 420 };
-    const insets = { top: 44, right: 20, bottom: 34, left: 20 };
-
-    await act(async () => {
-      root.render(
-        <SafeAreaInsetsContext.Provider value={insets}>
-          <ConnectScreen />
-        </SafeAreaInsetsContext.Provider>,
-      );
-    });
-
-    const tbarStyle = readStyle(container.querySelector('[data-testid="connect-tbar"]'));
-    expect(tbarStyle.top).toBe(58);
-    expect(tbarStyle.left).toBe(40);
-    expect(tbarStyle.right).toBe(40);
-
-    const scroll = container.querySelector<HTMLElement>('[data-testid="connect-scroll"]')!;
-    expect(scroll).not.toBeNull();
-    expect(scroll.getAttribute('data-keyboard-taps')).toBe('handled');
-
-    const panelStyle = readStyle(container.querySelector('[data-testid="connect-panel"]'));
-    const transform = panelStyle.transform as Array<{ translateY: number }>;
-    expect(transform[0]?.translateY).toBeLessThan(0);
-
-    const submitBtn = container.querySelector<HTMLButtonElement>('[data-testid="connect-submit-btn"]')!;
-    expect(submitBtn.getAttribute('role')).toBe('button');
-    expect(submitBtn.getAttribute('aria-label')).toBeTruthy();
-    const slop = JSON.parse(submitBtn.getAttribute('data-hitslop')!) as { top: number; bottom: number };
-    expect(42 + slop.top + slop.bottom).toBeGreaterThanOrEqual(44);
-
-    const modeScan = container.querySelector<HTMLButtonElement>('[data-testid="connect-mode-scan"]')!;
-    expect(modeScan.getAttribute('role')).toBe('button');
-    expect(modeScan.getAttribute('aria-label')).toBe('扫码');
-    expect(container.querySelector('[aria-label="打开系统设置，配置相机权限"]')).not.toBeNull();
+  test('自动发现时说在找哪台，找不到能再找一遍', withDom(async (container, root) => {
+    const show = async (discoveryStatus: string) => {
+      mockApp = makeBaseApp({ stage: 'connect', discoveryStatus });
+      await act(async () => root.render(<ConnectScreen />));
+      return container.querySelector('[data-testid="connect-finding"]')?.textContent;
+    };
+    expect(await show('probingSaved')).toBe('正在找上次那台电脑');
+    expect(await show('searching')).toBe('正在同一个 Wi-Fi 里找电脑');
+    expect(await show('notFound')).toBe('自动找一遍');
+    expect(container.querySelector('[data-testid="connect-scroll"]')?.getAttribute('data-keyboard-taps')).toBe('handled');
   }));
 
-  test('自动发现时显示搜索状态与失败恢复方式', withDom(async (container, root) => {
-    mockApp = makeBaseApp({ stage: 'connect', discoveryStatus: 'probingSaved' });
-    await act(async () => root.render(<ConnectScreen />));
-    expect(container.textContent).toContain('正在找上次连过的电脑');
+  test('房间码对不上就留在这一页说清楚，换成地址能连上', withDom(async (container, root) => {
+    const connect = jest.fn(async () => {});
+    mockApp = makeBaseApp({ stage: 'connect', connect });
+    const ip = jest.spyOn(discovery, 'localIp').mockResolvedValue('192.168.1.7');
+    const probe = jest.spyOn(discovery, 'probeIdentify').mockResolvedValue(null);
+    try {
+      await act(async () => root.render(<ConnectScreen />));
+      const tap = (id: string) => act(async () => container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!.click());
+      for (const k of '0201') await tap(`connect-key-${k}`);
+      expect(probe).toHaveBeenLastCalledWith('192.168.1.20:5189');
+      expect(connect).not.toHaveBeenCalled();
+      expect(container.textContent).toContain('没有这个房间');
 
-    mockApp = makeBaseApp({ stage: 'connect', discoveryStatus: 'searching' });
-    await act(async () => root.render(<ConnectScreen />));
-
-    const submit = container.querySelector<HTMLButtonElement>('[data-testid="connect-submit-btn"]')!;
-    expect(container.textContent).toContain('正在局域网里找主持电脑');
-    expect(submit.disabled).toBe(true);
-    expect(submit.getAttribute('aria-busy')).toBe('true');
-
-    mockApp = makeBaseApp({ stage: 'connect', discoveryStatus: 'notFound' });
-    await act(async () => root.render(<ConnectScreen />));
-
-    expect(container.textContent).toContain('没找到，扫电脑上的二维码或输入房间码');
-    expect(submit.disabled).toBe(false);
-    expect(submit.getAttribute('aria-busy')).toBe('false');
-    expect(container.querySelector('[data-testid="connect-room-code-input"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="connect-toggle-ip-mode"]')).not.toBeNull();
+      // 重输一遍，这次在
+      probe.mockResolvedValue({ hostId: 'h' });
+      await tap('connect-use-code');
+      expect(container.textContent).not.toContain('没有这个房间');
+      for (const k of '0201') await tap(`connect-key-${k}`);
+      expect(connect).toHaveBeenCalledWith('192.168.1.20:5189', 'h');
+    } finally {
+      ip.mockRestore();
+      probe.mockRestore();
+    }
   }));
+
+  test('手输的地址少一段或超范围不去连', () => {
+    expect(typedAddress(' 192.168.1.20 : 5188 ')).toBe('192.168.1.20:5188');
+    expect(typedAddress('192。168。1。20')).toBe('192.168.1.20:5188');
+    for (const bad of ['192.168.1', '192.168.1.256', '20', '192.168.1.20:99999', '']) expect(typedAddress(bad)).toBe('');
+  });
+
+  test('书架首尾相接，两本以内到头就停', () => {
+    expect([0, 1, 2, 3, 4].map(i => offsetOf(i, 0, 5))).toEqual([0, 1, 2, -2, -1]);
+    expect(offsetOf(0, 6, 6)).toBe(0);
+    expect(offsetOf(5, -1, 6)).toBe(0);
+    expect([0, 1].map(i => offsetOf(i, 1, 2))).toEqual([-1, 0]);
+  });
 
   test('首次进入原生扫码只请求一次相机权限', withDom(async (container, root) => {
     mockApp = makeBaseApp();
@@ -539,61 +522,6 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
       root.render(<ConnectScreen />);
     });
     expect(mockRequestCameraPermission).not.toHaveBeenCalled();
-  }));
-
-  test('LobbyScreen / DownloadScreen / WaitingScreen 接入安全区内边距与交互无障碍', withDom(async (container, root) => {
-    mockApp = makeBaseApp();
-    const insets = { top: 44, right: 20, bottom: 34, left: 20 };
-
-    await act(async () => {
-      root.render(
-        <SafeAreaInsetsContext.Provider value={insets}>
-          <LobbyScreen />
-        </SafeAreaInsetsContext.Provider>,
-      );
-    });
-    const lobbyTbar = readStyle(container.querySelector('[data-testid="lobby-tbar"]'));
-    expect(lobbyTbar.top).toBe(58);
-    expect(lobbyTbar.left).toBe(36);
-    expect(lobbyTbar.right).toBe(36);
-
-    const lobbyCover = container.querySelector<HTMLButtonElement>('[data-testid="lobby-cover-p1"]')!;
-    expect(lobbyCover).not.toBeNull();
-    expect(lobbyCover.getAttribute('role')).toBe('button');
-    expect(lobbyCover.getAttribute('aria-label')).toContain('雨停之前');
-
-    await act(async () => {
-      root.render(
-        <SafeAreaInsetsContext.Provider value={insets}>
-          <DownloadScreen />
-        </SafeAreaInsetsContext.Provider>,
-      );
-    });
-    const dlActions = readStyle(container.querySelector('[data-testid="download-actions"]'));
-    expect(Number(dlActions.bottom)).toBeGreaterThanOrEqual(46);
-    const skipBtn = container.querySelector<HTMLButtonElement>('[data-testid="download-enter-btn"]')!;
-    expect(skipBtn.getAttribute('role')).toBe('button');
-    expect(skipBtn.getAttribute('aria-label')).toBe('等待下载完成');
-
-    mockApp = makeBaseApp({
-      catalog: {
-        ...(makeBaseApp().catalog as Record<string, unknown>),
-        storyState: 'Ready',
-      },
-    });
-    await act(async () => {
-      root.render(
-        <SafeAreaInsetsContext.Provider value={insets}>
-          <WaitingScreen />
-        </SafeAreaInsetsContext.Provider>,
-      );
-    });
-    const waitTop = readStyle(container.querySelector('[data-testid="waiting-topbar"]'));
-    expect(waitTop.top).toBe(58);
-    expect(waitTop.left).toBe(36);
-    const goPickBtn = container.querySelector<HTMLButtonElement>('[data-testid="waiting-pick-btn"]')!;
-    expect(goPickBtn.getAttribute('role')).toBe('button');
-    expect(goPickBtn.getAttribute('aria-label')).toBe('选角，去选角色');
   }));
 
   test('CardsScreen 核心交互控件具备 accessibilityRole、accessibilityLabel 与热区', withDom(async (container, root) => {
@@ -674,8 +602,8 @@ describe('P1 UI/UX 安全区、键盘避让与无障碍语义', () => {
 for (const n of [3,5,12]) {
   test('选角 ' + n + ' 人的简介、换电脑和设置', withDom(async (container, root) => {
     const roles = Array.from({length:n}, (_,i)=>({roleId:'r'+i, displayName:'角色'+i, publicDescription:'介绍'+i}));
-    const disconnect=jest.fn();
-    mockApp = makeBaseApp({stage:'pickRole', myRoleId:null, ownsOrFree:()=>true, disconnect,
+    const askLeave=jest.fn();
+    mockApp = makeBaseApp({stage:'pickRole', myRoleId:null, ownsOrFree:()=>true, askLeave,
       stopSeatHold:jest.fn(), catalog:{storyTitle:'测试',roles,claimedRoles:new Set(),mine:''}});
     await act(async()=>root.render(<RolePickScreen/>));
     const button = (id:string)=>container.querySelector<HTMLButtonElement>('[data-testid="'+id+'"]')!;
@@ -686,7 +614,7 @@ for (const n of [3,5,12]) {
     expect(button('role-intro-claim')).toBeTruthy();
     await act(async()=>button('role-intro-close').click());
     await act(async()=>button('rolepick-change-pc-btn').click());
-    expect(disconnect).toHaveBeenCalledTimes(1);
+    expect(askLeave).toHaveBeenCalledTimes(1);
     await act(async()=>button('tool-settings-btn').click());
     expect(container.textContent).toContain('看着舒服点');
   }));
@@ -701,8 +629,12 @@ for (const n of [3,5,12]) {
       isAdmin: false,
       ownsOrFree: () => true,
       stopSeatHold: jest.fn(),
-      ui: { adminRoleNames: ['甲', '乙'], phases: [], controls: [] },
-      catalog: { storyTitle: '测试', roles, claimedRoles: new Set(['r1', 'r2']), mine: 'r1' },
+      ui: { phases: [], controls: [] },
+      catalog: { storyTitle: '测试', roles, claimedRoles: new Set(['r1', 'r2']), mine: 'r1', devices: [
+        { id: 'a', label: '平板 a', isAdmin: true, isSelf: true, online: true, roleId: 'r1', roleName: '甲' },
+        { id: 'b', label: '平板 b', isAdmin: true, isSelf: false, online: true, roleId: 'r2', roleName: '乙' },
+        { id: 'c', label: '平板 c', isAdmin: false, isSelf: false, online: true, roleId: null, roleName: null },
+      ] },
     });
     await act(async () => root.render(<RolePickScreen />));
     expect(container.querySelector('[data-testid="seat-admin-names"]')?.textContent).toBe('管理员：甲、乙');
@@ -917,5 +849,5 @@ test('long catalog keeps separate full-size targets and can still select the las
   const last = container.querySelector<HTMLButtonElement>('[data-testid="lobby-cover-public-17"]')!;
   expect(last).not.toBeNull();
   await act(async () => last.click());
-  expect(container.querySelector('[data-testid="lobby-story-title"]')?.textContent).toBe('目录 17');
+  expect(container.querySelector('[role="heading"], h1')?.textContent ?? container.textContent).toContain('目录 17');
 }));

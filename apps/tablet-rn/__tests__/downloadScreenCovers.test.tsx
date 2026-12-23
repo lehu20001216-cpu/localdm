@@ -1,11 +1,11 @@
 import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
-import type { DownloadStackItem } from '../src/v2-pages/DownloadView';
+import type { DownloadBook } from '../src/v3/Download';
 import { DownloadScreen } from '../src/screens/DownloadScreen';
 
 const { createRoot } = require('react-dom/client');
 
-let latestStacks: readonly DownloadStackItem[] = [];
+let latestBooks: readonly DownloadBook[] = [];
 let mockApp: Record<string, unknown>;
 
 jest.mock('../src/data/AppStateContext', () => ({
@@ -45,9 +45,9 @@ jest.mock('../src/utils/sfx', () => ({
 jest.mock('../src/v2-pages/ReadingSettingsModal', () => ({
   ReadingSettingsModal: () => null,
 }));
-jest.mock('../src/v2-pages/DownloadView', () => ({
-  DownloadView: ({ stacks }: { stacks: readonly DownloadStackItem[] }) => {
-    latestStacks = stacks;
+jest.mock('../src/v3/Download', () => ({
+  Download: ({ books }: { books: readonly DownloadBook[] }) => {
+    latestBooks = books;
     return null;
   },
 }));
@@ -165,7 +165,7 @@ describe('DownloadScreen cached cover memoization and guards', () => {
     mockApp = makeApp(cache, { downloadPercent: 33 });
 
     act(() => { root.render(<DownloadScreen />); });
-    const firstHandbookImg = latestStacks.find(s => s.key === 'handbook')?.image;
+    const firstHandbookImg = latestBooks.find(s => s.key === 'handbook')?.image;
     expect(firstHandbookImg).toEqual({ uri: 'data:image/jpeg;base64,/tablet/handbook/source/1' });
     expect(cache.dataUri).toHaveBeenCalledTimes(1);
 
@@ -174,7 +174,7 @@ describe('DownloadScreen cached cover memoization and guards', () => {
     mockApp = makeApp(cache, { downloadPercent: 66 });
     act(() => { root.render(<DownloadScreen />); });
 
-    const secondHandbookImg = latestStacks.find(s => s.key === 'handbook')?.image;
+    const secondHandbookImg = latestBooks.find(s => s.key === 'handbook')?.image;
     // 对象引用严格不变，保护 StackPreview 的 failed !== item.image 守卫，且未重复 base64 编码
     expect(secondHandbookImg).toBe(firstHandbookImg);
     expect(cache.dataUri).toHaveBeenCalledTimes(1);
@@ -188,11 +188,11 @@ describe('DownloadScreen cached cover memoization and guards', () => {
     mockApp = makeApp(cache, { truthUnlocked: false, truthPageCount: 3 });
 
     act(() => { root.render(<DownloadScreen />); });
-    expect(latestStacks.find(s => s.key === 'truth')?.image).toBeNull();
+    expect(latestBooks.find(s => s.key === 'truth')?.image).toBeNull();
 
     mockApp = makeApp(cache, { truthUnlocked: true, truthPageCount: 3 });
     act(() => { root.render(<DownloadScreen />); });
-    expect(latestStacks.find(s => s.key === 'truth')?.image).toEqual({
+    expect(latestBooks.find(s => s.key === 'truth')?.image).toEqual({
       uri: 'data:image/jpeg;base64,/tablet/truth/source/1',
     });
   }));
@@ -206,13 +206,13 @@ describe('DownloadScreen cached cover memoization and guards', () => {
 
     // 只有 /back 就绪时不展示背面
     act(() => { root.render(<DownloadScreen />); });
-    expect(latestStacks.find(s => s.key === 'cards')?.image).toBeNull();
+    expect(latestBooks.find(s => s.key === 'cards')?.image).toBeNull();
 
     // 非 /back 兜底可用
     cache.markReady('/tablet/cards/c2/cover');
     mockApp = makeApp(cache, { downloadPercent: 60 });
     act(() => { root.render(<DownloadScreen />); });
-    expect(latestStacks.find(s => s.key === 'cards')?.image).toEqual({
+    expect(latestBooks.find(s => s.key === 'cards')?.image).toEqual({
       uri: 'data:image/jpeg;base64,/tablet/cards/c2/cover',
     });
 
@@ -220,7 +220,7 @@ describe('DownloadScreen cached cover memoization and guards', () => {
     cache.markReady('/tablet/cards/c3/front');
     mockApp = makeApp(cache, { downloadPercent: 90 });
     act(() => { root.render(<DownloadScreen />); });
-    expect(latestStacks.find(s => s.key === 'cards')?.image).toEqual({
+    expect(latestBooks.find(s => s.key === 'cards')?.image).toEqual({
       uri: 'data:image/jpeg;base64,/tablet/cards/c3/front',
     });
   }));

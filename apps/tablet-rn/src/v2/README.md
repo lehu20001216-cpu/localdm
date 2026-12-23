@@ -25,7 +25,7 @@
 | `selectedId` | 入座后 `app.myRoleId`，否则本地选中的，再否则 `app.releasedRoleId`、第一个空位 |
 | `onSelect` | 换选中，同时清掉错误和 `releasedSeatNotice`，放 `tap` 音效 |
 | `phase` | 请求在途或 `app.claiming` 为 `claiming`；`waitingSeats` 为 `joined`，全员已认领为 `full`；`inGame` 为 `preparing`；其余 `pick` |
-| `joined` / `admins` | `claimedRoles` 里的人数 / `adminCaption(app.ui)` |
+| `joined` / `admins` | `claimedRoles` 里的人数 / `adminCaption(app.catalog.devices)` |
 | `holdMs` | `dur('sF.holdClaim')` |
 | `onHoldStart / onHoldCancel` | `app.startSeatHold(id)` 加 `down` 音效 / `app.stopSeatHold()` |
 | `onClaim` | 旧屏 `submit(role)`，含在途锁、换电脑时丢弃结果、成功震动和 `done` 音效、最后 `stopSeatHold()` |

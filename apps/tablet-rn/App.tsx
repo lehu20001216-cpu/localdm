@@ -17,7 +17,7 @@ import { Shell } from './src/screens/Shell';
 import { WaitingScreen } from './src/screens/WaitingScreen';
 import { LobbyScreen } from './src/screens/LobbyScreen';
 import { V2Screen } from './src/screens/V2Screen';
-import { DisconnectConfirmModal } from './src/v2-pages/DisconnectConfirmModal';
+import { Leave } from './src/v3/Leave';
 import { AdminNoticeBanner } from './src/v2-pages/kitExtra';
 import { MiniGameProvider, useMiniGames } from './src/features/minigames/host/MiniGameContext';
 import { MiniGameHost } from './src/features/minigames/host/MiniGameHost';
@@ -219,16 +219,11 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
   const app = useAppState();
   const [adminNotice, setAdminNotice] = useState(false);
   const prevIsAdminRef = useRef<boolean>(Boolean(app.isAdmin));
-  const [disconnectConfirmOpen, setDisconnectConfirmOpen] = useState(false);
   const isSetupStage =
     app.stage === 'lobby' ||
     app.stage === 'waitingStory' ||
     app.stage === 'opened' ||
     app.stage === 'pickRole';
-
-  useEffect(() => {
-    if (!isSetupStage) setDisconnectConfirmOpen(false);
-  }, [isSetupStage]);
 
   useEffect(() => {
     const wasAdmin = prevIsAdminRef.current;
@@ -246,7 +241,7 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
 
   useAndroidBack(0, true, () => {
     if (isSetupStage) {
-      setDisconnectConfirmOpen(true);
+      app.askLeave();
     } else if (app.stage === 'inGame' && app.section !== 'book') {
       app.select('book');
     }
@@ -254,7 +249,6 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
     return true;
   });
 
-  const inLobby = app.stage === 'lobby';
   const inShell = app.stage === 'inGame';
   const palette = useTheme();
   return (
@@ -268,7 +262,7 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
           {app.stage === 'connect' ? (
             <ConnectScreen forceCameraUnavailable={forceCameraUnavailable} />
           ) : app.stage === 'lobby' ? (
-            <LobbyScreen adminNotice={adminNotice && app.isAdmin} />
+            <LobbyScreen />
           ) : app.stage === 'waitingStory' || app.stage === 'opened' ? (
             <WaitingScreen />
           ) : app.stage === 'pickRole' ? (
@@ -278,7 +272,7 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
           ) : (
             <Shell adminNotice={adminNotice && app.isAdmin} />
           )}
-          {adminNotice && app.isAdmin && !inLobby && !inShell && !disconnectConfirmOpen && !app.readingSheetOpen && !app.phaseSheetOpen && !app.roleSheetOpen && (
+          {adminNotice && app.isAdmin && !inShell && !app.leaveAsked && !app.readingSheetOpen && !app.phaseSheetOpen && !app.roleSheetOpen && (
             <View pointerEvents="none" style={[StyleSheet.absoluteFill, { zIndex: 45 }]}>
               <V2Screen>
                 <AdminNoticeBanner visible />
@@ -291,17 +285,10 @@ export function RootRouter({ forceCameraUnavailable }: { forceCameraUnavailable:
             <MiniGameHost />
           </PageErrorBoundary>
         </V2Screen>
-        {disconnectConfirmOpen && isSetupStage && (
+        {app.leaveAsked && (
           <View style={[StyleSheet.absoluteFill, { zIndex: 64 }]} pointerEvents="box-none">
             <V2Screen>
-              <DisconnectConfirmModal
-                visible
-                onCancel={() => setDisconnectConfirmOpen(false)}
-                onConfirm={() => {
-                  setDisconnectConfirmOpen(false);
-                  void app.disconnect();
-                }}
-              />
+              <Leave visible onStay={() => app.askLeave(false)} onLeave={() => void app.disconnect()} />
             </V2Screen>
           </View>
         )}

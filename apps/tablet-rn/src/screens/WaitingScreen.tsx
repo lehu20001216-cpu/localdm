@@ -1,79 +1,39 @@
-import React, { useContext, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
-import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
-import { DesignSweepLayer } from '../components/DesignOverlayLayers';
-import { useAppState } from '../data/AppStateContext';
-import { MINIGAMES_WAITING_ENTRY_ENABLED } from '../features/minigames/featureFlags';
-import { useOptionalMiniGames } from '../features/minigames/host/MiniGameContext';
-import { MinigameEntryButton } from '../features/minigames/shared/MinigameEntryButton';
-import { useTheme } from '../theme/ThemeContext';
-import { MotionView } from '../theme/cssMotion';
-import { alpha } from '../theme/design';
-import { designRuleFor, designTransition } from '../theme/designAnimation';
-import { easingSpec, timing } from '../theme/designEasing';
-import { designSweepAnimation } from '../theme/designEquivalents';
-import { useAppReducedMotion } from '../theme/motion';
-import { playSfx } from '../utils/sfx';
-import { AdminTakeoverModal } from '../v2-pages/AdminTakeoverModal';
-import { WaitingView, type WaitingReadiness, type WaitingViewMode } from '../v2-pages/WaitingView';
-import { V2_LAYERS } from '../v2/layers';
+import React, { useState } from 'react';
 import { publicCoverRoute } from '../data/publicStoryCover';
+import { playSfx } from '../utils/sfx';
+import { type Ready, Wait } from '../v3/Lobby';
 import { usePublicStoryCovers } from './usePublicStoryCovers';
-import { formatDevicePeers } from '../utils/deviceLabels';
-import { useTabletControls } from './useTabletControls';
+import { useWaitingExtras } from './useWaitingExtras';
 import { V2Screen } from './V2Screen';
 
-const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
-
 export function WaitingScreen() {
-  const app = useAppState();
-  const controls = useTabletControls();
-  const palette = useTheme();
-  const miniGames = useOptionalMiniGames();
-  const insets = useContext(SafeAreaInsetsContext) ?? ZERO_INSETS;
-  const reducedMotion = useAppReducedMotion();
+  const { app, controls, bar, onGames, layers } = useWaitingExtras();
   const [tip, setTip] = useState('');
   const { storyTitle, storyState, generation, sessionId, roles, cards, publicCoverUrl } = app.catalog;
   const opened = app.online && (app.stage === 'opened' || (storyState === 'Ready' && !!storyTitle.trim() && roles.length > 0));
   // 服务器批量交付目录。未到的分类只能显示待准备，不能按秒表点亮或提前去选角。
-  const readiness: WaitingReadiness = {
+  const ready: Ready = {
     role: app.online && roles.length > 0,
     cards: app.online && (cards?.length ?? 0) > 0,
     handbook: app.online && app.handbookPageCount > 0,
     truth: app.online && app.truthPageCount > 0,
   };
-  const preparing = storyState === 'Preparing' && app.online && !opened;
-  const mode: WaitingViewMode = !app.online ? 'reconnecting' : opened ? 'opened'
-    : preparing && Object.values(readiness).every(Boolean) ? 'ready' : 'waiting';
 
   // 直接使用当前公开开本投影，不用名称猜测同名包，不访问角色页。
   const route = opened ? publicCoverRoute(publicCoverUrl, generation) : null;
   const covers = usePublicStoryCovers(opened ? app.api : null, generation,
     'waiting:' + JSON.stringify([app.catalog.taskIdentity?.instanceId, sessionId, storyTitle]), [{route}]);
-  const cover = route ? covers.get(route) ?? null : null;
 
-  const allPeers = formatDevicePeers(controls.devices);
-  const peers = allPeers.slice(0, 6);
-  const own = allPeers.find(d => d.isSelf);
-  if (own && !peers.includes(own)) peers[peers.length - 1] = own;
-
-  const sweep = preparing ? designRuleFor('t1Sweep') : null;
-  const scene = timing('common.settle1200');
-  const transition = designTransition(['transform', 'opacity'], {
-    duration: [scene.duration, scene.duration],
-    timingFunction: [easingSpec('common.settle1200'), easingSpec('common.settle1200')],
-    reducedMotion,
-  });
   const enter = () => {
     if (controls.settings.visible) return;
     if (!app.online) {
-      setTip('当前离线，请连上电脑后再进入选角');
+      setTip('和电脑断开了，连上再去选');
       return;
     }
     if (!opened || app.catalog.storyState !== 'Ready' ||
         generation !== app.catalog.generation || sessionId !== app.catalog.sessionId ||
         storyTitle !== app.catalog.storyTitle || !app.catalog.roles.length) {
-      setTip('剧本状态已更新，请稍候');
+      setTip('电脑上刚换了本，等一下');
       return;
     }
     setTip('');
@@ -81,69 +41,13 @@ export function WaitingScreen() {
     app.enterRolePick();
   };
 
-  const showMinigameEntry =
-    MINIGAMES_WAITING_ENTRY_ENABLED &&
-    Boolean(miniGames) &&
-    !controls.settings.visible &&
-    !controls.takeoverModal.visible;
-
   return (
     <V2Screen>
-      <WaitingView mode={mode} useAppBackground hostAddress={controls.address}
-        linkFailureText={!app.online && app.linkFailure !== null ? app.linkFailureText : null}
-        peers={peers} modalDevices={controls.devices} deviceCount={controls.peers.length}
-        hiddenDevices={controls.devices.length - peers.length} readiness={readiness}
-        openedStory={opened ? { title: storyTitle, playerCount: roles.length, cover } : null}
-        onChangePc={controls.changePc} onRetryReconnect={() => { void app.refreshNow(); }} onEnterRolePick={enter}
-        onOpenSettings={controls.openSettings}
-        isAdmin={app.isAdmin === true}
-        onRequestTakeover={!app.isAdmin ? controls.openTakeover : undefined}
-        settingsModal={controls.settings}
-        tip={tip || null}
-        onDismissTip={() => setTip('')}
-        preparingSweep={sweep ? (
-          <DesignSweepLayer animation={designSweepAnimation(1.1, -0.1, { ...sweep, reducedMotion })}
-            colors={['transparent', alpha(palette.brass, 0.18), alpha(palette.brass, 0.58),
-              alpha(palette.brass, 0.18), 'transparent']} width="100%" skew="-12deg" />
-        ) : null}
-        renderReveal={content => (
-          <MotionView testID="waiting-book-reveal" pointerEvents={opened ? 'auto' : 'none'}
-            style={[StyleSheet.absoluteFill, {
-              alignItems: 'center', justifyContent: 'center',
-              opacity: opened ? 1 : 0, transform: [{ scale: opened ? 1 : 0.94 }],
-            }, transition]}>
-            {content}
-          </MotionView>
-        )}
-        floatingOverlay={
-          showMinigameEntry && miniGames ? (
-            <View
-              pointerEvents="box-none"
-              testID="waiting-minigame-entry-wrap"
-              style={[
-                waitingStyles.entryWrap,
-                {
-                  left: Math.max(24, insets.left + 16),
-                  bottom: Math.max(24, insets.bottom + 16),
-                },
-              ]}
-            >
-              <MinigameEntryButton
-                variant="capsule"
-                testID="waiting-minigame-entry-btn"
-                onPress={() => miniGames.openMinigames()}
-              />
-            </View>
-          ) : null
-        } />
-      <AdminTakeoverModal {...controls.takeoverModal} />
+      <Wait bar={bar} state={!app.online ? 'reconnecting' : opened ? 'opened' : storyState === 'Preparing' ? 'preparing' : 'waiting'}
+        title={storyTitle.trim()} cover={(route && covers.get(route)) || null} players={roles.length} ready={ready}
+        failure={!app.online && app.linkFailure !== null ? app.linkFailureText : null}
+        onPick={enter} onRetry={() => { void app.refreshNow(); }} onGames={onGames} tip={tip} onDismissTip={() => setTip('')} />
+      {layers}
     </V2Screen>
   );
 }
-
-const waitingStyles = StyleSheet.create({
-  entryWrap: {
-    position: 'absolute',
-    zIndex: V2_LAYERS.floatingControl,
-  },
-});

@@ -97,7 +97,8 @@ jest.mock('react-native-reanimated', () => {
       View: AnimatedView,
       createAnimatedComponent: (Comp: unknown) => Comp,
     },
-    Easing: { bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
+    withDelay: (_: number, value: unknown) => value,
+    Easing: { out: () => ({}), bezier: () => ({}), inOut: () => ({}), linear: () => ({}) },
     useSharedValue: (v: number) => ({ value: v }),
     useAnimatedStyle: () => ({}),
     useAnimatedProps: () => ({}),
@@ -250,12 +251,9 @@ describe('禁止在连接失败或未同步时泄漏演示剧本《雨停之前�
         root.render(React.createElement(WaitingScreen));
       });
 
-      const revealEl = dom.window.document.querySelector('[data-testid="waiting-book-reveal"]');
-      const revealStyle = revealEl?.getAttribute('data-style') ?? '';
-      const revealOpacity = revealStyle ? (JSON.parse(revealStyle) as { opacity?: number }).opacity : undefined;
-      expect(revealOpacity).toBe(0);
+      expect(container.querySelector('[data-testid="waiting-blank"]')).not.toBeNull();
       expect(container.textContent).not.toContain('雨停之前');
-      expect(container.textContent).not.toContain('主持人打开了');
+      expect(container.textContent).not.toContain('今晚玩');
     } finally {
       await act(async () => {
         root.unmount();
@@ -264,7 +262,7 @@ describe('禁止在连接失败或未同步时泄漏演示剧本《雨停之前�
     }
   });
 
-  test('等候设备由快照决定，空表不伪造设备，大桌仍能看到本机和其余台数', async () => {
+  test('等候设备由快照决定，空表不伪造设备，只数在线的', async () => {
     jest.useFakeTimers();
     const dom = new JSDOM('<div id="root"></div>');
     (globalThis as { window?: unknown }).window = dom.window;
@@ -280,19 +278,15 @@ describe('禁止在连接失败或未同步时泄漏演示剧本《雨停之前�
       };
       mockApp.catalog = { ...mockApp.catalog, storyState: 'None', devices: [] };
       await show();
-      expect(container.textContent).not.toContain('我的 iPad');
-      expect(container.textContent).not.toContain('另有');
+      expect(container.textContent).toContain('0 台平板');
       mockApp.catalog = { ...mockApp.catalog, devices: Array.from({ length: 10 }, (_, n) => ({
         id: 'device' + n, isSelf: n === 9, isAdmin: false, online: n !== 0, label: n === 9 ? '本机平板' : '平板' + n,
       })) };
       await show();
-      expect(container.textContent).toContain('我的 iPad');
-      expect(container.textContent).toContain('平板 2 · 离线');
-      expect(container.textContent).toContain('另有 4 台');
+      expect(container.textContent).toContain('9 台平板');
       mockApp.catalog = { ...mockApp.catalog, devices: [] };
       await show();
-      expect(container.textContent).not.toContain('我的 iPad');
-      expect(container.textContent).not.toContain('另有');
+      expect(container.textContent).toContain('0 台平板');
     } finally {
       await act(async () => root.unmount());
       mockApp.dispose();
@@ -329,14 +323,14 @@ describe('禁止在连接失败或未同步时泄漏演示剧本《雨停之前�
       await act(async () => {
         root.render(React.createElement(WaitingScreen));
       });
-      expect(container.textContent).toContain('主持人打开了');
+      expect(container.textContent).toContain('今晚玩');
       expect(container.textContent).toContain('请将我深埋');
 
       app.catalog = { ...app.catalog, storyState: 'None', storyTitle: '' };
       await act(async () => {
         root.render(React.createElement(WaitingScreen));
       });
-      expect(container.textContent).not.toContain('主持人打开了');
+      expect(container.textContent).not.toContain('今晚玩');
       expect(container.textContent).not.toContain('请将我深埋');
     } finally {
       await act(async () => {
@@ -556,7 +550,7 @@ describe('禁止在连接失败或未同步时泄漏演示剧本《雨停之前�
       await act(async () => {
         root.render(React.createElement(ConnectScreen));
       });
-      expect(container.textContent).toContain('连上主持电脑');
+      expect(container.textContent).toContain('输房间码');
       const titleBtn = dom.window.document.querySelector('button[aria-label="连上主持电脑"]') as HTMLButtonElement | null;
       expect(titleBtn).toBeNull();
 

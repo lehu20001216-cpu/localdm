@@ -1,20 +1,33 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import React, { useContext, useEffect, useRef, useState } from 'react';
-import { AppState as NativeApp, Keyboard, Linking, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
-import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
-import { useAnimatedStyle } from 'react-native-reanimated';
-import { useKeyboardInset } from '../components/useKeyboardInset';
+import React, { useEffect, useRef, useState } from 'react';
+import { AppState as NativeApp, Keyboard, Linking, Platform, StyleSheet } from 'react-native';
+import { TabletApi } from '../data/api';
 import { AppState } from '../data/appState';
 import { useAppState } from '../data/AppStateContext';
-import { decodeRoomCode, localIp } from '../data/discovery';
+import { decodeRoomCode, localIp, probeIdentify } from '../data/discovery';
 import { playSfx } from '../utils/sfx';
-import { Capsule, IconButton, TextButton } from '../v2/kit';
-import { ConnectView, type ConnectInputMode, type ConnectViewStatus } from '../v2-pages/ConnectView';
+import { Connect, type ConnectProps } from '../v3/Connect';
 import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { useTabletControls } from './useTabletControls';
 import { V2Screen } from './V2Screen';
 
-type Segments = [string, string, string, string, string];
+const NO_ROOM = { title: '没有这个房间', text: '码每次开局都会换，看一眼电脑上现在的数字。平板和电脑还要连同一个 Wi-Fi。' };
+const NO_WIFI = { title: '先连上 Wi-Fi', text: '平板要和电脑连同一个 Wi-Fi，房间码才认得出电脑。连好再输一遍，或者直接输电脑的地址。' };
+const BAD_QR = { title: '这不是开局的码', text: '扫电脑上「平板入口」里的那个码。' };
+const BAD_ADDRESS = { title: '地址不对', text: '照着电脑上写的输，像 192.168.1.20:5188 这样。' };
+const NO_HOST = {
+  title: '这个地址连不上',
+  text: Platform.OS === 'ios' ? '电脑上的主持程序要开着，两边连同一个 Wi-Fi。还不行就去 iPad 设置里打开「本地网络」权限。' : '电脑上的主持程序要开着，两边连同一个 Wi-Fi。',
+};
+
+/** 手输的地址。写成四段数字的要真是 IP，端口不写就用默认的。 */
+export function typedAddress(raw: string): string {
+  const target = AppState.normalizeAddress(raw.replace(/\s+/g, ''));
+  const host = raw.replace(/\s+/g, '').replace(/：/g, ':').replace(/。/g, '.').replace(/^https?:\/\//, '').split(/[:/]/)[0]!;
+  // 浏览器和系统会把 192.168.1 补成 192.168.0.1，少输一段时不能连到别处去
+  if (/^[\d.]+$/.test(host) && (host.split('.').length !== 4 || host.split('.').some(v => !/^\d{1,3}$/.test(v) || Number(v) > 255))) return '';
+  return target;
+}
 
 export function ConnectScreen({ forceCameraUnavailable = false }: { forceCameraUnavailable?: boolean }) {
   const app = useAppState();
@@ -23,28 +36,27 @@ export function ConnectScreen({ forceCameraUnavailable = false }: { forceCameraU
   const [permission, askPermission, refreshPermission] = useCameraPermissions();
   const requested = useRef(false);
   const web = Platform.OS === 'web';
-  const [scan, setScan] = useState(!web);
   const [cameraError, setCameraError] = useState(false);
-  const [input, setInput] = useState<ConnectInputMode>('code');
+  const [mode, setMode] = useState<ConnectProps['mode']>('code');
   const [code, setCode] = useState('');
-  const [segments, setSegments] = useState<Segments>(['', '', '', '', '']);
-  const [error, setError] = useState('');
+  const [address, setAddress] = useState('');
+  const [saved, setSaved] = useState('');
+  const [error, setError] = useState<ConnectProps['error']>();
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const active = useRef(false);
-  const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, bottom: 0, left: 0, right: 0 };
-  const { width, height } = useWindowDimensions();
-  const keyboard = useKeyboardInset();
-  const [androidKeyboard, setAndroidKeyboard] = useState(0);
   const [keyboardUp, setKeyboardUp] = useState(false);
 
   useEffect(() => {
     active.current = true;
-    const show = Keyboard.addListener('keyboardDidShow', e => {
-      setKeyboardUp(true);
-      if (Platform.OS === 'android') setAndroidKeyboard(e.endCoordinates.height);
-    });
-    const hide = Keyboard.addListener('keyboardDidHide', () => { setKeyboardUp(false); setAndroidKeyboard(0); });
+    // 自动找电脑时会把连不上的旧地址清掉，所以一进来就先记住
+    void TabletApi.savedAddress().then(value => {
+      if (!active.current || !value) return;
+      setSaved(value);
+      setAddress(old => old || value);
+    }).catch(() => {});
+    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardUp(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardUp(false));
     return () => { active.current = false; show.remove(); hide.remove(); };
   }, []);
   useEffect(() => {
@@ -61,125 +73,69 @@ export function ConnectScreen({ forceCameraUnavailable = false }: { forceCameraU
     return () => sub.remove();
   }, [web, forceCameraUnavailable, app.showDemoMode, permission, askPermission, refreshPermission]);
 
-  const denied = web || forceCameraUnavailable || cameraError || (permission != null && !permission.granted);
-  const cameraLive = !denied && scan && permission?.granted && !app.showDemoMode && !settings && !keyboardUp && !busy;
-  const searching = app.discoveryStatus === 'probingSaved' || app.discoveryStatus === 'searching';
-  const connected = app.stage !== 'connect' && app.api != null && app.online;
-  const status: ConnectViewStatus = connected ? 'connected'
-    : error ? 'invalid-code'
-    : app.discoveryStatus === 'probingSaved' ? 'probing-saved'
-    : searching ? 'searching'
-    : denied ? 'no-camera' : 'not-found';
+  const refused = permission != null && !permission.granted;
+  const noCamera: ConnectProps['noCamera'] = web ? { text: '网页里扫不了码，输房间码或地址' }
+    : forceCameraUnavailable || cameraError ? { text: '相机打不开，输房间码也行' }
+    : refused ? { text: '没有相机权限，扫不了码', onOpen: () => {
+      if (permission.canAskAgain) void askPermission().catch(() => setCameraError(true));
+      else void Linking.openSettings().catch(() => setCameraError(true));
+    } } : undefined;
+  const live = !noCamera && permission?.granted && !app.showDemoMode && !settings && !keyboardUp && !busy;
 
-  const connect = async (qr?: string) => {
-    if (lock.current || !active.current || settings) return;
-    if (app.showDemoMode) {
-      setError('演示模式下无需连接主持电脑');
-      return;
-    }
+  const fail = (reason: ConnectProps['error'], next = mode) => { setError(reason); setMode(next); };
+  const connect = async (from: { qr: string } | { code: string } | { address: string }) => {
+    if (lock.current || !active.current || settings || app.showDemoMode) return;
     lock.current = true;
     setBusy(true);
-    setError('');
+    setError(undefined);
+    const alive = () => active.current && app.stage === 'connect';
     try {
-      let target = '';
-      if (qr !== undefined) {
-        target = AppState.normalizeAddress(qr);
-        if (!target) { setError('二维码无效，请扫描主持电脑上的二维码'); return; }
-      } else if (input === 'code' && code.length === 4) {
-        const ip = await localIp().catch(() => '');
-        if (!active.current) return;
-        target = decodeRoomCode(code, ip) ?? '';
-        if (!target) { setError('房间码无效或未连上 Wi-Fi，请改用 IP 地址'); return; }
-      } else if (input === 'code' && code.length > 0) {
-        setError('请输入完整的 4 位房间码');
-        return;
-      } else if (input === 'ip' && segments.some(Boolean)) {
-        const parts = segments.slice(0, 4);
-        const port = Number(segments[4] || '5188');
-        if (parts.some(v => !/^\d{1,3}$/.test(v) || Number(v) > 255) || port < 1 || port > 65535) {
-          setError('请检查四段地址和端口');
-          return;
-        }
-        target = AppState.normalizeAddress(parts.map(Number).join('.') + ':' + port);
-        if (!target) { setError('地址无效，请检查后重试'); return; }
+      let target: string, hostId: string | null = null;
+      if ('qr' in from) {
+        target = AppState.normalizeAddress(from.qr);
+        if (!target) { fail(BAD_QR); return; }
       } else {
-        if (!searching) { playSfx('tap'); lock.current = false; setBusy(false); void app.autoConnect(); }
-        return;
+        if ('code' in from) {
+          // 网页是电脑发来的，页面地址就在同一个网段
+          const ip = web ? window.location.hostname : await localIp().catch(() => '');
+          if (!alive()) return;
+          target = decodeRoomCode(from.code, ip) ?? '';
+          // 码本身合格还算不出地址，就是平板没连上局域网
+          if (!target) { fail(decodeRoomCode(from.code, '192.168.1.1') ? NO_WIFI : NO_ROOM, 'address'); return; }
+        } else {
+          target = typedAddress(from.address);
+          if (!target) { fail(BAD_ADDRESS); return; }
+        }
+        // 先问一声那台电脑在不在，不在就留在这一页说清楚，不带人进一个连不上的房间
+        const info = await probeIdentify(target);
+        if (!alive()) return;
+        if (!info) { fail('code' in from ? NO_ROOM : NO_HOST, 'address'); return; }
+        hostId = info.hostId;
       }
-      if (!active.current || app.stage !== 'connect') return;
+      if (!alive()) return;
       Keyboard.dismiss();
-      playSfx(qr === undefined ? 'done' : 'land');
-      await app.connect(target);
+      playSfx('qr' in from ? 'land' : 'done');
+      await app.connect(target, hostId);
     } catch {
-      if (active.current) setError('没有连上，请核对地址后重试');
+      if (active.current) fail(NO_HOST);
     } finally {
       lock.current = false;
       if (active.current) setBusy(false);
     }
   };
 
-  const returnToScan = () => {
-    Keyboard.dismiss();
-    setScan(true);
-    setCameraError(false);
-    if (!permission?.granted && permission?.canAskAgain) {
-      void askPermission().catch(() => setCameraError(true));
-    }
-  };
-  const openSettings = () => {
-    if (web) {
-      setError('网页端请在浏览器地址栏设置相机权限');
-      return;
-    }
-    void Linking.openSettings().catch(() => setError('请在系统设置里允许相机访问'));
-  };
-  const [measuredPanel, setMeasuredPanel] = useState<{ top: number; height: number } | null>(null);
-  const tall = height > width;
-  const stacked = tall || width < 760;
-  const scale = Math.max(0.6, Math.min(1.25, tall ? Math.min(width / 834, height / 1194) : Math.min(width / 1194, height / 834)));
-  const tbarTop = insets.top + 14;
-  const tbarHeight = 52;
-  const tbarSafeBottom = tbarTop + tbarHeight + 12;
-  const fallbackPanelTop = stacked
-    ? Math.max(tbarSafeBottom + Math.round(220 * scale), Math.round(height * 0.48))
-    : Math.max(tbarSafeBottom + 40, Math.round(150 * scale + Math.max(0, insets.top - 12)));
-  const fallbackPanelHeight = Math.round((stacked ? 380 : 420) * scale);
-  const panelTop = measuredPanel ? measuredPanel.top : fallbackPanelTop;
-  const panelBottom = panelTop + (measuredPanel ? measuredPanel.height : fallbackPanelHeight);
-  const insetBottom = insets.bottom;
-  const maxUpwardShift = Math.max(0, panelTop - tbarSafeBottom);
-  const panelShift = useAnimatedStyle(() => {
-    const blocked = Math.max(keyboard.value, androidKeyboard);
-    const overlap = blocked > 0 ? Math.max(0, panelBottom + insetBottom + 12 - (height - blocked)) : 0;
-    return { transform: [{ translateY: -Math.min(maxUpwardShift, overlap) }] };
-  }, [androidKeyboard, height, insetBottom, keyboard, maxUpwardShift, panelBottom]);
-
+  const searching = app.discoveryStatus === 'probingSaved' || app.discoveryStatus === 'searching';
   return (
     <V2Screen>
-      <ScrollView testID="connect-scroll" keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ minHeight: Math.max(height, panelBottom + insetBottom + 12), flexGrow: 1 }}>
-        <ConnectView status={status} busy={busy} connectDisabled={app.showDemoMode} panelShift={panelShift} onPanelLayout={setMeasuredPanel}
-          noCamera={denied} webManual={web}
-          cameraPreview={cameraLive
-            ? <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-                onMountError={() => setCameraError(true)} onBarcodeScanned={({ data }) => void connect(data)} />
-            : <View />}
-          inputMode={input} onChangeInputMode={next => { setInput(next); setError(''); }}
-          roomCode={code} onChangeRoomCode={value => { setCode(value); setError(''); }}
-          ipSegments={segments} onChangeIpSegments={value => { setSegments(value); setError(''); }}
-          connectedAddress={connected ? app.serverAddress?.split(':')[0] : undefined}
-          errorMessage={error} onConnect={() => void connect()} onOpenSystemSettings={openSettings} />
-      </ScrollView>
-      <View testID="connect-tbar" style={{ position: 'absolute', top: tbarTop,
-        left: Math.max(36, insets.left + 20), right: Math.max(36, insets.right + 20),
-        flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 12 }}>
-        <Capsule>
-          {!web && <TextButton testID="connect-mode-scan" label={scan && !denied ? '手动输入' : '扫码'} text={scan && !denied ? '手动输入' : '扫码'}
-            style={{ paddingHorizontal: 14 }}
-            onPress={() => scan && !denied ? setScan(false) : returnToScan()} />}
-          <IconButton icon="set" label="设置" onPress={() => { Keyboard.dismiss(); controls.openSettings(); }} />
-        </Capsule>
-      </View>
+      <Connect noCamera={noCamera} mode={mode} onMode={next => { setMode(next); setError(undefined); }}
+        camera={live ? <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+          onMountError={() => setCameraError(true)} onBarcodeScanned={({ data }) => void connect({ qr: data })} /> : null}
+        finding={app.showDemoMode ? '演示模式，不用连电脑' : busy ? '正在连' : app.discoveryStatus === 'probingSaved' ? '正在找上次那台电脑' : searching ? '正在同一个 Wi-Fi 里找电脑' : undefined}
+        onFindAgain={() => { playSfx('tap'); setError(undefined); void app.autoConnect(); }}
+        code={code} onCode={value => { playSfx('tap'); setCode(value); setError(undefined); if (value.length === 4) void connect({ code: value }); }}
+        address={address} onAddress={value => { setAddress(value); setError(undefined); }} remembered={!!saved && address === saved}
+        onConnect={() => void connect({ address })} busy={busy} error={error}
+        onSettings={() => { Keyboard.dismiss(); controls.openSettings(); }} />
       <ReadingSettingsModal {...controls.settings} />
     </V2Screen>
   );

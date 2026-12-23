@@ -34,7 +34,7 @@ test.describe('Tablet Expo Web Layout & Interaction Gate', () => {
 
     await assertWithinViewport(page, page.getByTestId('lobby-tbar'));
     await assertWithinViewport(page, page.getByTestId('lobby-story-title'));
-    await assertWithinViewport(page, page.getByTestId('lobby-carousel'));
+    await assertWithinViewport(page, page.getByTestId('lobby-shelf'));
     await assertNoHorizontalOverflow(page);
 
     const tbarBox = await page.getByTestId('lobby-tbar').boundingBox();

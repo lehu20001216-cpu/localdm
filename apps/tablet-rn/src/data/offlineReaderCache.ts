@@ -12,6 +12,8 @@ export interface ReaderCacheStorage {
   write(key: string, bytes: Uint8Array, digest: string): Promise<void>;
   remove(key: string): Promise<void>;
   clearAll(): Promise<void>;
+  /** 占多少字节；没有就是 0。不提供的存储不参与「清掉旧剧本」。 */
+  size?(key: string): Promise<number>;
   fileUrl(key: string): string | null;
 }
 
@@ -277,6 +279,12 @@ export class ExpoFileReaderCacheStorage implements ReaderCacheStorage {
         }
       }
     }
+  }
+
+  async size(key: string): Promise<number> {
+    const uri = await this.openDir();
+    const file = new this.fsMod.File(uri, `${key}.bin`);
+    return file.exists ? file.size ?? 0 : 0;
   }
 
   async clearAll(): Promise<void> {
@@ -696,6 +704,45 @@ export class OfflineReaderCache {
     });
     this.resourceOperations = operation.then(() => {}, () => {});
     await operation;
+  }
+
+  /** 存着但这一局用不到的：以前的剧本、别的角色的本。 */
+  private async staleSlots(): Promise<[slot: string, key: string][]> {
+    const { scope } = this;
+    if (!scope) return [];
+    await this.ensureFormat();
+    const keep = new Set(Array.from(this.allowed, (path) => this.indexSlot(path, scope)));
+    return Promise.all(Array.from(this.indexed).filter(([slot]) => !keep.has(slot)).map(async ([slot, version]): Promise<[string, string]> =>
+      [slot, await readerEntryKey(slot.startsWith('[') ? (JSON.parse(slot) as [string, string])[1] : slot, version)]));
+  }
+
+  /** 清掉旧剧本能腾出多少字节。 */
+  async staleBytes(): Promise<number> {
+    if (!this.store.size) return 0;
+    const live = await this.liveKeys();
+    let total = 0;
+    for (const key of new Set((await this.staleSlots()).map(([, key]) => key))) if (!live.has(key)) total += await this.store.size(key);
+    return total;
+  }
+
+  /** 只删旧剧本的文件，这一局的和手写的字都不动。 */
+  async removeStale(): Promise<void> {
+    const operation = this.resourceOperations.then(async () => {
+      await this.drainActiveWrites();
+      const live = await this.liveKeys();
+      for (const [slot, key] of await this.staleSlots()) {
+        if (!live.has(key)) await this.store.remove(key);
+        this.indexed.delete(slot);
+      }
+      await this.saveIndex();
+    });
+    this.resourceOperations = operation.then(() => {}, () => {});
+    await operation;
+  }
+
+  // 两个角色的同一页可能正好是同一个文件，正在用的不能删
+  private async liveKeys(): Promise<ReadonlySet<string>> {
+    return new Set(await Promise.all(Array.from(this.allowed, (path) => readerEntryKey(path, this.versionOf(path)))));
   }
 
   async recheck(): Promise<void> {

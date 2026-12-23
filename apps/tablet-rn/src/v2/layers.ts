@@ -41,7 +41,7 @@ export const V2_LAYERS = {
   modal: 62,
   /** 弹窗内悬浮关闭按钮 */
   modalClose: 63,
-  /** 高优先级确认弹窗（DisconnectConfirmModal） */
+  /** 高优先级确认弹窗（换电脑、返回键的确认） */
   confirmModal: 64,
   /** 顶层选择/二次确认弹窗（StoryPickerModal、phase-confirm-layer） */
   topModal: 65,

@@ -2,7 +2,6 @@ import React, { act } from 'react';
 import { JSDOM } from 'jsdom';
 import { V2Provider } from '../src/v2/theme';
 import { AdminTakeoverModal } from '../src/v2-pages/AdminTakeoverModal';
-import { DisconnectConfirmModal } from '../src/v2-pages/DisconnectConfirmModal';
 
 const { createRoot } = require('react-dom/client');
 
@@ -251,34 +250,4 @@ describe('两个弹窗照稿统一为 .dg.m 与连接页分格输入', () => {
     }
   });
 
-  it('DisconnectConfirmModal 使用「断开主持电脑？」标题、取消文字按钮 + 圆形主按钮「断开」并保留原行为', () => {
-    const onCancel = jest.fn();
-    const onConfirm = jest.fn();
-    const { container, unmount } = mountWithV2(
-      <DisconnectConfirmModal visible onCancel={onCancel} onConfirm={onConfirm} />,
-    );
-    try {
-      const heading = container.querySelector('[role="heading"]');
-      expect(heading?.textContent).toBe('断开主持电脑？');
-
-      const cancelBtn = container.querySelector('[data-testid="disconnect-confirm-stay"]') as HTMLButtonElement;
-      const leaveBtn = container.querySelector('[data-testid="disconnect-confirm-leave"]') as HTMLButtonElement;
-      expect(cancelBtn.textContent).toBe('取消');
-      expect(leaveBtn.textContent).toBe('断开');
-
-      const leaveStyle = readStyle(leaveBtn);
-      expect(leaveStyle.width).toBe(104);
-      expect(leaveStyle.height).toBe(104);
-      expect(leaveStyle.borderRadius).toBeGreaterThanOrEqual(52);
-
-      act(() => cancelBtn.click());
-      expect(onCancel).toHaveBeenCalledTimes(1);
-      expect(onConfirm).not.toHaveBeenCalled();
-
-      act(() => leaveBtn.click());
-      expect(onConfirm).toHaveBeenCalledTimes(1);
-    } finally {
-      unmount();
-    }
-  });
 });

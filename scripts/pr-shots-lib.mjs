@@ -56,12 +56,12 @@ export const PR_PAGE_FILE_RULES = Object.freeze([
   { pattern: /^apps\/pc-ui\/e2e\/host-chat-viewport\.spec\.ts$/, pages: ['pc/host'] },
 
   // 平板端（RN）页面
-  { pattern: /^apps\/tablet-rn\/src\/(screens\/ConnectScreen|v2-pages\/ConnectView)\./, pages: ['rn/connect'] },
-  { pattern: /^apps\/tablet-rn\/src\/(screens\/LobbyScreen|v2-pages\/LobbyView|v2-pages\/StoryPickerModal)\./, pages: ['rn/lobby'] },
+  { pattern: /^apps\/tablet-rn\/src\/(screens\/ConnectScreen|v3\/Connect)\./, pages: ['rn/connect'] },
+  { pattern: /^apps\/tablet-rn\/src\/(screens\/LobbyScreen|v3\/Lobby|v2-pages\/StoryPickerModal)\./, pages: ['rn/lobby'] },
   { pattern: /^apps\/tablet-rn\/src\/features\/minigames\/lobby\/MiniGameLobby\./, pages: ['rn/lobby'] },
   { pattern: /^apps\/tablet-rn\/src\/(screens\/RolePickScreen|v2-pages\/RoleSeatModal)\./, pages: ['rn/pick'] },
-  { pattern: /^apps\/tablet-rn\/src\/(screens\/WaitingScreen|v2-pages\/WaitingView|v2-pages\/AdminTakeoverModal)\./, pages: ['rn/wait'] },
-  { pattern: /^apps\/tablet-rn\/src\/(screens\/DownloadScreen|v2-pages\/DownloadView)\./, pages: ['rn/download'] },
+  { pattern: /^apps\/tablet-rn\/src\/(screens\/WaitingScreen|v3\/Lobby|v2-pages\/AdminTakeoverModal)\./, pages: ['rn/wait'] },
+  { pattern: /^apps\/tablet-rn\/src\/(screens\/DownloadScreen|v3\/Download)\./, pages: ['rn/download'] },
   { pattern: /^apps\/tablet-rn\/src\/(screens\/ReaderScreen|screens\/BookView|screens\/ReaderPort|v2-pages\/ReaderView|v2-pages\/PenToolbar|v2-pages\/ReadingSettingsModal|components\/PensBar|components\/StylusInkOverlay|components\/ReaderCaptureOverlay)\./, pages: ['rn/book'] },
   { pattern: /^apps\/tablet-rn\/src\/data\/(readerNotes|readerCapture|personalBoardStore)\./, pages: ['rn/book'] },
   { pattern: /^apps\/tablet-rn\/src\/(screens\/CardsScreen|screens\/CardStage|screens\/CardScene|screens\/utils\/useClueZoomCardActions|v2\/ClueZoom|v2\/CluesView|components\/CardActionBar|components\/CardRelatedRecordsSheet|components\/FullscreenCardViewer)\./, pages: ['rn/cards'] },

@@ -478,11 +478,16 @@
           "file": "apps/pc-ui/src/ProductionShell.tsx",
           "mustMatch": [
             "const\\s+requiresAdmin\\s*=\\s*arrivalSeats\\.some\\(s\\s*=>\\s*s\\.joined\\)\\s*&&\\s*!arrivalSeats\\.some\\(s\\s*=>\\s*s\\.joined\\s*&&\\s*s\\.admin\\s*&&\\s*s\\.online\\)",
-            "disabled=\\{!startAction\\.enabled\\s*\\|\\|\\s*requiresAdmin",
-            "const\\s+pairRequiresAdmin\\s*=\\s*roster\\.length\\s*>\\s*0",
-            "const\\s+pairCanStart\\s*=\\s*Boolean\\(startAction\\?\\.enabled\\)\\s*&&\\s*!pairRequiresAdmin"
+            "needAdmin=\\{requiresAdmin\\}"
           ],
           "description": "PC 端生产开局门禁要求有平板入座时必须先选定在座且在线管理员"
+        },
+        {
+          "file": "apps/pc-ui/src/v3/Lobby.tsx",
+          "mustMatch": [
+            "disabled=\\{start\\.disabled\\s*\\|\\|\\s*needAdmin\\}"
+          ],
+          "description": "入座页的开始按钮在没有在座且在线的管理员时一直停用"
         },
         {
           "file": "apps/pc-ui/src/production-pairing-dialog.test.tsx",

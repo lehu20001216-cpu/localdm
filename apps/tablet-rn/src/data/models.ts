@@ -393,9 +393,11 @@ export interface UiControl {
   enabled: boolean;
 }
 
-export function adminCaption(ui?: TableUi): string {
-  return ui?.adminRoleNames?.length
-    ? '管理员：' + ui.adminRoleNames.join('、')
+/** 等人入座时还没有 /tablet/ui，管理员从目录里的平板名单认 */
+export function adminCaption(devices: Catalog['devices']): string {
+  const names = (devices ?? []).filter(d => d.isAdmin).map(d => d.roleName || d.label);
+  return names.length
+    ? '管理员：' + names.join('、')
     : '还没有管理员，请在电脑上选一位';
 }
 
