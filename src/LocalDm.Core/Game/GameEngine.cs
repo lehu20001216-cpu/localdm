@@ -80,12 +80,19 @@ public static class GameEngine
         };
     }
 
-    public static int RemainingRequired(ScriptPhase phase, IEnumerable<CheckpointProgress>? progress)
+    public static int RemainingRequired(ScriptPhase phase, IEnumerable<CheckpointProgress>? progress) =>
+        UnsolvedRequired(phase, progress).Count();
+
+    /// <summary>还没过的必过卡点里，有公开议题名的那些。其余字段都可能剧透，没有公开名的不列。</summary>
+    public static IReadOnlyList<string> RemainingRequiredLabels(ScriptPhase phase, IEnumerable<CheckpointProgress>? progress) =>
+        UnsolvedRequired(phase, progress).Where(cp => !string.IsNullOrWhiteSpace(cp.TopicLabel))
+            .Select(cp => cp.TopicLabel!.Trim()).ToArray();
+
+    private static IEnumerable<PhaseCheckpoint> UnsolvedRequired(ScriptPhase phase, IEnumerable<CheckpointProgress>? progress)
     {
-        if (phase.Checkpoints is not { Count: > 0 } checkpoints) return 0;
         var solved = (progress ?? []).Where(p => p.PhaseId == phase.PhaseId && p.Status == CheckpointStatus.Solved)
             .Select(p => p.CheckpointId).ToHashSet(StringComparer.Ordinal);
-        return checkpoints.Count(cp => cp.RequiredToAdvance && !solved.Contains(cp.CheckpointId));
+        return (phase.Checkpoints ?? []).Where(cp => cp.RequiredToAdvance && !solved.Contains(cp.CheckpointId));
     }
 
     private static Session Advance(

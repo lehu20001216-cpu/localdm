@@ -251,13 +251,108 @@ public sealed class TabletMentionTests : IDisposable
     }
 
     [Fact]
-    public void Legacy_settings_without_TabletMentionOnly_default_to_true()
+    public void Legacy_settings_without_TabletMentionOnly_default_to_false()
     {
         var path = Path.Combine(_root, "settings.json");
         File.WriteAllText(path, """{"MagpieBaseUri":"http://127.0.0.1:4310/","ModelId":"gpt-test"}""");
         var store = new SettingsStore(path, Path.Combine(_root, "secrets"));
         var loaded = store.Load();
-        Assert.True(loaded.TabletMentionOnly);
+        Assert.False(loaded.TabletMentionOnly);
+    }
+
+    [Fact]
+    public async Task Default_settings_reply_to_plain_message_without_mention()
+    {
+        var gateway = new FakeGateway();
+        var store = new SessionStore(Path.Combine(_root, $"s-{Guid.NewGuid():N}.db"));
+        _stores.Add(store);
+        await store.InitializeAsync(TestContext.Current.CancellationToken);
+        var settings = ToolSettings.Default with
+        {
+            ModelId = "test-model",
+            AutoRead = false,
+        };
+        using var host = new HostViewModel(
+            new HostDirector(gateway, new NullTts()),
+            () => settings,
+            new HostIntentRouter(),
+            new CommandDispatcher(store),
+            store,
+            new NullTts());
+        await host.LoadDemoAsync();
+
+        var ack = host.SubmitTabletSpeech("林晚", "不用点名直接问一句");
+        Assert.Equal(TabletSpeechOutcome.Accepted, ack.Outcome);
+        await ack.Completion;
+        Assert.Equal(1, gateway.CompletionCount);
+        Assert.Contains(host.Messages, m => !m.IsPlayer && m.Text.Contains("收到，继续。", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Legacy_settings_with_true_migrates_once_to_false_and_preserves_user_reenable()
+    {
+        var path = Path.Combine(_root, "legacy-settings.json");
+        File.WriteAllText(path, """
+            {
+              "ModelId": "claude/sonnet-5.5",
+              "ModelProvider": "ClaudeCli",
+              "AutoRead": false,
+              "UiScale": 1.2,
+              "LightTheme": true,
+              "TabletMentionOnly": true,
+              "BeforeExperience": { "Volume": 45, "MentionOnly": true, "Feedback": true }
+            }
+            """);
+        var store = new SettingsStore(path, Path.Combine(_root, "secrets"));
+
+        var loaded = store.Load();
+        Assert.False(loaded.TabletMentionOnly);
+        Assert.False(loaded.BeforeExperience!.MentionOnly);
+        Assert.Equal(45, loaded.BeforeExperience.Volume);
+        Assert.True(loaded.BeforeExperience.Feedback);
+        Assert.Equal("claude/sonnet-5.5", loaded.ModelId);
+        Assert.False(loaded.AutoRead);
+        Assert.Equal(1.2, loaded.UiScale);
+        Assert.True(loaded.LightTheme);
+
+        var migrated = await store.RetireLegacyModelSettingsAsync(TestContext.Current.CancellationToken);
+        Assert.False(migrated.TabletMentionOnly);
+
+        // 用户手动重新打开后保存再加载，必须保留为 true
+        store.Save(migrated with { TabletMentionOnly = true });
+        var reloadedAfterOptIn = await store.RetireLegacyModelSettingsAsync(TestContext.Current.CancellationToken);
+        Assert.True(reloadedAfterOptIn.TabletMentionOnly);
+        Assert.True(store.Load().TabletMentionOnly);
+        Assert.Equal(1.2, store.Load().UiScale);
+        Assert.False(store.Load().AutoRead);
+        Assert.True(store.Load().LightTheme);
+    }
+
+    [Fact]
+    public void Legacy_active_preset_cannot_bring_the_old_mention_switch_back()
+    {
+        var path = Path.Combine(_root, "preset-settings.json");
+        var store = new SettingsStore(path, Path.Combine(_root, "secrets"));
+        var preset = ExperiencePack.Presets[0];
+        var old = preset with { Soundscapes = preset.Soundscapes with { MentionOnly = true } };
+        store.Save(ToolSettings.Default with { TabletMentionOnly = true, Experience = old });
+        var file = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        file.Remove("TabletMentionOnlyDefaultMigrated");
+        File.WriteAllText(path, file.ToJsonString());
+
+        var loaded = store.Load();
+        Assert.False(loaded.TabletMentionOnly);
+        Assert.Equal(preset with { Soundscapes = preset.Soundscapes with { MentionOnly = false } }, loaded.Experience);
+
+        // 用户之后自己打开的，照样留着。
+        store.Save(loaded with { TabletMentionOnly = true, Experience = old });
+        Assert.True(store.Load().Experience!.Soundscapes.MentionOnly);
+    }
+
+    [Fact]
+    public void Built_in_presets_default_to_reply_on_every_message()
+    {
+        Assert.All(ExperiencePack.Presets, preset => Assert.False(preset.Soundscapes.MentionOnly));
     }
 
     [Fact]

@@ -91,7 +91,7 @@ public sealed class CurrentSessionTabletUiSource : ITabletUiSource
                 Messages = [],
                 NextSequence = 0,
             };
-            var result = TabletUiProjector.Project(package, current, effectiveSnapshot, hostBusy, hostSpeaking, progressMap);
+            var result = TabletUiProjector.Project(Host?.WithTabletGroupNames(package) ?? package, current, effectiveSnapshot, hostBusy, hostSpeaking, progressMap);
             return result with
             {
                 HostModelLabel = PublicModelLabel(),
@@ -123,7 +123,7 @@ public sealed class CurrentSessionTabletUiSource : ITabletUiSource
                 Messages = [],
                 NextSequence = 0,
             };
-            var result = TabletUiProjector.Project(package, current, effectiveSnapshot, hostBusy, hostSpeaking);
+            var result = TabletUiProjector.Project(Host?.WithTabletGroupNames(package) ?? package, current, effectiveSnapshot, hostBusy, hostSpeaking);
             return result with
             {
                 HostModelLabel = PublicModelLabel(),

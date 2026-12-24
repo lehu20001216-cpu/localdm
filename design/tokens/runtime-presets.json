@@ -42,7 +42,7 @@
     },
     "soundscapes": {
       "volume": 30,
-      "mentionOnly": true,
+      "mentionOnly": false,
       "feedback": false
     }
   },
@@ -136,7 +136,7 @@
     },
     "soundscapes": {
       "volume": 35,
-      "mentionOnly": true,
+      "mentionOnly": false,
       "feedback": true
     }
   }

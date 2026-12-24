@@ -50,8 +50,11 @@ public sealed record TabletUiProjection
     public required IReadOnlyList<TabletUiControl> Controls { get; init; }
     public required string ControlsNote { get; init; }
     public int RemainingCheckpoints { get; init; }
+    public IReadOnlyList<string> RemainingCheckpointLabels { get; init; } = [];
     public bool CanOverrideCheckpointGate { get; init; }
     public bool CanAdvanceNow { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PhaseClueGroupItem>? PhaseNewClueGroups { get; init; }
     public IReadOnlyList<string> AdminRoleNames { get; init; } = [];
     public required int ReleasedMaterialCount { get; init; }
     public int ContentGeneration { get; init; }

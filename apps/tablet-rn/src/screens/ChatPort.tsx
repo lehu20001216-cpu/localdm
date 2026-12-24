@@ -400,6 +400,8 @@ export function PublicChatPort({ chrome, binding: b }: { chrome: Chrome; binding
         renderQuestion: props => <Secret {...props} belowDownload={!!base.downloadBanner} />,
       })}
       advanceProposal={b.advance}
+      phaseHint={app.ui.hint}
+      phaseNewGroups={app.ui.phaseNewClueGroups}
       tip={noteTip ?? b.tip}
       onDismissTip={() => {
         dismissNoteTip();

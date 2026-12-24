@@ -127,6 +127,18 @@ public sealed class SettingsStore
             return ToolSettings.Default;
         }
 
+        var migrated = dto.TabletMentionOnlyDefaultMigrated == true;
+        var tabletMentionOnly = migrated && (dto.TabletMentionOnly ?? false);
+        var beforeExperience = !migrated && dto.BeforeExperience is { } before
+            ? before with { MentionOnly = false }
+            : dto.BeforeExperience;
+        var experience = ExperiencePack.Read(dto.ExperienceJson);
+        if (!migrated && experience is not null)
+        {
+            // 预设里也存着旧默认；不改的话，调一下语气就会把点名开关带回来。
+            experience = experience with { Soundscapes = experience.Soundscapes with { MentionOnly = false } };
+        }
+
         return new ToolSettings
         {
             MagpieBaseUri = ToolSettings.DefaultMagpieUri,
@@ -137,8 +149,8 @@ public sealed class SettingsStore
             VoiceId = dto.VoiceId,
             CloudVoiceModel = dto.CloudVoiceModel,
             CloudVoiceId = dto.CloudVoiceId,
-            Experience = ExperiencePack.Read(dto.ExperienceJson),
-            BeforeExperience = dto.BeforeExperience,
+            Experience = experience,
+            BeforeExperience = beforeExperience,
             ListeningFeedback = dto.ListeningFeedback,
             InputHint = dto.InputHint ?? ToolSettings.Default.InputHint,
             // 旧设置文件没有这一项：默认自动朗读，与旧行为一致。
@@ -156,7 +168,8 @@ public sealed class SettingsStore
             LastSelectedPackageId = dto.LastSelectedPackageId,
             HostAutonomyMode = dto.HostAutonomyMode ?? LocalDm.Core.Game.HostAutonomyMode.Assisted,
             ProactiveSpeechEnabled = dto.ProactiveSpeechEnabled ?? false,
-            TabletMentionOnly = dto.TabletMentionOnly ?? true,
+            TabletMentionOnly = tabletMentionOnly,
+            TabletMentionOnlyDefaultMigrated = true,
             SpeechSpeed = dto.SpeechSpeed is { } savedSpeed && float.IsFinite(savedSpeed)
                 ? Math.Clamp(savedSpeed, ToolSettings.MinSpeechSpeed, ToolSettings.MaxSpeechSpeed)
                 : ToolSettings.DefaultSpeechSpeed,
@@ -241,6 +254,7 @@ public sealed class SettingsStore
         HostAutonomyMode = settings.HostAutonomyMode,
         ProactiveSpeechEnabled = settings.ProactiveSpeechEnabled,
         TabletMentionOnly = settings.TabletMentionOnly,
+        TabletMentionOnlyDefaultMigrated = settings.TabletMentionOnlyDefaultMigrated,
         SpeechSpeed = settings.SpeechSpeed,
     };
 
@@ -346,8 +360,11 @@ public sealed class SettingsStore
         /// <summary>可空：旧设置文件没有这一项时默认关闭。</summary>
         public bool? ProactiveSpeechEnabled { get; set; }
 
-        /// <summary>可空：旧设置文件没有这一项时默认开启（仅在被 @ 时回应平板对话）。</summary>
+        /// <summary>可空：旧设置文件没有这一项时默认关闭（每句公开发言都回应）。</summary>
         public bool? TabletMentionOnly { get; set; }
+
+        /// <summary>一次性迁移标记：已将旧默认 TabletMentionOnly=true 改为 false。</summary>
+        public bool? TabletMentionOnlyDefaultMigrated { get; set; }
 
         /// <summary>可空：旧设置文件没有这一项时默认 1.0x 语速。</summary>
         public float? SpeechSpeed { get; set; }

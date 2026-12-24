@@ -89,9 +89,10 @@ internal static class HostHelp
             .Distinct().Take(500).ToArray();
         var named = FindCards(package, hint, null).ToHashSet();
         var result = new StringBuilder();
+        var groupNames = Tablet.TabletQueries.GroupDisplayNames(tablet);
         foreach (var card in named.Where(c => !c.RequiresGrant && string.IsNullOrEmpty(c.RecipientRoleId)
             && !seen.Contains(c.CardId)))
-            result.AppendLine($"关键卡尚无人翻开：{card.GroupName} {card.SourceOrder}。只提醒翻开及本环节搜证规则。");
+            result.AppendLine($"关键卡尚无人翻开：{groupNames[card.GroupName]} {card.SourceOrder}。只提醒翻开及本环节搜证规则。");
         var evidence = tablet.Cards.Values.Where(c => !c.RequiresGrant && string.IsNullOrEmpty(c.RecipientRoleId)
             && seen.Contains(c.CardId))
             .Select(c => (Card: c, Text: TabletCardText.For(package, c.CardId)))
@@ -100,7 +101,7 @@ internal static class HostHelp
                 terms.Count(term => x.Text!.Contains(term, StringComparison.Ordinal))))
             .Where(x => x.Score >= 2).OrderByDescending(x => x.Score).Take(2);
         foreach (var item in evidence)
-            result.AppendLine($"【已翻开的公共卡，仅供本档提示参考】{item.Card.GroupName} {item.Card.SourceOrder}：{item.Text}");
+            result.AppendLine($"【已翻开的公共卡，仅供本档提示参考】{groupNames[item.Card.GroupName]} {item.Card.SourceOrder}：{item.Text}");
         return result.ToString();
     }
 
@@ -165,6 +166,7 @@ internal static class HostHelp
                 if (cards.Length > 0) break;
             }
         }
+        var groupNames = Tablet.TabletQueries.GroupDisplayNames(package.Tablet);
         if (cards.Length > 0 || attachedCards is { Count: > 0 })
             result.AppendLine("【玩家附带的线索卡】");
         foreach (var card in cards)
@@ -185,7 +187,7 @@ internal static class HostHelp
             bool read = role is not null && ReadBy(role);
             bool any = players.Any(ReadBy);
             var label = attachedCards?.FirstOrDefault(c => c.CardId == card.CardId)?.Label ?? card.DisplayName;
-            result.AppendLine($"- {label}（id={card.CardId}） 分组：{card.GroupName}，编号：{card.SourceOrder}");
+            result.AppendLine($"- {label}（id={card.CardId}） 分组：{groupNames[card.GroupName]}，编号：{card.SourceOrder}");
             if (privateRole is null)
                 result.AppendLine($"内部记录：已翻开：{string.Join("、", players.Where(ReadBy).DefaultIfEmpty("无"))}；未翻开：{string.Join("、", players.Where(id => !ReadBy(id)).DefaultIfEmpty("无"))}。不公开名单。");
             else

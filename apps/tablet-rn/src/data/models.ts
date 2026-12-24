@@ -424,13 +424,21 @@ export interface RoundCountdown {
   version: number;
 }
 
+export interface PhaseClueGroup {
+  groupName: string;
+  displayName: string;
+  cardCount?: number;
+}
+
 export interface TableUi {
   hostModelLabel?: HostModelLabel;
   paletteOverrides?: PalettePair;
   adminRoleNames?: string[];
   remainingCheckpoints?: number;
+  remainingCheckpointLabels?: string[];
   canOverrideCheckpointGate?: boolean;
   canAdvanceNow?: boolean;
+  phaseNewClueGroups?: PhaseClueGroup[];
   sessionId: string;
   contentGeneration: number;
   phaseId: string;
@@ -766,8 +774,24 @@ export function parseTableUi(j: Record<string, unknown>): TableUi {
     hostModelLabel: publicHostModelLabel(j.hostModelLabel),
     paletteOverrides: readPalette(j.paletteOverrides),
     remainingCheckpoints: typeof j.remainingCheckpoints === 'number' ? Math.max(0, Math.trunc(j.remainingCheckpoints)) : 0,
+    remainingCheckpointLabels: Array.isArray(j.remainingCheckpointLabels)
+      ? j.remainingCheckpointLabels.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).map((s) => s.trim())
+      : [],
     canOverrideCheckpointGate: j.canOverrideCheckpointGate === true,
     canAdvanceNow: j.canAdvanceNow === true,
+    phaseNewClueGroups: Array.isArray(j.phaseNewClueGroups)
+      ? j.phaseNewClueGroups.flatMap((raw) => {
+          if (!raw || typeof raw !== 'object') return [];
+          const r = raw as Record<string, unknown>;
+          const groupName = typeof r.groupName === 'string' ? r.groupName.trim() : '';
+          const displayName = typeof r.displayName === 'string' ? r.displayName.trim() : '';
+          if (!groupName || !displayName) return [];
+          const cardCount = typeof r.cardCount === 'number' && Number.isFinite(r.cardCount)
+            ? Math.max(0, Math.trunc(r.cardCount))
+            : undefined;
+          return [{ groupName, displayName, ...(cardCount !== undefined ? { cardCount } : {}) }];
+        })
+      : [],
     adminRoleNames: Array.isArray(j.adminRoleNames)
       ? j.adminRoleNames.filter((s): s is string => typeof s === 'string' && s.trim().length > 0) : [],
     sessionId: typeof j.sessionId === 'string' ? j.sessionId : '',

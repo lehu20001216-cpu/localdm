@@ -386,15 +386,15 @@ describe('生产主持台常驻输入框', () => {
     expect(screen.getByRole('dialog', { name: '更多主持操作' })).toBeVisible()
   })
 
-  it('只在被 @ 时回应开关默认开，点击发 host.set-mention-only', () => {
+  it('只在被 @ 时回应开关默认关，点击发 host.set-mention-only', () => {
     const snapshot = createHostSnapshot([])
     const { sent } = renderHost(snapshot)
     const menu = openComposerMenu()
     const sw = menu.getByRole('switch', { name: /只在被 @ 时回应/ })
-    expect(sw).toHaveAttribute('aria-checked', 'true')
+    expect(sw).toHaveAttribute('aria-checked', 'false')
 
     fireEvent.click(sw)
-    expect(sent).toContainEqual({ command: 'host.set-mention-only', payload: { enabled: false } })
+    expect(sent).toContainEqual({ command: 'host.set-mention-only', payload: { enabled: true } })
     expect(screen.getByRole('dialog', { name: '更多主持操作' })).toBeVisible()
   })
 

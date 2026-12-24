@@ -207,7 +207,86 @@ public sealed class TabletSpeechTests
     }
 
     [Fact]
-    public async Task Second_send_within_two_seconds_is_too_fast()
+    public async Task Same_speaker_fast_consecutive_messages_both_queue_and_reply_in_order()
+    {
+        var state = new TabletSpikeState(new MinimalTabletContent());
+        state.TryClaim("session-1", "role-1");
+        var speech = new RefusesWhileBusySpeech();
+        var time = new ManualTime(DateTimeOffset.UtcNow);
+        var service = new TabletSpeechService(state, speech, time);
+
+        var first = await service.SayAsync("session-1", "第一句");
+        Assert.Equal(TabletSayCode.Accepted, first.Code);
+
+        // 0.1 秒内同一人连发第二句，不能被 2 秒限频丢掉
+        time.Advance(TimeSpan.FromMilliseconds(100));
+        var second = await service.SayAsync("session-1", "第二句");
+        Assert.Equal(TabletSayCode.Accepted, second.Code);
+        Assert.Single(speech.Said);
+
+        speech.Finish();
+        await first.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        for (var i = 0; i < 100 && speech.Said.Count < 2; i++) await Task.Delay(20, TestContext.Current.CancellationToken);
+        Assert.Equal(["角色甲", "角色甲"], speech.Said);
+
+        speech.Finish();
+        await second.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.Equal(2, speech.Said.Count);
+    }
+
+    [Fact]
+    public async Task Two_tablets_sending_simultaneously_both_queue_and_complete()
+    {
+        var state = new TabletSpikeState(new MinimalTabletContent());
+        state.TryClaim("session-1", "role-1");
+        state.TryClaim("session-2", "role-2");
+        var speech = new RefusesWhileBusySpeech();
+        var time = new ManualTime(DateTimeOffset.UtcNow);
+        var service = new TabletSpeechService(state, speech, time);
+
+        var t1 = Task.Run(() => service.SayAsync("session-1", "同时第一句"));
+        var t2 = Task.Run(() => service.SayAsync("session-2", "同时第二句"));
+        var results = await Task.WhenAll(t1, t2);
+
+        Assert.All(results, r => Assert.Equal(TabletSayCode.Accepted, r.Code));
+        for (var i = 0; i < 2; i++)
+        {
+            for (var j = 0; j < 100 && speech.Said.Count < i + 1; j++) await Task.Delay(20, TestContext.Current.CancellationToken);
+            speech.Finish();
+        }
+
+        await Task.WhenAll(results.Select(r => r.Completion)).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.Equal(2, speech.Said.Count);
+        Assert.Contains("角色甲", speech.Said);
+        Assert.Contains("角色乙", speech.Said);
+    }
+
+    [Fact]
+    public async Task Sending_while_host_is_speaking_queues_and_completes()
+    {
+        var state = new TabletSpikeState(new MinimalTabletContent());
+        state.TryClaim("session-1", "role-1");
+        var speech = new RefusesWhileBusySpeech();
+        var service = new TabletSpeechService(state, speech, new ManualTime(DateTimeOffset.UtcNow));
+
+        var speaking = await service.SayAsync("session-1", "正在播报的第一句");
+        Assert.Equal(TabletSayCode.Accepted, speaking.Code);
+        Assert.True(speech.IsBusy);
+
+        var queued = await service.SayAsync("session-1", "播报期间发来的第二句");
+        Assert.Equal(TabletSayCode.Accepted, queued.Code);
+
+        speech.Finish();
+        await speaking.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        for (var i = 0; i < 100 && speech.Said.Count < 2; i++) await Task.Delay(20, TestContext.Current.CancellationToken);
+        Assert.Equal(2, speech.Said.Count);
+
+        speech.Finish();
+        await queued.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Second_send_within_two_seconds_is_queued_instead_of_too_fast()
     {
         var content = new MinimalTabletContent();
         var state = new TabletSpikeState(content);
@@ -222,24 +301,25 @@ public sealed class TabletSpeechTests
         Assert.Equal(TabletSayCode.Accepted, first.Code);
 
         time.Advance(TimeSpan.FromSeconds(1.9));
-        var tooFast = await service.SayAsync("session-1", "第二句");
-        Assert.Equal(TabletSayCode.TooFast, tooFast.Code);
-        Assert.Equal(429, tooFast.HttpStatus);
-        Assert.Equal("TOO_FAST", tooFast.CodeText);
-        Assert.Equal("发得太快了，请稍等一下。", tooFast.Message);
+        var second = await service.SayAsync("session-1", "第二句");
+        Assert.Equal(TabletSayCode.Accepted, second.Code);
 
-        // 另一个平板不受影响
+        // 另一个平板不受影响，同样正常入队回应
         var other = await service.SayAsync("session-2", "另一台发");
         Assert.Equal(TabletSayCode.Accepted, other.Code);
 
-        // 达到 2.0 秒后 session-1 恢复正常
+        // 达到 2.0 秒后 session-1 同样正常
         time.Advance(TimeSpan.FromSeconds(0.1));
         var ok = await service.SayAsync("session-1", "第三句");
         Assert.Equal(TabletSayCode.Accepted, ok.Code);
+        await Task.WhenAll(first.Completion, second.Completion, other.Completion, ok.Completion)
+            .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.Equal(4, speech.Calls.Count);
+        Assert.Equal(["第一句", "第二句", "另一台发", "第三句"], speech.Calls.Select(c => c.text).ToArray());
     }
 
     [Fact]
-    public async Task Rejected_by_host_does_not_use_the_quota()
+    public async Task Host_busy_queues_and_delivers_when_host_becomes_idle()
     {
         var content = new MinimalTabletContent();
         var state = new TabletSpikeState(content);
@@ -249,14 +329,14 @@ public sealed class TabletSpeechTests
         var time = new ManualTime(DateTimeOffset.UtcNow);
         var service = new TabletSpeechService(state, speech, time);
 
-        var busy = await service.SayAsync("session-1", "说话");
-        Assert.Equal(TabletSayCode.Busy, busy.Code);
-        Assert.Equal(409, busy.HttpStatus);
+        var queued = await service.SayAsync("session-1", "说话");
+        Assert.Equal(TabletSayCode.Accepted, queued.Code);
+        Assert.Equal(202, queued.HttpStatus);
 
-        // 随后主持变空闲，马上再发不消耗额度
+        // 随后主持变空闲，排着的话自动送达且不丢
         speech.Outcome = TabletSpeechOutcome.Accepted;
-        var ok = await service.SayAsync("session-1", "重新说");
-        Assert.Equal(TabletSayCode.Accepted, ok.Code);
+        await queued.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.Contains(speech.Calls, c => c.text == "说话");
     }
 
     [Fact]
@@ -412,6 +492,12 @@ public sealed class TabletSpeechTests
         Assert.Single(results, r => r.Code == TabletSayCode.Accepted);
         Assert.Equal(19, results.Count(r => r.Code == TabletSayCode.TooFast));
         Assert.Single(speech.Calls);
+
+        // 过了 2 秒，有意再说一遍同一句，照样送到。
+        time.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal(TabletSayCode.Accepted, (await service.SayAsync("session-1", "连点测试")).Code);
+        for (var i = 0; i < 100 && speech.Calls.Count < 2; i++) await Task.Delay(20, TestContext.Current.CancellationToken);
+        Assert.Equal(2, speech.Calls.Count);
     }
 
     [Fact]

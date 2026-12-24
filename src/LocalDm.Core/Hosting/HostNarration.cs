@@ -351,7 +351,7 @@ public static class HostNarration
         var truthLines = TruthAccess.RevealedTexts(package, session);
 
         var materialLines = session.ReleasedMaterialIds.Count > 0
-            ? new[] { $"已公开的线索材料编号：{string.Join("、", session.ReleasedMaterialIds)}" }
+            ? new[] { $"已公开的线索材料：{string.Join("、", TabletQueries.MaterialDisplayNames(package.Tablet, session.ReleasedMaterialIds))}" }
             : Enumerable.Empty<string>();
 
         return string.Join('\n', new[] { phase.Title }
@@ -536,7 +536,7 @@ public static class HostNarration
             builder.AppendLine($"暂停前状态：{session.ResumeState}");
         }
 
-        builder.AppendLine($"已公开的材料组（不代表看过或获得专属授权）：{(session.ReleasedMaterialIds.Count == 0 ? "无" : string.Join("、", session.ReleasedMaterialIds))}");
+        builder.AppendLine($"已公开的材料组（不代表看过或获得专属授权）：{(session.ReleasedMaterialIds.Count == 0 ? "无" : string.Join("、", TabletQueries.MaterialDisplayNames(package.Tablet, session.ReleasedMaterialIds)))}");
         // 真相是否解锁只有 TruthAccess 一个判据：这里不再另写一套。
         var truthUnlocked = TruthAccess.IsUnlocked(session);
         builder.AppendLine(truthUnlocked
@@ -570,7 +570,7 @@ public static class HostNarration
             AppendList(builder, "当前环节推进条件", currentPhase.Conditions);
             if (currentPhase.MaterialIds.Count > 0)
             {
-                builder.AppendLine($"本环节材料组（专属卡不公开讲解）：{string.Join("、", currentPhase.MaterialIds)}");
+                builder.AppendLine($"本环节材料组（专属卡不公开讲解）：{string.Join("、", TabletQueries.MaterialDisplayNames(package.Tablet, currentPhase.MaterialIds))}");
             }
             if (currentPhaseIndex + 1 < package.Phases.Count)
             {
@@ -974,13 +974,14 @@ public static class HostNarration
         builder.AppendLine(string.IsNullOrEmpty(privateRoleId)
             ? "【当前环节可发线索卡】（公开展示用〔展示线索：id=<cardId>〕，单人专属用〔提议：私发线索|角色=<roleId>|id=<cardId>〕）"
             : $"【当前环节可发线索卡】（只允许发给「{privateRoleId}」的非专属卡或本人专属卡，写〔提议：私发线索|角色={privateRoleId}|id=<cardId>〕）");
+        var groupNames = TabletQueries.GroupDisplayNames(package.Tablet);
         foreach (var card in eligible)
         {
             var isReleased = released.Contains(card.GroupName) || released.Contains(card.CardId);
             var status = card.RequiresGrant || !string.IsNullOrEmpty(card.RecipientRoleId)
                 ? "专属，仅能按授权私发" : isReleased ? "已公开" : "本环可按条件私发";
             var exclusive = string.IsNullOrEmpty(card.RecipientRoleId) ? string.Empty : $"｜专属角色={card.RecipientRoleId}";
-            builder.AppendLine($"- {card.CardId}｜{card.DisplayName}｜分组={card.GroupName}｜{status}{exclusive}");
+            builder.AppendLine($"- {card.CardId}｜{card.DisplayName}｜分组={groupNames[card.GroupName]}｜{status}{exclusive}");
         }
     }
 
