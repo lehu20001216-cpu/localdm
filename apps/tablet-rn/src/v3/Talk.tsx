@@ -6,7 +6,7 @@ import { PageErrorBoundary } from '../components/PageErrorBoundary';
 import { useKeyboardInset } from '../components/useKeyboardInset';
 import { WebDialogContainer } from '../components/WebDialogContainer';
 import { HOST_MENTION } from '../data/mentions';
-import type { ClueCard, HintTopicState } from '../data/models';
+import type { ClueCard, HintTopicState, PhaseClueGroup } from '../data/models';
 import { matchesClue } from '../utils/clueIndex';
 import { FadeMask } from '../v2/FadeMask';
 import { Frame, type FrameProps } from '../v2/Frame';
@@ -21,7 +21,7 @@ import { Hold, Icon, IconButton, Mark, Seg, T, Tap, TextTap } from './kit';
 import { Faces, type FacesProps } from './Faces';
 import { Field } from './ReaderTools';
 import { TalkRow, type MessageProps, type Said, type TalkMessage } from './TalkMessage';
-import { phaseGroups } from './talkText';
+import { gateText } from './talkText';
 import { MARK, useV3 } from './theme';
 
 export type { TalkMessage } from './TalkMessage';
@@ -37,6 +37,12 @@ export interface AdvanceProposal {
   holdMs: number;
   onConfirm: () => void;
   onDismiss: () => void;
+  /** 必过卡点未完成时写明原因，仅管理员可按住强行推进 */
+  blocked?: {
+    count: number;
+    labels: readonly string[];
+    canForce: boolean;
+  };
 }
 
 type Carried = 'online' | 'draft' | 'onDraftChange' | 'onSend' | 'onOfflineSend' | 'inputLocked' | 'sendLocked' | 'hostMentionOnly' | 'attachedCardIds' | 'onAttachCardsChange'
@@ -62,6 +68,8 @@ export interface TalkProps extends Pick<ComposerProps, Carried> {
   onTogglePlayback: () => void;
   onStopPlayback: () => void;
   advanceProposal?: AdvanceProposal | null;
+  phaseHint?: string | null;
+  phaseNewGroups?: readonly PhaseClueGroup[];
   adminNotice?: boolean;
   /** 刚发生的一句话，比如没发出去的原因 */
   tip?: string | null;
@@ -194,7 +202,11 @@ export function Talk(p: TalkProps) {
   const mention = useCallback((name: string) => composer.current?.mention(name), []);
   const topics = useMemo<readonly HintTopicState[]>(() => secret ? [] : p.hintTopicStates?.length ? p.hintTopicStates
     : (p.hintTopics ?? []).map(topicLabel => ({ topicLabel, hintLevelGiven: 0, maxHintLevel: 3, isExhausted: false, isSolved: false })), [p.hintTopicStates, p.hintTopics, secret]);
-  const look = useMemo(() => phaseGroups(secret ? undefined : messages.filter(m => m.kind === 'flow').at(-1)?.text, cards ?? []), [cards, messages, secret]);
+  const look = useMemo(() => secret ? [] : (p.phaseNewGroups ?? []).map(({ groupName, displayName, cardCount }) => {
+    const ids = (cards ?? []).filter(card => card.isAvailable && card.groupName === groupName)
+      .sort((a, b) => a.sourceOrder - b.sourceOrder).map(card => card.cardId);
+    return { group: groupName, label: displayName, ids, count: ids.length || cardCount || 0 };
+  }), [cards, p.phaseNewGroups, secret]);
 
   const can = (section: 'talk' | 'whisper') => !p.frame.availableSections || p.frame.availableSections.includes(section);
   const other = secret ? 'talk' : 'whisper';
@@ -267,8 +279,8 @@ export function Talk(p: TalkProps) {
   );
 }
 
-/** 最后一句话下面：这一环看哪几组、念不念、在不在想、要不要进下一环。 */
-function Now({ look, onGroup, groupName, playback, onTogglePlayback, onStopPlayback, hostBusy, waiting = [], messages, advanceProposal: next, isAdmin, section }: TalkProps & { look: ReturnType<typeof phaseGroups>; onGroup: (ids: string[]) => void }) {
+/** 最后一句话下面：这一环做什么、看哪几组、念不念、在不在想、要不要进下一环。 */
+function Now({ look, onGroup, playback, onTogglePlayback, onStopPlayback, hostBusy, waiting = [], messages, advanceProposal: next, phaseHint, isAdmin, section }: TalkProps & { look: { group: string; label: string; ids: string[]; count: number }[]; onGroup: (ids: string[]) => void }) {
   const { c, w } = useV3();
   const latest = messages.filter((m): m is Extract<TalkMessage, { kind: 'host' }> => m.kind === 'host').at(-1);
   const replay = playback === 'idle' && !hostBusy && latest?.isLatest && latest.canReplay !== false ? latest.onReplay : undefined;
@@ -278,11 +290,14 @@ function Now({ look, onGroup, groupName, playback, onTogglePlayback, onStopPlayb
   );
   return (
     <>
+      {section === 'talk' && !!phaseHint?.trim() && (
+        <T testID="talk-phase-hint" size={18} dim={2} style={{ marginTop: 14, lineHeight: 28 }}>{phaseHint.trim()}</T>
+      )}
       {look.length > 0 && (
         <View style={styles.look}>
           <T size={20} dim={2}>这一环看</T>
-          {look.map(({ group, ids }) => (
-            <Tap key={group} testID={`talk-group-${group}`} accessibilityLabel={`${groupName(group)}，${ids.length} 张`} onPress={() => onGroup(ids)} hitSlop={6} style={styles.group}><T song bold size={20} lines={1}>{groupName(group)}</T></Tap>
+          {look.map(({ group, label, ids, count }) => (
+            <Tap key={group} testID={`talk-group-${group}`} accessibilityLabel={`${label}，${count} 张`} onPress={() => { if (ids.length > 0) onGroup(ids); }} hitSlop={6} style={styles.group}><T song bold size={20} lines={1}>{label}</T></Tap>
           ))}
         </View>
       )}
@@ -296,15 +311,29 @@ function Now({ look, onGroup, groupName, playback, onTogglePlayback, onStopPlayb
       ) : replay && <View style={styles.lines}>{line('re', '再听一遍', `talk-replay-${latest!.id}`, replay)}</View>}
       {section === 'talk' && next && !hostBusy && playback === 'idle' && (
         <View testID="chat-proposal-status" accessibilityLiveRegion="polite" style={{ marginTop: 26 }}>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }}>
-            <T song size={w < 600 ? 26 : 36}>{isAdmin ? '可以进' : `等${next.adminName || '管理员'}带大家进`}</T>
-            <Mark size={w < 600 ? 26 : 36}>{next.phaseName}</Mark>
-            {isAdmin && <T song size={w < 600 ? 26 : 36}>吗？</T>}
-          </View>
-          <View style={[styles.lines, { marginTop: isAdmin ? 18 : 4 }]}>
-            {isAdmin && <Hold key={next.scope} testID="proposal-confirm-btn" hint="按住进入" label={next.phaseName} holdMs={next.holdMs} disabled={next.disabled} onDone={next.onConfirm} />}
-            <TextTap testID="proposal-dismiss-btn" label={isAdmin ? '再等等' : '知道了'} onPress={next.onDismiss} />
-          </View>
+          {next.blocked ? (
+            <>
+              <T song size={w < 600 ? 24 : 32}>{gateText(next.blocked.count, next.blocked.labels)}</T>
+              <View style={[styles.lines, { marginTop: isAdmin && next.blocked.canForce ? 18 : 4 }]}>
+                {isAdmin && next.blocked.canForce && (
+                  <Hold key={next.scope} testID="proposal-confirm-btn" hint="先不等，按住进入" label={next.phaseName} holdMs={next.holdMs} disabled={next.disabled} onDone={next.onConfirm} />
+                )}
+                <TextTap testID="proposal-dismiss-btn" label={isAdmin ? '再等等' : '知道了'} onPress={next.onDismiss} />
+              </View>
+            </>
+          ) : (
+            <>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }}>
+                <T song size={w < 600 ? 26 : 36}>{isAdmin ? '可以进' : `等${next.adminName || '管理员'}带大家进`}</T>
+                <Mark size={w < 600 ? 26 : 36}>{next.phaseName}</Mark>
+                {isAdmin && <T song size={w < 600 ? 26 : 36}>吗？</T>}
+              </View>
+              <View style={[styles.lines, { marginTop: isAdmin ? 18 : 4 }]}>
+                {isAdmin && <Hold key={next.scope} testID="proposal-confirm-btn" hint="按住进入" label={next.phaseName} holdMs={next.holdMs} disabled={next.disabled} onDone={next.onConfirm} />}
+                <TextTap testID="proposal-dismiss-btn" label={isAdmin ? '再等等' : '知道了'} onPress={next.onDismiss} />
+              </View>
+            </>
+          )}
         </View>
       )}
     </>

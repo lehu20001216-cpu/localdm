@@ -92,7 +92,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private HostAutonomyMode _hostAutonomyMode = HostAutonomyMode.Assisted;
     private int _hostAutonomyModeInt = (int)HostAutonomyMode.Assisted;
     private bool _proactiveSpeechEnabled;
-    private bool _tabletMentionOnly = true;
+    private bool _tabletMentionOnly;
     private volatile CuePlaybackCursor? _cueCursorSnapshot;
     private readonly IDictationService? _dictation;
     private bool _dictationBusy;
@@ -249,7 +249,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         _hostAutonomyMode = initialAutonomy;
         Volatile.Write(ref _hostAutonomyModeInt, (int)initialAutonomy);
         _proactiveSpeechEnabled = initialSettings?.ProactiveSpeechEnabled ?? false;
-        _tabletMentionOnly = initialSettings?.TabletMentionOnly ?? true;
+        _tabletMentionOnly = initialSettings?.TabletMentionOnly ?? false;
         _cueCursorSnapshot = _scriptedCueRunner.Cursor;
         _dictation = dictation;
         if (showControlBus is not null && tts is IShowControlCueConsumer cueConsumer)
@@ -1474,7 +1474,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
 
         var system = HostNarration.BuildSystemPrompt(package);
-        var next = HostNarration.BuildAskUserMessage(package, WithAdmins(session), string.Empty, _conversation.Memo);
+        var next = HostNarration.BuildAskUserMessage(WithTabletGroupNames(package), WithAdmins(session), string.Empty, _conversation.Memo);
         return (ContextBudget.EstimateNextPromptTokens(_conversation, system, next), usable);
     }
 
@@ -2647,7 +2647,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             }
 
             var system = HostNarration.BuildSystemPrompt(package);
-            var messages = HostNarration.BuildHintMessages(package, WithAdmins(session), selection, _conversation, settings.ModelId,
+            var messages = HostNarration.BuildHintMessages(WithTabletGroupNames(package), WithAdmins(session), selection, _conversation, settings.ModelId,
                 progressMap, secretSubmissions, playerMemoryText, attachedCards);
             if (ContextBudget.UsageRatio(_conversation, system, messages[^1].Content, settings.ContextWindowTokens) >= ContextBudget.AutoCompactRatio)
             {
@@ -2659,7 +2659,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 session = _session.Session ?? session;
                 currentPhase = package.Phases.FirstOrDefault(p => p.PhaseId == session.CurrentPhaseId) ?? currentPhase;
                 secretSubmissions = await ReadSubmissionRecordsAsync(session);
-                messages = HostNarration.BuildHintMessages(package, WithAdmins(session), selection, _conversation, settings.ModelId,
+                messages = HostNarration.BuildHintMessages(WithTabletGroupNames(package), WithAdmins(session), selection, _conversation, settings.ModelId,
                     progressMap, secretSubmissions, playerMemoryText, attachedCards);
                 IsGenerating = true;
                 _session.SetNarrationBusy(true);
@@ -2968,7 +2968,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             Content = FormatPrivateHistoryContent(message),
         }));
         var messages = HostNarration.BuildPrivateWhisperMessages(
-            package,
+            WithTabletGroupNames(package),
             WithAdmins(session),
             roleId,
             turns.Turns,
@@ -3845,7 +3845,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var messages = HostNarration.BuildAskMessages(package, WithAdmins(session), prompt, _conversation, settings.ModelId,
+            var messages = HostNarration.BuildAskMessages(WithTabletGroupNames(package), WithAdmins(session), prompt, _conversation, settings.ModelId,
                 checkpointProgress: progressMap, secretSubmissions: secretSubmissions);
             completion = await _thoughtReservoir.ForecastAsync(
                 token => _director.GenerateProactiveAsync(
@@ -4885,9 +4885,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             Session currentSession,
             IReadOnlyDictionary<string, CheckpointProgress>? currentProgress,
             IReadOnlyList<SecretSubmissionRecord> currentSubmissions) => intent is { } asked
-            ? HostNarration.BuildIntentUserMessage(package, WithAdmins(currentSession), asked, _conversation.Memo,
+            ? HostNarration.BuildIntentUserMessage(WithTabletGroupNames(package), WithAdmins(currentSession), asked, _conversation.Memo,
                 settings.ModelId, currentProgress, currentSubmissions)
-            : HostNarration.BuildAskUserMessage(package, WithAdmins(currentSession), userText!, _conversation.Memo,
+            : HostNarration.BuildAskUserMessage(WithTabletGroupNames(package), WithAdmins(currentSession), userText!, _conversation.Memo,
                 settings.ModelId, attachedCards, currentProgress, currentSubmissions);
 
         if (ContextBudget.UsageRatio(_conversation, system, NextUserMessage(session, progressMap, secretSubmissions), window) >= ContextBudget.AutoCompactRatio)
@@ -4907,8 +4907,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
 
         return intent is { } asked
-            ? HostNarration.BuildMessages(package, WithAdmins(session), asked, _conversation, settings.ModelId, progressMap, secretSubmissions)
-            : HostNarration.BuildAskMessages(package, WithAdmins(session), userText!, _conversation, settings.ModelId,
+            ? HostNarration.BuildMessages(WithTabletGroupNames(package), WithAdmins(session), asked, _conversation, settings.ModelId, progressMap, secretSubmissions)
+            : HostNarration.BuildAskMessages(WithTabletGroupNames(package), WithAdmins(session), userText!, _conversation, settings.ModelId,
                 attachedCards, progressMap, secretSubmissions);
     }
 
@@ -4933,7 +4933,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         var settings = selectedSettings ?? _settingsProvider();
         var system = HostNarration.BuildSystemPrompt(package);
-        var next = HostNarration.BuildAskUserMessage(package, WithAdmins(session), string.Empty, _conversation.Memo);
+        var next = HostNarration.BuildAskUserMessage(WithTabletGroupNames(package), WithAdmins(session), string.Empty, _conversation.Memo);
         var token = ++_generation;
         await CompactAsync(package, system, next, settings.ContextWindowTokens, manual: true, token: token, selectedSettings: settings, reasoningEffort: reasoningEffort);
     }
@@ -4988,7 +4988,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             var (memo, reason, late) = await _director.GenerateOnlyAsync(
                 settings.ModelId!,
                 HostNarration.BuildCompactionMessages(
-                    package,
+                    WithTabletGroupNames(package),
                     _conversation,
                     keepFromIndex,
                     truthUnlocked: _session.Session is { } liveSession && TruthAccess.IsUnlocked(liveSession)),
@@ -6171,6 +6171,22 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             () => !IsBusy && message.CanReplay,
             allowReentry: true);
         return message;
+    }
+
+    private (ScriptPackage Source, IReadOnlyList<TabletCatalogItem> Catalog, ScriptPackage Named)? _named;
+    private readonly object _namedGate = new();
+
+    /// <summary>主持提示词、电脑和环节提示里的线索组名，跟平板线索目录同一份；后台整理换了名字也跟着换。</summary>
+    internal ScriptPackage WithTabletGroupNames(ScriptPackage package)
+    {
+        if (TabletContent is null || TabletContent is SwitchableTabletContent { Snapshot.State: not TabletStoryState.Ready }) return package;
+        var catalog = TabletContent.Cards;
+        lock (_namedGate)
+        {
+            if (_named is not { } hit || !ReferenceEquals(hit.Source, package) || !ReferenceEquals(hit.Catalog, catalog))
+                _named = hit = (package, catalog, TabletQueries.WithCatalogGroupNames(package, catalog));
+            return hit.Named;
+        }
     }
 
     private ITabletContent? EffectiveTabletContent(ScriptPackage? package)

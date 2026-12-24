@@ -2,6 +2,9 @@ using LocalDm.Core.Domain;
 
 namespace LocalDm.Core.Tablet;
 
+/// <summary>本环新增的一个线索组（服务端单一来源，电脑和平板共用）。</summary>
+public sealed record PhaseClueGroupItem(string GroupName, string DisplayName, int CardCount = 0);
+
 /// <summary>
 /// 平板名称目录的只读查询。网页、导入准备区与测试都走这一份，
 /// 不各写一套「按名字找图」的逻辑。
@@ -15,6 +18,88 @@ namespace LocalDm.Core.Tablet;
 /// </summary>
 public static class TabletQueries
 {
+    /// <summary>
+    /// 每个线索组给人看的名字：优先用准备好的显示名，没有或不干净就清洗原名，重名加序号。
+    /// 线索目录、环节提示和主持提示词都用这一份，叫法才一致。
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> GroupDisplayNames(TabletManifest? manifest)
+    {
+        if (manifest is null) return new Dictionary<string, string>(StringComparer.Ordinal);
+        var ranked = GroupOrder(manifest);
+        var labels = manifest.Cards.Values.Select(card => card.GroupName)
+            .Distinct(StringComparer.Ordinal)
+            .Select(name =>
+            {
+                manifest.Groups.TryGetValue(name, out var group);
+                var label = ClueGroupOrganizer.IsCleanDisplayName(group?.DisplayName)
+                    ? group!.DisplayName!.Trim()
+                    : ClueGroupOrganizer.CleanDisplayName(name);
+                return (RawKey: name, Label: label,
+                    Order: group?.SortOrder ?? (ranked.TryGetValue(name, out var rank) ? rank : int.MaxValue));
+            })
+            .OrderBy(x => x.Order)
+            .ThenBy(x => x.RawKey, StringComparer.Ordinal)
+            .Select(x => (x.RawKey, x.Label))
+            .ToArray();
+        return ClueGroupOrganizer.DisambiguateLabels(labels)
+            .ToDictionary(x => x.RawKey, x => x.DisplayName, StringComparer.Ordinal);
+    }
+
+    /// <summary>剧本包里的组名可能还没整理过：换成平板线索目录正在用的显示名和顺序。</summary>
+    public static ScriptPackage WithCatalogGroupNames(ScriptPackage package, IReadOnlyList<TabletCatalogItem> catalog)
+    {
+        if (package.Tablet is not { } manifest) return package;
+        var groups = new Dictionary<string, TabletGroupPreparationState>(manifest.Groups, StringComparer.Ordinal);
+        foreach (var item in catalog.DistinctBy(c => c.GroupName, StringComparer.Ordinal))
+        {
+            if (groups.TryGetValue(item.GroupName, out var group))
+                groups[item.GroupName] = group with { DisplayName = item.GroupDisplayName, SortOrder = item.GroupSortOrder };
+        }
+        return package with { Tablet = manifest with { Groups = groups } };
+    }
+
+    /// <summary>环节里的材料编号可能是组名，也可能是单张卡：都换成所在组给人看的名字，去重。</summary>
+    public static IReadOnlyList<string> MaterialDisplayNames(TabletManifest? manifest, IEnumerable<string> materialIds)
+    {
+        var names = GroupDisplayNames(manifest);
+        return materialIds.Select(id => MaterialGroup(manifest, id))
+            .Select(group => names.GetValueOrDefault(group) ?? ClueGroupOrganizer.CleanDisplayName(group))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    private static string MaterialGroup(TabletManifest? manifest, string materialId) =>
+        manifest is not null && manifest.Cards.TryGetValue(materialId, out var card) && !string.IsNullOrWhiteSpace(card.GroupName)
+            ? card.GroupName
+            : materialId;
+
+    /// <summary>
+    /// 按剧本包各个环节的 MaterialIds 算出当前环节<b>新增</b>的线索组：
+    /// 之前环节已经挂过的不再重复列出；没有新增时返回空数组。
+    /// 电脑、平板和主持口径共用这一份结果。
+    /// </summary>
+    public static IReadOnlyList<PhaseClueGroupItem> ResolveCurrentPhaseNewClueGroups(
+        ScriptPackage package,
+        string phaseId)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        var phase = package.Phases.FirstOrDefault(p => p.PhaseId == phaseId);
+        if (phase is null) return [];
+
+        IEnumerable<string> Groups(ScriptPhase p) => p.MaterialIds
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => MaterialGroup(package.Tablet, id));
+        var seen = package.Phases.TakeWhile(p => p.PhaseId != phaseId).SelectMany(Groups).ToHashSet(StringComparer.Ordinal);
+        var names = GroupDisplayNames(package.Tablet);
+        return Groups(phase).Where(seen.Add)
+            .Select(group => new PhaseClueGroupItem(
+                group,
+                names.GetValueOrDefault(group) ?? ClueGroupOrganizer.CleanDisplayName(group),
+                package.Tablet?.Cards.Values.Count(card => card.GroupName == group
+                    && card.PreparationState == TabletCardPreparationState.Ready) ?? 0))
+            .ToArray();
+    }
+
     /// <summary>有平板清单才算准备过；旧包没有清单时用纸质模式。</summary>
     public static bool HasManifest(ScriptPackage package)
     {
@@ -38,6 +123,7 @@ public static class TabletQueries
         ArgumentNullException.ThrowIfNull(manifest);
         var duplicated = DuplicatedNames(manifest.Cards.Values);
         var ranked = GroupOrder(manifest);
+        var names = GroupDisplayNames(manifest);
 
         return Ordered(manifest)
             .Select(card =>
@@ -45,9 +131,7 @@ public static class TabletQueries
                 manifest.Assets.TryGetValue(card.FrontAssetId, out var frontAsset);
                 var backAsset = card.BackAssetId is { } backId && manifest.Assets.TryGetValue(backId, out var back) ? back : null;
                 manifest.Groups.TryGetValue(card.GroupName, out var groupState);
-                var groupDisplayName = ClueGroupOrganizer.IsCleanDisplayName(groupState?.DisplayName)
-                    ? groupState!.DisplayName!.Trim()
-                    : ClueGroupOrganizer.CleanDisplayName(card.GroupName);
+                var groupDisplayName = names[card.GroupName];
                 var groupSortOrder = groupState?.SortOrder
                     ?? (ranked.TryGetValue(card.GroupName, out var rank) ? rank : int.MaxValue);
                 return new TabletCatalogItem

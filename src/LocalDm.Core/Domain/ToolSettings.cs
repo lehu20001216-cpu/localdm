@@ -90,8 +90,11 @@ public sealed record ToolSettings
     /// <summary>AI 主动说话开关（默认关）；关掉时仅静默预判不开口。</summary>
     public bool ProactiveSpeechEnabled { get; init; }
 
-    /// <summary>平板「对话」仅在 @主持人 时回应（默认开）；关掉后每句都回应。</summary>
-    public bool TabletMentionOnly { get; init; } = true;
+    /// <summary>平板「对话」仅在 @主持人 时回应（默认关）；关掉后每句公开发言都回应。</summary>
+    public bool TabletMentionOnly { get; init; }
+
+    /// <summary>一次性迁移标记：旧默认 TabletMentionOnly=true 已迁移为每句都回（false）。</summary>
+    public bool TabletMentionOnlyDefaultMigrated { get; init; } = true;
 
     /// <summary>主持朗读语速（0.8x ~ 1.5x，默认 1.0x）；独立持久化，不依赖主题包。</summary>
     public float SpeechSpeed { get; init; } = DefaultSpeechSpeed;

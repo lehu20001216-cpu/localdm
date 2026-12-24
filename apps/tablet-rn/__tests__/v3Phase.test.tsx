@@ -183,7 +183,8 @@ describe('带本面板', () => {
   it('不是管理员只能看，看不到纠错和底下的按钮', () => {
     show({ isAdmin: false, checkpoints: 2, correction: { text: '退回「开场」' } });
     expect(text()).toContain('管理员是甲');
-    for (const id of ['phase-hold-dial', 'phase-tool-more', 'phase-correction-card', 'phase-checkpoint-hint']) expect(at(id)).toBeNull();
+    expect(at('phase-checkpoint-hint')?.textContent).toContain('还有 2 件事没做完');
+    for (const id of ['phase-hold-dial', 'phase-tool-more', 'phase-correction-card']) expect(at(id)).toBeNull();
     show({ isAdmin: false, admins: '' });
     expect(text()).toContain('还没有管理员');
   });

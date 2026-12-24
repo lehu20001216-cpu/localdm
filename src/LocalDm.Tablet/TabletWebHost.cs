@@ -2100,6 +2100,8 @@ public static partial class TabletWebHost
                     isAdmin,
                     JsonSerializer.Serialize(adminNames),
                     enriched.RemainingCheckpoints,
+                    JsonSerializer.Serialize(enriched.RemainingCheckpointLabels),
+                    JsonSerializer.Serialize(enriched.PhaseNewClueGroups ?? []),
                     enriched.CanAdvanceNow,
                     enriched.CanOverrideCheckpointGate,
                         enriched.PublicGuideCount,

@@ -48,6 +48,8 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
     private readonly ConcurrentQueue<QueuedSpeechWork> _speechQueue = new();
     private readonly SemaphoreSlim _speechQueueGate = new(1, 1);
     private readonly List<string> _asking = [];
+    private readonly Dictionary<string, (string Message, DateTimeOffset At)> _lastAsked = new(StringComparer.Ordinal);
+    private int _speechInFlight;
 
     private sealed record QueuedSpeechWork(
         Func<Task<TabletSpeechAck>> Submit,
@@ -137,31 +139,96 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
             requireLiveSession: source is IAuthoritativeSessionSource,
             requiresAdmin: useAllSpeaker);
 
-        if (needsReply && (speech.IsBusy || !_speechQueue.IsEmpty))
+        if (needsReply)
         {
-            return TrackAsking(speakerName, EnqueueWithRateLimit(
-                sessionKey,
-                minInterval,
-                "发得太快了，请稍等一下。",
-                () => speech.SubmitAsync(speakerName, trimmed, attachment.Cards, IsCurrentSession, audio),
-                "已排队等待主持人回应"));
+            Func<Task<TabletSpeechAck>> submit = () =>
+                speech.SubmitAsync(speakerName, trimmed, attachment.Cards, IsCurrentSession, audio);
+            bool shouldQueue;
+            Task? queuedCompletion = null;
+            var now = time.GetUtcNow();
+            var message = string.Join('|', [trimmed, .. attachedCardIds ?? []]);
+            lock (_gate)
+            {
+                // 连点发送键：同一台平板 2 秒内一模一样的话只算一次，不同的话照常排队。
+                if (_lastAsked.TryGetValue(sessionKey, out var prev) && prev.Message == message && now - prev.At < minInterval)
+                {
+                    return new TabletSayResult(TabletSayCode.TooFast, 429, "TOO_FAST", "发得太快了，请稍等一下。", Task.CompletedTask);
+                }
+
+                _lastAsked[sessionKey] = (message, now);
+                shouldQueue = speech.IsBusy || _speechInFlight > 0 || !_speechQueue.IsEmpty;
+                if (shouldQueue)
+                {
+                    queuedCompletion = EnqueueWorkLocked(submit, CancellationToken.None);
+                }
+                else
+                {
+                    _speechInFlight++;
+                }
+            }
+
+            if (shouldQueue)
+            {
+                return TrackAsking(speakerName, new TabletSayResult(
+                    TabletSayCode.Accepted, 202, "ACCEPTED", "已排队等待主持人回应", queuedCompletion!));
+            }
+
+            TabletSpeechAck? ack = null;
+            try
+            {
+                ack = await submit();
+            }
+            finally
+            {
+                var startDrain = false;
+                lock (_gate)
+                {
+                    // 没送到主持人那里，马上重发同一句不能被当成连点。
+                    if (ack?.Outcome is not (TabletSpeechOutcome.Accepted or TabletSpeechOutcome.Posted
+                        or TabletSpeechOutcome.Proposed or TabletSpeechOutcome.Busy))
+                    {
+                        _lastAsked.Remove(sessionKey);
+                    }
+
+                    _speechInFlight--;
+                    if (_speechInFlight == 0 && !_speechQueue.IsEmpty)
+                    {
+                        startDrain = true;
+                    }
+                }
+
+                if (startDrain)
+                {
+                    _ = DrainSpeechQueueAsync();
+                }
+            }
+
+            if (ack.Outcome == TabletSpeechOutcome.Busy)
+            {
+                var completion = EnqueueWork(submit, CancellationToken.None);
+                return TrackAsking(speakerName, new TabletSayResult(
+                    TabletSayCode.Accepted, 202, "ACCEPTED", "已排队等待主持人回应", completion));
+            }
+
+            return TrackAsking(speakerName, MapSayAck(ack));
         }
 
-        var said = await ExecuteWithRateLimitAsync(
+        return await ExecuteWithRateLimitAsync(
             sessionKey,
             minInterval,
             "发得太快了，请稍等一下。",
             () => speech.SubmitAsync(speakerName, trimmed, attachment.Cards, IsCurrentSession, audio),
-            static ack => ack.Outcome switch
-            {
-                TabletSpeechOutcome.Accepted => new TabletSayResult(TabletSayCode.Accepted, 202, "ACCEPTED", "已发送", ack.Completion),
-                TabletSpeechOutcome.Posted => new TabletSayResult(TabletSayCode.Posted, 202, "POSTED", "已发送", ack.Completion),
-                TabletSpeechOutcome.Proposed => new TabletSayResult(TabletSayCode.Proposed, 202, "PROPOSED", "已提议，等电脑确认", ack.Completion),
-                TabletSpeechOutcome.Empty => new TabletSayResult(TabletSayCode.Empty, 400, "EMPTY", "说点什么再发送。", Task.CompletedTask),
-                _ => MapCommonFailureOutcome(ack.Outcome),
-            });
-        return needsReply ? TrackAsking(speakerName, said) : said;
+            MapSayAck);
     }
+
+    private static TabletSayResult MapSayAck(TabletSpeechAck ack) => ack.Outcome switch
+    {
+        TabletSpeechOutcome.Accepted => new TabletSayResult(TabletSayCode.Accepted, 202, "ACCEPTED", "已发送", ack.Completion),
+        TabletSpeechOutcome.Posted => new TabletSayResult(TabletSayCode.Posted, 202, "POSTED", "已发送", ack.Completion),
+        TabletSpeechOutcome.Proposed => new TabletSayResult(TabletSayCode.Proposed, 202, "PROPOSED", "已提议，等电脑确认", ack.Completion),
+        TabletSpeechOutcome.Empty => new TabletSayResult(TabletSayCode.Empty, 400, "EMPTY", "说点什么再发送。", Task.CompletedTask),
+        _ => MapCommonFailureOutcome(ack.Outcome),
+    };
 
     private TabletSayResult TrackAsking(string speakerName, TabletSayResult result)
     {
@@ -435,12 +502,24 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
         return new TabletSayResult(TabletSayCode.Accepted, 202, "ACCEPTED", acceptedMessage, completion);
     }
 
-    private Task EnqueueWork(Func<Task<TabletSpeechAck>> action, CancellationToken cancellationToken)
+    private Task EnqueueWorkLocked(Func<Task<TabletSpeechAck>> action, CancellationToken cancellationToken)
     {
         var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _speechQueue.Enqueue(new QueuedSpeechWork(action, tcs, cancellationToken));
-        _ = DrainSpeechQueueAsync();
+        if (_speechInFlight == 0)
+        {
+            _ = DrainSpeechQueueAsync();
+        }
+
         return tcs.Task;
+    }
+
+    private Task EnqueueWork(Func<Task<TabletSpeechAck>> action, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return EnqueueWorkLocked(action, cancellationToken);
+        }
     }
 
     private async Task DrainSpeechQueueAsync()

@@ -47,10 +47,11 @@ export type PcAction={command:string;label:string;enabled:boolean}
 export type PcPhase={number:number;title:string;isCurrent:boolean;isPast:boolean;status:string}
 export type PcPrivateClueOption={cardId:string;label:string;groupName:string;recipientRoleId?:string|null;imageUrl?:string;ratio?:number}
 export type PcReleasedMaterialImage={materialId:string;imageUrl?:string}
+export type PcPhaseClueGroup={groupName:string;displayName:string;cardCount?:number}
 export type PcPrivateClueReceipt={roleId:string;cardId:string;label:string;phaseId:string}
 export type PcSubmissionSeatStatus={roleIndex:number;roleId:string;submitted:boolean}
 export type PcSubmissionProgress={submissionId:string;title:string;submittedCount:number;requiredCount:number;allCollected:boolean;revealed:boolean;unlockMaterialIds:string[];choiceResults?:{label:string;count:number}[];passcodes?:{roleIndex:number;code:string}[];textAnswers?:{roleIndex:number;answer:string}[];seatStatuses?:PcSubmissionSeatStatus[]}
-export type PcSessionState={hasSession:boolean;sessionId:string|null;revision:number;state:string;label:string;title:string;phaseTitle:string;guidance:string;status:string;statusIsSuccess:boolean;phases:PcPhase[];conditions:string[];pendingMaterials:string[];releasedMaterials:string[];revealedText:string|null;restartWarning:string|null;actions:PcAction[];privateAudio?:string;submissionProgress?:PcSubmissionProgress[];checkpointGateBlocked?:boolean;roleIds?:string[];privateClueCards?:PcPrivateClueOption[];privateClueReceipts?:PcPrivateClueReceipt[];phaseElapsedSeconds?:number;publicCoverHash?:string;paletteOverrides?:PalettePair;releasedMaterialImages?:PcReleasedMaterialImage[];seatedCount?:number;unsealedPagesCount?:number;messageCount?:number;sessionElapsedBaseSeconds?:number;sessionClockRunning?:boolean;sessionActiveSinceUtc?:string|null;phaseClockBaseElapsedSeconds?:number}
+export type PcSessionState={hasSession:boolean;sessionId:string|null;revision:number;state:string;label:string;title:string;phaseTitle:string;guidance:string;status:string;statusIsSuccess:boolean;phases:PcPhase[];conditions:string[];pendingMaterials:string[];releasedMaterials:string[];revealedText:string|null;restartWarning:string|null;actions:PcAction[];privateAudio?:string;submissionProgress?:PcSubmissionProgress[];checkpointGateBlocked?:boolean;roleIds?:string[];privateClueCards?:PcPrivateClueOption[];privateClueReceipts?:PcPrivateClueReceipt[];phaseElapsedSeconds?:number;publicCoverHash?:string;paletteOverrides?:PalettePair;releasedMaterialImages?:PcReleasedMaterialImage[];seatedCount?:number;unsealedPagesCount?:number;messageCount?:number;sessionElapsedBaseSeconds?:number;sessionClockRunning?:boolean;sessionActiveSinceUtc?:string|null;phaseClockBaseElapsedSeconds?:number;phaseNewClueGroups?:PcPhaseClueGroup[]}
 export type PcMessageAudio={kind:'recording'|'replay';label:string;url:string;durationSeconds:number}
 export type PcDictationClip={id:string;url:string;durationSeconds:number}
 export type PcHostMessage={id:string;author:string;text:string;speechState:string;speechNote:string;canReplay:boolean;audio?:PcMessageAudio;isError?:boolean;phaseTitle?:string}
@@ -149,6 +150,7 @@ const submissionProgress=strictObject(
 const privateClueOption=strictObject({cardId:str,label:str,groupName:str},{recipientRoleId:nullable(str),imageUrl:v=>typeof v==='string'&&/^\/card-image\/[a-f0-9]{64}$/.test(v),ratio:v=>typeof v==='number'&&Number.isFinite(v)&&v>0.2&&v<4})
 const privateClueReceipt=object({roleId:str,cardId:str,label:str,phaseId:str})
 const releasedMaterialImage=strictObject({materialId:str},{imageUrl:v=>typeof v==='string'&&/^\/public-card-image\/[a-f0-9]{64}$/.test(v)})
+const phaseClueGroup=strictObject({groupName:str,displayName:str},{cardCount:int})
 const isoUtcTimestamp:Validator=v=>typeof v==='string'&&v.length>0&&Number.isFinite(Date.parse(v))
 const session:Validator=strictObject(sessionFields,{privateAudio:str,submissionProgress:array(submissionProgress),checkpointGateBlocked:bool,roleIds:array(str),privateClueCards:array(privateClueOption),privateClueReceipts:array(privateClueReceipt),phaseElapsedSeconds:int,
   releasedMaterialImages:array(releasedMaterialImage),
@@ -160,7 +162,8 @@ const session:Validator=strictObject(sessionFields,{privateAudio:str,submissionP
   sessionElapsedBaseSeconds:int,
   sessionClockRunning:bool,
   sessionActiveSinceUtc:nullable(isoUtcTimestamp),
-  phaseClockBaseElapsedSeconds:int
+  phaseClockBaseElapsedSeconds:int,
+  phaseNewClueGroups:array(phaseClueGroup)
 })
 const messageAudio=object({kind:x=>x==='recording'||x==='replay',label:str,url:str,durationSeconds:num})
 const messageFields={id:str,author:str,text:str,speechState:str,speechNote:str,canReplay:bool}

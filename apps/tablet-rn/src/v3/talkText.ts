@@ -1,6 +1,6 @@
 import { splitMentions } from '../data/mentions';
 import type { ClueCard } from '../data/models';
-import { clueMentions, groupPath, resolveClueGroupLabel } from '../utils/clueIndex';
+import { clueMentions } from '../utils/clueIndex';
 
 /** 一句话拆成几截：加粗的、点到名的、说到某张线索的。 */
 export interface Bit { text: string; bold?: boolean; mention?: boolean; cardId?: string }
@@ -36,17 +36,8 @@ export function voiceSize(length: number, speaking: boolean, narrow: boolean): n
   return narrow ? 20 : 24;
 }
 
-/** 「这一环看」：环节那句话里说到的线索组，按卡的次序。 */
-export function phaseGroups(flow: string | undefined, cards: readonly ClueCard[]): { group: string; ids: string[] }[] {
-  const text = flow?.trim();
-  if (!text) return [];
-  const groups = new Map<string, string[]>();
-  for (const card of [...cards].sort((a, b) => a.sourceOrder - b.sourceOrder)) {
-    if (!card.isAvailable) continue;
-    const phase = card.phaseTitle?.trim(), { round } = groupPath(card.groupName);
-    const label = card.groupDisplayName?.trim() || resolveClueGroupLabel(card.groupName);
-    if (!((phase && (text.includes(phase) || phase.includes(text))) || (round && text.includes(round)) || (label && text.includes(label)))) continue;
-    groups.set(card.groupName, [...(groups.get(card.groupName) ?? []), card.cardId]);
-  }
-  return [...groups].map(([group, ids]) => ({ group, ids }));
+/** 这一环还差什么。没有公开名字的卡点不能说（会剧透），就让大家去问主持人。 */
+export function gateText(count: number, labels: readonly string[] = []): string {
+  if (!labels.length) return `这一环还有 ${count} 件事没做完，问问主持人差什么`;
+  return `还差「${labels.join('、')}」${labels.length < count ? `等 ${count} 件事` : ''}没做完`;
 }

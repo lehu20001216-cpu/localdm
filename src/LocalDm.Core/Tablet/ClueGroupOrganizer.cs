@@ -629,7 +629,7 @@ public sealed class ClueGroupOrganizer
         return cleaned;
     }
 
-    private static List<(string RawKey, string DisplayName)> DisambiguateLabels(
+    internal static List<(string RawKey, string DisplayName)> DisambiguateLabels(
         IReadOnlyList<(string RawKey, string Label)> items)
     {
         var counts = items

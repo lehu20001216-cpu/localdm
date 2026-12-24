@@ -141,7 +141,9 @@ public sealed class TopicHintHostViewModelTests : IDisposable
         using var fixture = await CreateFixtureAsync(pkg);
         var sessionId = fixture.Host.Session.Session!.SessionId;
         var role = pkg.Roles[0].RoleId;
-        Assert.Equal(TabletSpeechOutcome.Posted, fixture.Host.SubmitTabletSpeech(role, "我还在核对物品").Outcome);
+        var first = fixture.Host.SubmitTabletSpeech(role, "我还在核对物品");
+        Assert.Equal(TabletSpeechOutcome.Accepted, first.Outcome);
+        await first.Completion;
         var committed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         fixture.Gateway.NextReply = "先将这两项记录的时间作比较。";
         fixture.Host.PublicMessageCommitted += (_, message) =>
@@ -152,7 +154,7 @@ public sealed class TopicHintHostViewModelTests : IDisposable
         await committed.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         var publicLog = await fixture.Store.ReadPublicMessagesAsync(sessionId, 0, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Contains(publicLog, message => message.Text == fixture.Gateway.NextReply);
-        Assert.Contains("物品轻提示", Assert.Single(fixture.Gateway.Requests).Messages[^1].Content);
+        Assert.Contains("物品轻提示", fixture.Gateway.Requests[^1].Messages[^1].Content);
         Assert.DoesNotContain(fixture.Host.Messages, m => m.Text.Contains("想要哪一项"));
         await fixture.Host.SubmitTabletSpeech(role, "@主持人 说点实在的").Completion;
         Assert.Contains("物品中提示", fixture.Gateway.Requests[^1].Messages[^1].Content);

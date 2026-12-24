@@ -1590,11 +1590,17 @@ function ProductionHost({
       }
     })()
 
-    const hostGroups: HostGroup[] = released.map((name, index) => ({
-      id: `${name}-${index}`,
-      name,
-      image: approved.get(name) ?? null,
-    }))
+    const hostGroups: HostGroup[] = session.phaseNewClueGroups !== undefined
+      ? session.phaseNewClueGroups.map((group, index) => ({
+          id: `${group.groupName}-${index}`,
+          name: group.displayName,
+          image: approved.get(group.groupName) ?? null,
+        }))
+      : released.map((name, index) => ({
+          id: `${name}-${index}`,
+          name,
+          image: approved.get(name) ?? null,
+        }))
 
     const latestOverallMsg = host.messages.at(-1)
     const activeSpeakerName = latestOverallMsg && isPlayerAuthor(latestOverallMsg.author) ? latestOverallMsg.author : null
@@ -2707,7 +2713,7 @@ function ProductionHost({
               {
                 id: 'mention-only',
                 label: '只在被 @ 时回应',
-                on: host.tabletMentionOnly ?? true,
+                on: host.tabletMentionOnly ?? false,
                 disabled: isPending('host.set-mention-only'),
                 onToggle: enabled => {
                   fireLocked('host.set-mention-only', () => run({ command: 'host.set-mention-only', payload: { enabled } }))

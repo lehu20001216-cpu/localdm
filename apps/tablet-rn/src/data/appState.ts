@@ -356,6 +356,8 @@ function tableUiEquals(a: TableUi, b: TableUi): boolean {
     a.canAdvanceNow !== b.canAdvanceNow ||
     a.canOverrideCheckpointGate !== b.canOverrideCheckpointGate ||
     a.remainingCheckpoints !== b.remainingCheckpoints ||
+    JSON.stringify(a.remainingCheckpointLabels ?? []) !== JSON.stringify(b.remainingCheckpointLabels ?? []) ||
+    JSON.stringify(a.phaseNewClueGroups ?? []) !== JSON.stringify(b.phaseNewClueGroups ?? []) ||
     JSON.stringify(a.adminRoleNames) !== JSON.stringify(b.adminRoleNames) ||
     a.sessionId !== b.sessionId ||
     a.contentGeneration !== b.contentGeneration ||

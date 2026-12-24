@@ -4,6 +4,7 @@ import { LiveStatusRegion } from '../v2/kit';
 import { Devices, type Device } from './Devices';
 import { Button, Dialog, Face, Hold, Icon, Mark, Panel, T, Tap, TextTap, type IconName } from './kit';
 import { Swap, type SwapBook } from './Swap';
+import { gateText } from './talkText';
 import { MARK, useV3 } from './theme';
 
 export type PhaseCommand = 'pause' | 'replay' | 'opening' | 'ask-status' | 'ask-rules' | 'revert' | 'reveal' | 'swap' | 'restart' | 'end';
@@ -23,6 +24,8 @@ export interface PhaseProps {
   paused?: boolean;
   /** 还差几个卡点没过 */
   checkpoints?: number;
+  /** 没做完的必过卡点名称（公开议题名或第 N 项） */
+  checkpointLabels?: readonly string[];
   correction?: { text: string; onConfirm?: () => void; onDismiss?: () => void } | null;
   feedback?: string | null;
   busy?: boolean;
@@ -161,7 +164,7 @@ export function Phase(p: PhaseProps) {
             </View>
           </View>
         )}
-        {p.isAdmin && !!p.checkpoints && <LiveStatusRegion mode="status" testID="phase-checkpoint-live"><T testID="phase-checkpoint-hint" size={18} bold style={{ marginTop: 14 }}>{`还有 ${p.checkpoints} 件事没做完`}</T></LiveStatusRegion>}
+        {!!p.checkpoints && <LiveStatusRegion mode="status" testID="phase-checkpoint-live"><T testID="phase-checkpoint-hint" size={18} bold style={{ marginTop: 14 }}>{gateText(p.checkpoints, p.checkpointLabels)}</T></LiveStatusRegion>}
         {p.phases.length > 1 && <View testID="phase-list" style={{ marginTop: 22, marginBottom: 12 }}>
           {p.phases.map((name, k) => {
             const now = k === p.current;

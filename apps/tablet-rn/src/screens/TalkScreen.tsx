@@ -155,11 +155,16 @@ export function TalkScreen({
   );
   const hasUnhandledActionCard = hasActionCard && (app.api == null || hasPendingCorrection);
   const control = app.ui.controls?.find((c) => c.kind === 'Advance' && c.visible && c.enabled);
+  const visibleAdvanceControl = app.ui.controls?.find((c) => c.kind === 'Advance' && c.visible);
+  const remainingCheckpoints = app.ui.remainingCheckpoints ?? 0;
+  const remainingCheckpointLabels = app.ui.remainingCheckpointLabels ?? [];
+  const isGateBlocked = remainingCheckpoints > 0 && (app.isAdmin ? !!visibleAdvanceControl : true);
+  const canForceAdvance = isGateBlocked && app.isAdmin && app.ui.canOverrideCheckpointGate === true;
   const hasProposalHint =
-    app.online && !app.hostBusy && (app.isAdmin ? !!control : app.ui.canAdvanceNow === true) &&
-    dismissedKey !== advanceKey &&
     !hasPendingCorrection &&
-    !hasUnhandledActionCard;
+    !hasUnhandledActionCard &&
+    dismissedKey !== advanceKey &&
+    (isGateBlocked || (app.online && !app.hostBusy && (app.isAdmin ? !!control : app.ui.canAdvanceNow === true)));
   const phases = app.ui.phases ?? [];
   const nextPhase = phases[phases.findIndex((phase) => phase.status === 'Current') + 1]?.title;
 
@@ -180,7 +185,12 @@ export function TalkScreen({
     setDismissedKey(advanceKey);
   };
   const confirmAdvance = () => {
-    if (!app.isAdmin || proposalSubmitting || !app.ui.controls?.some((c) => c.kind === 'Advance' && c.enabled && c.visible)) return;
+    if (!app.isAdmin || proposalSubmitting) return;
+    if (isGateBlocked) {
+      if (!canForceAdvance) return;
+    } else if (!app.ui.controls?.some((c) => c.kind === 'Advance' && c.enabled && c.visible)) {
+      return;
+    }
     if (advanceKey !== JSON.stringify([app.ui.sessionId, app.ui.contentGeneration, app.ui.phaseId, app.ui.revision, app.myRoleId])) {
       showTip('局面已更新，请重新确认');
       return;
@@ -201,6 +211,7 @@ export function TalkScreen({
         contentGeneration: app.ui.contentGeneration,
         phaseId: app.ui.phaseId,
         expectedRevision: app.ui.revision,
+        ...(isGateBlocked ? { overrideCheckpointGate: true } : {}),
       });
       if (!mountedRef.current) return;
       setProposalSubmitting(false);
@@ -250,10 +261,19 @@ export function TalkScreen({
                 scope: advanceKey,
                 phaseName: nextPhase || '下一环节',
                 adminName: app.ui.adminRoleNames?.join('、'),
-                disabled: proposalSubmitting || !app.online || app.hostBusy,
+                disabled: proposalSubmitting || !app.online || app.hostBusy || (isGateBlocked && !canForceAdvance),
                 holdMs: HOLD_ACTION_MS,
                 onConfirm: confirmAdvance,
                 onDismiss: dismissAdvance,
+                ...(isGateBlocked
+                  ? {
+                      blocked: {
+                        count: remainingCheckpoints,
+                        labels: remainingCheckpointLabels,
+                        canForce: canForceAdvance,
+                      },
+                    }
+                  : {}),
               }
             : null,
           question,

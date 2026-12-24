@@ -375,6 +375,7 @@ export function PhasePort({ visible, onClose }: { visible: boolean; onClose: () 
         hint={ui.hint ?? undefined}
         paused={isPaused}
         checkpoints={ui.remainingCheckpoints ?? 0}
+        checkpointLabels={ui.remainingCheckpointLabels}
         correction={hasPendingCorrection ? {
           text: host?.correctionText ?? '主持人想调整一下现在的进度。',
           onConfirm: !locked && host?.confirmCorrection ? correct('confirm-correction') : undefined,

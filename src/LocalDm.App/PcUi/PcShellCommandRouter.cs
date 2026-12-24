@@ -47,7 +47,8 @@ public sealed record PcSessionState(bool HasSession, string? SessionId, int Revi
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? SessionElapsedBaseSeconds = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? SessionClockRunning = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SessionActiveSinceUtc = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PhaseClockBaseElapsedSeconds = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PhaseClockBaseElapsedSeconds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PhaseClueGroupItem>? PhaseNewClueGroups = null);
 public sealed record PcMessageAudio(string Kind, string Label, string Url, double DurationSeconds);
 public sealed record PcHostMessage(string Id, string Author, string Text, string SpeechState, string SpeechNote, bool CanReplay,
     PcMessageAudio? Audio = null, bool IsError = false,
@@ -75,7 +76,7 @@ public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking
     IReadOnlyList<string>? HintTopics = null,
     IReadOnlyList<PcCheckpointItem>? CheckpointItems = null,
     bool ProactiveSpeechEnabled = false,
-    bool TabletMentionOnly = true,
+    bool TabletMentionOnly = false,
     bool SpeechPaused = false,
     IReadOnlyList<HintTopicState>? HintTopicStates = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RoundCountdownSnapshot? Countdown = null);
@@ -698,6 +699,9 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
         }
         var cover = ActiveCover();
         var (seatedCount, unsealedPagesCount) = seats?.GetRestartSummary() ?? (0, 0);
+        IReadOnlyList<PhaseClueGroupItem>? phaseNewClueGroups = session.Package is { } pkg && session.Projection is { } proj
+            ? TabletQueries.ResolveCurrentPhaseNewClueGroups(host.WithTabletGroupNames(pkg), proj.CurrentPhase.PhaseId)
+            : null;
         return new(shell.Current == shell.Import && wizard is not null ? "wizard" :
             shell.IsHostActive ? "host" : shell.IsSetupActive ? "settings" : "library",
             new(session.Projection is not null, session.Projection?.SessionId, session.Revision, session.SessionStateText,
@@ -718,7 +722,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 clockAnchor.StablePhaseElapsedSeconds, BackdropHash(session.SessionStateText, cover, session.HasRevealedText), cover?.Palette,
                 PublishedMaterialImages(session.ReleasedMaterials, host.PublishedClueCards),
                 seatedCount, unsealedPagesCount, host.Messages.Count,
-                sessionElapsedBaseSeconds, sessionClockRunning, sessionActiveSinceUtc, phaseClockBaseElapsedSeconds),
+                sessionElapsedBaseSeconds, sessionClockRunning, sessionActiveSinceUtc, phaseClockBaseElapsedSeconds,
+                phaseNewClueGroups),
             new(host.IsBusy, host.IsGenerating, host.IsSpeaking, host.CanSendWithModel, host.DictationAvailable,
                 host.IsListening, host.DictationHint, host.InputText, host.Status, host.ContextUsageText,
                 host.HasPendingCorrection ? host.PendingCorrectionText : null,

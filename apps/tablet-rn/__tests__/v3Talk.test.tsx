@@ -2,10 +2,10 @@
 import { JSDOM } from 'jsdom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { ClueCard, HintTopicState } from '../src/data/models';
+import type { HintTopicState } from '../src/data/models';
 import type { Clue } from '../src/v3/clueLayout';
 import { Talk, type TalkMessage, type TalkProps } from '../src/v3/Talk';
-import { bitsOf, phaseGroups, voiceSize } from '../src/v3/talkText';
+import { bitsOf, gateText, voiceSize } from '../src/v3/talkText';
 
 const mockSeen: Record<string, any> = {};
 const mockBack: { priority: number; active: boolean; run: () => boolean }[] = [];
@@ -84,14 +84,14 @@ describe('拆字和排版', () => {
     expect(bitsOf('**先看**@主持人 和[[c1|钥匙]]', ['主持人'])).toEqual([
       { text: '先看', bold: true, mention: false }, { text: '@主持人', bold: false, mention: true }, expect.objectContaining({ text: ' 和', mention: false }), { text: '钥匙', cardId: 'c1' }]);
   });
+  test('卡住时写明差什么；没有公开名字的只说件数，让大家问主持人', () => {
+    expect(gateText(1, ['时间线核对'])).toBe('还差「时间线核对」没做完');
+    expect(gateText(3, ['时间线核对'])).toBe('还差「时间线核对」等 3 件事没做完');
+    expect(gateText(2)).toBe('这一环还有 2 件事没做完，问问主持人差什么');
+  });
   test('越长字越小；还在说的不用最大号', () => {
     expect([voiceSize(20, false, false), voiceSize(20, true, false), voiceSize(100, false, false), voiceSize(300, false, false)]).toEqual([42, 32, 32, 24]);
     expect(voiceSize(20, false, true)).toBeLessThan(42);
-  });
-  test('这一环看哪几组：只收提到的组，没发下来的卡不算', () => {
-    const card = (cardId: string, groupName: string, isAvailable = true) => ({ cardId, groupName, isAvailable, sourceOrder: 1 }) as ClueCard;
-    expect(phaseGroups('去案发现场看看', [card('a', '案发现场'), card('b', '案发现场', false), card('c', '走访')])).toEqual([{ group: '案发现场', ids: ['a'] }]);
-    expect(phaseGroups(undefined, [card('a', '案发现场')])).toEqual([]);
   });
 });
 
@@ -161,6 +161,13 @@ describe('输入条上冒出来的', () => {
     expect(props.attachedCardIds).toEqual(['b', 'c']);
     await hold('thumb-d');
     expect($('viewer')!.textContent).toBe('d/1');
+  });
+  test('默认不摆 @主持人 按钮，输入提示也不要求 @；点名开关打开才出现', async () => {
+    await show();
+    expect($('talk-ask-host')).toBeNull();
+    expect($('chat-text-input')!.getAttribute('placeholder')).not.toContain('@');
+    await show({ hostMentionOnly: true });
+    expect($('talk-ask-host')).not.toBeNull();
   });
   test('点名条：打 @ 出来，选了补全；返回键先收附卡再收点名条', async () => {
     await show();
