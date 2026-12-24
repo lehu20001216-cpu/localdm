@@ -96,7 +96,7 @@ public sealed class TabletSpeechE2ETests
     }
 
     [Fact]
-    public async Task Two_tablets_post_at_once_only_one_is_accepted()
+    public async Task Two_tablets_post_at_once_both_are_answered_in_turn()
     {
         await WpfRunner.RunAsync(async () =>
         {
@@ -122,24 +122,14 @@ public sealed class TabletSpeechE2ETests
                 var taskB = Say(clientB, "二");
                 var responses = await Task.WhenAll(taskA, taskB);
 
-                var acceptedCount = responses.Count(r => r.StatusCode == HttpStatusCode.Accepted);
-                var busyCount = responses.Count(r => r.StatusCode == HttpStatusCode.Conflict);
-
-                Assert.Equal(1, acceptedCount);
-                Assert.Equal(1, busyCount);
-
-                var busyResp = responses.First(r => r.StatusCode == HttpStatusCode.Conflict);
-                var busyJson = await busyResp.Content.ReadFromJsonAsync<JsonElement>();
-                Assert.Equal("BUSY", busyJson.GetProperty("code").GetString());
-                Assert.Equal("主持正在回应", busyJson.GetProperty("message").GetString());
+                Assert.All(responses, r => Assert.Equal(HttpStatusCode.Accepted, r.StatusCode));
 
                 gateway.Gate.TrySetResult();
-                await WaitUntilAsync(() => !host.IsBusy);
+                await WaitUntilAsync(() => gateway.CompletionCount == 2 && !host.IsBusy);
 
-                Assert.Equal(1, gateway.CompletionCount);
                 var playerMessages = host.Messages.Where(m => m.IsPlayer).ToList();
-                Assert.Single(playerMessages);
-                Assert.StartsWith("【", playerMessages[0].Text, StringComparison.Ordinal);
+                Assert.Equal(2, playerMessages.Count);
+                Assert.All(playerMessages, m => Assert.StartsWith("【", m.Text, StringComparison.Ordinal));
             }
             finally
             {
@@ -159,7 +149,7 @@ public sealed class TabletSpeechE2ETests
     }
 
     [Fact]
-    public async Task Desktop_send_and_tablet_post_at_once_only_one_is_accepted()
+    public async Task Desktop_send_and_tablet_post_at_once_answers_desktop_then_tablet()
     {
         await WpfRunner.RunAsync(async () =>
         {
@@ -184,18 +174,16 @@ public sealed class TabletSpeechE2ETests
                 var desktop = host.SendAsync();
 
                 var tabletResp = await Say(client, "平板的话");
-                Assert.Equal(HttpStatusCode.Conflict, tabletResp.StatusCode);
-                var busyJson = await tabletResp.Content.ReadFromJsonAsync<JsonElement>();
-                Assert.Equal("BUSY", busyJson.GetProperty("code").GetString());
+                Assert.Equal(HttpStatusCode.Accepted, tabletResp.StatusCode);
 
                 gateway.Gate.TrySetResult();
                 await desktop;
-                await WaitUntilAsync(() => !host.IsBusy);
+                await WaitUntilAsync(() => gateway.CompletionCount == 2 && !host.IsBusy);
 
-                Assert.Equal(1, gateway.CompletionCount);
                 var playerMessages = host.Messages.Where(m => m.IsPlayer).ToList();
-                Assert.Single(playerMessages);
+                Assert.Equal(2, playerMessages.Count);
                 Assert.Equal("电脑的话", playerMessages[0].Text);
+                Assert.EndsWith("平板的话", playerMessages[1].Text, StringComparison.Ordinal);
             }
             finally
             {
@@ -215,7 +203,7 @@ public sealed class TabletSpeechE2ETests
     }
 
     [Fact]
-    public async Task Tablet_post_while_host_is_speaking_is_busy_and_can_be_stopped()
+    public async Task Tablet_post_while_host_is_speaking_waits_and_is_answered_after_stop()
     {
         await WpfRunner.RunAsync(async () =>
         {
@@ -245,7 +233,8 @@ public sealed class TabletSpeechE2ETests
                 await WaitUntilAsync(() => host.IsSpeaking);
 
                 var respB = await Say(clientB, "插话");
-                Assert.Equal(HttpStatusCode.Conflict, respB.StatusCode);
+                Assert.Equal(HttpStatusCode.Accepted, respB.StatusCode);
+                Assert.Equal(1, gateway.CompletionCount);
 
                 var pubResp = await clientA.GetAsync("tablet/public");
                 pubResp.EnsureSuccessStatusCode();
@@ -259,9 +248,8 @@ public sealed class TabletSpeechE2ETests
                 var stopJson = await stopResp.Content.ReadFromJsonAsync<JsonElement>();
                 Assert.True(stopJson.GetProperty("stopped").GetBoolean());
 
-                // 不放开朗读门：只有「停止」本身能让主持台恢复空闲。
-                await WaitUntilAsync(() => !host.IsBusy);
-                Assert.False(host.IsSpeaking);
+                // 不放开朗读门：只有「停止」本身能让主持台空出来，去回排着的那句。
+                await WaitUntilAsync(() => gateway.CompletionCount == 2);
             }
             finally
             {
@@ -281,7 +269,7 @@ public sealed class TabletSpeechE2ETests
     }
 
     [Fact]
-    public async Task Many_tablets_post_at_once_exactly_one_reaches_the_model()
+    public async Task Many_tablets_post_at_once_every_message_reaches_the_model()
     {
         await WpfRunner.RunAsync(async () =>
         {
@@ -309,16 +297,12 @@ public sealed class TabletSpeechE2ETests
                 var tasks = clients.Select((c, idx) => Say(c, $"消息{idx}")).ToArray();
                 var responses = await Task.WhenAll(tasks);
 
-                var acceptedCount = responses.Count(r => r.StatusCode == HttpStatusCode.Accepted);
-                var conflictCount = responses.Count(r => r.StatusCode == HttpStatusCode.Conflict);
-
-                Assert.Equal(1, acceptedCount);
-                Assert.Equal(5, conflictCount);
+                Assert.All(responses, r => Assert.Equal(HttpStatusCode.Accepted, r.StatusCode));
 
                 gateway.Gate.TrySetResult();
-                await WaitUntilAsync(() => !host.IsBusy);
+                await WaitUntilAsync(() => gateway.CompletionCount == 6 && !host.IsBusy);
 
-                Assert.Equal(1, gateway.CompletionCount);
+                Assert.Equal(6, host.Messages.Where(m => m.IsPlayer).Select(m => m.Text).Distinct().Count());
 
                 foreach (var client in clients)
                 {
