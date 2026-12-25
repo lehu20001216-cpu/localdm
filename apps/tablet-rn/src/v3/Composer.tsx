@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, us
 import { ScrollView, StyleSheet, View, type TextInput } from 'react-native';
 import Animated, { FadeInDown, useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 import { useAndroidBack } from '../components/androidSystemUi';
-import { HOST_MENTION, appendMentionAt, deleteMentionWhole, findMentionQuery, insertMention, mentionsHost } from '../data/mentions';
+import { HOST_MENTION, MAX_MESSAGE_LENGTH, appendMentionAt, deleteMentionWhole, findMentionQuery, insertMention, mentionsHost } from '../data/mentions';
 import type { HintTopicState } from '../data/models';
 import { extractClueFacets } from '../utils/clueIndex';
 import { Capsule, V2TextInput } from '../v2/kit';
@@ -14,7 +14,6 @@ import { Field } from './ReaderTools';
 import { HEI, INK, MARK, useV3 } from './theme';
 
 export const MAX_CARDS = 3;
-const LIMIT = 300;
 
 export interface ComposerProps {
   /** 只给主持人 */
@@ -190,7 +189,7 @@ export function Composer({ ref, lift, onHeight, ...p }: ComposerProps & { ref?: 
               </View>
             ) : (
               // 外面这层让网页把字画在磨砂上面
-              <View style={{ flex: 1, minWidth: 0 }}><V2TextInput ref={input} testID="chat-text-input" accessibilityLabel={p.secret ? '说给主持人' : '说给大家'} multiline maxLength={LIMIT} editable={!p.inputLocked && idle}
+              <View style={{ flex: 1, minWidth: 0 }}><V2TextInput ref={input} testID="chat-text-input" accessibilityLabel={p.secret ? '说给主持人' : '说给大家'} multiline maxLength={MAX_MESSAGE_LENGTH} editable={!p.inputLocked && idle}
                 value={p.draft} selection={selection} onChangeText={change} onSelectionChange={e => setCursor(e.nativeEvent.selection.start)}
                 onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
                 onContentSizeChange={e => { const next = Math.ceil(e.nativeEvent.contentSize.height); if (next > 0) setLines(Math.max(50, Math.min(128, next))); }}

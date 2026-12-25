@@ -30,7 +30,7 @@ public sealed class TabletWhisperService(
     TabletEventStream events,
     IPublicFeedSource? source = null)
 {
-    public const int MaxLength = 300;
+    public const int MaxLength = TabletSpeechService.MaxLength;
 
     public Task<TabletWhisperResult> ReadAsync(
         string? deviceKey,
@@ -130,7 +130,7 @@ public sealed class TabletWhisperService(
 
         if (trimmed.Length > MaxLength)
         {
-            return new TabletWhisperResult(400, "TOO_LONG", "单条最多 300 字。", []);
+            return new TabletWhisperResult(400, "TOO_LONG", $"单条最多 {MaxLength} 字。", []);
         }
 
         var (package, session) = (source as ISessionSnapshotReader)?.ReadCurrentSessionSnapshot() ?? (null, null);

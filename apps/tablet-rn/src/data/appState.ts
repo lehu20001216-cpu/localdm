@@ -108,6 +108,7 @@ import { resetClueBookmarkCache } from './clueBookmarks';
 import { clearErrorLog } from './errorLog';
 import { CardInspectionQueue, inspectionKey } from './cardInspections';
 import { captureTaskIdentity, isTaskIdentityCurrent, type TabletTaskIdentity } from './taskIdentity';
+import { MAX_MESSAGE_LENGTH } from './mentions';
 import { findLocalDm, probeIdentify, type ProbeFetch } from './discovery';
 import { publicCacheKey, roleCacheKey, routeFor, storyOpenKey } from './route';
 
@@ -3730,7 +3731,7 @@ export class AppState {
   ): Promise<{ ok: boolean; message: string }> {
     const trimmed = text.trim();
     if (trimmed.length === 0) return { ok: false, message: '说点什么再发送。' };
-    if (trimmed.length > 300) return { ok: false, message: '单条最多 300 字。' };
+    if (trimmed.length > MAX_MESSAGE_LENGTH) return { ok: false, message: `单条最多 ${MAX_MESSAGE_LENGTH} 字。` };
     const cardIds = this.normalizeAttachedCardIds(options?.attachedCardId, options?.attachedCardIds);
     const attachedCardId = cardIds[0];
     if (this.showDemoMode && !this.api && this.myRoleId) {

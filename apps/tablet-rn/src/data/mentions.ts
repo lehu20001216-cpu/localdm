@@ -1,5 +1,6 @@
 export const HOST_MENTION = '主持人';
-export const MAX_MENTION_TEXT_LENGTH = 300;
+/** 一条消息最多几个字，和电脑端 TabletSpeechService.MaxLength 一致 */
+export const MAX_MESSAGE_LENGTH = 1000;
 export const MAX_MENTION_QUERY_LENGTH = 12;
 
 export interface MentionQuery {
@@ -78,7 +79,7 @@ export function insertMention(
   const clampedEnd = Math.max(start, Math.min(end, text.length));
   const inserted = `@${name} `;
   const nextText = text.slice(0, start) + inserted + text.slice(clampedEnd);
-  if (nextText.length > MAX_MENTION_TEXT_LENGTH) {
+  if (nextText.length > MAX_MESSAGE_LENGTH) {
     return null;
   }
   return {
@@ -105,7 +106,7 @@ export function appendMentionAt(
   const needsLeadingSpace = before.length > 0 && !/\s$/.test(before);
   const inserted = `${needsLeadingSpace ? ' ' : ''}@${name} `;
   const nextText = before + inserted + after;
-  if (nextText.length > MAX_MENTION_TEXT_LENGTH) {
+  if (nextText.length > MAX_MESSAGE_LENGTH) {
     return null;
   }
   return {

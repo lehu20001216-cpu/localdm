@@ -80,7 +80,7 @@ export function P5Settings({
   const [checking, setChecking] = useState(false)
   const [diagRequested, setDiagRequested] = useState(false)
   const [hostDiagFailed, setHostDiagFailed] = useState(false)
-  const [mineruProbeResult, setMineruProbeResult] = useState<{ status: 'ok' | 'warn'; detail: string; ms: number } | null>(null)
+  const [mineruProbeResult, setMineruProbeResult] = useState<{ status: 'ok' | 'warn'; detail: string; ms: number; verified: boolean } | null>(null)
   const lastHostDiagCheckedAtRef = useRef<string | null | undefined>(setup.diagnostics?.checkedAt)
   const [copied, setCopied] = useState<string | null>(null)
   const copyTimerRef = useRef<number | null>(null)
@@ -357,14 +357,14 @@ export function P5Settings({
         const ms = result.elapsedMs ?? Math.max(0, Math.round(performance.now() - start))
         const ok = result.status === 'ready' && result.verified
         const detail = `${result.summary}${result.errorCode && result.errorCode !== 'OK' ? ` (${result.errorCode})` : ''}`
-        return { status: (ok ? 'ok' : 'warn') as 'ok' | 'warn', detail, ms }
+        return { status: (ok ? 'ok' : 'warn') as 'ok' | 'warn', detail, ms, verified: result.verified }
       } catch {
-        return { status: 'warn' as const, detail: 'MinerU 实时探测未通过', ms: Math.max(0, Math.round(performance.now() - start)) }
+        return { status: 'warn' as const, detail: 'MinerU 实时探测未通过', ms: Math.max(0, Math.round(performance.now() - start)), verified: false }
       }
     }
 
     let hostOk = false
-    let mineruProbe: { status: 'ok' | 'warn'; detail: string; ms: number } | null = null
+    let mineruProbe: Awaited<ReturnType<typeof measureMineru>> = null
     try {
       const [ok, probe] = await Promise.all([
         run({ command: 'settings.check-diagnostics', payload: {} }).catch(() => false),
@@ -459,7 +459,8 @@ export function P5Settings({
   const activeChecking = Boolean(setup.diagnostics?.checking) || checking
   const checks = CHECKS.map((_, index): { status: 'ok' | 'warn' | 'idle' | 'running'; detail: string; ms?: number } => {
     const live = [setup.diagnostics?.ocr, setup.diagnostics?.mineru, setup.diagnostics?.voices, setup.diagnostics?.dictation, setup.diagnostics?.models][index]
-    if (index === 1 && mineruProbeResult && !activeChecking) return mineruProbeResult
+    // 电脑端没接这条实时检查时，用体检自己查出来的结果，不拿「没核实」盖住它
+    if (index === 1 && mineruProbeResult && !activeChecking && (mineruProbeResult.verified || !live)) return mineruProbeResult
     if (live && !hostDiagFailed) return {
       status: live.status === 'ok' ? 'ok' : live.status === 'idle' ? 'idle' : 'warn', ms: live.elapsedMs,
       detail: index === 3 && live.status === 'ok' && micOptions.length > 0 && !live.summary.includes('麦克风') ? `${live.summary}，${micOptions.length} 个麦克风` : live.summary,
@@ -488,7 +489,7 @@ export function P5Settings({
   const troubles: Trouble[] = [
     ...checks.flatMap((check, index) => check.status !== 'warn' ? [] : [{
       id: CHECKS[index], label: `${CHECKS[index]}要处理`, title: BROKEN[index],
-      text: index === 1 && mineru?.detail && !mineruProbeResult ? `${check.detail}，${mineru.detail}` : index === 3 && dictation?.detail && !hostDiagFailed ? `${check.detail}，${dictation.detail}` : check.detail,
+      text: index === 1 && mineru?.detail && !mineruProbeResult?.verified ? `${check.detail}，${mineru.detail}` : index === 3 && dictation?.detail && !hostDiagFailed ? `${check.detail}，${dictation.detail}` : check.detail,
       children: index < 2 ? pathTools(index)
         : index === 2 ? <button type="button" className="bt q" {...once('settings.check-voices')}>找声音</button>
         : index === 3 ? <>{dictation?.folderPath && <button type="button" className="tx" onClick={() => void copy('folder', dictation.folderPath ?? '')}>{copied === 'folder' ? '已复制' : '复制位置'}</button>}
