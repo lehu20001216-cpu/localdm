@@ -9,6 +9,7 @@ import { File } from 'expo-file-system';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { defaultAppleSpeechController } from './appleSpeechStrategy';
+import { MAX_MESSAGE_LENGTH } from './mentions';
 import { isNativeAppleSpeechAvailable } from './nativeBridge';
 import {
   captureTaskIdentity,
@@ -21,7 +22,6 @@ import { finishVoiceInputTask } from './voiceInputTask';
 
 export const VOICE_STOP_TIMEOUT_MS = 5000;
 export const VOICE_MAX_DURATION_SECONDS = 180;
-export const VOICE_DRAFT_MAX_LENGTH = 300;
 
 export const PCM_16K_PRESET = {
   ...RecordingPresets.HIGH_QUALITY,
@@ -89,7 +89,7 @@ export function mapVoiceTranscriptionHttpStatus(
 export function mergeVoiceDraftText(
   before: string,
   recognized: string,
-  maxLength: number = VOICE_DRAFT_MAX_LENGTH,
+  maxLength: number = MAX_MESSAGE_LENGTH,
 ): { before: string; after: string; unchanged: boolean } {
   const separator = /[A-Za-z0-9]$/.test(before) && /^[A-Za-z0-9]/.test(recognized) ? ' ' : '';
   const after = (before + separator + recognized).slice(0, maxLength);
@@ -700,7 +700,7 @@ export function useVoiceRecorderController<TBefore = void>(
               }
               return null;
             }
-            const draftMaxLength = configRef.current.maxDraftLength ?? VOICE_DRAFT_MAX_LENGTH;
+            const draftMaxLength = configRef.current.maxDraftLength ?? MAX_MESSAGE_LENGTH;
             const merged = mergeVoiceDraftText(configRef.current.getDraft(), result.text, draftMaxLength);
             if (merged.unchanged) {
               configRef.current.onError(

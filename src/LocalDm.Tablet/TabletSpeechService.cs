@@ -38,7 +38,7 @@ public sealed record TabletSayResult(TabletSayCode Code, int HttpStatus, string 
 public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech speech, TimeProvider time, IPublicFeedSource? source = null)
 {
     // shortcut: 按 UTF-16 单元计数，表情符号算 2，真要精确再改 StringInfo
-    public const int MaxLength = 300;
+    public const int MaxLength = 1000;
     public static readonly TimeSpan MinInterval = TimeSpan.FromSeconds(2);
     public static readonly TimeSpan ChatMinInterval = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan QueueWaitLimit = TimeSpan.FromMinutes(10);
@@ -108,7 +108,7 @@ public sealed class TabletSpeechService(TabletSpikeState state, ITabletSpeech sp
 
         if (trimmed.Length > MaxLength)
         {
-            return new TabletSayResult(TabletSayCode.TooLong, 400, "TOO_LONG", "单条最多 300 字。", Task.CompletedTask);
+            return new TabletSayResult(TabletSayCode.TooLong, 400, "TOO_LONG", $"单条最多 {MaxLength} 字。", Task.CompletedTask);
         }
 
         var (package, session) = (source as ISessionSnapshotReader)?.ReadCurrentSessionSnapshot() ?? (null, null);

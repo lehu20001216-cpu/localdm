@@ -191,15 +191,15 @@ public sealed class TabletSpeechTests
         Assert.Equal("EMPTY", empty.CodeText);
         Assert.Equal("说点什么再发送。", empty.Message);
 
-        var over300 = new string('字', 301);
-        var tooLong = await service.SayAsync("session-1", over300);
+        var overLimit = new string('字', 1001);
+        var tooLong = await service.SayAsync("session-1", overLimit);
         Assert.Equal(TabletSayCode.TooLong, tooLong.Code);
         Assert.Equal(400, tooLong.HttpStatus);
         Assert.Equal("TOO_LONG", tooLong.CodeText);
-        Assert.Equal("单条最多 300 字。", tooLong.Message);
+        Assert.Equal("单条最多 1000 字。", tooLong.Message);
 
-        var exactly300 = new string('字', 300);
-        var accepted = await service.SayAsync("session-1", exactly300);
+        var atLimit = new string('字', 1000);
+        var accepted = await service.SayAsync("session-1", atLimit);
         Assert.Equal(TabletSayCode.Accepted, accepted.Code);
         Assert.Equal(202, accepted.HttpStatus);
         Assert.Equal("ACCEPTED", accepted.CodeText);

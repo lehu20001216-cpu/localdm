@@ -1,6 +1,6 @@
 import { BOARD_HOME } from '../components/boardConstants';
 import { getAllPrefKeys, getPref, removePref, setPref } from './storage';
-import { HOST_MENTION } from './mentions';
+import { HOST_MENTION, MAX_MESSAGE_LENGTH } from './mentions';
 import { COLORS, alpha as designAlpha } from '../theme/design';
 import { APP_COLORS } from '../theme/appColors';
 
@@ -1721,7 +1721,7 @@ const QUOTE_EXCERPT_MAX_CHARS = 48;
 export function formatQuotedComposerDraft(
   existingDraft: string,
   options: { mentionHost?: boolean; quote?: { speakerName: string; text: string } },
-  maxLength = 300,
+  maxLength = MAX_MESSAGE_LENGTH,
 ): string {
   const hostTag = `@${HOST_MENTION}`;
   let body = existingDraft.trimStart();

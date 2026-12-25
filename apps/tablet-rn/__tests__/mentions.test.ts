@@ -28,7 +28,7 @@ describe('mentions pure functions', () => {
     expect(findMentionQuery('没有艾特', 4)).toBeNull();
   });
 
-  test('insertMention 替换成 @名字 带空格并校验 300 字上限', () => {
+  test('insertMention 替换成 @名字 带空格并校验字数上限', () => {
     const q = findMentionQuery('你好 @主', 5)!;
     expect(insertMention('你好 @主', q, '主持人')).toEqual({
       text: '你好 @主持人 ',
@@ -38,8 +38,8 @@ describe('mentions pure functions', () => {
       text: '@林晚  后面',
       cursor: 4,
     });
-    const longText = '字'.repeat(298) + '@';
-    expect(insertMention(longText, { start: 298, query: '' }, '主持人')).toBeNull();
+    const longText = '字'.repeat(998) + '@';
+    expect(insertMention(longText, { start: 998, query: '' }, '主持人')).toBeNull();
   });
 
   test('appendMentionAt 补空格且不重复追加同一个 @', () => {
@@ -48,7 +48,7 @@ describe('mentions pure functions', () => {
     expect(appendMentionAt('你好 ', 3, '林晚')).toEqual({ text: '你好 @林晚 ', cursor: 7 });
     expect(appendMentionAt('你好 @林晚 ', 7, '林晚')).toEqual({ text: '你好 @林晚 ', cursor: 7 });
     expect(appendMentionAt('你好 @林晚', 6, '林晚')).toEqual({ text: '你好 @林晚', cursor: 6 });
-    expect(appendMentionAt('字'.repeat(298), 298, '林晚')).toBeNull();
+    expect(appendMentionAt('字'.repeat(998), 998, '林晚')).toBeNull();
   });
 
   test('deleteMentionWhole 退格删到 @名字 或其后空格时整段删除，长名字优先', () => {

@@ -179,17 +179,17 @@ describe('useVoiceRecorderController pure helpers', () => {
     expect(mapVoiceTranscriptionHttpStatus(502)).toBe('识别失败（502），请重试');
   });
 
-  test('mergeVoiceDraftText inserts ASCII space, preserves Chinese join, and clamps at 300 chars', () => {
+  test('mergeVoiceDraftText inserts ASCII space, preserves Chinese join, and clamps at the message limit', () => {
     expect(mergeVoiceDraftText('', '你好')).toEqual({ before: '', after: '你好', unchanged: false });
     expect(mergeVoiceDraftText('你好', '世界')).toEqual({ before: '你好', after: '你好世界', unchanged: false });
     expect(mergeVoiceDraftText('hello', 'world')).toEqual({ before: 'hello', after: 'hello world', unchanged: false });
 
-    const full = 'a'.repeat(300);
+    const full = 'a'.repeat(1000);
     expect(mergeVoiceDraftText(full, 'more')).toEqual({ before: full, after: full, unchanged: true });
 
-    const nearFull = '中'.repeat(298);
+    const nearFull = '中'.repeat(998);
     const clamped = mergeVoiceDraftText(nearFull, '一二三四');
-    expect(clamped.after).toHaveLength(300);
+    expect(clamped.after).toHaveLength(1000);
     expect(clamped.unchanged).toBe(false);
   });
 

@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace LocalDm.Infrastructure.Import;
 
 /// <summary>
@@ -58,8 +60,8 @@ public sealed partial class ScriptImportService
 
         var groups = new List<ScriptGroup>();
         CollectGroups(root, root, groups);
-        var unique = MakeNamesUnique(groups);
-        var classified = unique.Select(Classify).ToArray();
+        // 先认类别再拆：拆出来的几组跟着文件夹走，不会因为名字里有「真相」就换类别
+        var classified = MakeNamesUnique(groups.Select(Classify).SelectMany(SplitClueRounds).ToArray());
 
         var issues = new List<string>();
         if (!classified.Any(group => group.Kind == ScriptGroupKind.Organizer))
@@ -123,6 +125,46 @@ public sealed partial class ScriptImportService
             CollectGroups(root, directory, groups);
         }
     }
+
+    /// <summary>
+    /// 一个线索文件夹里按文件名分了几轮（甲轮1-10、乙轮21-30……）就拆成几组，否则几轮搜证会挂同一组。
+    /// 只在分得清时拆：至少两种前缀，每张都有前缀，每种至少两张。一人一张、只有编号的照旧一组。
+    /// </summary>
+    private static IEnumerable<ScriptGroup> SplitClueRounds(ScriptGroup group)
+    {
+        if (group.Kind != ScriptGroupKind.Material || group.Files.Any(ScriptFileTypes.IsPdf))
+        {
+            return [group];
+        }
+
+        var cards = group.Files.Select(path =>
+        {
+            var (stem, side) = TabletAssetBuilder.ParseCardFile(path);
+            var numbers = CardNumbers().Match(stem);
+            return (Path: path, Round: stem[..numbers.Index].Trim(), First: int.TryParse(numbers.Groups["first"].Value, out var first) ? first : 0, Side: side);
+        }).ToArray();
+        var rounds = cards.GroupBy(card => card.Round, StringComparer.Ordinal).ToArray();
+        if (rounds.Length < 2 || rounds.Any(round => round.Key.Length == 0 || round.Count() < 2))
+        {
+            return [group];
+        }
+
+        return rounds.Select(round => group with
+        {
+            Name = round.Key,
+            RelativePath = group.RelativePath.Length == 0 ? round.Key : $"{group.RelativePath}/{round.Key}",
+            Files = round
+                .OrderBy(card => card.First)
+                .ThenBy(card => card.Side is CardSide.Back or CardSide.Reverse)
+                .ThenBy(card => card.Path, StringComparer.Ordinal)
+                .Select(card => card.Path)
+                .ToArray(),
+        });
+    }
+
+    /// <summary>名字末尾的号码：「甲轮11-20」里的 11-20。没有号码时匹配在末尾的空串。</summary>
+    [GeneratedRegex(@"(?:(?<first>[0-9]+)(?:\s*[-~—、_]\s*[0-9]+)*)?$")]
+    private static partial Regex CardNumbers();
 
     private static bool IsHidden(string path)
     {
