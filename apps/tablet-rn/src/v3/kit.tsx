@@ -3,6 +3,7 @@ import React, { useEffect, useId, useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View, type PressableProps, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { Easing, runOnJS, useAnimatedStyle, useDerivedValue, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
+import { LinearGradient as LinearFade } from 'expo-linear-gradient';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { useAndroidBack } from '../components/androidSystemUi';
 import { normalizeButtonA11yProps } from '../components/webAria';
@@ -35,6 +36,7 @@ const OWN = {
   pause: 'M7 4h3v16H7zM14 4h3v16h-3z',
   stop: 'M6 6h12v12H6z',
   mute: 'M11 5 6 9H2v6h4l5 4zM22 9l-6 6M16 9l6 6',
+  game: 'M6 11h4M8 9v4M15 12h.01M18 10h.01M17.3 5H6.7a4 4 0 0 0-4 3.6C2.6 9.4 2 14.5 2 16a3 3 0 0 0 3 3c1 0 1.500-.5 2-1l1.400-1.400a2 2 0 0 1 1.400-.6h4.400a2 2 0 0 1 1.400.6L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.500-.6-6.600-.7-7.400a4 4 0 0 0-4-3.600z',
   books: 'M16 6l4 14M12 6v14M8 8v12M4 4v16',
   dig: 'M2 22v-5l5-5 5 5-5 5zM9.5 14.5 16 8M17 2l5 5-.5.5a3.5 3.5 0 0 1-5 0 3.5 3.5 0 0 1 0-5z',
 } as const;
@@ -194,7 +196,11 @@ function OpenPanel({ title, onClose, testID, wide = 526, head, onSwipe, footer, 
           <IconButton testID={testID && `${testID}-close`} icon="x" label="关闭" onPress={onClose} />
         </View>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={[{ flex: 1 }, Platform.OS === 'web' && ({ touchAction: 'pan-y' } as object)]}>{children}</ScrollView>
+          <View style={{ flex: 1 }}>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={[{ flex: 1 }, Platform.OS === 'web' && ({ touchAction: 'pan-y' } as object)]} contentContainerStyle={{ paddingBottom: 56 }}>{children}</ScrollView>
+            {/* 下面还有内容时，底边渐隐，看得出能往下滚；滚到底时淡在留白上 */}
+            <LinearFade pointerEvents="none" colors={[`${c.sf}00`, c.sf]} style={styles.more} />
+          </View>
           {footer}
         </KeyboardAvoidingView>
       </Animated.View></GestureDetector>
@@ -283,6 +289,7 @@ export function Shade({ stops, color = '#0c110f' }: { stops: readonly (readonly 
 }
 
 const styles = StyleSheet.create({
+  more: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 56 },
   textTap: { minHeight: 46, paddingHorizontal: 10, justifyContent: 'center' },
   button: { height: 56, paddingHorizontal: 28, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   big: { height: 72, paddingHorizontal: 42, borderRadius: 18 },

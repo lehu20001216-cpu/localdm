@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import { HOST_MENTION } from '../data/mentions';
 import type { ClueCard } from '../data/models';
@@ -6,7 +6,7 @@ import { formatModelName, inferModelVendor, ModelLogo } from '../v2-pages/icons'
 import { ChatAvatarThumb, type ChatAvatarSource } from '../v2-pages/kitExtra';
 import { ClueFace, ClueThumb, COVER, type Box } from './ClueFace';
 import { ratioOf, sideOf, type Clue, type ClueImage } from './clueLayout';
-import { T, Tap, TextTap } from './kit';
+import { Icon, T, Tap, TextTap } from './kit';
 import { bitsOf, voiceSize, type Bit } from './talkText';
 import { HEI, INK, MARK, SONG, useV3 } from './theme';
 
@@ -71,7 +71,7 @@ export const TalkRow = React.memo(function TalkRow({ message: m, head, ...p }: M
     const body = (
       <>
         {!!m.text && (
-          <Holdable message={m} onHold={speaking ? undefined : p.onHold}>
+          <Holdable message={m} onHold={speaking ? undefined : p.onHold} replay={!m.isLatest && m.onReplay ? { run: m.onReplay, can: m.canReplay !== false } : undefined}>
             <Words text={m.text} size={size} song color={m.isLatest ? c.fg : c.fg2} mark={m.isLatest} names={p.names} cards={p.cards} onOpenId={p.onOpenId} />
           </Holdable>
         )}
@@ -148,17 +148,26 @@ function Words({ text, size, song, color, mark, align, names, cards, onOpenId }:
   );
 }
 
-/** 长按一句话出菜单，菜单要知道这句话在屏幕哪里。 */
-function Holdable({ message, onHold, children }: { message: Said; onHold: MessageProps['onHold']; children: React.ReactNode }) {
-  if (!onHold) return <>{children}</>;
-  return (
-    <Pressable testID={`chat-msg-text-body-${message.id}`} delayLongPress={380} style={{ alignSelf: 'flex-start' }} onLongPress={e => {
+/** 长按一句话出菜单，菜单要知道这句话在屏幕哪里。主持人的旧话点一下，下面出「再听一遍」，平时不占地方。 */
+function Holdable({ message, onHold, replay, children }: { message: Said; onHold: MessageProps['onHold']; replay?: { run: () => void; can: boolean }; children: React.ReactNode }) {
+  const { c } = useV3();
+  const [asked, setAsked] = useState(false);
+  if (!onHold && !replay) return <>{children}</>;
+  const body = (
+    <Pressable testID={`chat-msg-text-body-${message.id}`} delayLongPress={380} style={{ alignSelf: 'flex-start' }} onPress={replay && (() => setAsked(x => !x))}
+      accessibilityHint={replay && '点一下可以再听一遍'} onLongPress={onHold && (e => {
       const node = e?.currentTarget as unknown as { getBoundingClientRect?: () => DOMRect; measureInWindow?: (cb: (x: number, y: number, width: number, height: number) => void) => void } | undefined;
       if (node?.getBoundingClientRect) { const r = node.getBoundingClientRect(); onHold(message, { x: r.left, y: r.top, width: r.width, height: r.height }); }
       else if (node?.measureInWindow) node.measureInWindow((x, y, width, height) => onHold(message, { x, y, width, height }));
       else onHold(message, null);
-    }}>{children}</Pressable>
+    })}>{children}</Pressable>
   );
+  return !replay || !asked ? body : <>
+    {body}
+    <Tap testID={`chat-replay-${message.id}`} accessibilityLabel="再听一遍" disabled={!replay.can} onPress={() => { setAsked(false); replay.run(); }} style={[styles.replay, !replay.can && { opacity: 0.4 }]}>
+      <Icon name="re" size={20} color={c.fg2} /><T size={17} dim={2}>再听一遍</T>
+    </Tap>
+  </>;
 }
 
 /** 话下面摊着的卡（t28）。多的折成一小叠，点开一起翻。 */
@@ -187,6 +196,7 @@ function Cards({ clues, image, groupName, onOpen, onGallery }: Pick<MessageProps
 }
 
 const styles = StyleSheet.create({
+  replay: { alignSelf: 'flex-start', minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 10, paddingRight: 12 },
   flow: { flexDirection: 'row', alignItems: 'center', gap: 16, marginVertical: 18 },
   host: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 9, marginBottom: 8 },
   block: { borderRadius: 24, paddingVertical: 26, paddingHorizontal: 32, maxWidth: 860, alignSelf: 'flex-start', marginTop: 8, marginBottom: 12 },

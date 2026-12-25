@@ -1393,7 +1393,6 @@ describe('V2 真实入口接入（ClueZoom + 说）与边界稳健性', () => {
         offlineTabs: null,
         justReconnected: false,
         onDevices: jest.fn(),
-        onDownload: jest.fn(),
       };
       const baseComposer = {
         draft: '',

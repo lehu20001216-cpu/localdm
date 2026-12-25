@@ -73,6 +73,18 @@ test('图一直没来，最多等一会儿也会揭开', async () => {
   expect(mockSeen.peel).not.toBeNull();
 });
 
+test('放大着也能翻到下一张封页，拆完不留封条，再下一张接着能拆', async () => {
+  const p = { ...base(), index: 4 };
+  await show(p);
+  await act(async () => mockSeen.book.onZoom(4, 0.5, 0.5));
+  await show({ ...p, index: 5 });
+  expect(mockSeen.zoom.sealed).toBe(true);
+  await act(async () => { mockSeen.zoom.renderPage(5, { width: 100, height: 140 }).props.onOpen(); });
+  await show({ ...p, index: 5, opened: 5 });
+  expect(mockSeen.zoom.sealed).toBe(false);
+  expect(mockSeen.zoom.renderPage(6, { width: 100, height: 140 }).props.onOpen).toBeDefined();
+});
+
 test('双击放大只对拆开的页；手指写字时书页不跟着翻', async () => {
   const p = base();
   await show(p);
@@ -80,7 +92,7 @@ test('双击放大只对拆开的页；手指写字时书页不跟着翻', async
   expect(mockSeen.zoom).toBeNull();
   await act(async () => mockSeen.book.onZoom(4, 0.5, 0.5));
   expect(p.onIndex).toHaveBeenCalledWith(4);
-  expect(mockSeen.zoom.count).toBe(5);
+  expect(mockSeen.zoom.count).toBe(6); // 最后一张是下一页的封条
   expect(mockSeen.frame.hideChrome).toBe(true);
   await act(async () => mockSeen.zoom.onExit());
   await show({ ...p, pen: { ...p.pen, on: true, finger: true } });

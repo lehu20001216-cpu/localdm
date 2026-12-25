@@ -521,13 +521,14 @@ test('下载条与主持人、设置共存，打开四类明细，中断重试�
   await render();
   expect(container.textContent).toContain('主持人正在说');
   expect(container.querySelector('[data-testid="tool-settings-btn"]')).not.toBeNull();
-  expect(banner()!.textContent).toContain('正在下载剧本 25%');
+  expect(banner()!.getAttribute('aria-label')).toBe('正在下载剧本 25%');
   await act(async () => banner()!.click());
+  await render();
   expect(container.textContent).toContain('角色本1 / 1手册0 / 1真相0 / 1线索0 / 1');
   await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="download-detail-close"]')!.click());
   app.downloadInterrupted = true;
   await render();
-  expect(banner()!.textContent).toContain('下载中断，点这里重试');
+  expect(banner()!.getAttribute('aria-label')).toBe('下载中断，点这里重试');
   await act(async () => banner()!.click());
   expect(app.restartReaderDownload).toHaveBeenCalledTimes(1);
   app.downloadBannerVisible = false;
@@ -556,7 +557,7 @@ test.each([
       expect(app.skipDownload).toHaveBeenCalledTimes(3);
       await act(async () => root.render(React.createElement(Shell)));
       expect(container.textContent).toContain('主持人正在说');
-      expect(container.textContent).toContain('正在下载剧本 25%');
+      expect(container.querySelector('[aria-label="正在下载剧本 25%"]')).not.toBeNull();
       expect(container.querySelector('[data-testid="tool-settings-btn"]')).not.toBeNull();
     })();
   } finally {

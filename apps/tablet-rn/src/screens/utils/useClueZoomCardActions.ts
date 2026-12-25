@@ -15,7 +15,7 @@ export interface V3ClueActionOptions {
 
 /**
  * 为 V3 线索大图（src/v3/ClueViewer）绑定真实动作：
- * 「问主持人 · 给大家看 · 贴到黑板 · 放进时间线 · 私下给一个人 · 谁提过它 · 记一条批注」。
+ * 「问主持人 · 私下问主持人 · 给大家看 · 贴到黑板 · 放进时间线 · 私下给一个人 · 谁提过它 · 记一条批注」。
  * 仅展示当前真实可执行的动作，绝不放空壳按钮。
  */
 export function useV3ClueActions(
@@ -101,6 +101,14 @@ export function useV3ClueActions(
             icon: 'talk',
             onPress: () => {
               app.askHostWithCard(clue.id, 'talk');
+            },
+          });
+          if (mine) list.push({
+            key: 'ask-host-private',
+            label: '私下问主持人',
+            icon: 'talk',
+            onPress: () => {
+              app.askHostWithCard(clue.id, 'whisper');
             },
           });
         }

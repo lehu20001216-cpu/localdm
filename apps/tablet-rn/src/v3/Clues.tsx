@@ -8,7 +8,7 @@ import { extractClueFacets } from '../utils/clueIndex';
 import { Frame, type FrameProps } from '../v2/Frame';
 import { MOTION } from '../v2/motion';
 import { ClueFace, ClueThumb, COVER, type Box } from './ClueFace';
-import { fan, found, NO_FILTER, ownerText, ratioOf, sections, sideOf, type Clue, type ClueFilter } from './clueLayout';
+import { evenRatios, fan, found, NO_FILTER, ownerText, ratioOf, sections, sideOf, type Clue, type ClueFilter } from './clueLayout';
 import { ClueCompare, ClueViewer, type CardShared, type ClueActions } from './ClueViewer';
 import { Face, Icon, IconButton, Mark, T, Tap, TextTap } from './kit';
 import { Field } from './ReaderTools';
@@ -57,7 +57,8 @@ export function Clues(p: CluesProps) {
   const live = groups.filter(g => !g.paused && clues.some(clue => clue.group === g.key));
   const active = live.find(g => g.key === group)?.key ?? live[0]?.key ?? '';
   const inGroup = useMemo(() => clues.filter(clue => clue.group === active), [clues, active]);
-  const hits = useMemo(() => finding ? clues.filter(clue => found(clue, filter, p.matches)) : [], [clues, filter, finding, p.matches]);
+  const even = useMemo(() => evenRatios(clues), [clues]);
+  const hits = useMemo(() => finding ? even.filter(clue => found(clue, filter, p.matches)) : [], [even, filter, finding, p.matches]);
   // 看着的卡被收回时还留着打开那一刻的样子，不突然跳走
   const album = useMemo(() => zoom?.album.map(clue => byId.get(clue.id) ?? clue) ?? [], [zoom, byId]);
   const [one, two] = [pair?.[0] ? byId.get(pair[0]) : undefined, pair?.[1] ? byId.get(pair[1]) : undefined];
@@ -78,7 +79,7 @@ export function Clues(p: CluesProps) {
   useAndroidBack(40, finding && !viewing, () => { stopFinding(); return true; });
 
   const list = finding ? hits : layout === 'fan' ? inGroup : null;
-  const parts = useMemo(() => sections(clues, groups.filter(g => !g.paused).map(g => g.key)), [clues, groups]);
+  const parts = useMemo(() => sections(even, groups.filter(g => !g.paused).map(g => g.key)), [even, groups]);
   const open = useCallback((clue: Clue, from: Box | null) => {
     Keyboard.dismiss();
     if (pinned) {
@@ -164,7 +165,7 @@ export function Hand({ clues, box, onStep, image, groupName, onOpen, pinned }: C
       <View testID="clues-hand" collapsable={false} style={[styles.hand, { height: box.height }]}>
         {clues.map((clue, k) => (
           <Dealt key={clue.id} k={k} {...spots[k]!} h={height} half={box.width / 2} offset={offset} tilt={overlap ? null : TILT[k % 4]!}>
-            <ClueThumb clue={clue} height={height} image={image} groupName={groupName(clue.group)} ring={clue.id === pinned} onOpen={onOpen} />
+            <ClueThumb clue={clue} height={height} image={image} groupName={groupName(clue.group)} shown={spots[k]!.shown} ring={clue.id === pinned} onOpen={onOpen} />
           </Dealt>
         ))}
       </View>

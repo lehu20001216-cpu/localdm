@@ -74,8 +74,6 @@ export interface TalkProps extends Pick<ComposerProps, Carried> {
   /** 刚发生的一句话，比如没发出去的原因 */
   tip?: string | null;
   onDismissTip?: () => void;
-  downloadBanner?: { state: 'downloading' | 'failed'; progress?: number } | null;
-  onDownloadBannerPress?: () => void;
 
   availableCards: readonly Clue[];
   /** 识别正文里说到的线索，也给找卡用 */
@@ -318,7 +316,7 @@ function Now({ look, onGroup, playback, onTogglePlayback, onStopPlayback, hostBu
                 {isAdmin && next.blocked.canForce && (
                   <Hold key={next.scope} testID="proposal-confirm-btn" hint="先不等，按住进入" label={next.phaseName} holdMs={next.holdMs} disabled={next.disabled} onDone={next.onConfirm} />
                 )}
-                <TextTap testID="proposal-dismiss-btn" label={isAdmin ? '再等等' : '知道了'} onPress={next.onDismiss} />
+                <View style={!(isAdmin && next.blocked.canForce) && { marginLeft: -10 }}><TextTap testID="proposal-dismiss-btn" label={isAdmin ? '再等等' : '知道了'} onPress={next.onDismiss} /></View>
               </View>
             </>
           ) : (
@@ -330,7 +328,7 @@ function Now({ look, onGroup, playback, onTogglePlayback, onStopPlayback, hostBu
               </View>
               <View style={[styles.lines, { marginTop: isAdmin ? 18 : 4 }]}>
                 {isAdmin && <Hold key={next.scope} testID="proposal-confirm-btn" hint="按住进入" label={next.phaseName} holdMs={next.holdMs} disabled={next.disabled} onDone={next.onConfirm} />}
-                <TextTap testID="proposal-dismiss-btn" label={isAdmin ? '再等等' : '知道了'} onPress={next.onDismiss} />
+                <View style={!isAdmin && { marginLeft: -10 }}><TextTap testID="proposal-dismiss-btn" label={isAdmin ? '再等等' : '知道了'} onPress={next.onDismiss} /></View>
               </View>
             </>
           )}
@@ -340,19 +338,13 @@ function Now({ look, onGroup, playback, onTogglePlayback, onStopPlayback, hostBu
   );
 }
 
-/** 顶上要让人看见的：剧本还在下、轮到你带大家往下走、刚才那下没成的原因。 */
-function Notices({ downloadBanner: down, onDownloadBannerPress, adminNotice, tip, onDismissTip }: TalkProps) {
-  const { c, main } = useV3();
-  if (!down && !adminNotice && !tip) return null;
-  const failed = down?.state === 'failed';
+/** 顶上要让人看见的：轮到你带大家往下走、刚才那下没成的原因。 */
+function Notices({ adminNotice, tip, onDismissTip }: TalkProps) {
+  const { main } = useV3();
+  if (!adminNotice && !tip) return null;
   return (
     <View pointerEvents="box-none" style={[styles.notices, { top: main.top + 6, left: main.left, width: main.width }]}>
       {adminNotice && <View testID="admin-notice-wrap" pointerEvents="none" accessibilityLiveRegion="polite"><Mark>你是管理员，由你带大家进下一环</Mark></View>}
-      {down && (
-        <Tap testID="download-banner-pill" onPress={onDownloadBannerPress} style={[styles.notice, { backgroundColor: c.sf, borderColor: c.ln }]}>
-          <T>{failed ? '没下完，点这里接着下' : `剧本还在下，${Math.max(0, Math.min(100, Math.round(down.progress ?? 0)))}%`}</T>
-        </Tap>
-      )}
       {!!tip && <Tap testID="chat-tip" accessibilityRole="alert" accessibilityLabel={`关闭提示：${tip}`} onPress={onDismissTip} hitSlop={8} style={{ maxWidth: '86%' }}><Mark>{tip}</Mark></Tap>}
     </View>
   );
@@ -392,7 +384,7 @@ function Find({ messages, onPick }: { messages: readonly TalkMessage[]; onPick: 
             <T size={14} dim={2} lines={1} style={{ width: main.width < 600 ? 64 : 120 }}>{speaker(m)}</T>
             <T song={m.kind === 'host'} size={19} lines={3} style={{ flex: 1, lineHeight: 30 }}>{m.text.replace(/\*\*|\[\[[^\]|]+\||\]\]/g, '')}</T>
           </Tap>
-        )) : <View testID="chat-filter-empty" style={{ paddingTop: 40 }}><T song size={24}>没人说过这个</T></View>}
+        )) : <View testID="chat-filter-empty" style={{ paddingTop: 40 }}><T song size={24}>{q || who ? '没人说过这个' : '还没人开口'}</T></View>}
       </ScrollView>
     </View>
   );
@@ -426,7 +418,6 @@ const styles = StyleSheet.create({
   lines: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 18, marginTop: 14 },
   line: { minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 8 },
   notices: { position: 'absolute', alignItems: 'center', gap: 10, zIndex: 18 },
-  notice: { minHeight: 46, paddingHorizontal: 20, borderRadius: 23, borderWidth: 1, justifyContent: 'center' },
   field: { height: 64, flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: 20, paddingRight: 8, borderRadius: 16, borderWidth: 1 },
   chip: { height: 46, paddingHorizontal: 18, borderRadius: 14, borderWidth: 1.5, justifyContent: 'center' },
   hit: { flexDirection: 'row', alignItems: 'flex-start', gap: 16, paddingVertical: 14, borderBottomWidth: 1 },

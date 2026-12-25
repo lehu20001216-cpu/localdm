@@ -508,7 +508,8 @@ describe('Issue 3: HoldButton 异步状态复位与离线管理员撤销', () =>
     fireEvent.click(offlineAdminBtn)
 
     const popover = screen.getByTestId('seat-admin-popover')
-    expect(within(popover).getByText('管理员 · 离线')).toBeInTheDocument()
+    expect(popover).toHaveTextContent('管理员')
+    expect(popover).toHaveTextContent('没连上')
     expect(within(popover).queryByTestId('seat-admin-grant')).toBeNull()
 
     // First hold fails -> inline role="alert" shown, HoldButton resets so user can retry

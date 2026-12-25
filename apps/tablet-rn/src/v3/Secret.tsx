@@ -33,8 +33,6 @@ export interface SecretProps {
   sending?: boolean;
   online: boolean;
   error?: string | null;
-  /** 收着时让开顶上的下载进度 */
-  belowDownload?: boolean;
   submittedCount?: number;
   requiredCount?: number;
   onToggleExpanded: (expanded: boolean) => void;
@@ -61,7 +59,7 @@ export function Secret(p: SecretProps) {
   if (!p.expanded) {
     const label = p.submitted ? '答案交上去了' : items.some(x => x.kind === 'Passcode') ? '输入密码' : items.length === 1 && item.kind === 'SecretChoice' ? '秘密抉择' : `有 ${items.length} 道题，可以不答`;
     return (
-      <View pointerEvents="box-none" style={[styles.closed, { top: main.top + (p.belowDownload && main.width < 760 ? 62 : 6), right: right + 24 }]}>
+      <View pointerEvents="box-none" style={[styles.closed, { top: main.top + 6, right: right + 24 }]}>
         <Tap testID="secret-toggle" accessibilityLabel={label} onPress={() => p.onToggleExpanded(true)} style={[styles.pill, { backgroundColor: p.submitted ? c.sf : MARK, borderColor: p.submitted ? c.ln : MARK }]}>
           <T bold style={!p.submitted && { color: '#17201c' }}>{label}</T>
         </Tap>

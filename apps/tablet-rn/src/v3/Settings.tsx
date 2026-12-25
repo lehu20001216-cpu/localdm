@@ -108,7 +108,7 @@ const styles = StyleSheet.create({
   row: { minHeight: 62, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 12, borderTopWidth: 1, paddingVertical: 7 },
   right: { flexDirection: 'row', alignItems: 'center', flexShrink: 1 },
   tones: { flexDirection: 'row', gap: 18, padding: 6, marginBottom: 20 },
-  tone: { width: '100%', height: 118, borderRadius: 14, paddingVertical: 14, paddingHorizontal: 10, overflow: 'hidden' },
+  tone: { width: '100%', height: 118, borderRadius: 14, paddingVertical: 14, paddingHorizontal: 7, overflow: 'hidden' },
   wall: { width: 44, height: 44, borderRadius: 8, marginRight: 6 },
   links: { flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: 1, paddingVertical: 10, marginLeft: -10 },
 });

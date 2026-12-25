@@ -297,6 +297,7 @@ export function ReaderScreen({
       showToast('离线状态暂无法拆封新页，请联网后再试');
       return;
     }
+    const first = openedPages + 1;
     openingRef.current = true;
     setOpening(true);
     try {
@@ -307,12 +308,14 @@ export function ReaderScreen({
         showToast(res.boundaryExceeded ? '已到达本阶段停读页，不能越过' : '拆封失败，请检查网络连接后重试');
       } else {
         setSealVisit(null);
+        // 停在刚拆的第一页接着读，不退回拆之前那页
+        app.setPage(sourcePage(first));
       }
     } finally {
       openingRef.current = false;
       if (mountedRef.current) setOpening(false);
     }
-  }, [app, isRole, showToast]);
+  }, [app, isRole, openedPages, showToast, sourcePage]);
 
   const stop = useMemo(() => {
     if (!isRole || !stageInfo || stageInfo.completed) return null;

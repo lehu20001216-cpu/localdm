@@ -55,17 +55,28 @@ export function sections(clues: readonly Clue[], groups: readonly string[]): Sec
   });
 }
 
+/** 扫描件的宽高总差着一点，排成一片就参差不齐。差不到 5% 的算同一种，按中间那张来；只给缩略图用。 */
+export function evenRatios(clues: readonly Clue[]): Clue[] {
+  const all = [...new Set(clues.flatMap(clue => [clue.ratio, clue.backRatio]))].sort((a, b) => a - b), even = new Map<number, number>();
+  for (let i = 0; i < all.length;) {
+    const like = all.slice(i).filter(r => r <= all[i]! * 1.05);
+    for (const r of like) even.set(r, like[like.length >> 1]!);
+    i += like.length;
+  }
+  return clues.map(clue => ({ ...clue, ratio: even.get(clue.ratio)!, backRatio: even.get(clue.backRatio)! }));
+}
+
 // ---------- 摊开一叠 ----------
 export interface FanLayout {
   height: number;
   /** 每张卡的中心，以整块的正中为原点。y 是所在那一行 */
-  spots: { x: number; y: number; w: number }[];
+  spots: { x: number; y: number; w: number; /** 左边露出来多宽 */ shown: number }[];
   /** 放不下时能往左拨多远 */
   max: number;
   /** 互相压着；不压着时只略歪一点 */
   overlap: boolean;
 }
-/** 横屏一行，竖屏两行。先靠压得更紧来放下，压到只露四成多还放不下才改成左右拨。 */
+/** 横屏一行，竖屏两行。先靠压得更紧来放下，压到只露四成还放不下（六个人一人一张刚好放得下）才改成左右拨。 */
 export function fan(ratios: readonly number[], box: { width: number; height: number }, tall: boolean): FanLayout {
   const half = tall && ratios.length > 2 ? Math.ceil(ratios.length / 2) : ratios.length;
   const rows = [ratios.slice(0, half), ratios.slice(half)].filter(row => row.length);
@@ -78,14 +89,16 @@ export function fan(ratios: readonly number[], box: { width: number; height: num
     return { steps, ends: (row[0]! + row.at(-1)!) / 2 * height };
   });
   const fit = Math.min(loose, ...room.map(({ steps, ends }) => steps ? (wide - ends) / steps : loose));
-  const step = fit < 0.44 ? 0.62 : fit;
+  const step = fit < 0.4 ? 0.62 : fit;
   const lengths = room.map(({ steps, ends }) => ends + steps * step);
   const max = Math.max(0, ...lengths.map(length => length - wide));
   const spots = rows.flatMap((row, q) => {
     let x = -(max ? wide : lengths[q]!) / 2;
     return row.map((r, i) => {
       x += i ? (r + row[i - 1]!) / 2 * height * step : r * height / 2;
-      return { x, y: (q - (rows.length - 1) / 2) * box.height / rows.length, w: r * height };
+      const next = row[i + 1];
+      const shown = next ? (r + next) / 2 * height * step + (r - next) / 2 * height : r * height;
+      return { x, y: (q - (rows.length - 1) / 2) * box.height / rows.length, w: r * height, shown: Math.min(r * height, shown) };
     });
   });
   return { height, spots, max, overlap: step < 1 };
