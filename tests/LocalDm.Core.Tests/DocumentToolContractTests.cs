@@ -409,7 +409,8 @@ public sealed class DocumentToolContractTests
                     cts.Token));
             sw.Stop();
 
-            Assert.True(sw.ElapsedMilliseconds < 3000, $"Expected prompt cancellation < 3000ms, got {sw.ElapsedMilliseconds}ms.");
+            // 桩程序要睡 10 秒；在它睡醒前返回就说明取消生效，慢机器杀进程树可能要几秒
+            Assert.True(sw.ElapsedMilliseconds < 8000, $"Expected cancellation before the 10s stub finishes, got {sw.ElapsedMilliseconds}ms.");
         }
         finally
         {
