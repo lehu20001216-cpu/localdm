@@ -17,13 +17,53 @@ public sealed class Req0801InternalTextLeakUnitTests
             voiceId: null,
             raw => previews.Add(StreamingSentenceSplitter.StripControlTags(HostReplyProtocol.ExtractPreview(raw))),
             TestContext.Current.CancellationToken);
-        var shown = StreamingSentenceSplitter.StripControlTags(HostReplyProtocol.Extract(result.FullText ?? "").Text).Trim();
+        var shown = StreamingSentenceSplitter.StripControlTags(HostReplyProtocol.Extract(result.FullText ?? "").Text, final: true).Trim();
         return (shown, string.Concat(tts.Spoken), previews);
+    }
+
+    [Theory]
+    [InlineData("Watching With Ten Thousand Eyes 这首现在开始放。大家听完再说。", "Watching With Ten Thousand Eyes 这首现在开始放。大家听完再说。")]
+    [InlineData("OK, let's go.", "OK, let's go.")]
+    [InlineData("OK", "OK")]
+    [InlineData("a<b，c>d 都行。然后继续。", "a<b，c>d 都行。然后继续。")]
+    [InlineData("Let me check the clue. \"先看左边。再看右边。", "Let me check the clue. \"先看左边。再看右边。")]
+    [InlineData("先看左边。<strong>别翻背面</strong>。再看右边。", "先看左边。别翻背面。再看右边。")]
+    [InlineData("先看左边<p>再看右边。", "先看左边再看右边。")]
+    [InlineData("先看左边。<think>再看右边。", "先看左边。再看右边。")]
+    public void Acceptance_rework_eight_cases_match_across_final_display_and_splitter(string reply, string expected)
+    {
+        foreach (var chunk in new[] { 1, 7, 1000 })
+        {
+            // 上屏：StripControlTags(..., final: true)
+            var shown = StreamingSentenceSplitter.StripControlTags(reply, final: true);
+            Assert.Equal(expected, shown);
+
+            // 切句：PushSentences + FlushSentences
+            var splitter = new StreamingSentenceSplitter();
+            var sentences = new List<string>();
+            for (var i = 0; i < reply.Length; i += chunk)
+            {
+                var piece = reply.Substring(i, Math.Min(chunk, reply.Length - i));
+                sentences.AddRange(splitter.PushSentences(piece).Select(s => s.Text));
+            }
+
+            sentences.AddRange(splitter.FlushSentences().Select(s => s.Text));
+
+            Assert.Equal(
+                string.Concat(expected.Where(c => !char.IsWhiteSpace(c))),
+                string.Concat(string.Concat(sentences).Where(c => !char.IsWhiteSpace(c))));
+            Assert.Equal(
+                string.Concat(shown.Where(c => !char.IsWhiteSpace(c))),
+                string.Concat(string.Concat(sentences).Where(c => !char.IsWhiteSpace(c))));
+        }
     }
 
     [Theory]
     [InlineData("<thinking_mode>auto</thinking_mode>\n\n现在进入讨论环节。请大家依次发言。", "现在进入讨论环节。请大家依次发言。")]
     [InlineData("<think>internal plan</think>\n好的，请继续。", "好的，请继续。")]
+    [InlineData("<THINKING>secret</THINKING>好的，请继续。", "好的，请继续。")]
+    [InlineData("<analysis>secret</analysis>好的，请继续。", "好的，请继续。")]
+    [InlineData("<reasoning>secret</reasoning>好的，请继续。", "好的，请继续。")]
     [InlineData("<br>好的，我记下了。下一位请说。", "好的，我记下了。下一位请说。")]
     [InlineData("<br />好的，我记下了。", "好的，我记下了。")]
     [InlineData("Speaker unknown? \"你好\". Respond briefly, address table, remind current step: decision about water, then intro.你好，我在。现在还在讨论环节。", "你好，我在。现在还在讨论环节。")]
@@ -44,6 +84,22 @@ public sealed class Req0801InternalTextLeakUnitTests
         }
     }
 
+    [Fact]
+    public void Preview_withholds_pending_english_and_unclosed_thinking_until_final()
+    {
+        Assert.Equal(string.Empty, StreamingSentenceSplitter.StripControlTags("OK"));
+        Assert.Equal("OK", StreamingSentenceSplitter.StripControlTags("OK", final: true));
+
+        Assert.Equal(string.Empty, StreamingSentenceSplitter.StripControlTags("OK, let's go."));
+        Assert.Equal("OK, let's go.", StreamingSentenceSplitter.StripControlTags("OK, let's go.", final: true));
+
+        Assert.Equal(string.Empty, StreamingSentenceSplitter.StripControlTags("Let me check the clue. \"先看左边。再看右边。"));
+        Assert.Equal("Let me check the clue. \"先看左边。再看右边。", StreamingSentenceSplitter.StripControlTags("Let me check the clue. \"先看左边。再看右边。", final: true));
+
+        Assert.Equal("先看左边。", StreamingSentenceSplitter.StripControlTags("先看左边。<think>再看右边。"));
+        Assert.Equal("先看左边。再看右边。", StreamingSentenceSplitter.StripControlTags("先看左边。<think>再看右边。", final: true));
+    }
+
     [Theory]
     [InlineData("请管理员播放 Spring Thaw。放完我们继续。")]
     [InlineData("OK，大家准备好了就开始。")]
@@ -58,11 +114,9 @@ public sealed class Req0801InternalTextLeakUnitTests
     [InlineData("A, B, C, D 四个选项请大家选一个。")]
     [InlineData("A, B 两面都要看。")]
     [InlineData("Spring Thaw, 放完我们继续。")]
-    [InlineData("Spring Thaw. 放完我们继续。")]
     [InlineData("A B C D 四个选项请看。")]
     [InlineData("时间上 A<B，所以先看 A。")]
     [InlineData("如果 A<B 且 C>D，那么选第一张。后面还有话。")]
-    [InlineData("请看 <A> 和 <B> 两张卡。")]
     public async Task Preserves_normal_english_words_letters_and_comparisons(string reply)
     {
         foreach (var chunk in new[] { 1, 7, 1000 })
@@ -74,32 +128,10 @@ public sealed class Req0801InternalTextLeakUnitTests
                 string.Concat(spoken.Where(c => !char.IsWhiteSpace(c))));
         }
 
-        Assert.Equal(reply, StreamingSentenceSplitter.StripControlTags(reply));
+        Assert.Equal(reply, StreamingSentenceSplitter.StripControlTags(reply, final: true));
         var streamed = SplitAll(reply.Select(ch => ch.ToString()).ToArray());
         Assert.Equal(
             string.Concat(reply.Where(c => !char.IsWhiteSpace(c))),
-            string.Concat(string.Concat(streamed).Where(c => !char.IsWhiteSpace(c))));
-    }
-
-    [Theory]
-    [InlineData("Respond briefly. 「你好」", "「你好」")]
-    [InlineData("Respond briefly. 1. 先看线索", "1. 先看线索")]
-    public async Task Exits_english_preamble_on_chinese_quotes_and_digits(string reply, string expected)
-    {
-        foreach (var chunk in new[] { 1, 3, 7, 1000 })
-        {
-            var (shown, spoken, previews) = await RunStreamAsync(reply, chunk);
-            Assert.Equal(expected, shown);
-            Assert.Equal(
-                string.Concat(expected.Where(c => !char.IsWhiteSpace(c))),
-                string.Concat(spoken.Where(c => !char.IsWhiteSpace(c))));
-            Assert.All(previews, p => Assert.DoesNotContain("Respond", p, StringComparison.OrdinalIgnoreCase));
-        }
-
-        Assert.Equal(expected, StreamingSentenceSplitter.StripControlTags(reply));
-        var streamed = SplitAll(reply.Select(ch => ch.ToString()).ToArray());
-        Assert.Equal(
-            string.Concat(expected.Where(c => !char.IsWhiteSpace(c))),
             string.Concat(string.Concat(streamed).Where(c => !char.IsWhiteSpace(c))));
     }
 

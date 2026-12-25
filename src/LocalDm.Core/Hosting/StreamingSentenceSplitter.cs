@@ -65,13 +65,13 @@ public sealed class StreamingSentenceSplitter
 
     public IReadOnlyList<StreamingSentence> FlushSentences()
     {
-        // 流已结束，未达熔断上限的未闭合标签不参与朗读。
-        _filter.Flush(flushUnclosedXml: true);
+        // 流已结束，未达熔断上限的未闭合〔...〕控制标签不参与朗读；其余扣留正文全部放出。
+        _filter.Flush(final: true);
         return Drain(flushAll: true);
     }
 
-    /// <summary>从展示文本中剥离控制标签、内部 XML 标签与英文思考前言，保留与流式分句相同的边界语义。</summary>
-    public static string StripControlTags(string? text)
+    /// <summary>从展示文本中剥离控制标签、内部思考标签、普通合法标签与英文思考前言。预览时 final=false 扣留未定内容；最终上屏传 final=true 与 FlushSentences 保持一致。</summary>
+    public static string StripControlTags(string? text, bool final = false)
     {
         if (string.IsNullOrEmpty(text))
         {
@@ -85,7 +85,11 @@ public sealed class StreamingSentenceSplitter
             filter.Feed(ch);
         }
 
-        filter.Flush(flushUnclosedXml: false);
+        if (final)
+        {
+            filter.Flush(final: true);
+        }
+
         return visible.ToString();
     }
 
@@ -150,47 +154,33 @@ public sealed class StreamingSentenceSplitter
 
     private sealed class TextFilter(Action<char> emitVisible, Action<string>? onClosedControlTag)
     {
-        private const int MaxXmlTagChars = 64;
+        private const int MaxXmlTagChars = 256;
 
-        private static readonly string[] InternalXmlTags =
+        private static readonly string[] ThinkingXmlTags =
         [
-            "thinking_mode",
-            "thinking",
             "think",
-            "thought",
+            "thinking",
+            "thinking_mode",
             "analysis",
             "reasoning",
-            "internal",
-            "system",
         ];
-
-        private static readonly HashSet<string> PreambleStarterWords = new(StringComparer.OrdinalIgnoreCase)
-        {
-            "speaker", "respond", "reply", "thinking", "thought", "analysis", "reasoning",
-            "user", "player", "assistant", "system", "prompt", "instruction", "context",
-            "note", "plan", "draft", "task", "goal", "step", "remind", "address", "wait",
-        };
 
         private enum PreambleState
         {
             Start,
-            BufferingAscii,
-            InEnglishPreamble,
+            BufferingLeadingEnglish,
             Done,
         }
 
         private readonly StringBuilder _controlTagBuffer = new(MaxTagContentChars + 2);
         private readonly StringBuilder _xmlTagBuffer = new(MaxXmlTagChars + 2);
+        private readonly StringBuilder _thinkingContentBuffer = new();
         private readonly StringBuilder _preambleBuffer = new();
         private bool _inControlTag;
-        private string? _xmlBlockTagName;
+        private string? _thinkingTagName;
         private PreambleState _preambleState = PreambleState.Start;
-        private int _multiLetterWordCount;
-        private int _currentWordLen;
-        private bool _firstWordDone;
-        private bool _firstWordIsPreambleStarter;
         private bool _inQuote;
-        private bool _afterBoundary;
+        private bool _hasSentenceBoundary;
 
         public void Feed(char ch)
         {
@@ -220,9 +210,9 @@ public sealed class StreamingSentenceSplitter
                 return;
             }
 
-            if (_xmlBlockTagName is not null)
+            if (_thinkingTagName is not null)
             {
-                FeedInXmlBlock(ch);
+                FeedInThinkingBlock(ch);
                 return;
             }
 
@@ -248,23 +238,47 @@ public sealed class StreamingSentenceSplitter
             FeedAfterTags(ch);
         }
 
-        public void Flush(bool flushUnclosedXml)
+        public void Flush(bool final)
         {
             _controlTagBuffer.Clear();
             _inControlTag = false;
 
-            if (flushUnclosedXml && _xmlBlockTagName is null && _xmlTagBuffer.Length > 0)
+            if (!final)
+            {
+                return;
+            }
+
+            // 规则 3：思考标签没闭合时，回复结束时去掉标签，内容放出来。
+            while (_thinkingTagName is not null)
+            {
+                if (_xmlTagBuffer.Length > 0)
+                {
+                    _thinkingContentBuffer.Append(_xmlTagBuffer);
+                    _xmlTagBuffer.Clear();
+                }
+
+                var held = _thinkingContentBuffer.ToString();
+                _thinkingContentBuffer.Clear();
+                _thinkingTagName = null;
+
+                foreach (var buffered in held)
+                {
+                    Feed(buffered);
+                }
+
+                // 再次清空可能因嵌套未闭合控制标签而残留的缓冲区
+                _controlTagBuffer.Clear();
+                _inControlTag = false;
+            }
+
+            // 规则 2 & 4：未闭合的 <... 不是合法标签，回复结束时原样放出。
+            if (_xmlTagBuffer.Length > 0)
             {
                 FlushXmlTagBufferAsText();
             }
-            else
-            {
-                _xmlTagBuffer.Clear();
-            }
 
-            _xmlBlockTagName = null;
-
-            if (_preambleState == PreambleState.BufferingAscii && _preambleBuffer.Length > 0 && !_firstWordIsPreambleStarter)
+            // 规则 2：回复结束时还扣着的开头英文（包括纯英文回复、未配对引号等），全部原样放出来。
+            if (_preambleState == PreambleState.BufferingLeadingEnglish && _preambleBuffer.Length > 0)
             {
                 for (var i = 0; i < _preambleBuffer.Length; i++)
                 {
@@ -276,17 +290,23 @@ public sealed class StreamingSentenceSplitter
             }
         }
 
-        private void FeedInXmlBlock(char ch)
+        private void FeedInThinkingBlock(char ch)
         {
             if (ch == '<')
             {
-                _xmlTagBuffer.Clear();
+                if (_xmlTagBuffer.Length > 0)
+                {
+                    _thinkingContentBuffer.Append(_xmlTagBuffer);
+                    _xmlTagBuffer.Clear();
+                }
+
                 _xmlTagBuffer.Append(ch);
                 return;
             }
 
             if (_xmlTagBuffer.Length == 0)
             {
+                _thinkingContentBuffer.Append(ch);
                 return;
             }
 
@@ -295,18 +315,25 @@ public sealed class StreamingSentenceSplitter
                 if (_xmlTagBuffer.Length >= 2 && _xmlTagBuffer[1] == '/')
                 {
                     var closeName = _xmlTagBuffer.ToString(2, _xmlTagBuffer.Length - 2).Trim();
-                    if (closeName.Equals(_xmlBlockTagName, StringComparison.OrdinalIgnoreCase))
+                    if (closeName.Equals(_thinkingTagName, StringComparison.OrdinalIgnoreCase))
                     {
-                        _xmlBlockTagName = null;
+                        _xmlTagBuffer.Clear();
+                        _thinkingContentBuffer.Clear();
+                        _thinkingTagName = null;
+                        return;
                     }
                 }
 
+                _thinkingContentBuffer.Append(_xmlTagBuffer);
+                _thinkingContentBuffer.Append(ch);
                 _xmlTagBuffer.Clear();
                 return;
             }
 
-            if (ch == '\n' || _xmlTagBuffer.Length > _xmlBlockTagName!.Length + 8)
+            if (ch == '\n' || ch == '\r' || _xmlTagBuffer.Length > _thinkingTagName!.Length + 16)
             {
+                _thinkingContentBuffer.Append(_xmlTagBuffer);
+                _thinkingContentBuffer.Append(ch);
                 _xmlTagBuffer.Clear();
                 return;
             }
@@ -328,17 +355,13 @@ public sealed class StreamingSentenceSplitter
                 return;
             }
 
-            if (!IsValidXmlTagChar(ch) || _xmlTagBuffer.Length >= MaxXmlTagChars)
+            if (ch == '<' || ch == '\n' || ch == '\r' || ch < 0x20 || ch > 0x7E || _xmlTagBuffer.Length >= MaxXmlTagChars)
             {
                 AbortXmlTag(ch);
                 return;
             }
 
             _xmlTagBuffer.Append(ch);
-            if (!CouldBeKnownXmlTag(_xmlTagBuffer))
-            {
-                FlushXmlTagBufferAsText();
-            }
         }
 
         private void AbortXmlTag(char ch)
@@ -366,111 +389,196 @@ public sealed class StreamingSentenceSplitter
 
         private void HandleClosedXmlTag()
         {
-            var raw = _xmlTagBuffer.ToString();
-            var inner = raw[1..].Trim();
-            _xmlTagBuffer.Clear();
-
-            var isClosing = inner.StartsWith('/');
-            if (isClosing)
+            if (TryParseValidXmlTag(_xmlTagBuffer, out var tagName, out var isClosing, out var isSelfClosing))
             {
-                inner = inner[1..].TrimStart();
-            }
+                _xmlTagBuffer.Clear();
 
-            var isSelfClosing = !isClosing && inner.EndsWith('/');
-            if (isSelfClosing)
-            {
-                inner = inner[..^1].TrimEnd();
-            }
-
-            var nameEnd = 0;
-            while (nameEnd < inner.Length && IsXmlNameChar(inner[nameEnd]))
-            {
-                nameEnd++;
-            }
-
-            var tagName = inner[..nameEnd];
-            var rest = inner[nameEnd..].Trim();
-            if (tagName.Equals("br", StringComparison.OrdinalIgnoreCase) && !isClosing && rest.Length == 0)
-            {
-                FeedAfterTags('\n');
-                return;
-            }
-
-            if (IsInternalXmlTag(tagName) && (!isClosing || rest.Length == 0))
-            {
-                if (!isClosing && !isSelfClosing)
+                if (tagName.Equals("br", StringComparison.OrdinalIgnoreCase))
                 {
-                    _xmlBlockTagName = tagName;
+                    if (!isClosing)
+                    {
+                        FeedAfterTags('\n');
+                    }
+
+                    return;
                 }
 
+                if (IsThinkingXmlTag(tagName) && !isClosing && !isSelfClosing)
+                {
+                    _thinkingTagName = tagName;
+                    _thinkingContentBuffer.Clear();
+                }
+
+                // 其他合法标签只去掉标签本身，内容留下。
                 return;
             }
 
-            foreach (var buffered in raw)
-            {
-                FeedAfterTags(buffered);
-            }
-
+            // 规则 4：非法标签原样保留。
+            FlushXmlTagBufferAsText();
             FeedAfterTags('>');
         }
 
-        private static bool IsXmlNameChar(char ch) => char.IsAsciiLetterOrDigit(ch) || ch is '_' or '-' or ':';
-
-        private static bool IsValidXmlTagChar(char ch) => IsXmlNameChar(ch) || ch is '/' or ' ' or '\t' or '=' or '"' or '\'';
-
-        private static bool IsInternalXmlTag(string tagName)
+        private static bool TryParseValidXmlTag(StringBuilder buffer, out string tagName, out bool isClosing, out bool isSelfClosing)
         {
-            foreach (var known in InternalXmlTags)
-            {
-                if (tagName.Equals(known, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
+            tagName = string.Empty;
+            isClosing = false;
+            isSelfClosing = false;
 
-            return false;
-        }
-
-        private static bool CouldBeKnownXmlTag(StringBuilder buffer)
-        {
-            var i = 1;
-            if (i < buffer.Length && buffer[i] == '/')
+            var len = buffer.Length;
+            var i = 1; // skip '<'
+            if (i < len && buffer[i] == '/')
             {
+                isClosing = true;
                 i++;
             }
 
-            if (i == buffer.Length)
-            {
-                return true;
-            }
-
-            var nameStart = i;
-            while (i < buffer.Length && IsXmlNameChar(buffer[i]))
-            {
-                i++;
-            }
-
-            var nameLen = i - nameStart;
-            if (nameLen == 0)
+            if (i >= len || !char.IsAsciiLetter(buffer[i]))
             {
                 return false;
             }
 
-            var name = buffer.ToString(nameStart, nameLen);
-            var nameComplete = i < buffer.Length;
-            if (nameComplete)
+            var nameStart = i;
+            while (i < len && IsXmlNameChar(buffer[i]))
             {
-                return name.Equals("br", StringComparison.OrdinalIgnoreCase) || IsInternalXmlTag(name);
+                i++;
             }
 
-            if ("br".StartsWith(name, StringComparison.OrdinalIgnoreCase))
+            tagName = buffer.ToString(nameStart, i - nameStart);
+            if (i == len)
             {
                 return true;
             }
 
-            foreach (var known in InternalXmlTags)
+            if (isClosing)
             {
-                if (known.StartsWith(name, StringComparison.OrdinalIgnoreCase))
+                while (i < len)
+                {
+                    if (buffer[i] is not (' ' or '\t'))
+                    {
+                        return false;
+                    }
+
+                    i++;
+                }
+
+                return true;
+            }
+
+            var end = len;
+            while (end > i && buffer[end - 1] is ' ' or '\t')
+            {
+                end--;
+            }
+
+            if (end > i && buffer[end - 1] == '/')
+            {
+                isSelfClosing = true;
+                end--;
+            }
+
+            if (i == end)
+            {
+                return true;
+            }
+
+            if (buffer[i] is not (' ' or '\t'))
+            {
+                return false;
+            }
+
+            while (i < end)
+            {
+                while (i < end && buffer[i] is ' ' or '\t')
+                {
+                    i++;
+                }
+
+                if (i >= end)
+                {
+                    break;
+                }
+
+                // 属性名必须以 ASCII 字母、_ 或 : 开头
+                if (!char.IsAsciiLetter(buffer[i]) && buffer[i] is not ('_' or ':'))
+                {
+                    return false;
+                }
+
+                i++;
+                while (i < end && (IsXmlNameChar(buffer[i]) || buffer[i] == '.'))
+                {
+                    i++;
+                }
+
+                while (i < end && buffer[i] is ' ' or '\t')
+                {
+                    i++;
+                }
+
+                if (i < end && buffer[i] == '=')
+                {
+                    i++;
+                    while (i < end && buffer[i] is ' ' or '\t')
+                    {
+                        i++;
+                    }
+
+                    if (i >= end)
+                    {
+                        return false;
+                    }
+
+                    if (buffer[i] is '"' or '\'')
+                    {
+                        var quote = buffer[i++];
+                        while (i < end && buffer[i] != quote)
+                        {
+                            i++;
+                        }
+
+                        if (i >= end)
+                        {
+                            return false;
+                        }
+
+                        i++;
+                    }
+                    else
+                    {
+                        var valueStart = i;
+                        while (i < end && buffer[i] is not (' ' or '\t'))
+                        {
+                            if (buffer[i] is '=' or '"' or '\'' or '`')
+                            {
+                                return false;
+                            }
+
+                            i++;
+                        }
+
+                        if (i == valueStart)
+                        {
+                            return false;
+                        }
+                    }
+                }
+
+                if (i < end && buffer[i] is not (' ' or '\t'))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static bool IsXmlNameChar(char ch) => char.IsAsciiLetterOrDigit(ch) || ch is '_' or '-' or ':';
+
+        private static bool IsThinkingXmlTag(string tagName)
+        {
+            foreach (var known in ThinkingXmlTags)
+            {
+                if (tagName.Equals(known, StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }
@@ -496,12 +604,10 @@ public sealed class StreamingSentenceSplitter
 
                 if (char.IsAsciiLetter(ch))
                 {
-                    _preambleState = PreambleState.BufferingAscii;
+                    _preambleState = PreambleState.BufferingLeadingEnglish;
                     _preambleBuffer.Append(ch);
-                    _currentWordLen = 1;
-                    _multiLetterWordCount = 0;
-                    _firstWordDone = false;
-                    _firstWordIsPreambleStarter = false;
+                    _inQuote = false;
+                    _hasSentenceBoundary = false;
                     return;
                 }
 
@@ -510,83 +616,38 @@ public sealed class StreamingSentenceSplitter
                 return;
             }
 
-            if (_preambleState == PreambleState.BufferingAscii)
+            // 规则 1：开头的英文先扣着；遇到引号外第一个中文时，前面有英文句末标点（.?!:; 或换行）才丢掉，否则原样放出。
+            if (ch == '"')
             {
-                if (ch > 127)
+                _inQuote = !_inQuote;
+                _preambleBuffer.Append(ch);
+                return;
+            }
+
+            if (!_inQuote && IsCjk(ch))
+            {
+                if (!_hasSentenceBoundary)
                 {
                     for (var i = 0; i < _preambleBuffer.Length; i++)
                     {
                         emitVisible(_preambleBuffer[i]);
                     }
-
-                    _preambleBuffer.Clear();
-                    _preambleState = PreambleState.Done;
-                    emitVisible(ch);
-                    return;
                 }
 
-                _preambleBuffer.Append(ch);
-                if (char.IsAsciiLetter(ch))
-                {
-                    _currentWordLen++;
-                    if (_currentWordLen == 2)
-                    {
-                        _multiLetterWordCount++;
-                    }
-
-                    if (!_firstWordDone)
-                    {
-                        _firstWordIsPreambleStarter = PreambleStarterWords.Contains(_preambleBuffer.ToString());
-                    }
-                }
-                else
-                {
-                    _currentWordLen = 0;
-                    _firstWordDone = true;
-                }
-
-                var isSentenceBoundary = ch is '.' or '?' or '!' or ':' or ';' or '\n';
-                if ((_firstWordIsPreambleStarter && isSentenceBoundary) ||
-                    (_multiLetterWordCount >= 4 && isSentenceBoundary) ||
-                    _multiLetterWordCount >= 6)
-                {
-                    _preambleState = PreambleState.InEnglishPreamble;
-                    _preambleBuffer.Clear();
-                    _afterBoundary = isSentenceBoundary;
-                    _inQuote = false;
-                }
-
-                return;
-            }
-
-            if (ch == '"')
-            {
-                _inQuote = !_inQuote;
-                _afterBoundary = false;
-                return;
-            }
-
-            if (!_inQuote && _afterBoundary && IsBodyStart(ch))
-            {
+                _preambleBuffer.Clear();
                 _preambleState = PreambleState.Done;
                 emitVisible(ch);
                 return;
             }
 
-            if (ch is '.' or '?' or '!' or ':' or ';' or '\n')
+            _preambleBuffer.Append(ch);
+            if (!_inQuote && ch is '.' or '?' or '!' or ':' or ';' or '\n')
             {
-                _afterBoundary = true;
-            }
-            else if (!char.IsWhiteSpace(ch))
-            {
-                _afterBoundary = false;
+                _hasSentenceBoundary = true;
             }
         }
 
-        private static bool IsBodyStart(char ch) =>
-            (ch is >= '\u4E00' and <= '\u9FFF') ||
-            char.IsAsciiDigit(ch) ||
-            ch is '「' or '『' or '“' or '‘' or '《' or '〈' or '（' or '【';
+        private static bool IsCjk(char ch) => ch is >= '\u4E00' and <= '\u9FFF';
     }
 
     private List<StreamingSentence> Drain(bool flushAll)
