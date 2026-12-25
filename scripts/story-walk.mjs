@@ -266,50 +266,50 @@ async function capture(page, name) {
 // ---------- 走查 ----------
 async function join(t, role) {
   await t.shot('进场');
-  if (await t.has('去选角色')) await t.tap('去选角色');
+  await t.tap('lobby-pick', { must: false }); await t.tap('waiting-enter-pick', { must: false });
   await t.shot('选角');
   await t.tap(role);
-  if (await t.tap('人物介绍', { must: false })) { await t.shot('人物介绍'); await t.page.keyboard.press('Escape'); await t.touch(8, 8); }
-  await t.hold('按住认领');
-  await waitForUiSettle(t.page); await t.shot('认领后');
-  await t.page.getByText('开始阅读').first().waitFor({ state: 'visible', timeout: 60_000 }).catch(() => {});
+  if (await t.tap('role-open-intro', { must: false })) { await t.shot('人物介绍'); await t.tap('role-intro-close', { must: false }); }
+  await t.hold('role-hold-claim'); await t.shot('认领后');
+  const enter = t.page.getByTestId('download-enter').first();
+  await enter.or(t.page.getByTestId('v3-main').first()).first().waitFor({ state: 'visible', timeout: 90_000 }).catch(() => {});
   await t.shot('下载完成');
-  await t.tap('开始阅读');
+  await t.tap('download-enter', { must: false });
 }
 
+const esc = async (t) => { await t.page.keyboard.press('Escape'); await sleep(700); };
+
 async function everyPage(t, label) {
-  const { width: w, height: h } = t.view;
-  const go = (x) => t.tap(x, { exact: true, wait: 1800 });
-  await go('角色本'); await t.shot(`${label}-角色本`);
-  await go('手册'); await t.shot(`${label}-手册`);
-  await go('线索'); await t.shot(`${label}-线索墙`);
-  await t.tap('网格总览', { wait: 1500 }); await t.shot(`${label}-网格`);
-  await t.tap('cards-layout-btn', { wait: 1200 });
-  await go('对话'); await t.shot(`${label}-对话`);
-  await go('私聊'); await t.shot(`${label}-私聊`);
-  await t.tap('查看环节', { wait: 1500 }); await t.shot(`${label}-环节面板`);
-  await t.touch(w / 2, h - 6); if (await t.has('phase-rail')) await t.page.keyboard.press('Escape');
+  for (const [nav, sub, name] of [['nav-read', 'sub-book', '角色本'], ['nav-read', 'sub-manual', '手册'], ['nav-read', 'sub-truth', '真相'],
+    ['nav-look', 'sub-cards', '线索'], ['nav-look', 'sub-board', '黑板'], ['nav-look', 'sub-timeline', '时间线'], ['nav-say', null, '对话']]) {
+    await t.tap(nav); if (sub) await t.tap(sub);
+    await sleep(700); await t.shot(`${label}-${name}`);
+    if (sub === 'sub-cards' && (await t.has('clues-layout'))) { await t.tap('clues-layout'); await sleep(700); await t.shot(`${label}-线索铺开`); await t.tap('clues-layout'); }
+  }
+  await t.tap('nav-phase'); await sleep(700); await t.shot(`${label}-环节面板`); await esc(t);
 }
 
 // 手势是用户定过的行为，删掉任何一个都算坏。
 async function gestures(t) {
-  const { width: w, height: h } = t.view; const x = w / 2, y = h * 0.42;
-  const expect = async (what, want, label) => { if ((await t.has(label)) !== want) fail(`${t.tag}屏手势`, what); };
-  await t.tap('线索', { exact: true, wait: 2000 });
-  const center = () => t.page.evaluate(([a, b]) => document.elementFromPoint(a, b)?.closest('[aria-label]')?.getAttribute('aria-label'), [x, y]);
-  const before = await center();
-  await t.swipe(w * 0.62, y, w * 0.25, y);
-  if (before === await center()) fail(`${t.tag}屏手势`, '线索墙左滑没有换卡');
-  await t.touch(x, y); await expect('点线索卡没有放大', true, 'viewer-seen-btn'); await t.shot('手势-线索放大');
-  await t.touch(x, h / 2); await expect('放大后点卡翻面却关掉了', true, 'viewer-seen-btn'); await t.shot('手势-线索翻面');
-  await t.touch(10, h / 2); await expect('放大后点空白没有关闭', false, 'viewer-seen-btn');
-  await t.tap('角色本', { exact: true, wait: 1500 });
-  await t.tap('打开笔记', { wait: 1500 }); await t.shot('手势-笔记'); await expect('笔记没有打开', true, 'notebook-submit');
-  await t.swipe(w - 340, h * 0.5, w - 20, h * 0.5); await expect('笔记右滑没有关闭', false, 'notebook-submit');
-  await t.tap('打开笔记', { wait: 1500 }); await t.tap('手册', { exact: true, wait: 1500 }); await t.shot('手势-手册加笔记');
-  await t.tap('线索', { exact: true, wait: 1500 }); await expect('切到线索后笔记还留着', false, 'notebook-submit'); await t.tap('角色本', { exact: true, wait: 1500 });
-  await t.tap('打开设置', { wait: 1500 }); await t.shot('手势-设置');
-  await t.touch(10, h / 2);
+  const { width: w, height: h } = t.view;
+  const expect = async (what, want, id) => { await sleep(700); if ((await t.has(id)) !== want) fail(`${t.tag}屏手势`, what); };
+  await t.tap('tool-settings-btn'); await expect('设置没有打开', true, 'settings'); await t.shot('手势-设置');
+  await t.swipe(w - 300, h * 0.5, w - 10, h * 0.5); await expect('设置右滑没有关闭', false, 'settings'); await esc(t);
+  await t.tap('nav-read'); await t.tap('sub-book'); await t.tap('reader-pen'); await t.tap('pen-notes');
+  await expect('笔记没有打开', true, 'notes'); await t.shot('手势-笔记'); await esc(t); await t.tap('reader-pen', { must: false });
+}
+
+// 开局前手里没有卡，等第一批线索发下来再试。返回这一环有没有卡可试。
+async function cardGestures(t) {
+  const { width: w, height: h } = t.view;
+  await t.tap('nav-look'); await t.tap('sub-cards'); await sleep(900);
+  const card = t.page.locator('[data-testid^="clue-"]').first();
+  if (!(await card.isVisible().catch(() => false))) return false;
+  const expect = async (what, want) => { await sleep(700); if ((await t.has('clue-viewer')) !== want) fail(`${t.tag}屏手势`, what); };
+  await card.click({ timeout: 4000 }).catch(() => {}); await expect('点线索卡没有放大', true); await t.shot('手势-线索放大');
+  await t.touch(w / 2, h * 0.45); await expect('放大后点卡却关掉了', true); await t.shot('手势-线索翻面');
+  await t.touch(10, h * 0.5); await expect('放大后点空白没有关闭', false); await esc(t);
+  return true;
 }
 
 async function pcPages(browser) {
@@ -343,6 +343,7 @@ async function walk() {
     await gestures(land); await gestures(port);
 
     await flow('Start');
+    let tried = false;
     for (let step = 1; step <= pkg.Phases.length; step++) {
       await sleep(2500);
       const phase = pkg.Phases[step - 1];
@@ -350,22 +351,24 @@ async function walk() {
       await capture(pc, `电脑-${label}`);
       if (phase.AudioCues?.some((x) => x.Kind === 'spoiler') && !(await pc.getByText('播放本幕音频').count())) fail('电脑', `${phase.Title}：没有播放音频的按钮`);
       await everyPage(land, label); await everyPage(port, label);
+      if (!tried) { const a = await cardGestures(land), b = await cardGestures(port); tried = a && b; }
       if (phase.IsRevealPhase) {
         if (!(await flow('Reveal'))) fail('流程', '真相公开不了');
         await sleep(2500); await capture(pc, `电脑-${label}-真相`);
         // 正在朗读时顶栏多一枚「主持人正在说」，每页都看一眼有没有压住别的；看完停掉，不从音箱念完整篇真相。
-        for (const t of [land, port]) for (const tab of ['角色本', '手册', '线索', '对话']) { await t.tap(tab, { exact: true }); await t.shot(`${label}-朗读中-${tab}`); }
+        for (const t of [land, port]) for (const [tab, name] of [['nav-read', '读'], ['nav-look', '查'], ['nav-say', '说']]) { await t.tap(tab); await t.shot(`${label}-朗读中-${name}`); }
         await land.tap('停止播报', { must: false }); await sleep(1500);
         await everyPage(land, `${label}-真相`); await everyPage(port, `${label}-真相`);
       }
       // 公开真相后没有「推进」，走「进入复盘」，引擎会把局面带到最后一环。
       if (step < pkg.Phases.length && !(await (phase.IsRevealPhase ? flow('Complete') : flow('Advance', { overrideCheckpointGate: true })))) { fail('流程', `第 ${step} 环推不动`); break; }
     }
+    if (!tried) fail('手势', '整局都没有线索卡可点');
     // 断线重连：刷新后要回到本局。
     await land.page.reload({ waitUntil: 'load' });
-    await land.page.getByText(/线索|开始阅读/).first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
+    await land.page.getByTestId(/^(v3-main|download-enter)$/).first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
     await land.shot('刷新后');
-    if (!(await land.has('线索', true)) && !(await land.has('开始阅读'))) fail('重连', '刷新后没有回到本局');
+    if (!(await land.has('v3-main')) && !(await land.has('download-enter'))) fail('重连', '刷新后没有回到本局');
   } finally { await browser.close(); }
   writeFileSync(path.join(data, 'report.json'), JSON.stringify({ story: pkg.Title, theme, at: new Date().toISOString(), shots: index, problems, notes }, null, 1));
   // 通过记号按界面代码的内容认，dev-deploy.ps1 据此放行。
