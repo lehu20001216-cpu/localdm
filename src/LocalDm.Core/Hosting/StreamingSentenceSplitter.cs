@@ -66,8 +66,19 @@ public sealed class StreamingSentenceSplitter
     public IReadOnlyList<StreamingSentence> FlushSentences()
     {
         // 流已结束，未达熔断上限的未闭合〔...〕控制标签不参与朗读；其余扣留正文全部放出。
-        _filter.Flush(final: true);
-        return Drain(flushAll: true);
+        var sentences = new List<StreamingSentence>();
+        _activeSentences = sentences;
+        try
+        {
+            _filter.Flush(final: true);
+        }
+        finally
+        {
+            _activeSentences = null;
+        }
+
+        sentences.AddRange(Drain(flushAll: true));
+        return sentences;
     }
 
     /// <summary>从展示文本中剥离控制标签、内部思考标签、普通合法标签与英文思考前言。预览时 final=false 扣留未定内容；最终上屏传 final=true 与 FlushSentences 保持一致。</summary>
@@ -367,14 +378,7 @@ public sealed class StreamingSentenceSplitter
         private void AbortXmlTag(char ch)
         {
             FlushXmlTagBufferAsText();
-            if (ch == '<')
-            {
-                _xmlTagBuffer.Append(ch);
-            }
-            else
-            {
-                FeedAfterTags(ch);
-            }
+            Feed(ch);
         }
 
         private void FlushXmlTagBufferAsText()
