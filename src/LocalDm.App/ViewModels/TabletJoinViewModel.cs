@@ -526,8 +526,8 @@ public sealed class TabletJoinViewModel : ObservableObject, IAsyncDisposable
                     ApplyFirewallResult(new FirewallCheckResult(
                         FirewallCheckState.Error,
                         port,
-                        $"检测防火墙规则失败（端口 {port}）",
-                        "请稍后重试，或复制下方命令在管理员终端中手动执行。",
+                        "没查出有没有放行",
+                        "平板连不上时点「一键放行」。还不行，就复制下面这条命令，用管理员身份打开终端运行。",
                         command,
                         CanConfigure: true));
                 }

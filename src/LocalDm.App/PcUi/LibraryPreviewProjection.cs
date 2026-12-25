@@ -233,9 +233,9 @@ public static class LibraryPreviewProjection
             ? errata.Select(e => new PcErrataDocument(e.Title, e.PlainText, e.SourceRelativePath)).ToArray()
             : null;
         PcBgmSummary? bgmSummary = null;
-        if (package.ImportInventory?.Bgm is { Tracks.Count: > 0 } bgm)
+        if (BgmTracksOf(package) is { Count: > 0 } bgmTracks)
         {
-            var tracks = bgm.Tracks
+            var tracks = bgmTracks
                 .OrderBy(t => t.Index)
                 .Select(track =>
                 {
@@ -274,17 +274,42 @@ public static class LibraryPreviewProjection
                         previewAudioUrl);
                 })
                 .ToArray();
-            var unmatched = bgm.Tracks
+            var unmatched = bgmTracks
                 .Where(t => string.IsNullOrWhiteSpace(t.MatchedAudioRelativePath))
                 .OrderBy(t => t.Index)
                 .Select(t => t.Title)
                 .ToArray();
-            bgmSummary = new PcBgmSummary(tracks, unmatched, bgm.SimpleVersionRawText);
+            bgmSummary = new PcBgmSummary(tracks, unmatched, package.ImportInventory?.Bgm?.SimpleVersionRawText);
         }
 
         return new PcLibraryPreview(new PcPackageKey(package.PackageId, package.Version, package.Identity),
             package.Title, package.PlayerCount, package.Materials.Count, ready, synopsis, roles, phases, blockers,
             inventory, errataDocs, bgmSummary);
+    }
+
+    /// <summary>官方歌单；没认出歌单时，按环节先后列出流程里要放的歌，曲名取自「歌手 - 曲名」式的文件名。剧透和私有音频不列。</summary>
+    internal static IReadOnlyList<BgmTrackEntry> BgmTracksOf(ScriptPackage package)
+    {
+        if (package.ImportInventory?.Bgm is { Tracks.Count: > 0 } bgm) return bgm.Tracks;
+        return package.Phases
+            .SelectMany(phase => phase.AudioCues ?? [])
+            .Where(cue => string.Equals(cue.Kind, "bgm", StringComparison.OrdinalIgnoreCase) &&
+                !cue.IsPrivateCue && !string.IsNullOrWhiteSpace(cue.RelativePath))
+            .Select(cue => cue.RelativePath.Replace('\\', '/').Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select((path, index) =>
+            {
+                var name = System.IO.Path.GetFileNameWithoutExtension(path);
+                var cut = name.IndexOf(" - ", StringComparison.Ordinal);
+                return new BgmTrackEntry
+                {
+                    Index = index + 1,
+                    Title = cut > 0 ? name[(cut + 3)..].Trim() : name,
+                    Artist = cut > 0 ? name[..cut].Trim() : string.Empty,
+                    MatchedAudioRelativePath = path,
+                };
+            })
+            .ToArray();
     }
 
     /// <summary>Tablet lobby whitelist. Reuse the desktop preview's approval checks;

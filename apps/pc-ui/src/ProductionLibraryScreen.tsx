@@ -1384,7 +1384,7 @@ export function ProductionLibrary({
       `${selected.playerCount} 人`,
       preview?.phases.length ? `${preview.phases.length} 环` : null,
       isActiveBook
-        ? '本局进行中，暂不可换封面'
+        ? '本局进行中'
         : !selected.canStart
           ? readinessLabel
           : selected.coverUrl

@@ -98,8 +98,8 @@ public sealed class WindowsLanFirewallService : ILanFirewallService
                 return new FirewallCheckResult(
                     FirewallCheckState.Error,
                     port,
-                    $"未能读取 Windows 防火墙状态（端口 {port}）",
-                    "可点击「一键放行」或复制下方管理员命令手动放行。",
+                    "没查出有没有放行",
+                    "平板连不上时点「一键放行」。还不行，就复制下面这条命令，用管理员身份打开终端运行。",
                     command,
                     CanConfigure: true);
             }
@@ -118,8 +118,8 @@ public sealed class WindowsLanFirewallService : ILanFirewallService
             return new FirewallCheckResult(
                 FirewallCheckState.BlockedOrMissing,
                 port,
-                $"未检测到端口 {port} 的防火墙放行规则",
-                "平板可能被 Windows 防火墙拦截。点击「一键放行」授予权限，或复制下方命令以管理员身份运行。",
+                "还没放行",
+                "平板会被防火墙挡住。点「一键放行」，弹窗里选「是」。还不行，就复制下面这条命令，用管理员身份打开终端运行。",
                 command,
                 CanConfigure: true);
         }
@@ -132,8 +132,8 @@ public sealed class WindowsLanFirewallService : ILanFirewallService
             return new FirewallCheckResult(
                 FirewallCheckState.Error,
                 port,
-                $"检测防火墙规则超时（端口 {port}）",
-                "Windows 防火墙命令响应超时。可点击「检测防火墙」重试，或复制下方命令在管理员终端中手动执行。",
+                "没查出有没有放行",
+                "平板连不上时点「一键放行」。还不行，就复制下面这条命令，用管理员身份打开终端运行。",
                 command,
                 CanConfigure: true);
         }
@@ -142,8 +142,8 @@ public sealed class WindowsLanFirewallService : ILanFirewallService
             return new FirewallCheckResult(
                 FirewallCheckState.Error,
                 port,
-                $"检测防火墙规则失败（端口 {port}）",
-                "可点击「一键放行」或复制下方命令以管理员身份运行。",
+                "没查出有没有放行",
+                "平板连不上时点「一键放行」。还不行，就复制下面这条命令，用管理员身份打开终端运行。",
                 command,
                 CanConfigure: true);
         }
@@ -183,8 +183,8 @@ public sealed class WindowsLanFirewallService : ILanFirewallService
                 return new FirewallCheckResult(
                     FirewallCheckState.BlockedOrMissing,
                     port,
-                    $"添加防火墙规则未完成（端口 {port}）",
-                    "请复制下方命令，在管理员终端中手动执行，或在 Windows 防火墙设置中放行。",
+                    "没放行成",
+                    "再点一次「一键放行」，弹窗里选「是」。还不行，就复制下面这条命令，用管理员身份打开终端运行。",
                     command,
                     CanConfigure: true);
             }
@@ -194,8 +194,8 @@ public sealed class WindowsLanFirewallService : ILanFirewallService
             return new FirewallCheckResult(
                 FirewallCheckState.BlockedOrMissing,
                 port,
-                $"已取消管理员授权（端口 {port}）",
-                "需要管理员权限才能写入防火墙规则。可重试「一键放行」或复制下方命令手动执行。",
+                "没放行，弹窗里点了「否」",
+                "再点一次「一键放行」，弹窗里选「是」。还不行，就复制下面这条命令，用管理员身份打开终端运行。",
                 command,
                 CanConfigure: true);
         }
@@ -208,8 +208,8 @@ public sealed class WindowsLanFirewallService : ILanFirewallService
             return new FirewallCheckResult(
                 FirewallCheckState.Error,
                 port,
-                $"配置防火墙规则超时（端口 {port}）",
-                "管理员授权或防火墙命令响应超时。请复制下方命令在管理员终端中手动执行，或点击「打开防火墙设置」。",
+                "没放行成",
+                "再点一次「一键放行」，弹窗里选「是」。还不行，就复制下面这条命令，用管理员身份打开终端运行。",
                 command,
                 CanConfigure: true);
         }
@@ -218,8 +218,8 @@ public sealed class WindowsLanFirewallService : ILanFirewallService
             return new FirewallCheckResult(
                 FirewallCheckState.Error,
                 port,
-                $"自动配置防火墙失败（端口 {port}）",
-                "请复制下方命令，在管理员终端中手动执行，或点击「打开防火墙设置」。",
+                "没放行成",
+                "再点一次「一键放行」，弹窗里选「是」。还不行，就复制下面这条命令，用管理员身份打开终端运行。",
                 command,
                 CanConfigure: true);
         }
