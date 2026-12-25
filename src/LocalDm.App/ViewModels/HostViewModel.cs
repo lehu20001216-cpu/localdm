@@ -5272,7 +5272,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     }
                 }
 
-                var shown = StreamingSentenceSplitter.StripControlTags(extraction.Text);
+                var shown = StreamingSentenceSplitter.StripControlTags(extraction.Text, final: true);
                 var proposal = extraction.Proposal;
                 var hadProposalLine = extraction.HadProposalLine;
                 if (string.IsNullOrWhiteSpace(shown) && proposal is null && extraction.Blocks.Count == 0 && extraction.HadProtocolLine)

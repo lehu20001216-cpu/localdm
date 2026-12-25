@@ -1,0 +1,20 @@
+{
+  "requirement": "REQ-0802",
+  "claims": [
+    {
+      "statement": "新增 LocalDm.Core.Tablet.ReadingRounds.At 按流程环节标题（阅本/读本/阅读）统计到当前环节为止的读本轮次，在 TabletSpikeState.GetReadingProgress(roleId, readingRound) 中按当前轮次与已放行阶段的较大值定位对应停读点（无停读点则以末页为准），并由 PcShellCommandRouter 按当前环节传入轮次。本机实测 REQ0802 验收测试 3/3、单元测试 2/2 全部通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "src/LocalDm.Core/Tablet/ReadingRounds.cs",
+        "src/LocalDm.Tablet/TabletSpikeState.cs",
+        "src/LocalDm.App/PcUi/PcShellCommandRouter.cs",
+        "tests/LocalDm.Tests/Req0802ReadingRoundUnitTests.cs"
+      ],
+      "command": "dotnet test tests/acceptance/dotnet --filter \"FullyQualifiedName~REQ0802\"",
+      "expect_exit": 0,
+      "commit": "4515959b1e004245abea0da2b8882720e69aa843",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}

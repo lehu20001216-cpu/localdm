@@ -1,0 +1,19 @@
+{
+  "requirement": "REQ-0801",
+  "claims": [
+    {
+      "statement": "按 REQ-0801 与人工验收五条规则在 StreamingSentenceSplitter 中统一过滤内部思考标签（think/thinking/thinking_mode/analysis/reasoning，未闭合时结束放出正文）、剥离普通合法标签保留内容、将 <br>/<br/> 转为换行、原样保留非法标签（如 a<b，c>d）、扣留开头英文仅在遇到引号外第一个中文且前面存在英文句末标点时丢弃、回复结束时放出所有扣留内容，并在 HostViewModel 最终上屏处传入 final: true 保持上屏与切句一致。修前 REQ0801 验收测试失败，修后全 10 条考题及 8 条实测用例全部通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "src/LocalDm.Core/Hosting/StreamingSentenceSplitter.cs",
+        "src/LocalDm.App/ViewModels/HostViewModel.cs",
+        "tests/LocalDm.Core.Tests/Req0801InternalTextLeakUnitTests.cs"
+      ],
+      "command": "dotnet test tests/acceptance/dotnet --filter \"FullyQualifiedName~REQ0801\"",
+      "expect_exit": 0,
+      "commit": "b52c1039b33c1dc2f4701604cefb9a44749170f0",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}
