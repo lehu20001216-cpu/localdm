@@ -10,7 +10,7 @@
       ],
       "command": "dotnet test tests/acceptance/dotnet --filter \"FullyQualifiedName~REQ0801\"",
       "expect_exit": 0,
-      "commit": "d181bda8d941f3a702975da10b693cb29c9f2a3a",
+      "commit": "36e8201aa9c8c7fa3cadac393ae7054cd4cf170a",
       "environment": "自动测试",
       "book_source": "无"
     }
