@@ -197,7 +197,7 @@ function OpenPanel({ title, onClose, testID, wide = 526, head, onSwipe, footer, 
         </View>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
           <View style={{ flex: 1 }}>
-            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={[{ flex: 1 }, Platform.OS === 'web' && ({ touchAction: 'pan-y' } as object)]} contentContainerStyle={{ paddingBottom: 36 }}>{children}</ScrollView>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={[{ flex: 1 }, Platform.OS === 'web' && ({ touchAction: 'pan-y' } as object)]} contentContainerStyle={{ paddingBottom: 56 }}>{children}</ScrollView>
             {/* 下面还有内容时，底边渐隐，看得出能往下滚；滚到底时淡在留白上 */}
             <LinearFade pointerEvents="none" colors={[`${c.sf}00`, c.sf]} style={styles.more} />
           </View>

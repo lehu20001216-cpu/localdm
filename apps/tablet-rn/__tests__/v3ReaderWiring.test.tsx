@@ -512,6 +512,19 @@ describe('第三版平板读本接线（A3 + D3）', () => {
     }
   });
 
+  test('一直拆到停读页后，停在刚拆的第一页，不退回拆之前那页', async () => {
+    const setPage = jest.fn((p: number) => { app.page = p; });
+    const openCurrentStage = jest.fn(async () => { app.openedPages = 4; return { ok: true, openedPages: 4 }; });
+    const app = makeApp({ openedPages: 2, page: 2, setPage, openCurrentStage });
+    const m = mountReader(app);
+    try {
+      await act(async () => { latestReader().stop?.onOpenAll(); });
+      expect(setPage).toHaveBeenLastCalledWith(3);
+    } finally {
+      m.unmount();
+    }
+  });
+
   test('4. 翻页落定后才记进度、leaves 引用稳定、封页与未拆页不报电脑、预取前后 4 页仅取已拆', () => {
     const prefetchSpy = jest.spyOn(pageImages, 'prefetchAdjacentPages').mockReturnValue(() => {});
     const setPage = jest.fn((p: number) => { app.page = p; });

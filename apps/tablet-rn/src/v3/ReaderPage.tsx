@@ -188,7 +188,8 @@ export function ReaderPage(p: ReaderPageProps) {
 
   const writing = p.pen.on && p.pen.finger;
   const current = leaves[index];
-  const canCrop = !!p.capture && !!current && current.num > 0 && !current.errata && !current.missing;
+  const sealed = !!current && current.num > opened;
+  const canCrop = !!p.capture && !!current && current.num > 0 && !sealed && !current.errata && !current.missing;
   const openNotes = p.notes ? () => setNotesOpen(true) : undefined;
   const narrow = w < 700;
   const penBar = p.pen.on && !cropping && !(jump.open && !zoom) && (
@@ -212,13 +213,13 @@ export function ReaderPage(p: ReaderPageProps) {
         {penBar}
         {p.status}
         {!!p.tip && <View pointerEvents="none" accessibilityLiveRegion="polite" style={[styles.abs, styles.tip, { top: zoom ? 24 + top : main.top + 20 }]}><Mark testID="reader-tip">{p.tip}</Mark></View>}
-        {p.notes && <Notes {...p.notes} num={zoom ? (current && current.num > 0 ? current.num : null) : here} visible={notesOpen} onClose={() => setNotesOpen(false)} onPick={num => goTo(num - 1 + cover)} />}
+        {p.notes && <Notes {...p.notes} num={zoom ? (current && current.num > 0 && !sealed ? current.num : null) : here} visible={notesOpen} onClose={() => setNotesOpen(false)} onPick={num => goTo(num - 1 + cover)} />}
         {p.exporting && <Export {...p.exporting} />}
         {p.overlay}
       </>}>
       {!leaves.length ? <View style={styles.none}><T song size={24}>这里还没有页</T></View>
         : zoom ? (
-          <Zoom index={index} count={Math.min(leaves.length, readable + (p.onOpen ? 1 : 0))} ratio={ratio} sealed={!!current && current.num > opened} from={zoom} onTurn={p.onIndex} onExit={() => setZoomed(null)} drawing={writing} map={!p.pen.on}
+          <Zoom index={index} count={Math.min(leaves.length, readable + (p.onOpen ? 1 : 0))} ratio={ratio} sealed={sealed} from={zoom} onTurn={p.onIndex} onExit={() => setZoomed(null)} drawing={writing} map={!p.pen.on && !sealed}
             renderPage={(i, s) => page(i, s, true)} renderThumb={(i, s) => page(i, s)}
             capture={cropping && canCrop ? {
               busy: p.capture!.busy, actions: p.capture!.actions, onClose: () => setCropping(false),
@@ -229,9 +230,9 @@ export function ReaderPage(p: ReaderPageProps) {
               },
             } : null}
             tools={[
-              { icon: 'pen' as const, label: '笔', on: p.pen.on, onPress: p.pen.onToggle, testID: 'zoom-pen' },
-              ...(canCrop && current.num <= opened ? [{ icon: 'crop' as const, label: '截取这一段', onPress: () => setCropping(true), testID: 'zoom-crop' }] : []),
-              ...(p.onBookmark && current && current.num > 0 && current.num <= opened ? [{ icon: current.bookmarked ? 'bookmarkFill' as const : 'bookmark' as const, label: current.bookmarked ? '取消收藏' : '收藏这一页', on: !!current.bookmarked, onPress: () => p.onBookmark!(current.num), testID: 'zoom-mark' }] : []),
+              ...(sealed ? [] : [{ icon: 'pen' as const, label: '笔', on: p.pen.on, onPress: p.pen.onToggle, testID: 'zoom-pen' }]),
+              ...(canCrop ? [{ icon: 'crop' as const, label: '截取这一段', onPress: () => setCropping(true), testID: 'zoom-crop' }] : []),
+              ...(p.onBookmark && current && current.num > 0 && !sealed ? [{ icon: current.bookmarked ? 'bookmarkFill' as const : 'bookmark' as const, label: current.bookmarked ? '取消收藏' : '收藏这一页', on: !!current.bookmarked, onPress: () => p.onBookmark!(current.num), testID: 'zoom-mark' }] : []),
             ]} />
         ) : jump.open ? (
           <Jump pages={leaves.map(l => ({ num: l.num, sealed: l.num > opened, text: l.errata?.text ?? l.text, title: l.errata?.title, bookmarked: l.bookmarked, annotated: l.annotated }))}

@@ -1529,7 +1529,7 @@ function ProductionHost({
           return { sentences: [sessionError], current: 0, reading: false }
         }
         if (openingAction?.enabled) {
-          return { sentences: ['准备就绪，可以开始主持本环。'], current: 0, reading: false }
+          return { sentences: [session.guidance?.trim() || '准备就绪，可以开始主持本环。'], current: 0, reading: false }
         }
         return {
           // 环节名顶栏已经写着，这里写这一环要做什么
