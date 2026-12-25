@@ -770,10 +770,15 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 setup.CurrentSettings.Experience?.Export(), setup.ExperienceStatus,
                 ExportedExperiencePresets, diagnostics, setup.SpeechSpeed),
             wizardState,
-            tablet is null ? null : BuildTabletState(tablet, seats));
+            tablet is null ? null : BuildTabletState(
+                tablet,
+                seats,
+                session.Package is { } readingPkg && session.Projection is { } readingProj
+                    ? ReadingRounds.At(readingPkg.Phases, readingProj.CurrentPhase.PhaseId)
+                    : 0));
     }
 
-    private static PcTabletState BuildTabletState(TabletJoinViewModel tablet, TabletSpikeState? seats)
+    private static PcTabletState BuildTabletState(TabletJoinViewModel tablet, TabletSpikeState? seats, int readingRound)
     {
         var devices = tablet.ConnectedDevices
             .Select(d => new PcTabletDevice(d.Id, d.Label, d.RoleName, d.IsAdmin, d.Online))
@@ -796,7 +801,7 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
             devices,
             PcSeats.Project(tablet.TabletContent.Roles, seats?.ClaimedRoles.ToArray() ?? [],
                 seats?.HeldSeats ?? [], seats?.ConnectedDevices() ?? [],
-                seats is null ? null : roleId => ProjectSeatReadingProgress(seats, roleId)),
+                seats is null ? null : roleId => ProjectSeatReadingProgress(seats, roleId, readingRound)),
             tablet.AddressItems.Select(a => new PcTabletAddress(a.Url, a.Kind, a.AdapterName, a.HasGateway, a.Rank, a.Recommended)).ToArray(),
             new PcTabletTakeoverPin(
                 tablet.ActiveTakeoverPin,
@@ -832,10 +837,10 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
     private static void Add(List<PcAction> list, bool visible, bool enabled, string command, string label)
     { if (visible) list.Add(new(command, label, enabled)); }
 
-    private static (int? ReadPage, int? TotalPages, bool? StopPointReady) ProjectSeatReadingProgress(
-        LocalDm.Tablet.TabletSpikeState seats, string roleId)
+    internal static (int? ReadPage, int? TotalPages, bool? StopPointReady) ProjectSeatReadingProgress(
+        LocalDm.Tablet.TabletSpikeState seats, string roleId, int readingRound = 0)
     {
-        var (opened, stopPage, totalPages) = seats.GetReadingProgress(roleId);
+        var (opened, stopPage, totalPages) = seats.GetReadingProgress(roleId, readingRound);
         return totalPages <= 0 ? default : (opened, totalPages, opened >= stopPage);
     }
 
