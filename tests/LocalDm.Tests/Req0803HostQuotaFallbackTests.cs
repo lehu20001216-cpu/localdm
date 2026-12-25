@@ -29,7 +29,7 @@ public sealed class Req0803HostQuotaFallbackTests : IDisposable
     private static CliProcessEvent ClaudeQuotaError() =>
         new(StdoutLine: """{"type":"result","subtype":"error","is_error":true,"result":"usage limit reached"}""");
 
-    private async Task<HostViewModel> NewHostAsync(string modelId, ModelProvider provider)
+    private async Task<HostViewModel> NewHostAsync(string modelId, ModelProvider provider, Func<ToolSettings>? settingsProvider = null)
     {
         var store = new SessionStore(Path.Combine(_root, "sessions.db"));
         await store.InitializeAsync(TestContext.Current.CancellationToken);
@@ -45,7 +45,7 @@ public sealed class Req0803HostQuotaFallbackTests : IDisposable
         };
         var host = new HostViewModel(
             new HostDirector(gateway, new SilentTts()),
-            () => settings,
+            settingsProvider ?? (() => settings),
             new HostIntentRouter(),
             new CommandDispatcher(store),
             store,
@@ -108,6 +108,107 @@ public sealed class Req0803HostQuotaFallbackTests : IDisposable
         Assert.Single(_codex.Requests);
         Assert.Equal(2, _claude.Requests.Count);
         Assert.False(host.IsBusy);
+    }
+
+    [Fact]
+    public async Task CodexWithXhighEffort_FallsBackToClaudeAndSecondTurnStillSucceeds()
+    {
+        _codex.Enqueue(CodexError("usage limit"), CliFixtures.Exit(1));
+        _claude.Enqueue(CliFixtures.ClaudeResult("第一句由 Claude 回复。"), CliFixtures.Exit());
+        _claude.Enqueue(CliFixtures.ClaudeResult("第二句仍由 Claude 回复。"), CliFixtures.Exit());
+        using var host = await NewHostAsync("codex/gpt-6.2-sol", ModelProvider.CodexNative);
+
+        await host.SendWithModelAsync("第一句", "codex/gpt-6.2-sol", "xhigh");
+        Assert.Contains(host.Messages, m => m.Text.Contains("第一句由 Claude 回复。", StringComparison.Ordinal));
+
+        await host.SendWithModelAsync("第二句", "codex/gpt-6.2-sol", "xhigh");
+        Assert.Contains(host.Messages, m => m.Text.Contains("第二句仍由 Claude 回复。", StringComparison.Ordinal));
+        Assert.Single(_codex.Requests);
+        Assert.Equal(2, _claude.Requests.Count);
+        Assert.False(host.IsBusy);
+    }
+
+    [Fact]
+    public async Task ManualSwitchToFallbackProviderInSettings_CanFallbackBackToOtherProvider()
+    {
+        var currentSettings = ToolSettings.Default with
+        {
+            ModelId = "codex/gpt-6.2-sol",
+            ModelProvider = nameof(ModelProvider.CodexNative),
+            AutoRead = false,
+            TabletMentionOnly = false,
+        };
+        _codex.Enqueue(CodexError("usage limit"), CliFixtures.Exit(1));
+        _claude.Enqueue(CliFixtures.ClaudeResult("自动切到 Claude。"), CliFixtures.Exit());
+        _claude.Enqueue(ClaudeQuotaError(), CliFixtures.Exit(1));
+        _codex.Enqueue(CliFixtures.CodexResult("手动选 Claude 后再切回 Codex。"), new CliProcessEvent(StdoutLine: """{"type":"turn.completed"}"""), CliFixtures.Exit());
+
+        using var host = await NewHostAsync("codex/gpt-6.2-sol", ModelProvider.CodexNative, () => currentSettings);
+
+        await SendAsync(host, "第一句");
+        Assert.Contains(host.Messages, m => m.Text.Contains("自动切到 Claude。", StringComparison.Ordinal));
+
+        // 用户在设置页手动改选 Claude
+        currentSettings = currentSettings with
+        {
+            ModelId = "claude/sonnet-5.5",
+            ModelProvider = nameof(ModelProvider.ClaudeNative),
+        };
+
+        await SendAsync(host, "第二句");
+        Assert.Contains(host.Messages, m => m.Text.Contains("手动选 Claude 后再切回 Codex。", StringComparison.Ordinal));
+        Assert.Equal(2, _codex.Requests.Count);
+        Assert.Equal(2, _claude.Requests.Count);
+        Assert.False(host.IsBusy);
+    }
+
+    [Fact]
+    public async Task SessionTransitions_ClearQuotaFallbackAndRetryPreferredModel()
+    {
+        // 1. 触发 Codex -> Claude 切换
+        _codex.Enqueue(CodexError("usage limit"), CliFixtures.Exit(1));
+        _claude.Enqueue(CliFixtures.ClaudeResult("局一改用 Claude。"), CliFixtures.Exit());
+        // 2. 换剧本后应重新走首选 Codex
+        _codex.Enqueue(CliFixtures.CodexResult("换本后回到 Codex。"), new CliProcessEvent(StdoutLine: """{"type":"turn.completed"}"""), CliFixtures.Exit());
+        // 3. 再次触发 Codex -> Claude，然后结束本局并重进，应重新走首选 Codex
+        _codex.Enqueue(CodexError("usage limit"), CliFixtures.Exit(1));
+        _claude.Enqueue(CliFixtures.ClaudeResult("局二改用 Claude。"), CliFixtures.Exit());
+        _codex.Enqueue(CliFixtures.CodexResult("结束重进后回到 Codex。"), new CliProcessEvent(StdoutLine: """{"type":"turn.completed"}"""), CliFixtures.Exit());
+        // 4. 再次触发 Codex -> Claude，然后重开本局，应重新走首选 Codex
+        _codex.Enqueue(CodexError("usage limit"), CliFixtures.Exit(1));
+        _claude.Enqueue(CliFixtures.ClaudeResult("局三改用 Claude。"), CliFixtures.Exit());
+        _codex.Enqueue(CliFixtures.CodexResult("重开本局后回到 Codex。"), new CliProcessEvent(StdoutLine: """{"type":"turn.completed"}"""), CliFixtures.Exit());
+
+        var pkgA = SyntheticPackage.Create();
+        var pkgB = pkgA with { PackageId = "pkg-other-req0803", Title = "另一本剧本" };
+        using var host = await NewHostAsync("codex/gpt-6.2-sol", ModelProvider.CodexNative);
+
+        // 局一：触发切换
+        await SendAsync(host, "第一句");
+        Assert.Contains(host.Messages, m => m.Text.Contains("局一改用 Claude。", StringComparison.Ordinal));
+
+        // 换剧本（BindConversationSession）
+        await host.LoadPackageAsync(pkgB);
+        await SendAsync(host, "换本第一句");
+        Assert.Contains(host.Messages, m => m.Text.Contains("换本后回到 Codex。", StringComparison.Ordinal));
+
+        // 再次触发切换后结束本局（EndSessionAsync）
+        await SendAsync(host, "再次撞额度");
+        Assert.Contains(host.Messages, m => m.Text.Contains("局二改用 Claude。", StringComparison.Ordinal));
+        await host.EndSessionAsync();
+        await host.LoadPackageAsync(pkgB);
+        await SendAsync(host, "结束后新局");
+        Assert.Contains(host.Messages, m => m.Text.Contains("结束重进后回到 Codex。", StringComparison.Ordinal));
+
+        // 再次触发切换后重开本局（RestartPackageAsync）
+        await SendAsync(host, "重开前撞额度");
+        Assert.Contains(host.Messages, m => m.Text.Contains("局三改用 Claude。", StringComparison.Ordinal));
+        await host.RestartPackageAsync(pkgB);
+        await SendAsync(host, "重开后新局");
+        Assert.Contains(host.Messages, m => m.Text.Contains("重开本局后回到 Codex。", StringComparison.Ordinal));
+
+        Assert.Equal(6, _codex.Requests.Count);
+        Assert.Equal(3, _claude.Requests.Count);
     }
 
     private sealed class SilentTts : ITtsService
