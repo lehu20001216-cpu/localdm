@@ -1,0 +1,20 @@
+{
+  "requirement": "REQ-0802",
+  "claims": [
+    {
+      "statement": "新增 LocalDm.Core.Tablet.ReadingRounds.At 从流程环节标题数出到当前环节为止经历了第几次读本（phaseId 为空或不存在时返回 0）；在 TabletSpikeState.GetReadingProgress(string roleId, int readingRound) 中按当前读本轮次对应的停读点计算 StopPage（超出停读点段数时按最后一段/总页数算，没有停读点的角色本读到最后一页才算读完）；并在 PcShellCommandRouter 组装座位读本进度时按当前环节调用 ReadingRounds.At 传入轮次。修前 REQ0802 验收用例失败，修后 Req0802ReadingRoundTests、新增单元测试及 LocalDm.Acceptance.Tests/LocalDm.Tests 编译均通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "src/LocalDm.Core/Tablet/ReadingRounds.cs",
+        "src/LocalDm.Tablet/TabletSpikeState.cs",
+        "src/LocalDm.App/PcUi/PcShellCommandRouter.cs",
+        "tests/LocalDm.Core.Tests/Req0802ReadingRoundUnitTests.cs"
+      ],
+      "command": "dotnet test tests/acceptance/dotnet --filter \"FullyQualifiedName~REQ0802\"",
+      "expect_exit": 0,
+      "commit": "5eab99b32ef2fe6189aa19c93bae4cdc382b74af",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}
