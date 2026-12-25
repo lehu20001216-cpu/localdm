@@ -937,7 +937,7 @@ public static class TabletPackagePreparer
     private static string DisplayName(string frontPath)
     {
         // 只用名字主干：「调查1」和「随身物品1」不能都显示成「1」。
-        var (stem, _) = TabletAssetBuilder.ParseCardFile(frontPath);
+        var (stem, _) = CardFileName.Parse(frontPath);
         return stem;
     }
 

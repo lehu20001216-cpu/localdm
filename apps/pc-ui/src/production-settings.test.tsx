@@ -874,6 +874,20 @@ describe('生产设置页即时生效与二维码展示', () => {
     expect(screen.getByRole('heading', { name: '一处 要处理' })).toBeTruthy()
   })
 
+  it('电脑端没接实时检查时，读 PDF 那一行用体检自己的结果', async () => {
+    const ok = { status: 'ok' as const, errorCode: 'OK', summary: '正常', detail: 'ok', elapsedMs: 10 }
+    const checked = createSnapshot({ mineruAvailable: true, diagnostics: { checking: false, checkedAt: '12:00:00', ocr: ok, mineru: { ...ok, summary: '组件能用' }, voices: ok, dictation: ok, models: ok } })
+    const unverified = vi.fn(async () => ({ status: 'unverified' as const, available: null, verified: false, source: 'unverified' as const, supported: false, summary: '未验证' }))
+    const page = (state: PcShellSnapshot) => <TooltipProvider><ProductionSettings state={state} run={vi.fn(async () => true)} checkMineruReadiness={unverified} /></TooltipProvider>
+    // 第一次检查时体检结果还没到，后到的也不能被盖住
+    const { rerender } = render(page(createSnapshot({ mineruAvailable: true })))
+    fireEvent.click(screen.getByRole('button', { name: '诊断' }))
+    await act(async () => { fireEvent.click(screen.getByTestId('diagnostics-rerun')) })
+    expect(unverified).toHaveBeenCalled()
+    rerender(page(checked))
+    expect(screen.getByRole('heading', { name: '都正常' })).toBeTruthy()
+  })
+
   it('在平板设置页展示管理员接管码与 Windows 防火墙状态并派发全部 tablet.edit 操作', () => {
     const sent: PcActionRequest[] = []
     const run = vi.fn(async (req: PcActionRequest) => {

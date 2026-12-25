@@ -139,7 +139,7 @@ public sealed partial class ScriptImportService
 
         var cards = group.Files.Select(path =>
         {
-            var (stem, side) = TabletAssetBuilder.ParseCardFile(path);
+            var (stem, side) = CardFileName.Parse(path);
             var numbers = CardNumbers().Match(stem);
             return (Path: path, Round: stem[..numbers.Index].Trim(), First: int.TryParse(numbers.Groups["first"].Value, out var first) ? first : 0, Side: side);
         }).ToArray();
