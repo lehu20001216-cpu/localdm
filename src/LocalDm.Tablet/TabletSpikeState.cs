@@ -2178,7 +2178,11 @@ public sealed class TabletSpikeState
     }
 
     /// <summary>这个角色真正翻开了几页、电脑推进到的停读点在第几页、整本几页；没有角色本时全是 0。</summary>
-    public (int OpenedPages, int StopPage, int TotalPages) GetReadingProgress(string roleId)
+    public (int OpenedPages, int StopPage, int TotalPages) GetReadingProgress(string roleId) =>
+        GetReadingProgress(roleId, 0);
+
+    /// <summary>按指定读本轮次计算这个角色真正翻开了几页、对应停读点在第几页、整本几页；没有角色本时全是 0。</summary>
+    public (int OpenedPages, int StopPage, int TotalPages) GetReadingProgress(string roleId, int readingRound)
     {
         lock (_claimGate)
         {
@@ -2191,9 +2195,10 @@ public sealed class TabletSpikeState
 
             var total = book.SourcePageAssetIds.Count;
             var stages = activeContent.ReadingStagesFor(roleId);
+            var effectiveRound = Math.Max(readingRound, GetAllowedReadingStageIndexLocked(roleId));
             var stop = stages.Count == 0
                 ? total
-                : Math.Min(total, stages[Math.Clamp(GetAllowedReadingStageIndexLocked(roleId), 1, stages.Count) - 1].EndPage);
+                : Math.Min(total, stages[Math.Clamp(effectiveRound, 1, stages.Count) - 1].EndPage);
             var opened = _sessions.Values.FirstOrDefault(s => s.RoleId == roleId)?.OpenedPages ?? 0;
             return (Math.Min(opened, total), stop, total);
         }
