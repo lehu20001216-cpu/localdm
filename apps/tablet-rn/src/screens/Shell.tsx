@@ -582,20 +582,24 @@ function ShellBody({ adminNotice = false }: { adminNotice?: boolean }) {
     app.catalog.roles.findIndex((r) => r.roleId === app.myRoleId) + 1,
   );
 
-  // 阅读页把持续状态放在页点两侧，不压书页，也不浮在跳页、设置、座位或导出弹层之上。
+  // 第三版阅读页与线索页把朗读状态胶囊放在顶栏中段空白区，不压书页、翻页热区、线索卡和底栏麦克风。
+  const isV3TopHostPill = readingFrame || cardsFrame;
+  const v3TopHostPad = isPortrait
+    ? { paddingLeft: 184, paddingRight: 16, alignItems: 'flex-start' as const }
+    : { paddingLeft: 120, paddingRight: 240, alignItems: 'center' as const };
   const activityStrip = showHostPill ? (
       <View
         style={[
           styles.topCenter,
-          readingFrame
-            ? { bottom: 56 + Math.max(0, insets.bottom - 12) }
+          isV3TopHostPill
+            ? { top: insets.top > 0 ? insets.top + 8 : 10 }
             : chatStatusAtEdge
             ? { top: topPad, alignItems: 'flex-end', right: sidePad + trWidth + SPACE[3] }
             : { top: topPad + (activeSection === 'manual' || winW < 960 ? 54 : 0) },
         ]}
         pointerEvents="box-none"
       >
-        <View pointerEvents="box-none" style={[styles.topCenterStack, readingFrame && { width: '100%', paddingHorizontal: 16, alignItems: 'flex-end' }]}>
+        <View pointerEvents="box-none" style={[styles.topCenterStack, isV3TopHostPill && [{ width: '100%' }, v3TopHostPad]]}>
           {showHostPill ? (
             <GlassSurface borderRadius={18} style={styles.hostPill}>
               <View style={styles.hostInner}>

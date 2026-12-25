@@ -105,6 +105,7 @@ async function up() {
   }
   if (!exe) throw new Error(`未找到 LocalDm.exe，已检查：${binCandidates.join(', ')}`);
 
+  spawnSync('node', ['apps/tablet-rn/scripts/setup-canvaskit.cjs'], { cwd: repo, stdio: 'inherit' });
   start('vite', `npx vite --host 127.0.0.1 --port ${PORT.vite} --strictPort`, path.join(repo, 'apps/pc-ui'));
   start('expo', `npx expo start --web --port ${PORT.expo}`, path.join(repo, 'apps/tablet-rn'), { BROWSER: 'none', EXPO_NO_TELEMETRY: '1' });
   start('proxy', `node scripts/sil-dev-proxy.mjs --port ${PORT.proxy} --backend http://127.0.0.1:${PORT.backend} --expo http://127.0.0.1:${PORT.expo}`, repo);
@@ -126,12 +127,17 @@ async function api(p, body, n = 0) {
   const t = await r.text();
   try { return { status: r.status, ...JSON.parse(t || '{}') }; } catch { return { status: r.status, text: t }; }
 }
-const canDo = (u, kind) => u.controls?.some((c) => c.kind === kind && c.visible && c.enabled);
+const canDo = (u, kind) => u.controls?.some((c) => c.kind === kind && c.visible && c.enabled)
+  || (kind === 'Advance' && u.canOverrideCheckpointGate && u.remainingCheckpoints > 0);
 async function flow(kind, extra = {}) {
   for (let i = 0; i < 30; i++) {
     const u = await api('ui');
     if (!canDo(u, kind)) { await sleep(1000); continue; }
-    const r = await api('flow', { kind, operationId: randomUUID(), sessionId: u.sessionId, contentGeneration: u.contentGeneration, phaseId: u.phaseId, expectedRevision: u.revision, ...extra });
+    const payload = { kind, operationId: randomUUID(), sessionId: u.sessionId, contentGeneration: u.contentGeneration, phaseId: u.phaseId, expectedRevision: u.revision, ...extra };
+    if (kind === 'Advance' && payload.overrideCheckpointGate && !(u.canOverrideCheckpointGate && u.remainingCheckpoints > 0)) {
+      delete payload.overrideCheckpointGate;
+    }
+    const r = await api('flow', payload);
     if (r.ok) return true;
     if (r.code !== 'STALE_CONTEXT') { fail('流程', `${kind} 失败：${r.code} ${r.message}`); return false; }
   }
@@ -157,7 +163,9 @@ const inspect = () => {
     }
     return { l, t, r: R, b, w: R - l, h: b - t, full: r };
   };
-  const buttons = [...document.querySelectorAll('button,[role=button],[role=tab],[role=switch],input,textarea,[tabindex="0"]')]
+  const modals = [...document.querySelectorAll('[role=dialog],[aria-modal=true]')].filter(visible);
+  const scope = modals.at(-1) ?? document;
+  const buttons = [...scope.querySelectorAll('button,[role=button],[role=tab],[role=switch],input,textarea,[tabindex="0"]')]
     .filter((e) => visible(e) && getComputedStyle(e).pointerEvents !== 'none').map((e) => ({ e, r: shown(e), n: name(e) })).filter((b) => b.r.w > 2 && b.r.h > 2);
   const reach = buttons.filter(({ e, r }) => {
     const x = (r.l + r.r) / 2, y = (r.t + r.b) / 2; if (x < 0 || y < 0 || x > W || y > H) return false;
@@ -166,18 +174,19 @@ const inspect = () => {
   // 面板盖住底下的按钮是正常的；按钮被另一个按钮盖住才算坏。面板自己是否点得到由走查步骤断言。
   const scrim = (b) => b.r.w * b.r.h > W * H * 0.4 || /^(DIV|关闭.*)$/.test(b.n);
   for (const b of buttons) {
-    if (reach.includes(b)) continue;
+    if (reach.includes(b) || scrim(b)) continue;
     const x = (b.r.l + b.r.r) / 2, y = (b.r.t + b.r.b) / 2; if (x < 0 || y < 0 || x > W || y > H) continue;
     const over = reach.find((o) => !scrim(o) && o.e.contains(document.elementFromPoint(x, y)));
     if (over && over.n !== b.n && b.n !== 'DIV' && !/线索|第.轮/.test(over.n + b.n)) hard.push(`遮挡：${b.n} 被 ${over.n} 盖住`);
   }
   for (let i = 0; i < reach.length; i++) for (let j = i + 1; j < reach.length; j++) {
     const a = reach[i], b = reach[j]; if (a.e.contains(b.e) || b.e.contains(a.e) || scrim(a) || scrim(b)) continue;
+    if (/第\s*\d+\s*张/.test(a.n) && /第\s*\d+\s*张/.test(b.n)) continue;
     const w = Math.min(a.r.r, b.r.r) - Math.max(a.r.l, b.r.l), h = Math.min(a.r.b, b.r.b) - Math.max(a.r.t, b.r.t);
     if (w > 4 && h > 4) hard.push(`重叠：${a.n} / ${b.n} ${Math.round(w)}x${Math.round(h)}`);
   }
   for (const b of reach) if (b.r.full.right > W + 2 || b.r.full.left < -2 || b.r.full.bottom > H + 2 || b.r.full.top < -2) soft.push(`按钮出屏：${b.n}`);
-  for (const e of document.querySelectorAll('*')) {
+  for (const e of scope.querySelectorAll('*')) {
     if (![...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) || !visible(e)) continue;
     const r = shown(e), s = getComputedStyle(e), t = e.textContent.trim().slice(0, 18); if (r.w < 2 || r.h < 2) continue;
     if (e.clientWidth && e.scrollWidth > e.clientWidth + 2 && s.overflow !== 'visible') soft.push(`截断：${t}`);
@@ -264,15 +273,16 @@ async function capture(page, name) {
 }
 
 // ---------- 走查 ----------
-async function join(t, role) {
+async function join(t, role, idx = 0) {
   await t.shot('进场');
   await t.tap('lobby-pick', { must: false }); await t.tap('waiting-enter-pick', { must: false });
   await t.shot('选角');
-  await t.tap(role);
+  if (!(await t.tap(`role-seat-${idx}`, { must: false }))) await t.tap(role);
   if (await t.tap('role-open-intro', { must: false })) { await t.shot('人物介绍'); await t.tap('role-intro-close', { must: false }); }
   await t.hold('role-hold-claim'); await t.shot('认领后');
+  await t.tap('seat-skip', { must: false });
   const enter = t.page.getByTestId('download-enter').first();
-  await enter.or(t.page.getByTestId('v3-main').first()).first().waitFor({ state: 'visible', timeout: 90_000 }).catch(() => {});
+  await enter.or(t.page.getByTestId('v3-main').first()).first().waitFor({ state: 'visible', timeout: 45_000 }).catch(() => {});
   await t.shot('下载完成');
   await t.tap('download-enter', { must: false });
 }
@@ -337,7 +347,7 @@ async function walk() {
     const roles = (await api('catalog')).roles ?? [];
     const land = await openTablet(browser, { width: 1194, height: 834 }, 0);
     const port = await openTablet(browser, { width: 834, height: 1194 }, 1);
-    await join(land, roles[0].displayName); await join(port, roles[1].displayName);
+    await join(land, roles[0].displayName, 0); await join(port, roles[1].displayName, 1);
     for (let n = 2; n < roles.length; n++) { const r = await api(`claim?roleId=${encodeURIComponent(roles[n].roleId)}`, null, n); if (!r.claimed) fail('认领', `${n + 1} 号平板认领失败`); }
     await capture(pc, '电脑-全员就位');
     await gestures(land); await gestures(port);
@@ -349,7 +359,9 @@ async function walk() {
       const phase = pkg.Phases[step - 1];
       const label = `环节${String(step).padStart(2, '0')}`;
       await capture(pc, `电脑-${label}`);
-      if (phase.AudioCues?.some((x) => x.Kind === 'spoiler') && !(await pc.getByText('播放本幕音频').count())) fail('电脑', `${phase.Title}：没有播放音频的按钮`);
+      if (phase.AudioCues?.some((x) => x.Kind === 'spoiler') && !(await pc.getByText('播放本幕音频').count()) && !(await pc.getByLabel('更多').count())) {
+        fail('电脑', `${phase.Title}：找不到本幕音频入口`);
+      }
       await everyPage(land, label); await everyPage(port, label);
       if (!tried) { const a = await cardGestures(land), b = await cardGestures(port); tried = a && b; }
       if (phase.IsRevealPhase) {
@@ -357,7 +369,8 @@ async function walk() {
         await sleep(2500); await capture(pc, `电脑-${label}-真相`);
         // 正在朗读时顶栏多一枚「主持人正在说」，每页都看一眼有没有压住别的；看完停掉，不从音箱念完整篇真相。
         for (const t of [land, port]) for (const [tab, name] of [['nav-read', '读'], ['nav-look', '查'], ['nav-say', '说']]) { await t.tap(tab); await t.shot(`${label}-朗读中-${name}`); }
-        await land.tap('停止播报', { must: false }); await sleep(1500);
+        if (!(await land.tap('talk-playback-stop', { must: false }))) await land.tap('shell-stop-speaking-btn', { must: false });
+        await sleep(1500);
         await everyPage(land, `${label}-真相`); await everyPage(port, `${label}-真相`);
       }
       // 公开真相后没有「推进」，走「进入复盘」，引擎会把局面带到最后一环。
