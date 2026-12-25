@@ -298,6 +298,33 @@ public sealed class PcRebuildLibraryPreviewTests
             Assert.Null(PcAudioResource.ReadLibraryTrack([row], tempRoot, PcAudioResource.BuildLibraryTrackUrl(package.PackageId, package.Identity, 2)));
             Assert.Null(PcAudioResource.ReadLibraryTrack([row], tempRoot, "/audio/library/other/id/1"));
             Assert.Null(PcAudioResource.ReadLibraryTrack([row], tempRoot, "/audio/library/../etc/1"));
+
+            // 歌单截图没认出来时，按流程里要放的歌列，照样能试听；剧透音频不列
+            var noList = package with
+            {
+                Phases =
+                [
+                    package.Phases[0] with
+                    {
+                        AudioCues =
+                        [
+                            new PhaseAudioCue("c1", "spoiler", "bgm/ending.mp3"),
+                            new PhaseAudioCue("c2", "bgm", "bgm/作曲 - 夜曲.mp3"),
+                            new PhaseAudioCue("c3", "bgm", "bgm/作曲 - 夜曲.mp3"),
+                        ],
+                    },
+                ],
+                ImportInventory = package.ImportInventory! with
+                {
+                    Bgm = new BgmManifest(),
+                    Entries = [package.ImportInventory.Entries[0] with { RelativePath = "bgm/作曲 - 夜曲.mp3" }],
+                },
+            };
+            var noListRow = row with { Package = noList };
+            var song = Assert.Single(LibraryPreviewProjection.Create(noListRow).BgmSummary!.Tracks);
+            Assert.Equal(("夜曲", "作曲"), (song.Title, song.Artist));
+            Assert.Equal([noList.Phases[0].Title], song.UsedInPhases);
+            Assert.Equal(mp3Bytes, PcAudioResource.ReadLibraryTrack([noListRow], tempRoot, song.PreviewAudioUrl!)!.Bytes);
         }
         finally
         {
