@@ -3261,13 +3261,14 @@ requirements:
     then: 公屏和语音都没有这些内部文字，也不漏掉正文；换行标签变成换行；正常的英文词、比较符号和选项字母一个不少
     allowed_paths:
       - src/LocalDm.Core/Hosting/**
+      - src/LocalDm.App/ViewModels/HostViewModel.cs
       - tests/LocalDm.Tests/**
       - tests/LocalDm.Core.Tests/**
     verify: auto
     tests:
       - runner: dotnet
         target: FullyQualifiedName~REQ0801
-    status: 未完成
+    status: 已证实修复
   - id: REQ-0802
     quote: 专门用来继续打磨dm的UI细节完善和功能打磨（打磨清单 #8，第二次读本时电脑误报「读到停读点」）
     signed: true
@@ -3284,7 +3285,7 @@ requirements:
     tests:
       - runner: dotnet
         target: FullyQualifiedName~REQ0802
-    status: 未完成
+    status: 已证实修复
   - id: REQ-0803
     quote: 专门用来继续打磨dm的UI细节完善和功能打磨（打磨清单 #7，额度用完一局就卡住）
     signed: true
@@ -3301,4 +3302,4 @@ requirements:
     tests:
       - runner: dotnet
         target: FullyQualifiedName~REQ0803
-    status: 未完成
+    status: 已证实修复
