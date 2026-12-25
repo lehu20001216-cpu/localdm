@@ -28,6 +28,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private readonly HostDirector _director;
     private readonly Func<ToolSettings> _settingsProvider;
     private readonly HostIntentRouter _router;
+    private (string BaseModelId, string? BaseProvider, string FallbackModelId, string FallbackProvider)? _quotaFallback;
 
     /// <summary>
     /// 本局的 DM 对话记忆：发给模型的历史、备忘与真实 token 用量。
@@ -2280,7 +2281,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         AppendPlayer(text, playerBlocks);
         _proactiveDirector?.RecordHumanTurn(DateTimeOffset.UtcNow);
 
-        var settings = selectedSettings ?? _settingsProvider();
+        var settings = ResolveEffectiveSettings(selectedSettings ?? _settingsProvider());
         if (string.IsNullOrWhiteSpace(settings.ModelId))
         {
             AppendHost("还没有选择主持模型。请先到设置页读取模型列表。", fromModel: false);
@@ -2638,7 +2639,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             var selection = PhaseHintSelector.SelectForConversation(
                 package, currentPhase, progressMap, topicLabel, playerMemoryText, _conversation);
 
-            var settings = selectedSettings ?? _settingsProvider();
+            var settings = ResolveEffectiveSettings(selectedSettings ?? _settingsProvider());
             if (string.IsNullOrWhiteSpace(settings.ModelId))
             {
                 AppendHost("还没有选择主持模型。请先到设置页读取模型列表。", fromModel: false);
@@ -4796,7 +4797,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var settings = _settingsProvider();
+        var settings = ResolveEffectiveSettings(_settingsProvider());
         if (string.IsNullOrWhiteSpace(settings.ModelId))
         {
             AppendHost("还没有选择主持模型；流程操作仍然可用。", fromModel: false);
@@ -5075,6 +5076,32 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         return dropped;
     }
 
+    private ToolSettings ResolveEffectiveSettings(ToolSettings settings) =>
+        _quotaFallback is { } fb
+        && string.Equals(fb.BaseModelId, settings.ModelId, StringComparison.Ordinal)
+        && string.Equals(fb.BaseProvider, settings.ModelProvider, StringComparison.Ordinal)
+            ? settings with { ModelId = fb.FallbackModelId, ModelProvider = fb.FallbackProvider }
+            : settings;
+
+    private static bool IsQuotaExceededReason(string? reason) =>
+        reason is not null && reason.Contains("额度", StringComparison.Ordinal);
+
+    private static bool TryGetQuotaFallback(
+        ToolSettings settings,
+        out (string ModelId, string Provider, string FromLabel, string ToLabel) fallback)
+    {
+        if (ModelCatalog.TryResolveSelection(settings.ModelId, settings.ModelProvider, out var current))
+        {
+            fallback = current == ModelProvider.CodexNative
+                ? (ModelCatalog.ClaudeModels[0], nameof(ModelProvider.ClaudeNative), "Codex", "Claude")
+                : (ModelCatalog.CodexModels[0], nameof(ModelProvider.CodexNative), "Claude", "Codex");
+            return true;
+        }
+
+        fallback = default;
+        return false;
+    }
+
     /// <summary>
     /// 一轮完整的「生成 → 朗读」。生成与朗读各自就地报状态；
     /// 任一步被停止或失败，都只在这条消息上留痕，不影响已经提交的游戏状态。
@@ -5087,8 +5114,16 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         int token, ToolSettings? selectedSettings = null, string? reasoningEffort = null,
         Func<Task>? onReplyPersisted = null, long asrEnd = 0)
     {
-        var settings = selectedSettings ?? _settingsProvider();
-        if (settings.Experience is { } pack && messages.Count > 0 && messages[0].Role == "system")
+        var activeSettings = ResolveEffectiveSettings(selectedSettings ?? _settingsProvider());
+        var activeEffort = reasoningEffort;
+        var triedFallback = _quotaFallback is { } activeFb
+            && string.Equals(activeFb.FallbackModelId, activeSettings.ModelId, StringComparison.Ordinal)
+            && string.Equals(activeFb.FallbackProvider, activeSettings.ModelProvider, StringComparison.Ordinal);
+        string? pendingSwitchNotice = null;
+        (string BaseModelId, string? BaseProvider, string FallbackModelId, string FallbackProvider)? pendingQuotaFallback = null;
+        (string FromLabel, string ToLabel)? fallbackLabels = null;
+        var hasVisibleOutput = false;
+        if (activeSettings.Experience is { } pack && messages.Count > 0 && messages[0].Role == "system")
         {
             var first = messages[0] with { Content = messages[0].Content + "\n" + pack.Personas.Guidance() };
             messages = [first, .. messages.Skip(1)];
@@ -5103,7 +5138,18 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         var uiDispatcher = System.Windows.Application.Current?.Dispatcher;
         try
         {
-            var voiceId = EffectiveVoice(settings);
+            var voiceId = EffectiveVoice(activeSettings);
+            void AnnounceSwitchIfPending()
+            {
+                if (pendingSwitchNotice is not { } notice)
+                {
+                    return;
+                }
+
+                pendingSwitchNotice = null;
+                AppendEvent(notice);
+            }
+
             void OnAccumulated(string rawSoFar)
             {
                 if (token != _generation)
@@ -5117,6 +5163,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     return;
                 }
 
+                hasVisibleOutput = true;
+
                 void Apply()
                 {
                     if (token != _generation)
@@ -5124,18 +5172,20 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                         return;
                     }
 
+                    AnnounceSwitchIfPending();
+
                     if (streamingMessage is null)
                     {
                         streamingMessage = new ChatMessage(ChatAuthor.Host, preview) { IsModelReply = true };
                         streamingMessage.SetSpeech(
-                            settings.AutoRead ? ChatSpeechState.Speaking : ChatSpeechState.Ready,
-                            settings.AutoRead ? "正在生成并朗读…" : "正在生成…");
+                            activeSettings.AutoRead ? ChatSpeechState.Speaking : ChatSpeechState.Ready,
+                            activeSettings.AutoRead ? "正在生成并朗读…" : "正在生成…");
                         RecordMessagePhaseTitle(streamingMessage);
                         Messages.Add(streamingMessage);
                         OnPropertyChanged(nameof(HasConversation));
                         OnPropertyChanged(nameof(ShowSuggestions));
-                        SetSpeakingMessage(settings.AutoRead ? streamingMessage : null);
-                        if (settings.AutoRead)
+                        SetSpeakingMessage(activeSettings.AutoRead ? streamingMessage : null);
+                        if (activeSettings.AutoRead)
                         {
                             IsSpeaking = true;
                             SpeechState = SpeechState.Speaking;
@@ -5171,6 +5221,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 {
                     return;
                 }
+                hasVisibleOutput = true;
                 DispatchToUi(() =>
                 {
                     if (token == _generation)
@@ -5272,6 +5323,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                             HasCardGrant = HasCardGrant,
                         });
 
+                AnnounceSwitchIfPending();
+
                 ChatMessage message;
                 if (streamingMessage is not null)
                 {
@@ -5282,13 +5335,13 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                         () => !IsBusy && streamingMessage.CanReplay,
                         allowReentry: true);
                     RefreshTabletHostActionsSnapshot();
-                    PublishPublicMessage(streamingMessage, settings.ModelId);
+                    PublishPublicMessage(streamingMessage, activeSettings.ModelId);
                     MessageAppended?.Invoke(this, streamingMessage);
                     message = streamingMessage;
                 }
                 else
                 {
-                    message = AppendHost(reply, blocks: blocks, turnModelId: settings.ModelId);
+                    message = AppendHost(reply, blocks: blocks, turnModelId: activeSettings.ModelId);
                 }
 
                 committed = message;
@@ -5315,15 +5368,40 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 if (IsSpeaking) IsGenerating = false;
             }
 
-            var streamResult = await _director.StreamGenerateAndSpeakAsync(
-                settings.ModelId!,
-                messages,
-                settings.AutoRead,
-                voiceId,
-                OnAccumulated,
-                CancellationToken.None, modelProvider: settings.ModelProvider, reasoningEffort: reasoningEffort,
-                onSentencePlaybackStarted: OnSentencePlaybackStarted,
-                onTextCompleted: CommitReplyAsync, asrEnd: asrEnd);
+            HostDirector.HostStreamResult streamResult;
+            while (true)
+            {
+                streamResult = await _director.StreamGenerateAndSpeakAsync(
+                    activeSettings.ModelId!,
+                    messages,
+                    activeSettings.AutoRead,
+                    voiceId,
+                    OnAccumulated,
+                    CancellationToken.None, modelProvider: activeSettings.ModelProvider, reasoningEffort: activeEffort,
+                    onSentencePlaybackStarted: OnSentencePlaybackStarted,
+                    onTextCompleted: CommitReplyAsync, asrEnd: asrEnd);
+
+                if (token != _generation || streamResult.Late || streamResult.FullText is not null)
+                {
+                    break;
+                }
+
+                if (!triedFallback
+                    && !hasVisibleOutput
+                    && IsQuotaExceededReason(streamResult.PublicReason)
+                    && TryGetQuotaFallback(activeSettings, out var fallback))
+                {
+                    triedFallback = true;
+                    pendingQuotaFallback = (activeSettings.ModelId!, activeSettings.ModelProvider, fallback.ModelId, fallback.Provider);
+                    fallbackLabels = (fallback.FromLabel, fallback.ToLabel);
+                    pendingSwitchNotice = $"{fallback.FromLabel} 额度已用完，已自动切换为 {fallback.ToLabel} 继续主持。";
+                    activeSettings = activeSettings with { ModelId = fallback.ModelId, ModelProvider = fallback.Provider };
+                    activeEffort = null;
+                    continue;
+                }
+
+                break;
+            }
 
             // 已经被停止：晚到的回复不上屏，也不朗读，移除未提交的流式气泡。
             if (token != _generation || streamResult.Late)
@@ -5343,7 +5421,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     EmitPublicStream(streamingMessage.Id, string.Empty, done: true);
                     Messages.Remove(streamingMessage);
                 }
-                var reason = streamResult.PublicReason;
+                var reason = fallbackLabels is { } pair && IsQuotaExceededReason(streamResult.PublicReason)
+                    ? $"{pair.FromLabel} 与 {pair.ToLabel} 额度均已用完，已暂停回复，请等待额度恢复后再试。"
+                    : streamResult.PublicReason;
                 LocalDm.Core.Diagnostics.RunLog.Write("Host", "模型没有给出可用内容：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(reason ?? "（没有原因）"));
                 SpeechState = SpeechState.Error;
                 AppendHostError(reason ?? "模型这次没有给出可用内容，请检查本机模型服务。");
@@ -5351,8 +5431,13 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 return;
             }
 
+            if (pendingQuotaFallback is { } committedFallback)
+            {
+                _quotaFallback = committedFallback;
+            }
+
             if (committed is null) return;
-            if (!settings.AutoRead)
+            if (!activeSettings.AutoRead)
             {
                 committed.SetSpeech(ChatSpeechState.Ready, "自动朗读已关闭，可点重播。");
                 SpeechState = SpeechState.Idle;
