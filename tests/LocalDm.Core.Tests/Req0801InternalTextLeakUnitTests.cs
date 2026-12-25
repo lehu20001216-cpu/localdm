@@ -51,13 +51,56 @@ public sealed class Req0801InternalTextLeakUnitTests
     [InlineData("第一段讲完了。\n\n第二段：先看 A 面，再看 B 面。")]
     [InlineData("时间上 3 < 5，所以先看第三张。")]
     [InlineData("时间上 3<5，所以先看第三张。")]
+    [InlineData("OK")]
+    [InlineData("OK!")]
+    [InlineData("Spring Thaw")]
+    [InlineData("A")]
+    [InlineData("A, B, C, D 四个选项请大家选一个。")]
+    [InlineData("A, B 两面都要看。")]
+    [InlineData("Spring Thaw, 放完我们继续。")]
+    [InlineData("Spring Thaw. 放完我们继续。")]
+    [InlineData("A B C D 四个选项请看。")]
+    [InlineData("时间上 A<B，所以先看 A。")]
+    [InlineData("如果 A<B 且 C>D，那么选第一张。后面还有话。")]
+    [InlineData("请看 <A> 和 <B> 两张卡。")]
     public async Task Preserves_normal_english_words_letters_and_comparisons(string reply)
     {
         foreach (var chunk in new[] { 1, 7, 1000 })
         {
-            var (shown, _, _) = await RunStreamAsync(reply, chunk);
+            var (shown, spoken, _) = await RunStreamAsync(reply, chunk);
             Assert.Equal(reply, shown);
+            Assert.Equal(
+                string.Concat(reply.Where(c => !char.IsWhiteSpace(c))),
+                string.Concat(spoken.Where(c => !char.IsWhiteSpace(c))));
         }
+
+        Assert.Equal(reply, StreamingSentenceSplitter.StripControlTags(reply));
+        var streamed = SplitAll(reply.Select(ch => ch.ToString()).ToArray());
+        Assert.Equal(
+            string.Concat(reply.Where(c => !char.IsWhiteSpace(c))),
+            string.Concat(string.Concat(streamed).Where(c => !char.IsWhiteSpace(c))));
+    }
+
+    [Theory]
+    [InlineData("Respond briefly. 「你好」", "「你好」")]
+    [InlineData("Respond briefly. 1. 先看线索", "1. 先看线索")]
+    public async Task Exits_english_preamble_on_chinese_quotes_and_digits(string reply, string expected)
+    {
+        foreach (var chunk in new[] { 1, 3, 7, 1000 })
+        {
+            var (shown, spoken, previews) = await RunStreamAsync(reply, chunk);
+            Assert.Equal(expected, shown);
+            Assert.Equal(
+                string.Concat(expected.Where(c => !char.IsWhiteSpace(c))),
+                string.Concat(spoken.Where(c => !char.IsWhiteSpace(c))));
+            Assert.All(previews, p => Assert.DoesNotContain("Respond", p, StringComparison.OrdinalIgnoreCase));
+        }
+
+        Assert.Equal(expected, StreamingSentenceSplitter.StripControlTags(reply));
+        var streamed = SplitAll(reply.Select(ch => ch.ToString()).ToArray());
+        Assert.Equal(
+            string.Concat(expected.Where(c => !char.IsWhiteSpace(c))),
+            string.Concat(string.Concat(streamed).Where(c => !char.IsWhiteSpace(c))));
     }
 
     [Theory]

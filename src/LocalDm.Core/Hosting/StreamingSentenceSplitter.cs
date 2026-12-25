@@ -66,7 +66,7 @@ public sealed class StreamingSentenceSplitter
     public IReadOnlyList<StreamingSentence> FlushSentences()
     {
         // 流已结束，未达熔断上限的未闭合标签不参与朗读。
-        _filter.Flush();
+        _filter.Flush(flushUnclosedXml: true);
         return Drain(flushAll: true);
     }
 
@@ -85,6 +85,7 @@ public sealed class StreamingSentenceSplitter
             filter.Feed(ch);
         }
 
+        filter.Flush(flushUnclosedXml: false);
         return visible.ToString();
     }
 
@@ -151,6 +152,25 @@ public sealed class StreamingSentenceSplitter
     {
         private const int MaxXmlTagChars = 64;
 
+        private static readonly string[] InternalXmlTags =
+        [
+            "thinking_mode",
+            "thinking",
+            "think",
+            "thought",
+            "analysis",
+            "reasoning",
+            "internal",
+            "system",
+        ];
+
+        private static readonly HashSet<string> PreambleStarterWords = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "speaker", "respond", "reply", "thinking", "thought", "analysis", "reasoning",
+            "user", "player", "assistant", "system", "prompt", "instruction", "context",
+            "note", "plan", "draft", "task", "goal", "step", "remind", "address", "wait",
+        };
+
         private enum PreambleState
         {
             Start,
@@ -165,8 +185,10 @@ public sealed class StreamingSentenceSplitter
         private bool _inControlTag;
         private string? _xmlBlockTagName;
         private PreambleState _preambleState = PreambleState.Start;
-        private int _asciiWordCount;
-        private bool _inAsciiWord;
+        private int _multiLetterWordCount;
+        private int _currentWordLen;
+        private bool _firstWordDone;
+        private bool _firstWordIsPreambleStarter;
         private bool _inQuote;
         private bool _afterBoundary;
 
@@ -226,14 +248,23 @@ public sealed class StreamingSentenceSplitter
             FeedAfterTags(ch);
         }
 
-        public void Flush()
+        public void Flush(bool flushUnclosedXml)
         {
             _controlTagBuffer.Clear();
             _inControlTag = false;
-            _xmlTagBuffer.Clear();
+
+            if (flushUnclosedXml && _xmlBlockTagName is null && _xmlTagBuffer.Length > 0)
+            {
+                FlushXmlTagBufferAsText();
+            }
+            else
+            {
+                _xmlTagBuffer.Clear();
+            }
+
             _xmlBlockTagName = null;
 
-            if (_preambleState == PreambleState.BufferingAscii && _preambleBuffer.Length > 0)
+            if (_preambleState == PreambleState.BufferingAscii && _preambleBuffer.Length > 0 && !_firstWordIsPreambleStarter)
             {
                 for (var i = 0; i < _preambleBuffer.Length; i++)
                 {
@@ -287,9 +318,7 @@ public sealed class StreamingSentenceSplitter
         {
             if (_xmlTagBuffer.Length == 1 && !char.IsAsciiLetter(ch) && ch != '/')
             {
-                _xmlTagBuffer.Clear();
-                FeedAfterTags('<');
-                FeedAfterTags(ch);
+                AbortXmlTag(ch);
                 return;
             }
 
@@ -299,33 +328,46 @@ public sealed class StreamingSentenceSplitter
                 return;
             }
 
-            if (ch == '\n' || ch == '<' || _xmlTagBuffer.Length > MaxXmlTagChars)
+            if (!IsValidXmlTagChar(ch) || _xmlTagBuffer.Length >= MaxXmlTagChars)
             {
-                var literal = _xmlTagBuffer.ToString();
-                _xmlTagBuffer.Clear();
-                foreach (var buffered in literal)
-                {
-                    FeedAfterTags(buffered);
-                }
-
-                if (ch == '<')
-                {
-                    _xmlTagBuffer.Append(ch);
-                }
-                else
-                {
-                    FeedAfterTags(ch);
-                }
-
+                AbortXmlTag(ch);
                 return;
             }
 
             _xmlTagBuffer.Append(ch);
+            if (!CouldBeKnownXmlTag(_xmlTagBuffer))
+            {
+                FlushXmlTagBufferAsText();
+            }
+        }
+
+        private void AbortXmlTag(char ch)
+        {
+            FlushXmlTagBufferAsText();
+            if (ch == '<')
+            {
+                _xmlTagBuffer.Append(ch);
+            }
+            else
+            {
+                FeedAfterTags(ch);
+            }
+        }
+
+        private void FlushXmlTagBufferAsText()
+        {
+            var literal = _xmlTagBuffer.ToString();
+            _xmlTagBuffer.Clear();
+            foreach (var buffered in literal)
+            {
+                FeedAfterTags(buffered);
+            }
         }
 
         private void HandleClosedXmlTag()
         {
-            var inner = _xmlTagBuffer.ToString(1, _xmlTagBuffer.Length - 1).Trim();
+            var raw = _xmlTagBuffer.ToString();
+            var inner = raw[1..].Trim();
             _xmlTagBuffer.Clear();
 
             var isClosing = inner.StartsWith('/');
@@ -341,22 +383,100 @@ public sealed class StreamingSentenceSplitter
             }
 
             var nameEnd = 0;
-            while (nameEnd < inner.Length && (char.IsAsciiLetterOrDigit(inner[nameEnd]) || inner[nameEnd] is '_' or '-' or ':'))
+            while (nameEnd < inner.Length && IsXmlNameChar(inner[nameEnd]))
             {
                 nameEnd++;
             }
 
             var tagName = inner[..nameEnd];
-            if (tagName.Equals("br", StringComparison.OrdinalIgnoreCase))
+            var rest = inner[nameEnd..].Trim();
+            if (tagName.Equals("br", StringComparison.OrdinalIgnoreCase) && !isClosing && rest.Length == 0)
             {
                 FeedAfterTags('\n');
                 return;
             }
 
-            if (!isClosing && !isSelfClosing && tagName.Length > 0)
+            if (IsInternalXmlTag(tagName) && (!isClosing || rest.Length == 0))
             {
-                _xmlBlockTagName = tagName;
+                if (!isClosing && !isSelfClosing)
+                {
+                    _xmlBlockTagName = tagName;
+                }
+
+                return;
             }
+
+            foreach (var buffered in raw)
+            {
+                FeedAfterTags(buffered);
+            }
+
+            FeedAfterTags('>');
+        }
+
+        private static bool IsXmlNameChar(char ch) => char.IsAsciiLetterOrDigit(ch) || ch is '_' or '-' or ':';
+
+        private static bool IsValidXmlTagChar(char ch) => IsXmlNameChar(ch) || ch is '/' or ' ' or '\t' or '=' or '"' or '\'';
+
+        private static bool IsInternalXmlTag(string tagName)
+        {
+            foreach (var known in InternalXmlTags)
+            {
+                if (tagName.Equals(known, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool CouldBeKnownXmlTag(StringBuilder buffer)
+        {
+            var i = 1;
+            if (i < buffer.Length && buffer[i] == '/')
+            {
+                i++;
+            }
+
+            if (i == buffer.Length)
+            {
+                return true;
+            }
+
+            var nameStart = i;
+            while (i < buffer.Length && IsXmlNameChar(buffer[i]))
+            {
+                i++;
+            }
+
+            var nameLen = i - nameStart;
+            if (nameLen == 0)
+            {
+                return false;
+            }
+
+            var name = buffer.ToString(nameStart, nameLen);
+            var nameComplete = i < buffer.Length;
+            if (nameComplete)
+            {
+                return name.Equals("br", StringComparison.OrdinalIgnoreCase) || IsInternalXmlTag(name);
+            }
+
+            if ("br".StartsWith(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            foreach (var known in InternalXmlTags)
+            {
+                if (known.StartsWith(name, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private void FeedAfterTags(char ch)
@@ -378,8 +498,10 @@ public sealed class StreamingSentenceSplitter
                 {
                     _preambleState = PreambleState.BufferingAscii;
                     _preambleBuffer.Append(ch);
-                    _inAsciiWord = true;
-                    _asciiWordCount = 1;
+                    _currentWordLen = 1;
+                    _multiLetterWordCount = 0;
+                    _firstWordDone = false;
+                    _firstWordIsPreambleStarter = false;
                     return;
                 }
 
@@ -406,24 +528,31 @@ public sealed class StreamingSentenceSplitter
                 _preambleBuffer.Append(ch);
                 if (char.IsAsciiLetter(ch))
                 {
-                    if (!_inAsciiWord)
+                    _currentWordLen++;
+                    if (_currentWordLen == 2)
                     {
-                        _inAsciiWord = true;
-                        _asciiWordCount++;
+                        _multiLetterWordCount++;
+                    }
+
+                    if (!_firstWordDone)
+                    {
+                        _firstWordIsPreambleStarter = PreambleStarterWords.Contains(_preambleBuffer.ToString());
                     }
                 }
                 else
                 {
-                    _inAsciiWord = false;
+                    _currentWordLen = 0;
+                    _firstWordDone = true;
                 }
 
-                var isBoundary = ch is '.' or '?' or '!' or ':' or ';' or '\n';
-                var isClausePunct = isBoundary || ch == ',';
-                if ((_asciiWordCount >= 2 && isClausePunct) || _asciiWordCount >= 4)
+                var isSentenceBoundary = ch is '.' or '?' or '!' or ':' or ';' or '\n';
+                if ((_firstWordIsPreambleStarter && isSentenceBoundary) ||
+                    (_multiLetterWordCount >= 4 && isSentenceBoundary) ||
+                    _multiLetterWordCount >= 6)
                 {
                     _preambleState = PreambleState.InEnglishPreamble;
                     _preambleBuffer.Clear();
-                    _afterBoundary = isBoundary;
+                    _afterBoundary = isSentenceBoundary;
                     _inQuote = false;
                 }
 
@@ -437,7 +566,7 @@ public sealed class StreamingSentenceSplitter
                 return;
             }
 
-            if (!_inQuote && _afterBoundary && IsCjk(ch))
+            if (!_inQuote && _afterBoundary && IsBodyStart(ch))
             {
                 _preambleState = PreambleState.Done;
                 emitVisible(ch);
@@ -454,7 +583,10 @@ public sealed class StreamingSentenceSplitter
             }
         }
 
-        private static bool IsCjk(char ch) => ch is >= '\u4E00' and <= '\u9FFF';
+        private static bool IsBodyStart(char ch) =>
+            (ch is >= '\u4E00' and <= '\u9FFF') ||
+            char.IsAsciiDigit(ch) ||
+            ch is '「' or '『' or '“' or '‘' or '《' or '〈' or '（' or '【';
     }
 
     private List<StreamingSentence> Drain(bool flushAll)
