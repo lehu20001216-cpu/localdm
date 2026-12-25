@@ -2,7 +2,7 @@
   "requirement": "REQ-0803",
   "claims": [
     {
-      "statement": "在 HostViewModel.cs 的主持回合层实现原生模型额度用完自动切换：Codex 或 Claude 额度耗尽且尚无可见输出/朗读时自动改用另一家默认模型继续完成当前回复，玩家消息只保留一次；公屏仅在切换生效时发送一次含“额度”与新模型名（Claude/Codex）的说明；后续回合直接沿用新模型不再先撞旧模型也不重复提示，且自动清空跨厂商不兼容的思考档位；用户在设置页改选模型或换本/结束本局/重开本局时清除切换状态；两家均无额度时各试一次后公屏说明并停止（IsBusy 归 false）；非额度错误或已有可见输出/朗读时不切换不重放。Linux 沙盒已完成 LocalDm.Acceptance.Tests 与 LocalDm.Tests 零告警编译及网关基础回归验证，Windows WPF 验收测试由 CI 自动执行。",
+      "statement": "在 HostViewModel.cs 的主持回合层实现原生模型额度用完自动切换：Codex 或 Claude 额度耗尽且尚无可见输出/朗读时自动改用另一家默认模型继续完成当前回复，玩家消息只保留一次；公屏仅在切换生效时发送一次含“额度”与新模型名（Claude/Codex）的说明；后续回合直接沿用新模型不再先撞旧模型也不重复提示，且自动清空跨厂商不兼容的思考档位；通过 ActiveQuotaFallbackModelId 与 ClearQuotaFallback 暴露切换状态供电脑菜单同步及手动切回原模型；用户在设置页改选模型或换本/结束本局/重开本局时清除切换状态；两家均无额度时（无论同轮还是跨轮）各试一次后公屏说明并停止（IsBusy 归 false），同时清除切换记忆以便额度恢复后重试；非额度错误或已有可见输出/朗读时不切换不重放。Linux 沙盒已完成 LocalDm.Acceptance.Tests 与 LocalDm.Tests 零告警编译及网关基础回归验证，Windows WPF 验收测试由 CI 自动执行。",
       "status": "已证实修复",
       "evidence": [
         "src/LocalDm.App/ViewModels/HostViewModel.cs",
@@ -10,7 +10,7 @@
       ],
       "command": "dotnet test tests/acceptance/dotnet --filter \"FullyQualifiedName~REQ0803\"",
       "expect_exit": 0,
-      "commit": "98d380c9e6fb0a25d77fae7e96d25d3e0399c63d",
+      "commit": "0907f325886450810e1b29ade873cb65843d2485",
       "environment": "自动测试",
       "book_source": "无"
     }
