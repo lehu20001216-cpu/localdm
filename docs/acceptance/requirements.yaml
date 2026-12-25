@@ -3253,3 +3253,52 @@ requirements:
     - apps/tablet-rn/e2e/**
     verify: screenshot
     status: 待真机
+  - id: REQ-0801
+    quote: 专门用来继续打磨dm的UI细节完善和功能打磨（打磨清单 #10，模型内部文字漏上公屏）
+    signed: true
+    given: 主持模型的回复里夹着内部标签、换行标签、英文思考前言，或一行里既有隐藏协议又有正文
+    when: 回复分块流式到达，经预览、朗读和最终提交三条路径
+    then: 公屏和语音都没有这些内部文字，也不漏掉正文；换行标签变成换行；正常的英文词、比较符号和选项字母一个不少
+    allowed_paths:
+      - src/LocalDm.Core/Hosting/**
+      - tests/LocalDm.Tests/**
+      - tests/LocalDm.Core.Tests/**
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0801
+    status: 未完成
+  - id: REQ-0802
+    quote: 专门用来继续打磨dm的UI细节完善和功能打磨（打磨清单 #8，第二次读本时电脑误报「读到停读点」）
+    signed: true
+    given: 角色本有两个停读点，流程里有两次以上读本环节，玩家在第一次读本时读到了第一个停读点
+    when: 进入第二次读本环节
+    then: 电脑按第二段的停读点算进度，没读完就不显示读完；没有停读点的本读到最后一页才算读完；轮次由 ReadingRounds.At 从环节标题数出来，电脑命令路由按当前环节取
+    allowed_paths:
+      - src/LocalDm.Core/Tablet/ReadingRounds.cs
+      - src/LocalDm.Tablet/TabletSpikeState.cs
+      - src/LocalDm.App/PcUi/PcShellCommandRouter.cs
+      - tests/LocalDm.Tests/**
+      - tests/LocalDm.Core.Tests/**
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0802
+    status: 未完成
+  - id: REQ-0803
+    quote: 专门用来继续打磨dm的UI细节完善和功能打磨（打磨清单 #7，额度用完一局就卡住）
+    signed: true
+    given: 选定的主持模型额度用完，另一家还能用
+    when: 玩家正常说话，主持要回复
+    then: 自动换另一家接着回这一句，公屏只说明一次是因为额度、换成了谁；后面几句直接用新的，不再先撞一次。两家都没额度就各试一次、说明并停下。不是额度问题不换。已经说出半句的不重放
+    allowed_paths:
+      - src/LocalDm.App/ViewModels/HostViewModel.cs
+      - src/LocalDm.Infrastructure/NativeCli/**
+      - src/LocalDm.Core/Ports/**
+      - tests/LocalDm.Tests/**
+      - tests/LocalDm.Core.Tests/**
+    verify: auto
+    tests:
+      - runner: dotnet
+        target: FullyQualifiedName~REQ0803
+    status: 未完成
