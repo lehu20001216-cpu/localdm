@@ -162,7 +162,7 @@ export function RolesTab({ roles, onOpen }: { roles: readonly RoleInfo[]; onOpen
       <Shot image={role.image} label={[...role.name][0]} onNeed={role.onNeed} />
       <span className="r"><b className="s">{role.name}</b><span className="g" /><span className="t2">{role.intro.status === 'wait' ? '还没公开' : '改简介'}</span></span>
     </button>
-    <p className="t2">{role.intro.text || '还没有简介'}</p>
+    <p className="t2">{role.intro.text.startsWith(`${role.name} · `) ? role.intro.text.slice(role.name.length + 3) : role.intro.text || '还没有简介'}</p>
   </li>)}</ul>
 }
 

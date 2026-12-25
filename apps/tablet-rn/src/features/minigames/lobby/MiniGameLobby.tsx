@@ -46,7 +46,7 @@ export function MiniGameLobby({ roomId, inGame, unreadTalk, isGameTripped, onSel
 
   return (
     <View testID="minigame-lobby" style={{ flex: 1, backgroundColor: c.bg }}>
-      <View testID="minigame-return-bar" style={[styles.row, { paddingTop: top + (w < 600 ? 20 : 54), paddingLeft: pad, paddingRight: Math.max(14, pad - 40) }]}>
+      <View testID="minigame-return-bar" style={[styles.row, { paddingTop: top + (w < 600 ? 20 : 54), paddingLeft: pad, paddingRight: pad - 14 }]}>
         <T song bold size={w < 600 ? 28 : 42} lines={1} style={{ flex: 1, lineHeight: w < 600 ? 40 : 58 }}>{inGame ? '歇会儿，玩一把' : '人还没齐，玩一把'}</T>
         {unreadTalk > 0 && (
           <View testID="minigame-unread-talk-badge" style={[styles.badge, { backgroundColor: MARK }]}>
@@ -66,7 +66,6 @@ export function MiniGameLobby({ roomId, inGame, unreadTalk, isGameTripped, onSel
                   accessibilityLabel={tripped ? `${meta.title}，出了几次错，这局先不开` : [meta.title, notes[meta.id]].filter(Boolean).join('，')}
                   style={[styles.card, { backgroundColor: c.sf }]}>
                   <View pointerEvents="none" style={styles.art}><GameArt id={meta.id} /></View>
-                  <View style={{ flex: 1 }} />
                   <T song bold size={28} style={{ lineHeight: 38 }}>{meta.title}</T>
                   <T dim={2} style={{ marginTop: 6, minHeight: 23 }}>{tripped ? '出了几次错，这局先不开' : notes[meta.id] ?? ''}</T>
                 </Tap>
@@ -93,5 +92,5 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center' },
   badge: { minWidth: 28, height: 28, borderRadius: 14, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center' },
   card: { flex: 1, minHeight: 340, borderRadius: 24, alignItems: 'center', paddingTop: 44, paddingBottom: 30, paddingHorizontal: 12, overflow: 'hidden' },
-  art: { height: 240, alignItems: 'center', justifyContent: 'center' },
+  art: { flex: 1, minHeight: 240, alignItems: 'center', justifyContent: 'center' },
 });

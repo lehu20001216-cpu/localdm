@@ -643,9 +643,12 @@ function ProductionHost({
   useEffect(() => {
     if (!countdownRunningWithTarget || !countdownTransitionKey) return
     setCountdownNowMs(Date.now())
-    const id = window.setInterval(() => setCountdownNowMs(Date.now()), 500)
+    const target = Date.parse(countdownSnapshot?.targetUtc ?? '')
+    const left = (at: number) => Math.ceil((target - at) / 1000)
+    // 秒数没变就不重画整页
+    const id = window.setInterval(() => setCountdownNowMs(at => left(at) === left(Date.now()) ? at : Date.now()), 250)
     return () => window.clearInterval(id)
-  }, [countdownTransitionKey, countdownRunningWithTarget])
+  }, [countdownTransitionKey, countdownRunningWithTarget, countdownSnapshot?.targetUtc])
   const countdownRemainingSeconds = useMemo(() => {
     if (countdownSnapshot) {
       if (countdownSnapshot.status === 'Expired') return 0

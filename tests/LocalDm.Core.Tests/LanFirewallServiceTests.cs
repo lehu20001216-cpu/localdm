@@ -179,7 +179,7 @@ public sealed class LanFirewallServiceTests
         // User cancels UAC prompt -> graceful BlockedOrMissing with clear Chinese hint.
         var canceled = await service.TryAddInboundRuleAsync(5188, TestContext.Current.CancellationToken);
         Assert.Equal(FirewallCheckState.BlockedOrMissing, canceled.State);
-        Assert.Contains("取消", canceled.StatusText, StringComparison.Ordinal);
+        Assert.Contains("点了「否」", canceled.StatusText, StringComparison.Ordinal);
 
         // User approves UAC prompt -> rule is added and re-check reports Ready.
         runner.OnRunElevated = (_, _) =>
@@ -205,13 +205,13 @@ public sealed class LanFirewallServiceTests
 
         var checkTimeout = await timeoutService.CheckInboundRuleAsync(5188, TestContext.Current.CancellationToken);
         Assert.Equal(FirewallCheckState.Error, checkTimeout.State);
-        Assert.Contains("超时", checkTimeout.StatusText, StringComparison.Ordinal);
+        Assert.Contains("没查出", checkTimeout.StatusText, StringComparison.Ordinal);
         Assert.Contains("netsh advfirewall", checkTimeout.NetshCommand, StringComparison.Ordinal);
         Assert.True(checkTimeout.CanConfigure);
 
         var addTimeout = await timeoutService.TryAddInboundRuleAsync(5188, TestContext.Current.CancellationToken);
         Assert.Equal(FirewallCheckState.Error, addTimeout.State);
-        Assert.Contains("超时", addTimeout.StatusText, StringComparison.Ordinal);
+        Assert.Contains("没放行成", addTimeout.StatusText, StringComparison.Ordinal);
         Assert.Contains("netsh advfirewall", addTimeout.NetshCommand, StringComparison.Ordinal);
         Assert.True(addTimeout.CanConfigure);
 
@@ -224,7 +224,7 @@ public sealed class LanFirewallServiceTests
         var internalCancelService = new WindowsLanFirewallService(internalCancelRunner, isWindows: () => true);
         var checkInternalCancel = await internalCancelService.CheckInboundRuleAsync(5188, TestContext.Current.CancellationToken);
         Assert.Equal(FirewallCheckState.Error, checkInternalCancel.State);
-        Assert.Contains("超时", checkInternalCancel.StatusText, StringComparison.Ordinal);
+        Assert.Contains("没查出", checkInternalCancel.StatusText, StringComparison.Ordinal);
 
         // Caller cancellation -> rethrows OperationCanceledException.
         using var callerCts = new CancellationTokenSource();

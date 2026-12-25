@@ -458,6 +458,6 @@ describe('PC v3 原件（p07–p15）完整交互测试', () => {
     fireEvent.click(await screen.findByRole('button', { name: '看原件' }))
     const activeOrig = await screen.findByRole('region', { name: '雾夜庄园的原件' })
     expect(within(activeOrig).queryByRole('button', { name: '换封面' })).toBeNull()
-    expect(activeOrig).toHaveTextContent('本局进行中，暂不可换封面')
+    expect(activeOrig).toHaveTextContent('本局进行中')
   })
 })

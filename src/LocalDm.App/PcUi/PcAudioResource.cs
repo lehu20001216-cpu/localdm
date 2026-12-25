@@ -71,7 +71,7 @@ public static class PcAudioResource
     }
 
     /// <summary>
-    /// 仅从当前已加载书库剧本包的 <c>ImportInventory.Bgm.Tracks</c> 已匹配清单文件中解析只读音频字节；
+    /// 仅从当前已加载书库剧本包的 歌单（<see cref="LibraryPreviewProjection.BgmTracksOf"/>）已匹配清单文件中解析只读音频字节；
     /// 校验文件属于清单登记项且不越出受控数据目录，绝不接受任意路径。
     /// </summary>
     internal static PcAudioPayload? ReadLibraryTrack(
@@ -104,7 +104,7 @@ public static class PcAudioResource
 
         var row = matches[0];
         var inventory = row.Package.ImportInventory;
-        var track = inventory?.Bgm?.Tracks.FirstOrDefault(t => t.Index == trackOrder);
+        var track = LibraryPreviewProjection.BgmTracksOf(row.Package).FirstOrDefault(t => t.Index == trackOrder);
         if (inventory is null || track is null || string.IsNullOrWhiteSpace(track.MatchedAudioRelativePath))
         {
             return null;
