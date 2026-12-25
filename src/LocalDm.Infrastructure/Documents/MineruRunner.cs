@@ -195,6 +195,72 @@ public sealed class MineruRunner : IDocumentTool, IDisposable
     }
 
     /// <summary>
+    /// 应用退出时优雅停止专属 MINERU_HOME 下的常驻服务；目录不存在或为空直接返回，绝不触碰用户全局 MinerU。
+    /// 任何失败或超时均静默收口，不阻塞应用退出。
+    /// </summary>
+    public static void StopAppOwnedServerBestEffort(string? executable, string appOwnedHome, int timeoutMs = 4000)
+    {
+        if (string.IsNullOrWhiteSpace(executable)
+            || string.IsNullOrWhiteSpace(appOwnedHome)
+            || !File.Exists(executable)
+            || !Directory.Exists(appOwnedHome))
+        {
+            return;
+        }
+
+        try
+        {
+            if (!Directory.EnumerateFileSystemEntries(appOwnedHome).Any())
+            {
+                return;
+            }
+        }
+        catch
+        {
+            return;
+        }
+
+        try
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = executable,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            startInfo.ArgumentList.Add("server");
+            startInfo.ArgumentList.Add("stop");
+
+            var inherited = startInfo.Environment.Keys
+                .Where(k => k.StartsWith("MINERU_", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            foreach (var key in inherited)
+            {
+                startInfo.Environment.Remove(key);
+            }
+
+            startInfo.Environment["MINERU_HOME"] = appOwnedHome;
+
+            using var process = new Process { StartInfo = startInfo };
+            if (!process.Start())
+            {
+                return;
+            }
+
+            if (!process.WaitForExit(Math.Max(500, timeoutMs)))
+            {
+                TryKill(process);
+            }
+        }
+        catch
+        {
+            // 退出清理失败不能影响应用正常关闭。
+        }
+    }
+
+    /// <summary>
     /// parse 续读：只用 page_range 与 after 构造白名单参数，不用 --force，不丢任务。
     /// </summary>
     public Task<DocumentExtraction> ParseContinuationAsync(

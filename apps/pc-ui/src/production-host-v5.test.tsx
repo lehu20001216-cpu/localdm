@@ -174,6 +174,37 @@ describe('PC 主持台 v3 整页接线与降噪', () => {
     }))
   })
 
+  it('额度自动切换后菜单显示新模型，手动点回原模型时发送原模型标识', async () => {
+    const snapshot = makeV5Snapshot()
+    snapshot.setup.modelId = 'codex/gpt-6.2-sol'
+    snapshot.host.activeModelId = 'claude/opus-5.5'
+    snapshot.setup.models = [
+      { id: 'codex/gpt-6.2-sol', provider: 'Codex CLI', label: 'GPT 6.2 Sol', availability: 'Verified' },
+      { id: 'claude/opus-5.5', provider: 'Claude CLI', label: 'Claude Opus 5.5', availability: 'Verified' },
+    ]
+    const { sent } = renderV5(snapshot)
+    const pill = screen.getByRole('button', { name: /主持模型/ })
+    expect(pill).toHaveTextContent('Claude Opus 5.5')
+
+    const input = screen.getByRole('textbox', { name: '对主持人说' })
+    fireEvent.change(input, { target: { value: '沿用回退模型' } })
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })
+    expect(sent).toContainEqual(expect.objectContaining({
+      command: 'host.send', payload: expect.objectContaining({ modelId: 'claude/opus-5.5' }),
+    }))
+
+    fireEvent.click(pill)
+    const menu = screen.getByRole('dialog', { name: '主持模型' })
+    fireEvent.click(within(menu).getByRole('button', { name: /GPT 6\.2 Sol/ }))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(pill).toHaveTextContent('GPT 6.2 Sol')
+    fireEvent.change(input, { target: { value: '手动切回原模型' } })
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })
+    expect(sent).toContainEqual(expect.objectContaining({
+      command: 'host.send', payload: expect.objectContaining({ modelId: 'codex/gpt-6.2-sol' }),
+    }))
+  })
+
   it('T5 对断开的未知模型不外露配置标识', () => {
     const snapshot = makeV5Snapshot()
     snapshot.setup.modelId = 'internal-endpoint/private-model'

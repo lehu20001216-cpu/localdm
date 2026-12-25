@@ -7,6 +7,7 @@ using LocalDm.Core.Domain;
 using LocalDm.Core.Hosting;
 using LocalDm.Core.Import;
 using LocalDm.Core.Ports;
+using LocalDm.Infrastructure.Documents;
 using LocalDm.Infrastructure.Import;
 using LocalDm.Infrastructure.NativeCli;
 using LocalDm.Infrastructure.Storage;
@@ -482,5 +483,15 @@ public sealed class AppComposition : IDisposable
         if (Tts is IDisposable disposable) disposable.Dispose();
         else Tts.Stop();
         ModelGateway.Dispose();
+        try
+        {
+            var mineruExe = MineruPageExtractor.ResolveMineruExecutable(Settings.Load().MineruExecutable);
+            var mineruHome = Path.Combine(_context.DataRoot, "mineru-home");
+            MineruRunner.StopAppOwnedServerBestEffort(mineruExe, mineruHome);
+        }
+        catch
+        {
+            // 退出回收 MinerU 失败不能影响应用关闭。
+        }
         _context.Dispose();
     }}

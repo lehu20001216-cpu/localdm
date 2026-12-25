@@ -30,6 +30,23 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private readonly HostIntentRouter _router;
     private (string BaseModelId, string? BaseProvider, string FallbackModelId, string FallbackProvider)? _quotaFallback;
 
+    /// <summary>额度用完自动切换到另一家后当前正在使用的模型 ID；未发生切换或已被用户手动切走时为 null。</summary>
+    public string? ActiveFallbackModelId => _quotaFallback?.FallbackModelId;
+
+    /// <summary>清除本局额度自动回退状态（如用户在设置页显式保存模型后调用）。</summary>
+    public void ClearQuotaFallback() => SetQuotaFallback(null);
+
+    private void SetQuotaFallback((string BaseModelId, string? BaseProvider, string FallbackModelId, string FallbackProvider)? value)
+    {
+        if (Nullable.Equals(_quotaFallback, value))
+        {
+            return;
+        }
+
+        _quotaFallback = value;
+        OnPropertyChanged(nameof(ActiveFallbackModelId));
+    }
+
     /// <summary>
     /// 本局的 DM 对话记忆：发给模型的历史、备忘与真实 token 用量。
     /// 屏幕上的聊天记录不受它影响：这里只决定发给模型什么。
@@ -2152,7 +2169,15 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             throw new DomainRuleException(DomainErrorCode.INVALID_INPUT, "所选模型无效。");
         ModelCatalog.ValidateReasoningEffort(modelId, effort);
         InterruptNarrationForFollowup();
-        var settings = _settingsProvider() with { ModelId = ModelCatalog.Canonicalize(modelId), ModelProvider = provider.ToString() };
+        var canonicalModelId = ModelCatalog.Canonicalize(modelId);
+        // 主持人从菜单显式选回原模型或换了别的模型：立刻解除自动回退，尊重本次选择。
+        if (_quotaFallback is { } activeFb
+            && !string.Equals(activeFb.FallbackModelId, canonicalModelId, StringComparison.Ordinal))
+        {
+            SetQuotaFallback(null);
+        }
+
+        var settings = _settingsProvider() with { ModelId = canonicalModelId, ModelProvider = provider.ToString() };
         text = text.Trim();
         var asrEnd = TakeDictationTime(text);
         InputText = string.Empty;
@@ -2218,7 +2243,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var settings = _settingsProvider();
+            var settings = ResolveEffectiveSettings(_settingsProvider());
             if (string.IsNullOrWhiteSpace(settings.ModelId))
             {
                 Status = isPartial
@@ -2281,7 +2306,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         AppendPlayer(text, playerBlocks);
         _proactiveDirector?.RecordHumanTurn(DateTimeOffset.UtcNow);
 
-        var settings = ResolveEffectiveSettings(selectedSettings ?? _settingsProvider());
+        var settings = selectedSettings ?? ResolveEffectiveSettings(_settingsProvider());
         if (string.IsNullOrWhiteSpace(settings.ModelId))
         {
             AppendHost("还没有选择主持模型。请先到设置页读取模型列表。", fromModel: false);
@@ -2639,7 +2664,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             var selection = PhaseHintSelector.SelectForConversation(
                 package, currentPhase, progressMap, topicLabel, playerMemoryText, _conversation);
 
-            var settings = ResolveEffectiveSettings(selectedSettings ?? _settingsProvider());
+            var settings = selectedSettings ?? ResolveEffectiveSettings(_settingsProvider());
             if (string.IsNullOrWhiteSpace(settings.ModelId))
             {
                 AppendHost("还没有选择主持模型。请先到设置页读取模型列表。", fromModel: false);
@@ -5076,12 +5101,19 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         return dropped;
     }
 
-    private ToolSettings ResolveEffectiveSettings(ToolSettings settings) =>
-        _quotaFallback is { } fb
-        && string.Equals(fb.BaseModelId, settings.ModelId, StringComparison.Ordinal)
-        && string.Equals(fb.BaseProvider, settings.ModelProvider, StringComparison.Ordinal)
-            ? settings with { ModelId = fb.FallbackModelId, ModelProvider = fb.FallbackProvider }
-            : settings;
+    private ToolSettings ResolveEffectiveSettings(ToolSettings settings)
+    {
+        if (_quotaFallback is not { } fb) return settings;
+        if (string.Equals(fb.BaseModelId, settings.ModelId, StringComparison.Ordinal)
+            && string.Equals(fb.BaseProvider, settings.ModelProvider, StringComparison.Ordinal))
+        {
+            return settings with { ModelId = fb.FallbackModelId, ModelProvider = fb.FallbackProvider };
+        }
+
+        // 主持人自己换过默认模型：以后听他的，换回原来那个也不再顶替。
+        SetQuotaFallback(null);
+        return settings;
+    }
 
     private static bool IsQuotaExceededReason(string? reason) =>
         reason is not null && reason.Contains("额度", StringComparison.Ordinal);
@@ -5114,7 +5146,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         int token, ToolSettings? selectedSettings = null, string? reasoningEffort = null,
         Func<Task>? onReplyPersisted = null, long asrEnd = 0)
     {
-        var activeSettings = ResolveEffectiveSettings(selectedSettings ?? _settingsProvider());
+        var activeSettings = selectedSettings ?? ResolveEffectiveSettings(_settingsProvider());
         var activeEffort = reasoningEffort;
         var triedFallback = _quotaFallback is { } activeFb
             && string.Equals(activeFb.FallbackModelId, activeSettings.ModelId, StringComparison.Ordinal)
@@ -5421,6 +5453,8 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     EmitPublicStream(streamingMessage.Id, string.Empty, done: true);
                     Messages.Remove(streamingMessage);
                 }
+                // 顶替的那家也用完了：下一句从原来选的那个重新试，它的额度可能已经恢复。
+                if (IsQuotaExceededReason(streamResult.PublicReason)) SetQuotaFallback(null);
                 var reason = fallbackLabels is { } pair && IsQuotaExceededReason(streamResult.PublicReason)
                     ? $"{pair.FromLabel} 与 {pair.ToLabel} 额度均已用完，已暂停回复，请等待额度恢复后再试。"
                     : streamResult.PublicReason;
@@ -5433,7 +5467,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
             if (pendingQuotaFallback is { } committedFallback)
             {
-                _quotaFallback = committedFallback;
+                SetQuotaFallback(committedFallback);
             }
 
             if (committed is null) return;

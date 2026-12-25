@@ -3149,7 +3149,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
     setModelOverride('')
     setEffort('default')
     setEffortManuallySelected(false)
-  }, [state?.setup.modelId])
+  }, [state?.setup.modelId, state?.host.activeModelId])
 
   const shellPaused = state?.session.state === 'Paused'
   const [pauseRevealing, setPauseRevealing] = useState(false)
@@ -3479,7 +3479,7 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
   if (!state) return <ProductionBoot keyboardOpen={keyboardOpen} run={run} error={bootError} onRetry={connectShell}/>
 
   const candidates = state.setup.models.filter(m => m.availability !== 'Unavailable')
-  const model = modelOverride || state.setup.modelId
+  const model = modelOverride || state.host.activeModelId || state.setup.modelId
   const currentModelObj = candidates.find(m => m.id === model)
   const supported = currentModelObj?.supportedReasoningEfforts
   const selectedEffort = effortManuallySelected

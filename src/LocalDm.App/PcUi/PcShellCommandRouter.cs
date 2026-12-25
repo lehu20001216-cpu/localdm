@@ -79,7 +79,8 @@ public sealed record PcHostState(bool IsBusy, bool IsGenerating, bool IsSpeaking
     bool TabletMentionOnly = false,
     bool SpeechPaused = false,
     IReadOnlyList<HintTopicState>? HintTopicStates = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RoundCountdownSnapshot? Countdown = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RoundCountdownSnapshot? Countdown = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ActiveModelId = null);
 public sealed record PcHostFlowState(
     IReadOnlyList<string> BackfillableMaterialIds,
     bool CheckpointGateBlocked,
@@ -753,7 +754,8 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 host.CheckpointItems.Select(c => new PcCheckpointItem(c.Index, c.Label, c.Solved)).ToArray(),
                 host.ProactiveSpeechEnabled,
                 host.TabletMentionOnly, host.IsSpeechPaused, host.HintTopicStates,
-                host.ReadCountdownSnapshot()),
+                host.ReadCountdownSnapshot(),
+                host.ActiveFallbackModelId),
             new(setup.ModelId, setup.VoiceId, setup.AutoRead, setup.LightTheme, setup.UiScale, setup.ContextWindowTokens,
                 setup.Busy, setup.Discovering, setup.Status,
                 setup.NativeModels.Where(m => !string.IsNullOrWhiteSpace(m.ModelId)).Select(m =>
@@ -1395,6 +1397,10 @@ public sealed class PcShellCommandRouter(ShellViewModel shell, Window? owner = n
                 ? device : SetupViewModel.DefaultMicrophoneOption;
         }
         var saved = Run(setup.SaveCommand);
+        if (saved)
+        {
+            shell.Host.ClearQuotaFallback();
+        }
         LocalDm.Core.Diagnostics.RunLog.Write("Settings", saved ? $"已保存 ModelId={setup.ModelId}" : "设置未保存。");
         return saved;
     }
