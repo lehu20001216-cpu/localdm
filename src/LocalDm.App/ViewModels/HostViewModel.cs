@@ -28,7 +28,24 @@ public sealed class HostViewModel : ObservableObject, IDisposable
     private readonly HostDirector _director;
     private readonly Func<ToolSettings> _settingsProvider;
     private readonly HostIntentRouter _router;
-    private (string BaseModelId, string? BaseProvider, string FallbackModelId, string FallbackProvider)? _quotaFallback;
+    private (string BaseModelId, string? BaseProvider, string FallbackModelId, string FallbackProvider, string FromLabel, string ToLabel)? _quotaFallback;
+
+    /// <summary>当前生效的额度自动切换目标模型 ID（未处于自动切换状态时为 null）。</summary>
+    public string? ActiveQuotaFallbackModelId => _quotaFallback?.FallbackModelId;
+
+    /// <summary>清除本局的额度自动切换记忆（供用户手动切回原模型时调用）。</summary>
+    public void ClearQuotaFallback() => SetQuotaFallback(null);
+
+    private void SetQuotaFallback((string BaseModelId, string? BaseProvider, string FallbackModelId, string FallbackProvider, string FromLabel, string ToLabel)? value)
+    {
+        if (Equals(_quotaFallback, value))
+        {
+            return;
+        }
+
+        _quotaFallback = value;
+        OnPropertyChanged(nameof(ActiveQuotaFallbackModelId));
+    }
 
     /// <summary>
     /// 本局的 DM 对话记忆：发给模型的历史、备忘与真实 token 用量。
@@ -1882,7 +1899,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             _session.Detach();
             ResetBackgroundMusic();
             ClearPrivateDispatchMemory();
-            _quotaFallback = null;
+            SetQuotaFallback(null);
             Messages.Clear();
             ResetPublicHistory();
             InputText = string.Empty;
@@ -1941,7 +1958,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             }
 
             ClearPrivateDispatchMemory();
-            _quotaFallback = null;
+            SetQuotaFallback(null);
             await LoadPackageAsync(package);
         }
         finally
@@ -2027,7 +2044,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         Messages.Clear();
         ResetPublicHistory();
-        _quotaFallback = null;
+        SetQuotaFallback(null);
         _conversation = new DmConversation();
         _conversationSessionId = sessionId;
     }
@@ -5095,7 +5112,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     true);
             }
 
-            _quotaFallback = null;
+            SetQuotaFallback(null);
         }
 
         return (rawSettings, reasoningEffort, false);
@@ -5146,8 +5163,10 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             (activeSettings, activeEffort, triedFallback) = ResolveEffectiveSettings(selectedSettings ?? _settingsProvider(), reasoningEffort);
         }
         string? pendingSwitchNotice = null;
-        (string BaseModelId, string? BaseProvider, string FallbackModelId, string FallbackProvider)? pendingQuotaFallback = null;
-        (string FromLabel, string ToLabel)? fallbackLabels = null;
+        (string BaseModelId, string? BaseProvider, string FallbackModelId, string FallbackProvider, string FromLabel, string ToLabel)? pendingQuotaFallback = null;
+        (string FromLabel, string ToLabel)? fallbackLabels = triedFallback && _quotaFallback is { } existingFb
+            ? (existingFb.FromLabel, existingFb.ToLabel)
+            : null;
         var hasVisibleOutput = false;
         if (activeSettings.Experience is { } pack && messages.Count > 0 && messages[0].Role == "system")
         {
@@ -5418,7 +5437,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     && TryGetQuotaFallback(activeSettings, out var fallback))
                 {
                     triedFallback = true;
-                    pendingQuotaFallback = (activeSettings.ModelId!, activeSettings.ModelProvider, fallback.ModelId, fallback.Provider);
+                    pendingQuotaFallback = (activeSettings.ModelId!, activeSettings.ModelProvider, fallback.ModelId, fallback.Provider, fallback.FromLabel, fallback.ToLabel);
                     fallbackLabels = (fallback.FromLabel, fallback.ToLabel);
                     pendingSwitchNotice = $"{fallback.FromLabel} 额度已用完，已自动切换为 {fallback.ToLabel} 继续主持。";
                     activeSettings = activeSettings with { ModelId = fallback.ModelId, ModelProvider = fallback.Provider };
@@ -5447,7 +5466,13 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     EmitPublicStream(streamingMessage.Id, string.Empty, done: true);
                     Messages.Remove(streamingMessage);
                 }
-                var reason = fallbackLabels is { } pair && IsQuotaExceededReason(streamResult.PublicReason)
+                var bothQuotaExhausted = triedFallback && IsQuotaExceededReason(streamResult.PublicReason);
+                if (bothQuotaExhausted)
+                {
+                    SetQuotaFallback(null);
+                }
+
+                var reason = bothQuotaExhausted && fallbackLabels is { } pair
                     ? $"{pair.FromLabel} 与 {pair.ToLabel} 额度均已用完，已暂停回复，请等待额度恢复后再试。"
                     : streamResult.PublicReason;
                 LocalDm.Core.Diagnostics.RunLog.Write("Host", "模型没有给出可用内容：" + LocalDm.Infrastructure.Diagnostics.RedactedLog.Redact(reason ?? "（没有原因）"));
@@ -5459,7 +5484,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
             if (pendingQuotaFallback is { } committedFallback)
             {
-                _quotaFallback = committedFallback;
+                SetQuotaFallback(committedFallback);
             }
 
             if (committed is null) return;

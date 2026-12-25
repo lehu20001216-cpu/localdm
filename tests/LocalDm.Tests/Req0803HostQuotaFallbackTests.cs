@@ -211,6 +211,91 @@ public sealed class Req0803HostQuotaFallbackTests : IDisposable
         Assert.Equal(3, _claude.Requests.Count);
     }
 
+    [Fact]
+    public async Task ClearQuotaFallback_AllowsManualSwitchBackToOriginalModelAndNotifiesPropertyChanged()
+    {
+        _codex.Enqueue(CodexError("usage limit"), CliFixtures.Exit(1));
+        _claude.Enqueue(CliFixtures.ClaudeResult("自动切到 Claude。"), CliFixtures.Exit());
+        _codex.Enqueue(CliFixtures.CodexResult("手动切回 Codex 生效。"), new CliProcessEvent(StdoutLine: """{"type":"turn.completed"}"""), CliFixtures.Exit());
+
+        using var host = await NewHostAsync("codex/gpt-6.2-sol", ModelProvider.CodexNative);
+        var changed = new List<string?>();
+        host.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(HostViewModel.ActiveQuotaFallbackModelId))
+            {
+                changed.Add(host.ActiveQuotaFallbackModelId);
+            }
+        };
+
+        await SendAsync(host, "第一句");
+        Assert.Equal(ModelCatalog.ClaudeModels[0], host.ActiveQuotaFallbackModelId);
+        Assert.Equal([ModelCatalog.ClaudeModels[0]], changed);
+
+        host.ClearQuotaFallback();
+        Assert.Null(host.ActiveQuotaFallbackModelId);
+        Assert.Equal([ModelCatalog.ClaudeModels[0], null], changed);
+
+        await SendAsync(host, "手动切回 Codex 后再试");
+        Assert.Contains(host.Messages, m => m.Text.Contains("手动切回 Codex 生效。", StringComparison.Ordinal));
+        Assert.Equal(2, _codex.Requests.Count);
+        Assert.Single(_claude.Requests);
+        Assert.False(host.IsBusy);
+    }
+
+    [Fact]
+    public async Task BothProvidersExhaustedAcrossTurns_ClearsFallbackSoNextRetryCanRecover()
+    {
+        _codex.Enqueue(CodexError("usage limit"), CliFixtures.Exit(1));
+        _claude.Enqueue(CliFixtures.ClaudeResult("第一句切到 Claude 成功。"), CliFixtures.Exit());
+        _claude.Enqueue(ClaudeQuotaError(), CliFixtures.Exit(1));
+        _codex.Enqueue(CliFixtures.CodexResult("额度恢复后重试成功。"), new CliProcessEvent(StdoutLine: """{"type":"turn.completed"}"""), CliFixtures.Exit());
+
+        using var host = await NewHostAsync("codex/gpt-6.2-sol", ModelProvider.CodexNative);
+
+        await SendAsync(host, "第一句");
+        Assert.Equal(ModelCatalog.ClaudeModels[0], host.ActiveQuotaFallbackModelId);
+
+        // 第二句 Claude 也耗尽额度：本轮不回弹，但清除切模型状态以便后续重试
+        await SendAsync(host, "第二句");
+        Assert.Single(_codex.Requests);
+        Assert.Equal(2, _claude.Requests.Count);
+        Assert.Null(host.ActiveQuotaFallbackModelId);
+        Assert.Contains(host.Messages, m => !m.IsPlayer && m.Text.Contains("Codex", StringComparison.Ordinal) && m.Text.Contains("Claude", StringComparison.Ordinal) && m.Text.Contains("额度", StringComparison.Ordinal));
+        Assert.False(host.IsBusy);
+
+        // 第三句用户重试：重新尝试首选模型 Codex，恢复后可继续主持
+        await SendAsync(host, "第三句重试");
+        Assert.Contains(host.Messages, m => m.Text.Contains("额度恢复后重试成功。", StringComparison.Ordinal));
+        Assert.Equal(2, _codex.Requests.Count);
+        Assert.Equal(2, _claude.Requests.Count);
+        Assert.False(host.IsBusy);
+    }
+
+    [Fact]
+    public async Task BothProvidersExhaustedOnSameTurn_RetrySucceedsWhenEitherProviderRecovers()
+    {
+        _codex.Enqueue(CodexError("usage limit"), CliFixtures.Exit(1));
+        _claude.Enqueue(ClaudeQuotaError(), CliFixtures.Exit(1));
+        _codex.Enqueue(CodexError("usage limit"), CliFixtures.Exit(1));
+        _claude.Enqueue(CliFixtures.ClaudeResult("重试后 Claude 恢复并回复。"), CliFixtures.Exit());
+
+        using var host = await NewHostAsync("codex/gpt-6.2-sol", ModelProvider.CodexNative);
+
+        await SendAsync(host, "第一句两家都没额度");
+        Assert.Single(_codex.Requests);
+        Assert.Single(_claude.Requests);
+        Assert.Null(host.ActiveQuotaFallbackModelId);
+        Assert.False(host.IsBusy);
+
+        await SendAsync(host, "稍后重试");
+        Assert.Contains(host.Messages, m => m.Text.Contains("重试后 Claude 恢复并回复。", StringComparison.Ordinal));
+        Assert.Equal(2, _codex.Requests.Count);
+        Assert.Equal(2, _claude.Requests.Count);
+        Assert.Equal(ModelCatalog.ClaudeModels[0], host.ActiveQuotaFallbackModelId);
+        Assert.False(host.IsBusy);
+    }
+
     private sealed class SilentTts : ITtsService
     {
         public IReadOnlyList<TtsVoice> GetChineseVoices() => [];
