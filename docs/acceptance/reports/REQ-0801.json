@@ -1,0 +1,18 @@
+{
+  "requirement": "REQ-0801",
+  "claims": [
+    {
+      "statement": "在 StreamingSentenceSplitter 中统一过滤模型内部 XML 标签（如 <thinking_mode>...</thinking_mode>）、转换换行标签（<br>/<br/>）为真实换行并去掉开头多余空白、扣留并剥离英文思考前言，同时保留正常英文词、选项字母与比较符号（如 OK、Spring Thaw、A 面、3 < 5），覆盖流式预览、最终上屏与语音朗读三条路径。修前 REQ0801 验收测试失败，修后全部通过。",
+      "status": "已证实修复",
+      "evidence": [
+        "src/LocalDm.Core/Hosting/StreamingSentenceSplitter.cs",
+        "tests/LocalDm.Core.Tests/Req0801InternalTextLeakUnitTests.cs"
+      ],
+      "command": "dotnet test tests/acceptance/dotnet --filter \"FullyQualifiedName~REQ0801\"",
+      "expect_exit": 0,
+      "commit": "d181bda8d941f3a702975da10b693cb29c9f2a3a",
+      "environment": "自动测试",
+      "book_source": "无"
+    }
+  ]
+}
