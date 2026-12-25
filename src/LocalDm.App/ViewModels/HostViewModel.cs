@@ -1899,6 +1899,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             _session.Detach();
             ResetBackgroundMusic();
             ClearPrivateDispatchMemory();
+            SetQuotaFallback(null);
             Messages.Clear();
             ResetPublicHistory();
             InputText = string.Empty;
@@ -1957,6 +1958,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             }
 
             ClearPrivateDispatchMemory();
+            SetQuotaFallback(null);
             await LoadPackageAsync(package);
         }
         finally
@@ -2042,6 +2044,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
 
         Messages.Clear();
         ResetPublicHistory();
+        SetQuotaFallback(null);
         _conversation = new DmConversation();
         _conversationSessionId = sessionId;
     }
@@ -2306,7 +2309,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         AppendPlayer(text, playerBlocks);
         _proactiveDirector?.RecordHumanTurn(DateTimeOffset.UtcNow);
 
-        var settings = selectedSettings ?? ResolveEffectiveSettings(_settingsProvider());
+        var (settings, effectiveEffort, usedFallback) = ResolveTurnSettings(selectedSettings, reasoningEffort);
         if (string.IsNullOrWhiteSpace(settings.ModelId))
         {
             AppendHost("还没有选择主持模型。请先到设置页读取模型列表。", fromModel: false);
@@ -2331,7 +2334,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         IReadOnlyList<MagpieMessage>? messages;
         try
         {
-            messages = await PrepareTurnAsync(package, session, promptText, null, token, settings, reasoningEffort, attachedCards);
+            messages = await PrepareTurnAsync(package, session, promptText, null, token, settings, effectiveEffort, attachedCards);
         }
         catch
         {
@@ -2354,7 +2357,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         }
 
         var memoryUserText = FormatUserMemoryText(promptText, attachedCards);
-        await RunTurnAsync(messages, "正在请本机模型回答…", AskPipeline, memoryUserText, token, settings, reasoningEffort, asrEnd: asrEnd);
+        await RunTurnAsync(messages, "正在请本机模型回答…", AskPipeline, memoryUserText, token, settings, effectiveEffort, asrEnd: asrEnd, alreadyFallback: usedFallback);
     }
 
     /// <summary>判断一条平板发言是否需要主持介入（供 TabletSpeechService 在提交前决定忙闸与限频）。</summary>
@@ -2664,7 +2667,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             var selection = PhaseHintSelector.SelectForConversation(
                 package, currentPhase, progressMap, topicLabel, playerMemoryText, _conversation);
 
-            var settings = selectedSettings ?? ResolveEffectiveSettings(_settingsProvider());
+            var (settings, effectiveEffort, usedFallback) = ResolveTurnSettings(selectedSettings, reasoningEffort);
             if (string.IsNullOrWhiteSpace(settings.ModelId))
             {
                 AppendHost("还没有选择主持模型。请先到设置页读取模型列表。", fromModel: false);
@@ -2704,8 +2707,9 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 FormatUserMemoryText(playerMemoryText ?? $"【要一条提示】环节「{currentPhase.Title}」", attachedCards),
                 token,
                 settings,
-                reasoningEffort,
-                onReplyPersisted: () => PersistCheckpointHintLevelAsync(session.SessionId, selection), asrEnd: asrEnd);
+                effectiveEffort,
+                onReplyPersisted: () => PersistCheckpointHintLevelAsync(session.SessionId, selection), asrEnd: asrEnd,
+                alreadyFallback: usedFallback);
         }
         finally
         {
@@ -4822,7 +4826,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var settings = ResolveEffectiveSettings(_settingsProvider());
+        var (settings, effectiveEffort, usedFallback) = ResolveTurnSettings(null, null);
         if (string.IsNullOrWhiteSpace(settings.ModelId))
         {
             AppendHost("还没有选择主持模型；流程操作仍然可用。", fromModel: false);
@@ -4845,7 +4849,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         IReadOnlyList<MagpieMessage>? messages;
         try
         {
-            messages = await PrepareTurnAsync(package, session, null, intent, token, settings);
+            messages = await PrepareTurnAsync(package, session, null, intent, token, settings, effectiveEffort);
         }
         catch
         {
@@ -4874,7 +4878,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             "正在请本机模型写主持词…",
             SpeakPipeline,
             $"【主持台操作】{HostNarration.IntentLine(intent, phase?.Title ?? "开场")}",
-            token, settings);
+            token, settings, effectiveEffort, alreadyFallback: usedFallback);
     }
 
     /// <summary>提问这条流水线的两步：先问模型，再朗读。</summary>
@@ -5101,6 +5105,41 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         return dropped;
     }
 
+    private (ToolSettings Settings, string? ReasoningEffort, bool UsedFallback) ResolveTurnSettings(
+        ToolSettings? selectedSettings,
+        string? reasoningEffort)
+    {
+        if (selectedSettings is not null)
+        {
+            if (_quotaFallback is { } activeFb
+                && string.Equals(activeFb.FallbackModelId, selectedSettings.ModelId, StringComparison.Ordinal)
+                && string.Equals(activeFb.FallbackProvider, selectedSettings.ModelProvider, StringComparison.Ordinal))
+            {
+                return (selectedSettings, null, true);
+            }
+
+            return (selectedSettings, reasoningEffort, false);
+        }
+
+        var raw = _settingsProvider();
+        if (_quotaFallback is { } fb)
+        {
+            if (string.Equals(fb.BaseModelId, raw.ModelId, StringComparison.Ordinal)
+                && string.Equals(fb.BaseProvider, raw.ModelProvider, StringComparison.Ordinal))
+            {
+                return (
+                    raw with { ModelId = fb.FallbackModelId, ModelProvider = fb.FallbackProvider },
+                    null,
+                    true);
+            }
+
+            // 主持人自己换过默认模型：以后听他的，换回原来那个也不再顶替。
+            SetQuotaFallback(null);
+        }
+
+        return (raw, reasoningEffort, false);
+    }
+
     private ToolSettings ResolveEffectiveSettings(ToolSettings settings)
     {
         if (_quotaFallback is not { } fb) return settings;
@@ -5110,7 +5149,6 @@ public sealed class HostViewModel : ObservableObject, IDisposable
             return settings with { ModelId = fb.FallbackModelId, ModelProvider = fb.FallbackProvider };
         }
 
-        // 主持人自己换过默认模型：以后听他的，换回原来那个也不再顶替。
         SetQuotaFallback(null);
         return settings;
     }
@@ -5144,13 +5182,21 @@ public sealed class HostViewModel : ObservableObject, IDisposable
         string[] pipeline,
         string memoryUserText,
         int token, ToolSettings? selectedSettings = null, string? reasoningEffort = null,
-        Func<Task>? onReplyPersisted = null, long asrEnd = 0)
+        Func<Task>? onReplyPersisted = null, long asrEnd = 0, bool? alreadyFallback = null)
     {
-        var activeSettings = selectedSettings ?? ResolveEffectiveSettings(_settingsProvider());
-        var activeEffort = reasoningEffort;
-        var triedFallback = _quotaFallback is { } activeFb
-            && string.Equals(activeFb.FallbackModelId, activeSettings.ModelId, StringComparison.Ordinal)
-            && string.Equals(activeFb.FallbackProvider, activeSettings.ModelProvider, StringComparison.Ordinal);
+        ToolSettings activeSettings;
+        string? activeEffort;
+        bool triedFallback;
+        if (alreadyFallback is { } resolvedFallback && selectedSettings is not null)
+        {
+            activeSettings = selectedSettings;
+            activeEffort = reasoningEffort;
+            triedFallback = resolvedFallback;
+        }
+        else
+        {
+            (activeSettings, activeEffort, triedFallback) = ResolveTurnSettings(selectedSettings, reasoningEffort);
+        }
         string? pendingSwitchNotice = null;
         (string BaseModelId, string? BaseProvider, string FallbackModelId, string FallbackProvider)? pendingQuotaFallback = null;
         (string FromLabel, string ToLabel)? fallbackLabels = null;
@@ -5195,7 +5241,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                     return;
                 }
 
-                hasVisibleOutput = true;
+                Volatile.Write(ref hasVisibleOutput, true);
 
                 void Apply()
                 {
@@ -5253,7 +5299,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 {
                     return;
                 }
-                hasVisibleOutput = true;
+                Volatile.Write(ref hasVisibleOutput, true);
                 DispatchToUi(() =>
                 {
                     if (token == _generation)
@@ -5419,7 +5465,7 @@ public sealed class HostViewModel : ObservableObject, IDisposable
                 }
 
                 if (!triedFallback
-                    && !hasVisibleOutput
+                    && !Volatile.Read(ref hasVisibleOutput)
                     && IsQuotaExceededReason(streamResult.PublicReason)
                     && TryGetQuotaFallback(activeSettings, out var fallback))
                 {

@@ -166,6 +166,62 @@ public sealed class Req0803HostQuotaFallbackTests : IDisposable
         Assert.Equal(2, _claude.Requests.Count);
     }
 
+    [Fact]
+    public async Task CodexXHighEffortFallbackToClaude_SubsequentTurnClearsEffort()
+    {
+        _codex.Enqueue(CodexError("usage limit"), CliFixtures.Exit(1));
+        _claude.Enqueue(CliFixtures.ClaudeResult("第一句切 Claude 成功。"), CliFixtures.Exit());
+        _claude.Enqueue(CliFixtures.ClaudeResult("第二句不因 xhigh 报错。"), CliFixtures.Exit());
+        using var host = await NewHostAsync("codex/gpt-6.2-sol", ModelProvider.CodexNative);
+
+        await host.SendWithModelAsync("第一句", "codex/gpt-6.2-sol", "xhigh");
+        Assert.Equal(ModelCatalog.ClaudeModels[0], host.ActiveFallbackModelId);
+
+        // 即使携带不兼容档位继续走默认通道，也不应因 xhigh 报错
+        await SendAsync(host, "第二句");
+        Assert.Contains(host.Messages, m => m.Text.Contains("第二句不因 xhigh 报错。", StringComparison.Ordinal));
+        Assert.Equal(2, _claude.Requests.Count);
+    }
+
+    [Fact]
+    public async Task ManualSwitchToFallbackProviderInSettings_AllowsFallbackBackWhenExhausted()
+    {
+        _codex.Enqueue(CodexError("usage limit"), CliFixtures.Exit(1));
+        _claude.Enqueue(CliFixtures.ClaudeResult("第一句自动切到 Claude。"), CliFixtures.Exit());
+        _claude.Enqueue(ClaudeQuotaError(), CliFixtures.Exit(1));
+        _codex.Enqueue(CliFixtures.CodexResult("手动改选 Claude 后再耗尽可切回 Codex。"), new CliProcessEvent(StdoutLine: """{"type":"turn.completed"}"""), CliFixtures.Exit());
+        using var host = await NewHostAsync("codex/gpt-6.2-sol", ModelProvider.CodexNative);
+
+        await SendAsync(host, "第一句");
+        Assert.Equal(ModelCatalog.ClaudeModels[0], host.ActiveFallbackModelId);
+
+        _settings = _settings with { ModelId = ModelCatalog.ClaudeModels[0], ModelProvider = nameof(ModelProvider.ClaudeNative) };
+        await SendAsync(host, "第二句");
+        Assert.Contains(host.Messages, m => m.Text.Contains("手动改选 Claude 后再耗尽可切回 Codex。", StringComparison.Ordinal));
+        Assert.Equal(2, _codex.Requests.Count);
+        Assert.Equal(2, _claude.Requests.Count);
+    }
+
+    [Fact]
+    public async Task SwitchingPackage_ResetsQuotaFallback()
+    {
+        _codex.Enqueue(CodexError("usage limit"), CliFixtures.Exit(1));
+        _claude.Enqueue(CliFixtures.ClaudeResult("第一局切 Claude。"), CliFixtures.Exit());
+        _codex.Enqueue(CliFixtures.CodexResult("新局重新用 Codex。"), new CliProcessEvent(StdoutLine: """{"type":"turn.completed"}"""), CliFixtures.Exit());
+        using var host = await NewHostAsync("codex/gpt-6.2-sol", ModelProvider.CodexNative);
+
+        await SendAsync(host, "第一句");
+        Assert.Equal(ModelCatalog.ClaudeModels[0], host.ActiveFallbackModelId);
+
+        await host.LoadPackageAsync(SyntheticPackage.Create() with { PackageId = "pkg-next-session" });
+        Assert.Null(host.ActiveFallbackModelId);
+
+        await SendAsync(host, "新局第一句");
+        Assert.Contains(host.Messages, m => m.Text.Contains("新局重新用 Codex。", StringComparison.Ordinal));
+        Assert.Equal(2, _codex.Requests.Count);
+        Assert.Single(_claude.Requests);
+    }
+
     private sealed class SilentTts : ITtsService
     {
         public IReadOnlyList<TtsVoice> GetChineseVoices() => [];
