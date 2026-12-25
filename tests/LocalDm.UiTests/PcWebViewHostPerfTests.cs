@@ -182,6 +182,7 @@ public sealed class PcWebViewHostPerfTests
         using var composition = await AppComposition.CreateFromContextAsync(context, CancellationToken.None,
             ttsService: new TimedSilentTts(TimeSpan.FromSeconds(1)));
         var shell = await composition.CreateShellAsync(CancellationToken.None);
+        await shell.Host.LoadPackageAsync(CreateSyntheticPackage());
         shell.ShowHostCommand.Execute(null);
 
         var assets = RepoRootPath.Combine("apps", "pc-ui", "dist");
@@ -212,14 +213,13 @@ public sealed class PcWebViewHostPerfTests
             Assert.Contains("clicked", category, StringComparison.Ordinal);
             await WaitForSelectorAsync(browser, "[data-testid='settings-nav-appearance'][aria-pressed='true']", TimeSpan.FromSeconds(5));
 
+            await shell.Host.Session.ExecuteAsync(GameCommandType.Start);
             var returned = await browser.ExecuteScriptAsync("""
-                (()=>{const button=[...document.querySelectorAll('[aria-label="主导航"] button,[aria-label="主导航"] [role="button"]')].find(x=>x.textContent?.trim()==='主持');
+                (()=>{const button=[...document.querySelectorAll('[aria-label="主导航"] button')].find(x=>x.textContent?.trim()==='回主持台');
                 if(!button)return 'missing-host-entry';button.click();return 'clicked';})()
                 """);
             Assert.Contains("clicked", returned, StringComparison.Ordinal);
-            await WaitForSelectorAsync(browser, "[data-testid='production-app'] [aria-label='主导航'] [aria-current='page']", TimeSpan.FromSeconds(10));
-            var currentPage = await browser.ExecuteScriptAsync("document.querySelector('[aria-label=\"主导航\"] [aria-current=\"page\"]')?.textContent?.trim()||''");
-            Assert.Contains("主持", currentPage, StringComparison.Ordinal);
+            await WaitForSelectorAsync(browser, "[data-testid='v3-host']", TimeSpan.FromSeconds(10));
         }
         finally
         {
@@ -262,6 +262,7 @@ public sealed class PcWebViewHostPerfTests
             await shell.Host.Session.ExecuteAsync(GameCommandType.Start);
             await tts.FirstCompleted.Task.WaitAsync(TimeSpan.FromSeconds(20));
             await WaitUntilAsync(() => shell.Host.CanReplayPhaseScript, TimeSpan.FromSeconds(5));
+            await WaitForSelectorAsync(browser, "[data-testid='v3-host']", TimeSpan.FromSeconds(10));
             await Task.Delay(600);
             await browser.ExecuteScriptAsync("window.__p104.begin('speech')");
             await browser.ExecuteScriptAsync("document.querySelector('[aria-label=\"更多主持操作\"]')?.click()");
@@ -357,10 +358,11 @@ public sealed class PcWebViewHostPerfTests
         var deadline = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < deadline)
         {
-            if (await browser.ExecuteScriptAsync("!!document.querySelector('[data-testid=production-app]')&&!!document.querySelector('[data-testid=topbar],[data-testid=v3-host]')") == "true") return;
+            if (await browser.ExecuteScriptAsync("!!document.querySelector('[data-testid=production-app] .v3 button')") == "true") return;
             await Task.Delay(100);
         }
-        Assert.Fail("生产 React 主持树未在 WebView2 中就绪。");
+        var page = await browser.ExecuteScriptAsync("document.body?.innerText?.slice(0,300)||document.documentElement.outerHTML.slice(0,300)");
+        Assert.Fail($"生产 React 主持树未在 WebView2 中就绪。当时页面：{System.Text.RegularExpressions.Regex.Unescape(page)}");
     }
 
     private static async Task WaitForSelectorAsync(Microsoft.Web.WebView2.Core.CoreWebView2 browser, string selector, TimeSpan timeout)
