@@ -1,7 +1,7 @@
 import type { ImageSource } from 'expo-image';
 import React, { useRef } from 'react';
 import { Platform, StyleSheet, View, type ViewStyle } from 'react-native';
-import { Face, Icon, Mark, T, Tap } from './kit';
+import { Face, Icon, IconButton, Mark, T, Tap } from './kit';
 import { micProps, type MicHandlers } from './mic';
 import { INK, MARK, NOW, RAIL, RAIL_TALL, useV3 } from './theme';
 
@@ -15,6 +15,8 @@ export interface ShellProps<Sub extends string = string> {
   fresh?: readonly V3Tab[];
   seat: { name: string; face: ImageSource | null };
   onSeat: () => void;
+  /** 等人时玩一把。常驻左下角，不传就不画 */
+  onGames?: () => void;
   /** 按住说。不传就不画话筒 */
   mic?: MicHandlers | null;
   /** 顶栏左边那一句：现在该干什么，点开看全部环节 */
@@ -39,6 +41,7 @@ export interface ShellProps<Sub extends string = string> {
 export function Shell<Sub extends string>({ bare, noRail, box, overlay, children, ...p }: ShellProps<Sub>) {
   const { c, tall, top, bottom, left, right, w, h, now, main } = useV3();
   const mainRef = useRef<React.ComponentRef<typeof View>>(null);
+  const games = p.onGames && <IconButton testID="nav-games" icon="game" label="小游戏" onPress={p.onGames} />;
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }]}>
       {Platform.OS === 'web' && !bare && <SkipLink onPress={() => mainRef.current?.focus()} />}
@@ -52,6 +55,7 @@ export function Shell<Sub extends string>({ bare, noRail, box, overlay, children
           <Tap testID="nav-seat" accessibilityLabel={`我的座位，${p.seat.name}`} onPress={p.onSeat} hitSlop={8} style={{ borderRadius: 26 }}>
             <Face source={p.seat.face} name={p.seat.name} size={52} />
           </Tap>
+          {tall && games}
           {!tall && <View style={{ height: 26 }} />}
           <View accessibilityRole="tablist" style={tall && styles.tabsTall}>{TABS.map(([key, label]) => {
             const on = key === p.tab, dot = !on && p.fresh?.includes(key);
@@ -66,6 +70,7 @@ export function Shell<Sub extends string>({ bare, noRail, box, overlay, children
             );
           })}</View>
           {!tall && <View style={{ flex: 1 }} />}
+          {!tall && games && <View style={{ marginBottom: 14 }}>{games}</View>}
           {p.mic && (
             <View testID="nav-mic" {...micProps(p.mic)} hitSlop={8} style={[styles.mic, { backgroundColor: c.btn }]}>
               <Icon name="mic" size={25} color={c.btnf} />

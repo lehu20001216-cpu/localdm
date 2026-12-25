@@ -114,7 +114,8 @@ export function ReaderPage(p: ReaderPageProps) {
   if (seen !== opened) {
     setSeen(opened);
     setAsked(false);
-    setPeel(asked && opened > seen ? { from: seen + 1, to: opened, ready: false } : null);
+    // 放大着拆就直接换成内容，不留着等退出放大才补揭一遍
+    setPeel(!zoom && asked && opened > seen ? { from: seen + 1, to: opened, ready: false } : null);
   }
   const waiting = !!peel && !peel.ready;
   useEffect(() => {
@@ -217,7 +218,7 @@ export function ReaderPage(p: ReaderPageProps) {
       </>}>
       {!leaves.length ? <View style={styles.none}><T song size={24}>这里还没有页</T></View>
         : zoom ? (
-          <Zoom index={index} count={readable} ratio={ratio} from={zoom} onTurn={p.onIndex} onExit={() => setZoomed(null)} drawing={writing} map={!p.pen.on}
+          <Zoom index={index} count={Math.min(leaves.length, readable + (p.onOpen ? 1 : 0))} ratio={ratio} sealed={!!current && current.num > opened} from={zoom} onTurn={p.onIndex} onExit={() => setZoomed(null)} drawing={writing} map={!p.pen.on}
             renderPage={(i, s) => page(i, s, true)} renderThumb={(i, s) => page(i, s)}
             capture={cropping && canCrop ? {
               busy: p.capture!.busy, actions: p.capture!.actions, onClose: () => setCropping(false),
@@ -229,8 +230,8 @@ export function ReaderPage(p: ReaderPageProps) {
             } : null}
             tools={[
               { icon: 'pen' as const, label: '笔', on: p.pen.on, onPress: p.pen.onToggle, testID: 'zoom-pen' },
-              ...(canCrop ? [{ icon: 'crop' as const, label: '截取这一段', onPress: () => setCropping(true), testID: 'zoom-crop' }] : []),
-              ...(p.onBookmark && current && current.num > 0 ? [{ icon: current.bookmarked ? 'bookmarkFill' as const : 'bookmark' as const, label: current.bookmarked ? '取消收藏' : '收藏这一页', on: !!current.bookmarked, onPress: () => p.onBookmark!(current.num), testID: 'zoom-mark' }] : []),
+              ...(canCrop && current.num <= opened ? [{ icon: 'crop' as const, label: '截取这一段', onPress: () => setCropping(true), testID: 'zoom-crop' }] : []),
+              ...(p.onBookmark && current && current.num > 0 && current.num <= opened ? [{ icon: current.bookmarked ? 'bookmarkFill' as const : 'bookmark' as const, label: current.bookmarked ? '取消收藏' : '收藏这一页', on: !!current.bookmarked, onPress: () => p.onBookmark!(current.num), testID: 'zoom-mark' }] : []),
             ]} />
         ) : jump.open ? (
           <Jump pages={leaves.map(l => ({ num: l.num, sealed: l.num > opened, text: l.errata?.text ?? l.text, title: l.errata?.title, bookmarked: l.bookmarked, annotated: l.annotated }))}

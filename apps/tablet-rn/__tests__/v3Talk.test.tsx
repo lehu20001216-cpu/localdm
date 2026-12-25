@@ -20,7 +20,7 @@ jest.mock('react-native', () => {
     return mockEl('div', { 'data-testid': testID }, children); };
   const ScrollView = ({ ref, ...p }: any) => { useImperativeHandle(ref, () => mockScroll); return mockEl(View, p); };
   const Text = ({ children, onPress }: any) => mockEl('span', onPress ? { 'data-link': '', onClick: onPress } : {}, children);
-  const Pressable = ({ children, testID, onLongPress }: any) => mockEl('div', { 'data-testid': testID, onContextMenu: () => onLongPress?.() }, children);
+  const Pressable = ({ children, testID, onPress, onLongPress }: any) => mockEl('div', { 'data-testid': testID, onClick: onPress, onContextMenu: () => onLongPress?.() }, children);
   return { Platform: { get OS() { return mockRN.OS; } }, StyleSheet: { create: (s: object) => s, absoluteFill: {} }, Keyboard: { dismiss: () => {}, addListener: (name: string, run: () => void) => { mockKeys[name] = run; return { remove: () => {} }; } }, View, ScrollView, Text, Pressable };
 });
 jest.mock('../src/components/androidSystemUi', () => ({ useAndroidBack: (priority: number, active: boolean, run: () => boolean) => { mockBack.push({ priority, active, run }); } }));
@@ -249,6 +249,18 @@ describe('打字', () => {
 });
 
 describe('主持人的话', () => {
+  test('旧话平时不摆按钮，点一下才出再听一遍；正说着时按不动', async () => {
+    const onReplay = jest.fn();
+    await show({ messages: [host('h0', '旧话', { isLatest: false, onReplay }), host('h1', '新话')] });
+    expect($('chat-replay-h0')).toBeNull();
+    await act(async () => { $('chat-msg-text-body-h0')!.click(); });
+    await press('chat-replay-h0');
+    expect(onReplay).toHaveBeenCalledTimes(1);
+    expect($('chat-replay-h0')).toBeNull();
+    await show({ messages: [host('h0', '旧话', { isLatest: false, onReplay, canReplay: false }), host('h1', '新话')] });
+    await act(async () => { $('chat-msg-text-body-h0')!.click(); });
+    expect($('chat-replay-h0')!.disabled).toBe(true);
+  });
   test('写模型名；最新一句能再听，念着时换成停和别念了', async () => {
     const onReplay = jest.fn();
     await show({ messages: [host('h0', '旧话', { isLatest: false, onReplay }), host('h1', '新话', { onReplay })] });

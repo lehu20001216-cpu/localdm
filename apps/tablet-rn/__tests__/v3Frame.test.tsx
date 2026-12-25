@@ -13,6 +13,7 @@ jest.mock('react-native-reanimated', () => ({
 jest.mock('react-native-svg', () => ({ __esModule: true, default: () => null, Path: () => null }));
 jest.mock('react-native-gesture-handler', () => ({}));
 jest.mock('expo-image', () => ({ Image: () => null }));
+jest.mock('expo-linear-gradient', () => ({ LinearGradient: () => null }));
 jest.mock('../src/v2/kit', () => ({ useHoldGesture: jest.fn(), webKeyProps: jest.fn() }));
 jest.mock('../src/v2/primitives', () => ({ Icon: () => null }));
 jest.mock('../src/v2-pages/icons', () => ({ ExtraIcon: () => null }));

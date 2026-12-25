@@ -39,6 +39,8 @@ export interface FrameProps {
   onReconnect: () => void;
   onChangePc?: () => void;
   onSettings: () => void;
+  /** 小游戏，不传就没有入口 */
+  onGames?: () => void;
   /** 按住说，不传就没有话筒 */
   mic?: MicHandlers | null;
 }
@@ -81,6 +83,7 @@ export function Frame({ tools, hideNav = false, hideChrome = false, fit = false,
       seat={{ name: p.seat.name, face: p.seat.avatar }}
       onSeat={p.onSeat}
       mic={p.mic}
+      onGames={p.onGames}
       now={{ text: p.phase?.name ?? '等待开局', time: p.time, onPress: p.onPhase }}
       offline={p.network === 'offline' ? { text: '和电脑断开了，正在重连', onReconnect: p.onReconnect, onChangePc: p.onChangePc }
         : p.network === 'reconnecting' ? { text: '正在重连' } : p.network === 'back' ? { text: '重新连上了' } : null}

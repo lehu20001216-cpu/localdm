@@ -1,5 +1,5 @@
 import { Image, type ImageSource } from 'expo-image';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector, PointerType } from 'react-native-gesture-handler';
 import Animated, { cancelAnimation, Easing, runOnJS, useAnimatedStyle, useSharedValue, withDecay, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
@@ -166,6 +166,8 @@ export interface ZoomProps {
   index: number;
   count: number;
   ratio: number;
+  /** 这一页还没拆：翻到时摆在正中，封条上的按钮才看得到 */
+  sealed?: boolean;
   /** 双击的是这一页的哪里，0 到 1 */
   from: { x: number; y: number };
   renderPage: (index: number, size: { width: number; height: number }) => React.ReactNode;
@@ -183,7 +185,7 @@ export interface ZoomProps {
 }
 
 /** 双击一页放大：一根手指拖着看，拖过左右边就翻页，放大多少不变。 */
-export function Zoom({ index, count, ratio, from, renderPage, renderThumb, onTurn, onExit, tools = [], drawing = false, map = true, capture }: ZoomProps) {
+export function Zoom({ index, count, ratio, sealed = false, from, renderPage, renderThumb, onTurn, onExit, tools = [], drawing = false, map = true, capture }: ZoomProps) {
   const { c, w, h, tall, top, bottom, left, right, reduced } = useV3();
   const width = Math.round(w * (tall ? 1.5 : 1.1)), height = Math.round(width / ratio);
   const scale = useSharedValue(1);
@@ -192,13 +194,22 @@ export function Zoom({ index, count, ratio, from, renderPage, renderThumb, onTur
   const enabled = !capture;
   /** 上一次往哪边翻，新的一页就从那边进来 */
   const [side, setSide] = useState(0);
+  const placed = useRef(index);
 
   const minX = (s: number) => { 'worklet'; return Math.min(0, w - width * s); };
   const minY = (s: number) => { 'worklet'; return Math.min(0, h - height * s); };
   const clamp = (v: number, lo: number) => { 'worklet'; return Math.max(lo, Math.min(0, v)); };
 
   useEffect(() => {
-    const s = scale.value;
+    const s = scale.value, moved = placed.current !== index;
+    placed.current = index;
+    if (sealed) {
+      const cx = (w - width * s) / 2;
+      x.value = moved && !reduced ? (side > 0 ? w : -width * s) : cx;
+      y.value = (h - height * s) / 2;
+      if (moved && !reduced) x.value = withTiming(cx, { duration: 260, easing: Easing.out(Easing.cubic) });
+      return;
+    }
     if (side === 0) {
       x.value = clamp(w / 2 - from.x * width, minX(1));
       y.value = clamp(h / 2 - from.y * height, minY(1));
@@ -206,11 +217,13 @@ export function Zoom({ index, count, ratio, from, renderPage, renderThumb, onTur
     }
     // 翻到下一页从左上角读起，翻回上一页停在右上角
     const rest = side > 0 ? 0 : minX(s);
-    x.value = reduced ? rest : side > 0 ? w : -width * s;
-    y.value = 0;
-    if (!reduced) x.value = withTiming(rest, { duration: 260, easing: Easing.out(Easing.cubic) });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在换页、转屏时重新摆
-  }, [index, w, h]);
+    // 刚拆开的就在原地，从正中挪到开头
+    if (moved) x.value = reduced ? rest : side > 0 ? w : -width * s;
+    y.value = moved || reduced ? 0 : withTiming(0, { duration: 260 });
+    if (reduced) x.value = rest;
+    else x.value = withTiming(rest, { duration: 260, easing: Easing.out(Easing.cubic) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在换页、拆开、转屏时重新摆
+  }, [index, sealed, w, h]);
 
   const turn = (d: number) => { setSide(d); onTurn(index + d); };
   const pan = Gesture.Pan().enabled(enabled && !drawing).maxPointers(1)
@@ -331,5 +344,5 @@ const styles = StyleSheet.create({
   say: { left: 0, right: 0, alignItems: 'center' },
   acts: { left: 0, right: 0, alignItems: 'center' },
   actRow: { flexWrap: 'wrap', justifyContent: 'center' },
-  window: { left: 0, top: 0, boxShadow: '0 0 0 260px rgba(23,32,28,.4), inset 0 0 0 2px #17201c' },
+  window: { left: 0, top: 0, boxShadow: '0 0 0 260px rgba(23,32,28,.4), inset 0 0 0 2px #f1f2ec, inset 0 0 0 4px #17201c' },
 });

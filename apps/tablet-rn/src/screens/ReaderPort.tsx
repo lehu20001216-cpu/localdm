@@ -310,6 +310,7 @@ export function useSessionFrame(justReconnected: boolean, onDevices: () => void)
     onReconnect: () => { playSfx('tap'); void app.refreshNow(); },
     onChangePc: controls.changePc,
     onSettings: controls.openSettings,
+    onGames: controls.settings.onOpenMinigames,
     mic,
   };
   return { frame, seatModal: seat.modal, controls };
