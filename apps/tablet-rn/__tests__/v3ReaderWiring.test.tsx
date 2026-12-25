@@ -58,6 +58,7 @@ jest.mock('expo-audio', () => ({
   setAudioModeAsync: jest.fn(async () => {}),
 }));
 jest.mock('expo-image-picker', () => ({}));
+jest.mock('../src/v3/DownloadChip', () => ({ DownloadChip: () => null }));
 jest.mock('expo-crypto', () => ({ digestStringAsync: jest.fn(async () => 'hash') }));
 jest.mock('expo-file-system', () => ({
   Directory: class {},

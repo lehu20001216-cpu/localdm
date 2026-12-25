@@ -87,7 +87,7 @@ export function PairSheet({ qr, code, copied, onCopy, joined, firewall, addresse
   onCopy: () => void
   joined?: { here: number; all: number }
   /** 只在挡住平板时给 */
-  firewall?: { text: string; busy?: boolean; onAllow?: () => void; onSettings: () => void }
+  firewall?: { title: string; text: string; busy?: boolean; onAllow?: () => void; onSettings: () => void }
   addresses: readonly PairAddress[]
   address: string
   onAddress: (url: string, index: number) => void
@@ -113,7 +113,7 @@ export function PairSheet({ qr, code, copied, onCopy, joined, firewall, addresse
         <p className="t2">平板和这台电脑连同一个 Wi-Fi</p>
         {joined && joined.all > 0 && <p className="t2" data-testid="pairing-count">{joined.here >= joined.all ? '人都到了' : `已经连上 ${joined.here} 位，共 ${joined.all} 位`}</p>}
         <span className="g" />
-        {firewall && <div className="fw1" role="alert"><b>防火墙挡住了平板</b><p className="t2">{firewall.text}</p><div className="r">
+        {firewall && <div className="fw1" role="alert"><b>{firewall.title}</b><p className="t2">{firewall.text}</p><div className="r">
           {firewall.onAllow && <button type="button" className="bt" disabled={firewall.busy} aria-busy={firewall.busy || undefined} onClick={firewall.onAllow}>一键放行</button>}
           <button type="button" className="tx" onClick={firewall.onSettings}>更多办法</button></div></div>}
         <div className="row"><b>地址</b><span className="g" /><span className="num t2">{now?.host ?? address}</span>

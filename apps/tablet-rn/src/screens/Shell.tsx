@@ -195,7 +195,6 @@ function ShellBody({ adminNotice = false }: { adminNotice?: boolean }) {
   const [pdfWithInk, setPdfWithInk] = useState(false);
   const [pdfUri, setPdfUri] = useState<string | null>(null);
   const pdfRun = useRef({ value: 0 });
-  const [downloadDetailOpen, setDownloadDetailOpen] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [pdfErrorCode, setPdfErrorCode] = useState<RolePdfExportErrorCode | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
@@ -210,11 +209,11 @@ function ShellBody({ adminNotice = false }: { adminNotice?: boolean }) {
   const pdfTotal = Math.max(0, app.rolePageCount);
   const pdfOpened = Math.min(pdfTotal, Math.max(0, app.openedPages ?? 0));
   const pdfOutputTotal = pdfWithInk ? pdfOpened : pdfTotal;
-  const detail = downloadDetailOpen && app.downloadBannerVisible
+  const detail = app.downloadDetailOpen && app.downloadBannerVisible
     ? readerCacheProgress(app.readerCache.authorizedPaths, app.readerCache.readyPaths) : null;
   useEffect(() => {
-    if (!app.downloadBannerVisible) setDownloadDetailOpen(false);
-  }, [app.downloadBannerVisible]);
+    if (!app.downloadBannerVisible) app.downloadDetailOpen = false;
+  }, [app, app.downloadBannerVisible]);
 
   // 换角色、换局、角色本内容变了：面板关掉，之前生成的那份不再挂着。
   useEffect(() => {
@@ -384,11 +383,6 @@ function ShellBody({ adminNotice = false }: { adminNotice?: boolean }) {
   const chatChrome = {
     justReconnected: false,
     onDevices: () => setDevicesOpen(v => !v),
-    onDownload: () => {
-      playSfx('tap');
-      if (app.downloadInterrupted) void app.restartReaderDownload();
-      else setDownloadDetailOpen(true);
-    },
   };
   const cardsFrame = activeSection === 'cards' && !app.readerAuthorizationPending;
   const boardFrame = activeSection === 'board' && !app.readerAuthorizationPending;
@@ -476,7 +470,7 @@ function ShellBody({ adminNotice = false }: { adminNotice?: boolean }) {
   const inChatSection = activeSection === 'talk' || activeSection === 'whisper';
   const inlineChatReconn = inChatSection && !app.online;
   // 对话页把播报状态放在控件一侧，不盖住窄竖屏的私聊标识和消息。
-  const chatStatusAtEdge = inChatSection && app.online && !app.downloadBannerVisible && winW >= 744;
+  const chatStatusAtEdge = inChatSection && app.online && winW >= 744;
   // 已认领平板在公聊输入区有完整的暂停、继续、停止控件，顶栏只补缺。
   const playbackAtComposer = activeSection === 'talk' && hasRole && (app.hostSpeaking || app.hostPaused);
   const showHostPill = (app.hostSpeaking || app.hostBusy) && !app.immersive && !playbackAtComposer;
@@ -589,7 +583,7 @@ function ShellBody({ adminNotice = false }: { adminNotice?: boolean }) {
   );
 
   // 阅读页把持续状态放在页点两侧，不压书页，也不浮在跳页、设置、座位或导出弹层之上。
-  const activityStrip = (app.downloadBannerVisible || showHostPill) ? (
+  const activityStrip = showHostPill ? (
       <View
         style={[
           styles.topCenter,
@@ -597,51 +591,11 @@ function ShellBody({ adminNotice = false }: { adminNotice?: boolean }) {
             ? { bottom: 56 + Math.max(0, insets.bottom - 12) }
             : chatStatusAtEdge
             ? { top: topPad, alignItems: 'flex-end', right: sidePad + trWidth + SPACE[3] }
-            : { top: topPad + (app.downloadBannerVisible || activeSection === 'manual' || winW < 960 ? 54 : 0) },
+            : { top: topPad + (activeSection === 'manual' || winW < 960 ? 54 : 0) },
         ]}
         pointerEvents="box-none"
       >
-        <View pointerEvents="box-none" style={[styles.topCenterStack, readingFrame && { width: '100%', paddingHorizontal: 16, flexDirection: 'row', justifyContent: 'space-between' }]}>
-          {app.downloadBannerVisible ? (
-            <ActionPressable
-              testID="shell-download-banner"
-              accessibilityRole="button"
-              accessibilityLabel={
-                app.downloadInterrupted
-                  ? '下载中断，点这里重试'
-                  : `正在下载剧本 ${app.downloadPercent}%`
-              }
-              onPress={() => {
-                playSfx('tap');
-                if (app.downloadInterrupted) {
-                  void app.restartReaderDownload();
-                } else {
-                  setDownloadDetailOpen(true);
-                }
-              }}
-              style={styles.downloadBannerHit}
-            >
-              <GlassSurface borderRadius={16} style={styles.prepBanner}>
-                <Text style={{ color: palette.ink2, fontSize: 13 }}>
-                  {app.downloadInterrupted
-                    ? '下载中断，点这里重试'
-                    : `正在下载剧本 ${app.downloadPercent}%`}
-                </Text>
-                <View style={[styles.prepTrack, { backgroundColor: palette.line }]}>
-                  <View
-                    style={[
-                      styles.prepFill,
-                      {
-                        backgroundColor: palette.brass,
-                        width: `${app.downloadPercent}%`,
-                      },
-                    ]}
-                  />
-                </View>
-              </GlassSurface>
-            </ActionPressable>
-          ) : null}
-          {readingFrame && <View style={{ flex: 1 }} />}
+        <View pointerEvents="box-none" style={[styles.topCenterStack, readingFrame && { width: '100%', paddingHorizontal: 16, alignItems: 'flex-end' }]}>
           {showHostPill ? (
             <GlassSurface borderRadius={18} style={styles.hostPill}>
               <View style={styles.hostInner}>
@@ -1220,7 +1174,7 @@ function ShellBody({ adminNotice = false }: { adminNotice?: boolean }) {
       ) : null}
 
       {detail ? (
-        <GlassModal visible variant="dialog" dialogMaxWidth={380} onClose={() => setDownloadDetailOpen(false)}>
+        <GlassModal visible variant="dialog" dialogMaxWidth={380} onClose={() => { app.downloadDetailOpen = false; app.notify(); }}>
           <View style={styles.transferPanel}>
             <Text style={[styles.transferTitle, { color: palette.ink }]}>正在下载剧本 {app.downloadPercent}%</Text>
             {([['role', '角色本'], ['handbook', '手册'], ['truth', '真相'], ['cards', '线索']] as const).map(([key, name]) => (
@@ -1232,7 +1186,8 @@ function ShellBody({ adminNotice = false }: { adminNotice?: boolean }) {
             <ActionPressable accessibilityRole="button" testID="download-detail-close"
               accessibilityLabel={app.downloadInterrupted ? '重试' : '关闭'} style={styles.transferAction}
               onPress={() => {
-                setDownloadDetailOpen(false);
+                app.downloadDetailOpen = false;
+                app.notify();
                 if (app.downloadInterrupted) void app.restartReaderDownload();
               }}>
               <Text style={{ color: palette.ink }}>{app.downloadInterrupted ? '重试' : '关闭'}</Text>
@@ -1601,7 +1556,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   topCenterStack: { alignItems: 'center', gap: 4 },
-  downloadBannerHit: { minHeight: 48, justifyContent: 'center' },
   topCenter: {
     position: 'absolute',
     left: 0,

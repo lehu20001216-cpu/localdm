@@ -184,7 +184,7 @@ describe('v3 HostStage 完整接线与五态验证（REQ-0635 / 0645 / 0664 / 06
     })
     renderHost(snap)
     const host = screen.getByTestId('v3-host')
-    expect(host.querySelector('.say')).toHaveTextContent('当前环节：第一轮搜证')
+    expect(host.querySelector('.say')).toHaveTextContent(snap.session.guidance || '第一轮搜证')
     expect(screen.queryByLabelText('这一环看的线索')).toBeNull()
     expect(within(screen.getByRole('list', { name: '在座的人' })).queryAllByRole('listitem')).toHaveLength(0)
   })

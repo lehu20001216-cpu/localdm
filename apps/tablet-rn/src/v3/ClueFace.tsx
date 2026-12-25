@@ -10,8 +10,9 @@ const COVER_INK = '#dfe5dc';
 export interface Box { x: number; y: number; w: number; h: number }
 
 /** 卡的一面，铺满外面给的尺寸。合着的写组名或是谁的，不写编号以外的内容，免得提前露底。 */
-export function ClueFace({ clue, side, size, width, image, label, radius = 9, attempt = 0, onFail }: {
+export function ClueFace({ clue, side, size, width, image, label, radius = 9, attempt = 0, shown = width, onFail }: {
   clue: Clue; side: Side; size: 'thumb' | 'full'; width: number; image: ClueImage; /** 合着时写的字 */ label: string; radius?: number;
+  /** 被右边那张压着时，左边还露出多宽，字只写在露出来的地方 */ shown?: number;
   /** 加一就重新取一次图 */ attempt?: number; onFail?: () => void;
 }) {
   const source = side === 'cover' ? null : image(clue.id, side, size);
@@ -24,12 +25,12 @@ export function ClueFace({ clue, side, size, width, image, label, radius = 9, at
         onError={() => { setFailed(key); onFail?.(); }} style={styles.scan} />
     </View>
   );
-  const font = Math.max(12, Math.min(30, width * 0.12));
+  const font = Math.max(12, Math.min(30, width * 0.12, shown * 0.17));
   return (
-    <View style={[StyleSheet.absoluteFill, styles.cover, { borderRadius: radius, gap: font * 0.7 }]}>
+    <View style={[StyleSheet.absoluteFill, styles.cover, { borderRadius: radius, gap: font * 0.7 }, shown < width && { paddingLeft: 12, paddingRight: width - shown + 6 }]}>
       <View style={[styles.rule, { borderRadius: Math.max(2, radius - 4) }]} />
       {width > 90 && <>
-        {side === 'cover' && clue.owner && <Face source={clue.owner.face} name={clue.owner.name} size={width * 0.36} />}
+        {side === 'cover' && clue.owner && <Face source={clue.owner.face} name={clue.owner.name} size={Math.min(width * 0.36, shown * 0.6)} />}
         <T song size={font} lines={3} style={{ color: COVER_INK, textAlign: 'center', lineHeight: font * 1.45 }}>
           {side !== 'cover' ? '图没传过来' : clue.owner ? ownerText(clue.owner) : label}
         </T>
@@ -39,8 +40,8 @@ export function ClueFace({ clue, side, size, width, image, label, radius = 9, at
 }
 
 /** 列表里的一张卡。点它从原地放大。 */
-export const ClueThumb = React.memo(function ClueThumb({ clue, height, image, groupName, label, plain, faded, ring, onOpen, onPeek }: {
-  clue: Clue; height: number; image: ClueImage; groupName: string; label?: string;
+export const ClueThumb = React.memo(function ClueThumb({ clue, height, image, groupName, label, shown, plain, faded, ring, onOpen, onPeek }: {
+  clue: Clue; height: number; image: ClueImage; groupName: string; label?: string; shown?: number;
   /** 标题已经写了是谁的，卡上不再写 */ plain?: boolean; faded?: boolean; ring?: boolean;
   onOpen: (clue: Clue, from: Box | null) => void;
   /** 点一下另有用处时，长按看大图 */ onPeek?: (clue: Clue, from: Box | null) => void;
@@ -56,7 +57,7 @@ export const ClueThumb = React.memo(function ClueThumb({ clue, height, image, gr
     <Tap testID={`clue-${clue.id}`} onPress={at(onOpen)} onLongPress={onPeek && at(onPeek)} style={{ width, height, borderRadius: 9 }}
       accessibilityLabel={[`${groupName}，第 ${clue.order} 张`, clue.owner && ownerText(clue.owner), covered && '没翻过', clue.fresh && '新来的', clue.seen && '看过', clue.bookmarked && '收藏了', clue.hasBack && clue.showBack && '背面'].filter(Boolean).join('，')}>
       <View ref={node} collapsable={false} style={[{ width, height, borderRadius: 9, opacity: faded ? 0.6 : 1 }, styles.shadow, ring && { boxShadow: `0 0 0 3px ${c.bg}, 0 0 0 6px ${MARK}` }]}>
-        <ClueFace clue={clue} side={side} size="thumb" width={width} image={image} label={label ?? groupName} />
+        <ClueFace clue={clue} side={side} size="thumb" width={width} image={image} label={label ?? groupName} shown={shown} />
       </View>
       {!plain && !covered && clue.owner && width >= 130 && (
         <View pointerEvents="none" style={styles.whose}>

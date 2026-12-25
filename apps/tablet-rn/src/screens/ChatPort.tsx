@@ -29,7 +29,7 @@ import { useV3ClueActions } from './utils/useClueZoomCardActions';
 import { useSessionFrame } from './ReaderPort';
 
 type Session = ReturnType<typeof useAppState>;
-type Chrome = { justReconnected: boolean; adminNotice?: boolean; onDevices: () => void; onDownload: () => void };
+type Chrome = { justReconnected: boolean; adminNotice?: boolean; onDevices: () => void };
 export type ComposerBinding = Pick<TalkProps, 'draft' | 'onDraftChange' | 'attachedCardIds' | 'onAttachCardsChange' |
   'onSend' | 'onOfflineSend' | 'voiceState' | 'voiceSeconds' | 'canUndoVoice' | 'onMicPress' | 'onVoiceCancel' | 'onUndoVoice' | 'inputLocked'>;
 export type TalkInput = ComposerBinding & Pick<TalkProps, 'hintTopics' | 'hintTopicStates' | 'hintDisabled' | 'onRequestHint'>;
@@ -256,9 +256,6 @@ function useConversation(chrome: Chrome, available: readonly ClueCard[], source:
     onStopPlayback: () => { if (app.myRoleId) void app.stopSpeaking(); },
     onPressMeAvatar, onPressHostAvatar,
     avatarPicker: target ? picker(app, target, () => open(null)) : null,
-    downloadBanner: app.downloadBannerVisible
-      ? { state: app.downloadInterrupted ? 'failed' as const : 'downloading' as const, progress: app.downloadPercent } : null,
-    onDownloadBannerPress: chrome.onDownload,
   };
   const modals = (
     <>
@@ -397,7 +394,7 @@ export function PublicChatPort({ chrome, binding: b }: { chrome: Chrome; binding
       focusMessageId={focusMessageId}
       onFocusMessageHandled={handleFocusMessageHandled}
       question={React.cloneElement(b.question, {
-        renderQuestion: props => <Secret {...props} belowDownload={!!base.downloadBanner} />,
+        renderQuestion: props => <Secret {...props} />,
       })}
       advanceProposal={b.advance}
       phaseHint={app.ui.hint}

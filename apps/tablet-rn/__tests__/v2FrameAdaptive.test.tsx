@@ -440,7 +440,7 @@ beforeEach(() => {
 describe('V2 Frame 竖屏管理员设备按钮、开局前环节入口与按能力过滤底部页签', () => {
   test('竖屏管理员在 book / cards / talk / whisper 四个页签均可一键打开设备管理，非管理员不展示', withDom(async (container, root) => {
     const onDevices = jest.fn();
-    const chrome = { justReconnected: false, onDevices, onDownload: () => {} };
+    const chrome = { justReconnected: false, onDevices };
 
     const views = [
       () => (

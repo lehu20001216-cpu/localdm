@@ -990,7 +990,7 @@ describe('Wave 2：Waiting / Lobby / Download / ReaderPort / ChatPort 容器接�
     await act(async () => root.render(
       <V2Screen>
         <PublicChatPort
-          chrome={{ justReconnected: false, onDevices: jest.fn(), onDownload: jest.fn() }}
+          chrome={{ justReconnected: false, onDevices: jest.fn() }}
           binding={{
             available: mockApp.catalog.cards,
             messages: [
@@ -1042,7 +1042,7 @@ describe('Wave 2：Waiting / Lobby / Download / ReaderPort / ChatPort 容器接�
     await act(async () => root.render(
       <V2Screen>
         <PrivateChatPort
-          chrome={{ justReconnected: false, onDevices: jest.fn(), onDownload: jest.fn() }}
+          chrome={{ justReconnected: false, onDevices: jest.fn() }}
           binding={{
             available: mockApp.catalog.cards,
             failed: null,
@@ -1090,7 +1090,7 @@ describe('Wave 2：Waiting / Lobby / Download / ReaderPort / ChatPort 容器接�
     await act(async () => root.render(
       <V2Screen>
         <PrivateChatPort
-          chrome={{ justReconnected: false, onDevices: jest.fn(), onDownload: jest.fn() }}
+          chrome={{ justReconnected: false, onDevices: jest.fn() }}
           binding={{
             available: mockApp.catalog.cards,
             failed: null,

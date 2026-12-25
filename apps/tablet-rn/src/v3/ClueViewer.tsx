@@ -38,7 +38,7 @@ export interface CardShared {
   /** 图面真的露出来以后调一次 */
   onShown: (id: string) => void;
 }
-const VEIL = 'rgba(14,20,17,.95)';
+const VEIL = 'rgba(14,20,17,.985)';
 const MAX = 4;
 
 /** 能翻面的大卡。没翻开之前不挂正面图，免得提前去取。 */

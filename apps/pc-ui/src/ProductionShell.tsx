@@ -4,12 +4,11 @@ import { applyPack, paletteVariables, readPack } from './runtimePack'
 import { hexToRgbTuple } from './coverTheme'
 import { readPalette } from '../../../design/tokens/runtimePalette'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { createPortal } from 'react-dom'
 import type { CSSProperties, MutableRefObject, PointerEvent, RefObject } from 'react'
 import {
   Pause, Play, RotateCcw, SkipForward, X
 } from 'lucide-react'
-import { HoldButton, SkipLink, useDocumentTitle } from './components/ui'
+import { SkipLink, useDocumentTitle } from './components/ui'
 import { AudioProgressPill } from './AudioProgressPill'
 import { TooltipProvider } from './components/primitives/tooltip'
 import { OverlayRootProvider } from './components/primitives/overlay-root'
@@ -32,7 +31,7 @@ import {
 } from './v3/HostScenes'
 import { Hush, Listening, PointScene, Trouble } from './v3/HostMoments'
 import { Lobby, NoBook, PairSheet } from './v3/Lobby'
-import { Screen, type TrackAct } from './v3/kit'
+import { Hold, Mark, Screen, type TrackAct } from './v3/kit'
 import { ProductionWizardP2 } from './ProductionWizardP2'
 import {
   ProductionLibrary,
@@ -1430,97 +1429,68 @@ function ProductionHost({
       if (narrowDrawer) setStageControlOpen(false)
     }
     const canGrant = tablet?.running && hasExclusiveCardsToGrant(tablet) && ((tablet.devices?.length ?? 0)>0 || (tablet.adminCount ?? 0)>0)
-    const adminPopoverStyle: CSSProperties | undefined = adminAnchorRect ? (() => {
-      const popoverWidth = 224
-      const popoverHeight = 128
-      const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1280
-      const viewportH = typeof window !== 'undefined' ? window.innerHeight : 800
-      const preferLeft = adminAnchorRect.left - popoverWidth - 12
-      const left = preferLeft >= 12
-        ? preferLeft
-        : Math.max(12, Math.min(viewportW - popoverWidth - 12, adminAnchorRect.right + 12))
-      const top = Math.max(12, Math.min(viewportH - popoverHeight - 12, adminAnchorRect.top))
-      return { left, top }
-    })() : undefined
-    const seatAdminPopover = activeAdminEntry && activeAdminEntry.seat && activeAdminMatch ? createPortal(
+    // 第三版画面整体带缩放，量到的位置要除回去
+    const seatScale = Number(adminTriggerRef.current?.closest<HTMLElement>('.v3')?.style.zoom) || 1
+    const seatAdminPopover = activeAdminEntry && activeAdminEntry.seat && activeAdminMatch && adminAnchorRect ? (
       <div
         ref={adminPopoverRef}
-        className="seat-admin-popover"
-        style={adminPopoverStyle}
+        className="pop seat1"
+        style={{
+          left: Math.max(12, Math.min(window.innerWidth / seatScale - 312, adminAnchorRect.left / seatScale)),
+          bottom: (window.innerHeight - adminAnchorRect.top) / seatScale + 14,
+        }}
         role="dialog"
         tabIndex={-1}
         aria-label={`${activeAdminEntry.name} 权限管理`}
         data-testid="seat-admin-popover"
       >
-        <div className="seat-admin-popover-hd">
-          <span className="seat-admin-popover-name">{activeAdminEntry.name}</span>
-          <span className={'seat-admin-popover-badge' + (activeAdminEntry.seat.admin ? ' is-admin' : '')}>
-            {activeAdminEntry.seat.admin ? (activeAdminEntry.seat.online ? '管理员' : '管理员 · 离线') : '在线'}
-          </span>
-        </div>
-        {activeAdminMatch.device.label && (
-          <p className="seat-admin-popover-device">{activeAdminMatch.device.label}</p>
+        <h3>{activeAdminEntry.name}{activeAdminEntry.seat.admin && <Mark>管理员</Mark>}</h3>
+        {(activeAdminMatch.device.label || !activeAdminEntry.seat.online) && (
+          <p className="t2">{[activeAdminMatch.device.label, !activeAdminEntry.seat.online && '没连上'].filter(Boolean).join('，')}</p>
         )}
-        <div className="seat-admin-popover-actions">
-          {activeAdminEntry.seat.admin ? (
-            <HoldButton
-              key={activeAdminMatch.device.id}
-              className="seat-admin-revoke"
-              data-testid="seat-admin-revoke"
-              srSuffix={activeAdminEntry.name}
-              durationMs={900}
-              size="sm"
-              variant="outline"
-              tone="warning"
-              onHoldComplete={() => {
-                setAdminActionError('')
-                return run({
+        {activeAdminEntry.seat.admin ? (
+          <Hold
+            key={activeAdminMatch.device.id}
+            className="mini"
+            data-testid="seat-admin-revoke"
+            aria-label={`按住收回管理员，${activeAdminEntry.name}`}
+            label="按住收回管理员"
+            onDone={() => {
+              setAdminActionError('')
+              void run({
+                command: 'tablet.edit',
+                payload: { operation: 'device-admin', row: activeAdminMatch.row, column: 0, desired: false },
+              }).then(accepted => {
+                if (accepted) closeAdminPopover(true)
+                else setAdminActionError('没收回来，再按一次')
+              }, () => setAdminActionError('没收回来，再按一次'))
+            }}
+          />
+        ) : activeAdminEntry.seat.online ? (
+          <button
+            type="button"
+            className="bt"
+            data-testid="seat-admin-grant"
+            disabled={isPending(`tablet.edit:device-admin:${activeAdminMatch.row}`)}
+            aria-busy={isPending(`tablet.edit:device-admin:${activeAdminMatch.row}`) || undefined}
+            onClick={() => {
+              setAdminActionError('')
+              fireLocked(`tablet.edit:device-admin:${activeAdminMatch.row}`, () =>
+                run({
                   command: 'tablet.edit',
-                  payload: { operation: 'device-admin', row: activeAdminMatch.row, column: 0, desired: false },
+                  payload: { operation: 'device-admin', row: activeAdminMatch.row, column: 0, desired: true },
                 }).then(accepted => {
-                  if (accepted) {
-                    closeAdminPopover(true)
-                  } else {
-                    setAdminActionError('撤销管理员未生效，请重试。')
-                  }
+                  if (accepted) closeAdminPopover(true)
+                  else setAdminActionError('没设成，再点一次')
                   return accepted
-                }, () => {
-                  setAdminActionError('撤销管理员失败，请重试。')
-                  return false
-                })
-              }}
-            >
-              按住撤销
-            </HoldButton>
-          ) : activeAdminEntry.seat.online ? (
-            <button
-              type="button"
-              className="seat-admin-grant"
-              data-testid="seat-admin-grant"
-              disabled={isPending(`tablet.edit:device-admin:${activeAdminMatch.row}`)}
-              aria-busy={isPending(`tablet.edit:device-admin:${activeAdminMatch.row}`) || undefined}
-              onClick={() => {
-                setAdminActionError('')
-                fireLocked(`tablet.edit:device-admin:${activeAdminMatch.row}`, () =>
-                  run({
-                    command: 'tablet.edit',
-                    payload: { operation: 'device-admin', row: activeAdminMatch.row, column: 0, desired: true },
-                  }).then(accepted => {
-                    if (accepted) closeAdminPopover(true)
-                    else setAdminActionError('设为管理员未生效，请重试。')
-                    return accepted
-                  }))
-              }}
-            >
-              设为管理员
-            </button>
-          ) : null}
-        </div>
-        {adminActionError && (
-          <p role="alert" data-testid="seat-admin-error" className="seat-admin-popover-error">{adminActionError}</p>
-        )}
-      </div>,
-      adminTriggerRef.current?.closest('.v2-viewport-frame') ?? document.body,
+                }))
+            }}
+          >
+            设为管理员
+          </button>
+        ) : null}
+        {adminActionError && <p role="alert" data-testid="seat-admin-error" className="bad">{adminActionError}</p>}
+      </div>
     ) : null
     const sessionError = !session.statusIsSuccess ? (session.status ?? '').trim() : ''
     const tabletError = tablet?.error?.trim() ?? ''
@@ -1562,7 +1532,8 @@ function ProductionHost({
           return { sentences: ['准备就绪，可以开始主持本环。'], current: 0, reading: false }
         }
         return {
-          sentences: [session.phaseTitle ? `当前环节：${phaseDisplayTitle(session.phaseTitle)}` : '等待主持人发言……'],
+          // 环节名顶栏已经写着，这里写这一环要做什么
+          sentences: [session.guidance?.trim() || (session.phaseTitle ? phaseDisplayTitle(session.phaseTitle) : '等待主持人发言……')],
           current: 0,
           reading: false,
         }
@@ -3739,8 +3710,10 @@ export function ProductionShell({ adapter }: { adapter: WebView2Adapter }) {
             copied={qrCopied}
             onCopy={copyTabletLink}
             joined={{ here: seatCount, all: pairTotalSeats }}
-            firewall={wall && (wall.state === 'BlockedOrMissing' || wall.state === 'Error') ? {
-              text: wall.state === 'BlockedOrMissing' ? '放行一次就行，以后不用再弄' : wall.statusText || '平板可能连不进来', busy: wall.isBusy,
+            // 只是没查出来、又已经有平板连着，就不吓人
+            firewall={wall && (wall.state === 'BlockedOrMissing' || (wall.state === 'Error' && !tablet.devices?.some(device => device.online))) ? {
+              title: wall.state === 'BlockedOrMissing' ? '防火墙挡住了平板' : '没查出防火墙有没有放行',
+              text: wall.state === 'BlockedOrMissing' ? '放行一次就行，以后不用再弄' : '平板连不上时，点一下放行', busy: wall.isBusy,
               onAllow: wall.canConfigure ? () => tabletEdit('configure-firewall') : undefined,
               onSettings: () => { setQrOpen(false); setSettingsAt('tablet'); navigate('settings') },
             } : undefined}

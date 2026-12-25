@@ -1346,6 +1346,7 @@ export class AppState {
 
   // UI 抽屉开关状态
   readingSheetOpen = false;
+  downloadDetailOpen = false;
   phaseSheetOpen = false;
   roleSheetOpen = false;
   cardViewerOpen = false;

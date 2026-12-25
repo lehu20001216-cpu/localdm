@@ -1157,3 +1157,10 @@
 .v3.nar .pair0 .code0{font-size:60px}
 .v3 .none0{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:32px}
 .v3 .none0 h1{font-size:56px}
+
+/* 点座位出来的小卡，停在那个人头上，不挡旁边的人和底栏 */
+.v3 .seat1{position:fixed;width:300px;padding:20px;display:grid;gap:14px}
+.v3 .seat1 h3{display:flex;align-items:center;gap:12px;font-family:var(--song);font-size:22px;font-weight:700}
+.v3 .seat1 .mk{font-size:15px}
+.v3 .seat1 p{font-size:15px;margin-top:-8px}
+.v3 .seat1 .hold.mini{justify-content:center}

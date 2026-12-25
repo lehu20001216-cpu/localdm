@@ -338,10 +338,4 @@ describe('找和跳', () => {
     expect($('chat-filter-toggle')).toBeNull();
     expect(text()).toContain('还没人开口');
   });
-  test('剧本没下完能点着接着下', async () => {
-    const onDownloadBannerPress = jest.fn();
-    await show({ downloadBanner: { state: 'failed' }, onDownloadBannerPress });
-    await press('download-banner-pill');
-    expect(onDownloadBannerPress).toHaveBeenCalledTimes(1);
-  });
 });

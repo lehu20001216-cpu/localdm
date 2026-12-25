@@ -324,7 +324,7 @@ function Seats({ scene }: { scene: string }) {
     note={is('err') ? { text: '主持模型没连上，去设置里换一个', warn: true } : undefined}
     start={{ label: long ? '开场说明' : '开场布置', disabled: is('err'), onDone: noop }} onShelf={noop} onSettings={noop} onWindow={noop}>
     {sheet && <PairSheet qr={is('lost') ? null : qr} code={is('lost') ? null : '0200'} copied={is('ok')} onCopy={noop} joined={{ here: is('ok') ? 6 : 5, all: 6 }} onClose={noop} onPin={noop} onDropPin={noop}
-      firewall={is('ok') ? undefined : { text: '平板可能连不进来', onAllow: noop, onSettings: noop }} address="a" onAddress={noop}
+      firewall={is('ok') ? undefined : { title: '防火墙挡住了平板', text: '平板可能连不进来', onAllow: noop, onSettings: noop }} address="a" onAddress={noop}
       addresses={[{ url: 'a', kind: 'Wi-Fi', host: '192.168.1.20:5188', recommended: true }, { url: 'b', kind: '以太网', host: '10.0.0.8:5188', note: 'Realtek PCIe GbE' }, { url: 'c', kind: '虚拟网卡', host: '172.20.0.1:5188', note: 'vEthernet (WSL)' }]}
       pin={is('ok') ? { code: '482 910', left: '02:55' } : { code: null }} />}
   </Lobby>

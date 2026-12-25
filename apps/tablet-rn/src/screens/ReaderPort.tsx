@@ -22,6 +22,7 @@ import { ReadingSettingsModal } from '../v2-pages/ReadingSettingsModal';
 import { firstPageOf, spreadOf, type ContentBox } from '../v3/pageFlip';
 import { ReaderPage, type ReaderLeaf } from '../v3/ReaderPage';
 import type { Chapter, Note } from '../v3/ReaderTools';
+import { DownloadChip } from '../v3/DownloadChip';
 import { useHoldMic } from '../v3/mic';
 import { useSeat } from './useSeat';
 import { useTabletControls } from './useTabletControls';
@@ -295,7 +296,15 @@ export function useSessionFrame(justReconnected: boolean, onDevices: () => void)
     },
     truth: app.truthUnlocked && app.truthPageCount > 0
       ? { viewing: app.viewingTruthInHandbook, only: app.handbookPageCount === 0, onView: v => app.setViewingTruthInHandbook(v) } : undefined,
-    time: <RoundCountdown />,
+    time: <>
+      <RoundCountdown />
+      {app.downloadBannerVisible && <DownloadChip percent={app.downloadPercent} broken={app.downloadInterrupted} onPress={() => {
+        playSfx('tap');
+        if (app.downloadInterrupted) { void app.restartReaderDownload(); return; }
+        app.downloadDetailOpen = true;
+        app.notify();
+      }} />}
+    </>,
     network: !app.online ? 'offline' : justReconnected ? 'back'
       : app.connectionHealth === 'suspected' ? 'reconnecting' : 'online',
     onReconnect: () => { playSfx('tap'); void app.refreshNow(); },

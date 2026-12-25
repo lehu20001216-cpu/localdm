@@ -59,13 +59,13 @@ export function DemoTalk({ state, on, clues, people, image, groupName, file }: {
       hostAvatar={on('face') ? { kind: 'image', source: file('脸-4'), fallbackName: '主持' } : { kind: 'model', vendor: on('gpt') ? 'codex' : 'claude' }} meAvatar={face(0)} hostModelLabel={on('gpt') ? 'gpt-6.2-sol' : 'claude/opus-5.5'} onPressHostAvatar={() => {}} onPressMeAvatar={() => {}}
       isAdmin={on('admin') !== '0'} online={!on('off')} hostBusy={state === 'talk-busy'} waiting={on('queue') ? people.slice(1, 1 + Number(on('queue'))).map(x => x.name) : []} playback={state === 'talk-speak' ? 'speaking' : 'idle'} onTogglePlayback={() => {}} onStopPlayback={() => {}}
       advanceProposal={state === 't53' ? { phaseName: '补充调查', adminName: people[3]!.name, holdMs: 900, onConfirm: () => setTip('进去了'), onDismiss: () => {} } : null}
-      adminNotice={!!on('notice')} downloadBanner={on('down') ? { state: on('down') === 'x' ? 'failed' : 'downloading', progress: 42 } : null}
+      adminNotice={!!on('notice')}
       draft={draft} onDraftChange={setDraft} onSend={() => { setMore([...more, { id: `m${more.length}`, kind: 'me', text: draft, showHeader: true, sendState: 'sent', clues: clues.filter(x => attached.includes(x.id)) }]); setDraft(''); setAttached([]); }}
       attachedCardIds={attached} onAttachCardsChange={setAttached} voiceState={voice} voiceSeconds={14} onMicPress={() => setVoice(voice === 'idle' ? 'recording' : 'idle')} onVoiceCancel={() => setVoice('idle')} hostMentionOnly={!!on('at')} sendLocked={!!on('wait')}
       availableCards={clues} clueIndexCards={clues.map(x => ({ cardId: x.id, groupName: groupName(x.group), sourceOrder: x.order, isAvailable: true, displayName: '', hasBack: x.hasBack }) as unknown as ClueCard)} clueImage={image} groupName={key => groupName(key)}
       onFlipClue={() => {}} onToggleClueSeen={() => {}} onClueShown={() => {}} tip={tip} onDismissTip={() => setTip(null)}
       hintTopicStates={[['密码从哪来', 1], ['第一个梦境代表什么', 0], ['那晚听到过哪些声音', 2], ...(state === 'hint-many' ? [['她最后见到的人是谁，为什么没有告诉其他人', 3], ['画室', 1]] : [])].map(([topicLabel, n]) => ({ topicLabel: String(topicLabel), hintLevelGiven: Number(n), maxHintLevel: 3, isExhausted: n === 3, isSolved: false }))} onRequestHint={() => setTip('已经跟主持人说了')}
-      question={(/^(t31|secret)/.test(state) || on('ask')) && <Secret items={QUESTIONS} drafts={answers} selections={picks} activeIndex={at} onChangeIndex={setAt} expanded={open} onToggleExpanded={setOpen} submitted={done} canEdit online={!on('off')} belowDownload={!!on('down')} submittedCount={3} requiredCount={6}
+      question={(/^(t31|secret)/.test(state) || on('ask')) && <Secret items={QUESTIONS} drafts={answers} selections={picks} activeIndex={at} onChangeIndex={setAt} expanded={open} onToggleExpanded={setOpen} submitted={done} canEdit online={!on('off')} submittedCount={3} requiredCount={6}
         onChangeDraft={(id, text) => setAnswers({ ...answers, [id]: text })} onToggleOption={(id, option) => setPicks({ ...picks, [id]: [option] })} onSubmit={() => setDone(true)} onStartEdit={() => setDone(false)} />} />
   );
 }
