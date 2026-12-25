@@ -161,6 +161,95 @@ public sealed class Req0801InternalTextLeakUnitTests
         }
     }
 
+    [Theory]
+    [InlineData("a<b〔记进度：id=cp-1|state=solved〕好的。", "a<b好的。", null, null)]
+    [InlineData("时间 3<〔cue:sfx:boom〕继续。", "时间 3<继续。", ShowControlCueKind.Sfx, "boom")]
+    public async Task Control_tag_immediately_after_aborted_xml_tag_does_not_leak_and_triggers_cue(
+        string reply,
+        string expected,
+        ShowControlCueKind? expectedCueKind,
+        string? expectedCueTarget)
+    {
+        foreach (var chunk in new[] { 1, 7, 1000 })
+        {
+            // 公屏最终上屏不泄漏
+            var shown = StreamingSentenceSplitter.StripControlTags(reply, final: true);
+            Assert.Equal(expected, shown);
+
+            // 切句器不泄漏，且 cue 正常触发
+            var cueBus = new RecordingShowControlBus();
+            var splitter = new StreamingSentenceSplitter(cueBus);
+            var sentences = new List<string>();
+            for (var i = 0; i < reply.Length; i += chunk)
+            {
+                var piece = reply.Substring(i, Math.Min(chunk, reply.Length - i));
+                sentences.AddRange(splitter.PushSentences(piece).Select(s => s.Text));
+            }
+
+            sentences.AddRange(splitter.FlushSentences().Select(s => s.Text));
+
+            var joinedSentences = string.Concat(sentences);
+            Assert.Equal(
+                string.Concat(expected.Where(c => !char.IsWhiteSpace(c))),
+                string.Concat(joinedSentences.Where(c => !char.IsWhiteSpace(c))));
+
+            foreach (var bad in new[] { "〔", "〕", "记进度", "state=", "cue:", "sfx", "boom" })
+            {
+                Assert.DoesNotContain(bad, shown, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain(bad, joinedSentences, StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (expectedCueKind is not null && expectedCueTarget is not null)
+            {
+                var cue = Assert.Single(cueBus.Published);
+                Assert.Equal(expectedCueKind.Value, cue.Kind);
+                Assert.Equal(expectedCueTarget, cue.Target);
+            }
+            else
+            {
+                Assert.Empty(cueBus.Published);
+            }
+
+            // 流式预览、最终上屏、TTS 全链路不泄漏
+            var (streamShown, spoken, previews) = await RunStreamAsync(reply, chunk);
+            Assert.Equal(expected, streamShown);
+            foreach (var bad in new[] { "〔", "〕", "记进度", "state=", "cue:", "sfx", "boom" })
+            {
+                Assert.DoesNotContain(bad, spoken, StringComparison.OrdinalIgnoreCase);
+                Assert.All(previews, p => Assert.DoesNotContain(bad, p, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+    }
+
+    [Fact]
+    public void Unclosed_thinking_tag_with_voice_cue_splits_sentence_before_voice_switch_on_flush()
+    {
+        const string reply = "先看左边<think>半句〔cue:voice:alice〕后半句";
+
+        Assert.Equal("先看左边半句后半句", StreamingSentenceSplitter.StripControlTags(reply, final: true));
+
+        foreach (var chunk in new[] { 1, 7, 1000 })
+        {
+            var splitter = new StreamingSentenceSplitter(initialVoiceId: "host");
+            var sentences = new List<StreamingSentence>();
+            for (var i = 0; i < reply.Length; i += chunk)
+            {
+                var piece = reply.Substring(i, Math.Min(chunk, reply.Length - i));
+                sentences.AddRange(splitter.PushSentences(piece));
+            }
+
+            sentences.AddRange(splitter.FlushSentences());
+
+            Assert.Equal(2, sentences.Count);
+            Assert.Equal("先看左边半句", sentences[0].Text);
+            Assert.Equal("host", sentences[0].VoiceId);
+            Assert.False(sentences[0].IsExplicitVoiceCue);
+            Assert.Equal("后半句", sentences[1].Text);
+            Assert.Equal("alice", sentences[1].VoiceId);
+            Assert.True(sentences[1].IsExplicitVoiceCue);
+        }
+    }
+
     private static IReadOnlyList<string> SplitAll(params string[] chunks)
     {
         var splitter = new StreamingSentenceSplitter();
@@ -203,5 +292,24 @@ public sealed class Req0801InternalTextLeakUnitTests
         public void Stop() { }
         public Task ReplayAsync(SpeechItem item, string? voiceId, CancellationToken cancellationToken) => Task.CompletedTask;
         public bool IsSpeaking => false;
+    }
+
+    private sealed class RecordingShowControlBus : IShowControlBus
+    {
+        public List<ShowControlCue> Published { get; } = [];
+
+        public bool TryPublish(ShowControlCue cue)
+        {
+            Published.Add(cue);
+            return true;
+        }
+
+        public IDisposable Subscribe(Action<ShowControlCue> subscriber) => EmptyDisposable.Instance;
+
+        private sealed class EmptyDisposable : IDisposable
+        {
+            public static readonly EmptyDisposable Instance = new();
+            public void Dispose() { }
+        }
     }
 }
