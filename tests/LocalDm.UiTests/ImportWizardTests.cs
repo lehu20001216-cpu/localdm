@@ -904,8 +904,9 @@ public sealed class ImportWizardTests
                 Assert.True(cardsWhenDone > 0, $"完成页出现时有 {cardsWhenDone} 组卡");
                 // 整版没确认前：完成页要点名，不能只说「可以开局」。
                 Assert.Contains("整版还没确认", wizard.ReadinessText, StringComparison.Ordinal);
-                var group = Assert.Single(wizard.CardGroups, g => g.Name == "调查");
-                Assert.Equal(12, group.CardCount);
+                // 同一个文件夹里两种名字，导入时拆成两组。
+                var groups = wizard.CardGroups.Where(g => g.Name is "调查" or "随身物品").ToArray();
+                Assert.Equal([("调查", 8), ("随身物品", 4)], groups.Select(g => (g.Name, g.CardCount)).OrderByDescending(g => g.CardCount));
                 await WaitForRenderAsync();
                 var view = Assert.IsType<ImportWizardView>(window.Content);
                 Assert.True(Assert.IsAssignableFrom<FrameworkElement>(view.FindName("WizardArea6")).IsVisible);
@@ -916,8 +917,8 @@ public sealed class ImportWizardTests
                 // 默认不显示任何卡图：导入的人可能是玩家。
                 Assert.DoesNotContain(CollectVisuals<Image>(window), image => image.IsVisible);
 
-                group.RequiresGrant = true;
-                var first = group.Sheets.SelectMany(s => s.Cells).First(c => c.HasCard);
+                foreach (var group in groups) group.RequiresGrant = true;
+                var first = groups.SelectMany(g => g.Sheets).SelectMany(s => s.Cells).First(c => c.HasCard);
                 first.SelectedRole = "张三";
                 await WaitForRenderAsync();
                 await wizard.SaveCardsAsync();
@@ -926,7 +927,7 @@ public sealed class ImportWizardTests
                 Assert.Contains("专属 12 张", wizard.ReadinessText, StringComparison.Ordinal);
                 Assert.True(File.Exists(Path.Combine(root.Path, "data", "assets", CardSheet.LayoutsFileName)));
                 var reopened = CardSheetProposals.Propose(wizard.BuiltPackage!, CardSheet.LoadAll(Path.Combine(root.Path, "data", "assets")))
-                    .Where(p => p.GroupName == "调查")
+                    .Where(p => p.GroupName is "调查" or "随身物品")
                     .ToArray();
                 Assert.Equal(2, reopened.Length);
                 Assert.All(reopened, p => Assert.True(p.Saved?.RequiresGrant));
